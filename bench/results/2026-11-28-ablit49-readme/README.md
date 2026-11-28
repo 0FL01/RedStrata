@@ -9,7 +9,7 @@ installed `0c929bae` worker. The last commit after the engine change is document
 
 `Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf`, 15,940,078,688 bytes (14.8454 GiB),
 SHA-256 `0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a`, from
-[MECHUK's GGUF repository](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF).
+[MECHUK's GGUF repository](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF).
 It is a partial transplant onto [Unsloth's
 UD-IQ4_XS](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF): 24
 `attn_output` tensors in Q8_0, 24 `ffn_down_exps` tensors (17 IQ4_NL, 7 Q5_1), and `token_embd` in

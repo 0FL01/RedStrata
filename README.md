@@ -37,9 +37,9 @@ establish a general speed or answer-quality improvement. Inherited models and ba
 
 The RX 6700 XT production config runs **Tideglass OrcaRouter Ablit49** with a 200,000-token
 context limit. The measured GGUF is
-[`Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf`](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/blob/main/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf)
+[`Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf`](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF/blob/main/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf)
 (15,940,078,688 bytes, 14.8454 GiB, SHA-256 `0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a`)
-from [MECHUK's Hugging Face repository](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF).
+from [MECHUK's Hugging Face repository](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF).
 Medians of three untraced forced runs on the same gfx1031 Release binary and a fresh copy of the
 model-specific expert profile per run:
 
@@ -63,7 +63,7 @@ tensors; its refusal behavior was not evaluated. See the model card before deplo
 ## Run Inkling-2-Mini
 
 Inkling is not in the interactive installer yet. On Linux, set up the [HIP build prerequisites](docs/AMD_HIP.md#build)
-and download the [Tideglass OrcaRouter Ablit49](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/resolve/65f5236b9c5eaba2d3f87f98416e05ab676373ee/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf?download=true)
+and download the [Tideglass OrcaRouter Ablit49](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF/resolve/65f5236b9c5eaba2d3f87f98416e05ab676373ee/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf?download=true)
 (14.85 GiB, the measured base) or [Bartowski's original `Q4_0`](https://huggingface.co/bartowski/Inkling-2-Mini-GGUF/resolve/ad66863fd3b7f3236c0b7a0862412c9e00f78a6e/Inkling-2-Mini-Q4_0.gguf?download=true)
 (14.03 GiB). Use the path to your chosen file in both steps below. The example uses the Ablit49 file
 on the tested RX 6700 XT (`gfx1031`). `Q4_1` and the older `UD-IQ4_XS` layout remain supported.
@@ -463,7 +463,7 @@ Each model's diagram and how it works: [docs/HOW_IT_WORKS_MODELS.md](docs/HOW_IT
 ## Credits and license
 
 Inkling-2-Mini is by Thinking Machines Lab. The measured Tideglass OrcaRouter Ablit49 build is by
-[MECHUK](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF): a partial
+[MECHUK](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF): a partial
 transplant of [Unsloth's UD-IQ4_XS](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) with
 [OrcaRouter's abliterated Mix-16G](https://huggingface.co/orcarouter/Inkling-2-Mini-abliterated-GGUF).
 The Q4_0 and Q4_1 GGUFs above are by Bartowski.

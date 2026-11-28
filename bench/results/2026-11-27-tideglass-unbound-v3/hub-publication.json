@@ -1,5 +1,5 @@
 {
-  "repo": "MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF",
+  "repo": "MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF",
   "revision": "030a3cd5b006d63a695bb6c543104c268d88a617",
   "files": {
     "Tideglass-Inkling-2-Mini-Unbound-v3.gguf": {
@@ -12,6 +12,6 @@
     }
   },
   "verification": "Hub LFS size and digest matched the verified local artifact; the manifest fetched at this revision matched byte-for-byte.",
-  "model_url": "https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/blob/030a3cd5b006d63a695bb6c543104c268d88a617/Tideglass-Inkling-2-Mini-Unbound-v3.gguf",
-  "manifest_url": "https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/blob/030a3cd5b006d63a695bb6c543104c268d88a617/Tideglass-Inkling-2-Mini-Unbound-v3.manifest.json"
+  "model_url": "https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF/blob/030a3cd5b006d63a695bb6c543104c268d88a617/Tideglass-Inkling-2-Mini-Unbound-v3.gguf",
+  "manifest_url": "https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF/blob/030a3cd5b006d63a695bb6c543104c268d88a617/Tideglass-Inkling-2-Mini-Unbound-v3.manifest.json"
 }
