@@ -25,7 +25,6 @@ behavior was not evaluated.
   `parse_special=False`. The first 2,048 or 16,384 IDs are `--tokens`; the immediately following
   256 or 128 IDs are `--follow` with `--max-new` and `--temperature 0`.
 - Every forced run read and emitted the requested counts and emitted exactly the continuation IDs.
-  The input checksums match the earlier [RX 6700 XT run](../2026-11-27-rx6700xt-inkling/README.md).
 - Engine options: the production `args` with `--conversation-cache-mib 0` and no `--disk-sessions`,
   conversation cache, prompt cache or SWA-delta interval. The environment is the 28-flag production
   set from `inputs.json`; it includes the mixed W1, scratch alias, fitted stage and decode-stage

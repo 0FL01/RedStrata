@@ -35,10 +35,13 @@ establish a general speed or answer-quality improvement. Inherited models and ba
 
 ## Inkling-2-Mini performance
 
-The RX 6700 XT production config runs **Tideglass OrcaRouter Ablit49** (14.8454 GiB, SHA-256
-`0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a`) with a 200,000-token context
-limit. Medians of three untraced forced runs on the same gfx1031 Release binary and a fresh copy of
-the model-specific expert profile per run:
+The RX 6700 XT production config runs **Tideglass OrcaRouter Ablit49** with a 200,000-token
+context limit. The measured GGUF is
+[`Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf`](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/blob/main/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf)
+(15,940,078,688 bytes, 14.8454 GiB, SHA-256 `0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a`)
+from [MECHUK's Hugging Face repository](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF).
+Medians of three untraced forced runs on the same gfx1031 Release binary and a fresh copy of the
+model-specific expert profile per run:
 
 | Input tokens | Prefill, tok/s | Forced decode, tok/s |
 | ---: | ---: | ---: |
@@ -56,63 +59,6 @@ Compare future engine changes against **the same Ablit49 file** and the same exp
 
 The file is an experimental abliterated hybrid of Unsloth's UD-IQ4_XS with OrcaRouter's Mix-16G
 tensors; its refusal behavior was not evaluated. See the model card before deploying it.
-
-### Earlier long-context measurements
-
-For a different workload, the earlier
-[197K agent measurements](docs/goals/2026-11-25-adaptive-global-kv/production.md#service-selection-and-deployment)
-record **22.20–24.54 decode tokens/s** across four freely generated Inkling coding and reasoning runs after
-session restore. Those are deployed dense-mode rates, not experimental sparse-attention results.
-
-### Earlier quant comparison
-
-**Bartowski Q4_0, Q4_1 and Unsloth UD-IQ4_XS on `6d7e00d3`.** Medians of three interleaved, untraced
-runs per model on an RX 6700 XT (`gfx1031`), Ryzen 7 5700X, and 32 GiB RAM. Each model read the same prompt
-and decoded the same forced continuation (2,048 + 256 or 16,384 + 128 tokens), with Q8_0 KV, the 2 GiB
-VRAM reserve, and the [settings at the time](https://github.com/0FL01/PolyStrata/blob/d0b8082e/README.md#run-inkling-2-mini). Each run started from a copy of the same expert profile; no DSpark.
-
-| GGUF | Size (GiB) | 2K prefill | 2K decode | 16K prefill | 16K decode |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Q4_0** | 14.03 | **702.0** | **43.67** | **922.7** | **41.35** |
-| Q4_1 | 15.45 | 541.7 | 41.88 | 888.3 | 39.12 |
-| UD-IQ4_XS | 14.65 | 655.2 | 40.44 | 919.1 | 38.51 |
-
-All rates are in tokens/s. Q4_0's decode runs ranged from 39.18 to 45.04 tokens/s at 2K and 38.48 to 42.42 at
-16K. On a separate 64-token CPU check, Q4_0 had higher perplexity than Q4_1 (5.44 vs. 5.01); that sample is
-too small to rank general answer quality. The Q4_0 file's SHA-256 is
-`e8a583198523fe1119120061ed68fc3ce14dd1052ef53815014c867b307b9e37`.
-
-### Earlier UD-IQ4_XS measurements
-
-**About 992 tokens/s reading a fresh 2K prompt and 46–50 tokens/s writing in short agent requests.**
-Measured separately on an **RX 6700 XT (12 GiB, `gfx1031`)** with a Ryzen 7 5700X, 32 GiB of RAM, TheRock HIP 7.13,
-and Unsloth's `UD-IQ4_XS` GGUF. Both benchmarks used Q8_0 KV and no DSpark drafter.
-
-| Benchmark | Before (tok/s) | After (tok/s) |
-| --- | ---: | ---: |
-| Prefill: 2,048 tokens | 764 | **992** |
-| Prefill: 8,192 tokens | 736 | **937** |
-| Prefill: 16,384 tokens | 695 | **883** |
-| Prefill: 32,768 tokens | 628 | **780** |
-| Prefill: 65,536 tokens | 518 | **628** |
-| Decode: short agent requests over HTTP | 38.1–41.8 | **46.5–49.8** |
-| Decode: 128 output tokens after a 16,384-token prompt | 33.3 | **41.0** |
-
-**Prompt reading (prefill):** 21–30% faster from `ab8507f1` to `cb75238a` with the prefill opt-ins enabled. Both
-builds used an 8K warm-up and fresh, uncached prompts. For an uncached 8,229-token HTTP prompt, the first streamed
-reasoning or answer text arrived in **9.79 s instead of 12.65 s** (23% sooner). The 200,000-token limit is a
-capacity setting; prefill throughput was measured up to 65,536 tokens.
-[Prefill measurements and settings](docs/goals/2026-11-22-inkling2-prefill-e2e.md#final-measured-account).
-
-**Answer writing (decode):** these rows use the earlier baseline `32b3fc6f` and the decode changes that landed in
-`ab8507f1`, not the later prefill changes. The short agent requests were measured on the live server; the 16K
-result comes from a separate paired engine benchmark.
-[Decode measurements](docs/goals/2026-11-21-inkling2-decode-stalls.md#checkpoint-history).
-[DSpark supports disk sessions and an adaptive proposal budget](docs/DETAILS.md#using-it).
-It is off in the measured production configuration: the speculative verifier has not matched ordinary decode
-with the live expert cache. [Measurements and limits](docs/goals/2026-11-24-inkling2-dspark-disk.md).
-
-**Community RX 6800:** On an RX 6800 (16 GiB, `gfx1030`) with a Core i5-14600K and ROCm 10.1, a community run measured median prefill / forced decode of **1467.0 / 66.78 tok/s at 2K** and **1406.3 / 62.10 tok/s at 16K**, from three runs per size on Bartowski's Q4_0 file with the README preset at `b2a9f328`. The GPU, CPU, ROCm version, expert-profile seed and engine revision differ from the RX 6700 XT measurements above, so this is not a controlled comparison; [settings and per-run results](bench/results/2026-11-27-rx6800-inkling/README.md).
 
 ## Run Inkling-2-Mini
 
@@ -137,7 +83,7 @@ python tools/strata_tokenizer.py --gguf /path/to/Tideglass-OrcaRouter-Inkling-2-
 
 On another RDNA2 card, set `CMAKE_HIP_ARCHITECTURES` to its target (gfx1030 for the RX 6800 / 6900, gfx1032 for
 the RX 6600, gfx1034 for the RX 6500 / 6400, gfx1035 / gfx1036 for Ryzen iGPUs). The speed options below take any
-of them. The maintainers have run only the RX 6700 XT on real hardware; a community run also covers the RX 6800 (`gfx1030`) with Q4_0 ([settings and per-run results](bench/results/2026-11-27-rx6800-inkling/README.md)).
+of them. The maintainers have run only the RX 6700 XT on real hardware; a community run also covers the RX 6800 (`gfx1030`) with Q4_0.
 
 Save this as `strata-inkling-2-mini.json` in the repository root, using the same GGUF path as above.
 The `env` block is the environment used in the measurements; these are not engine defaults.
@@ -520,8 +466,7 @@ Inkling-2-Mini is by Thinking Machines Lab. The measured Tideglass OrcaRouter Ab
 [MECHUK](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF): a partial
 transplant of [Unsloth's UD-IQ4_XS](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) with
 [OrcaRouter's abliterated Mix-16G](https://huggingface.co/orcarouter/Inkling-2-Mini-abliterated-GGUF).
-The Q4_0 and Q4_1 GGUFs above are by Bartowski; the UD-IQ4_XS GGUF from the earlier measurements is
-by Unsloth.
+The Q4_0 and Q4_1 GGUFs above are by Bartowski.
 Qwen3.8-Flash-Next is by the [Qwen team](https://huggingface.co/Qwen/Qwen3.8-Flash-Next). It was compressed by
 [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF), UkisAI (Swift 1.5) and Unsloth.
 GLM 5.3 Flash runs from the files of
