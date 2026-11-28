@@ -3301,6 +3301,11 @@ void Engine::load(const Options& o) {
                     !draft_ && !uses_exact_verifier() && !expert_epoch_;
     if (decode_stage_)
         std::fputs("strata-poly: STRATA_INKLING_DECODE_STAGE=1: long serial answers admit trades into the fitted stage\n", stderr);
+    // An exact verifier's window must reproduce the serial step it stands for; a window computes every expert.
+    if (cold_skip_.on && (draft_ || uses_exact_verifier())) {
+        cold_skip_.on = false;
+        std::fputs("strata-poly: STRATA_INKLING_COLD_SKIP is off: an exact verifier or draft checks serial steps\n", stderr);
+    }
     reset();
     std::vector<std::pair<int, int>> outside;
     if (opt_.lock_experts) {
@@ -4004,6 +4009,7 @@ const Stats& Engine::stats() const {
         all_stats_.batch_staged += s.batch_staged;
         all_stats_.swapped_experts += s.swapped_experts;
         all_stats_.tail_experts += s.tail_experts;
+        all_stats_.cold_shadow += s.cold_shadow;
         all_stats_.cpu_ms += s.cpu_ms;
         all_stats_.route_wait_ms += s.route_wait_ms;
     }
@@ -4697,6 +4703,48 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 else host[kept++] = host[i];
             }
             n_host = kept;
+        }
+        // ColdSkip: a serial step's weakest experts outside VRAM, on a visit where several of them hold the card up.
+        // Cold means the slot table now, decode-stage lease included.  use_/recent_ above counted the full route.
+        const int cv = cold_skip_.on && n == 1 && !block_pass_ && !exact_window_ ? moe_visit() : -1;
+        if (cv >= 0 && cv < ColdSkip::kVisits && cold_skip_.share[cv] > 0.f && n_host >= cold_skip_.min_host[cv]) {
+            {
+                int order[kMaxUsed], c = 0;
+                for (int i = 0; i < n_host; ++i)
+                    if (host_rel[i] < cold_skip_.share[cv]) order[c++] = i;
+                std::sort(order, order + c, [&](int a, int b) {
+                    return host_rel[a] != host_rel[b] ? host_rel[a] < host_rel[b] : a < b;
+                });
+                bool drop[kMaxUsed] = {};
+                float dropped = 0.f;
+                int left = 0;
+                const int most = cold_skip_.heavy_host[cv] > 0 && n_host >= cold_skip_.heavy_host[cv]
+                                     ? cold_skip_.heavy_max[cv] : cold_skip_.max[cv];
+                for (int j = 0; j < c && left < most; ++j) {
+                    if (dropped + host_rel[order[j]] > cold_skip_.cap[cv]) break;
+                    dropped += host_rel[order[j]];
+                    drop[order[j]] = true;
+                    ++left;
+                }
+                if (left && cold_skip_.shadow) stats_.cold_shadow += left;
+                else if (left) {
+                    stats_.tail_experts += left;
+                    int kept = 0;
+                    for (int i = 0; i < n_host; ++i)
+                        if (!drop[i]) {
+                            host_e[kept] = host_e[i];
+                            host_k[kept] = host_k[i];
+                            host_rel[kept] = host_rel[i];
+                            host[kept++] = host[i];
+                        }
+                    n_host = kept;
+                    if (cold_skip_.renorm && 1.f - dropped > 1e-6f) {
+                        const float f = 1.f / (1.f - dropped);
+                        for (int i = 0; i < n_host; ++i) host[i].weight *= f;
+                        for (int i = 0; i < n_cached; ++i) cached[i].w *= f;
+                    }
+                }
+            }
         }
         if (pool_) pool_take(L, il, host, n_host);
         if (!exact_window_) {

@@ -66,6 +66,7 @@ protected:
     void output_rows(int first, int rows, float* h) override;
     void finish_logits(float* logits, int rows) override;
     void route(int il, const float* logits, int32_t, int* ids, float* w, float* tmp) const override;
+    int moe_visit() const override { return visit_; }
     void moe_shared(const Layer&, int, int n) override;
     void moe_add(int n) override;
     void load_drafter() override;

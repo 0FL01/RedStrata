@@ -829,6 +829,18 @@ and no benchmark cap, 4K decode rose from 41.07 to 41.89 tok/s and the 97-fresh 
 44.08. The 2K coding slice **fell** from 39.84 to 39.18. The [goal](goals/2026-11-28-unified-vram-arena.md)
 separates this result from the fixed-budget W1 screen and the time to finish real tool tasks.
 
+`STRATA_INKLING_COLD_SKIP=share=0.12,visits=0-47` (opt-in, lossy, Inkling) leaves out the weakest expert
+outside VRAM on a one-token step whose visit has two or more experts on the CPU, if its unbiased router
+share of the eight is under 12%. A decode-stage lease counts as in VRAM. The follower still counts the full
+route; left-out experts are reported as "left out". The other weights are not rescaled. Prompt batches,
+lookup windows and exact verifiers compute every expert; DFlash2 and lookup epochs switch it off.
+Tiers separated by `;` give visit ranges their own `share`, `host`, `max` and `heavy`/`heavymax`
+(a second skip with that many on the CPU); `shadow=1` only counts. On RX 6700 XT / Ryzen 7 5700X with
+Ablit49, forced 2K/4K/8K decode rose by 8.2/12.1/10.4% and the exposed CPU wait fell from 3.96 to
+2.68 ms/token. Teacher-forced KL stayed within 2–3× of a placement-only control and top-1 agreement on
+held-out answers matched it; 280 graded sampled tasks solved 95.4% against 94.0%. See the
+[calibration, holdout, long-context and task results](goals/2026-11-28-cold-expert-skip.md).
+
 `STRATA_INKLING_Q4_0_SLOTS=1` (opt-in, RDNA2 with `STRATA_INKLING_DECODE=1`) runs four rows per workgroup
 for one-token cached Q4_0 expert products. It keeps the GGUF bytes, Q8_1 inputs, per-lane dot products and
 FP32 sum order. It uses four waves for gate/up and three for down, with the original fourth zero in the down sum.

@@ -198,8 +198,23 @@ struct Layer {
 struct Stats {
     int64_t tokens = 0, gpu_experts = 0, cpu_experts = 0, batch_cached = 0, batch_staged = 0;
     int64_t swapped_experts = 0;   ///< experts that took a cached one's slot (follow())
-    int64_t tail_experts = 0;      ///< a token's experts left out by Options::tail_skip
+    int64_t tail_experts = 0;      ///< a token's experts left out by Options::tail_skip or ColdSkip
+    int64_t cold_shadow = 0;       ///< ColdSkip::shadow: experts the policy would have left out
     double cpu_ms = 0, route_wait_ms = 0;
+};
+
+/// A model's opt-in rule for one token's serial step (Inkling: STRATA_INKLING_COLD_SKIP): on logical visit v with at
+/// least min_host[v] experts outside VRAM, the weakest of those whose weight is under share[v] of its token's
+/// experts' weight are not computed, at most max[v] of them (heavy_max[v] with heavy_host[v] or more on the CPU)
+/// and together under cap[v].  The router's choice still
+/// counts for the cache (use_, recent_): only the CPU's work is left out.  `renorm` scales the kept weights back to
+/// the full sum.  `shadow` decides and counts (Stats::cold_shadow) but computes every expert.
+struct ColdSkip {
+    static constexpr int kVisits = 64;
+    bool on = false, renorm = false, shadow = false;
+    float share[kVisits] = {}, cap[kVisits] = {};   ///< share 0: not on this visit
+    int min_host[kVisits] = {}, max[kVisits] = {};
+    int heavy_host[kVisits] = {}, heavy_max[kVisits] = {};   ///< with heavy_host or more on the CPU: heavy_max
 };
 
 /// The most likely token of n logits: the first of the largest.
@@ -538,6 +553,8 @@ protected:
     /// for, or -1 where it has none (a picture's row, the draft block).  tmp: 2 * n_expert_ floats of scratch.  A
     /// prompt batch's tokens are routed by several threads at once: it changes nothing of the engine's.
     virtual void route(int il, const float* logits, int32_t token, int* ids, float* w, float* tmp) const = 0;
+    /// The model's logical visit under way (a looped model visits a layer's weights several times), or -1.
+    virtual int moe_visit() const { return -1; }
     /// A prompt batch's routing on the card: n tokens' experts and weights from their scores in rl_, n_used_ a token
     /// into ids and w (on the card), what route() gives them up to the last bits of a weight.  False: the host routes.
     virtual bool route_card(int il, int n, int32_t* ids, float* w) {
@@ -1177,6 +1194,7 @@ protected:
     uint64_t images_set_ = 0;            ///< counts images(): what was derived from an earlier list is stale
     std::vector<int64_t> use_, prior_;   ///< routed count per (layer, expert): this run, and the profile's
     Stats stats_;
+    ColdSkip cold_skip_;                ///< set by the model at load (load_geometry())
     bool stream_stage_ = false;         ///< opt-in streaming CPU stores into the existing expert upload buffers
     /// STRATA_POLY_DIRECT_STAGE=1: the experts outside VRAM are registered with the card where the file maps them,
     /// and stage() copies them from there with no copy into the pinned buffers (register_outside(), on mapper_).

@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 namespace strata::poly {
 namespace {
@@ -544,6 +545,93 @@ void Inkling2::load_geometry() {
     inkling_scratch_alias_ = scratch_alias && std::strcmp(scratch_alias, "1") == 0;
     if (opt_.batch || !opt_.layer_split.empty() || opt_.tail_skip || opt_.skip_weight > 0.f)
         throw std::runtime_error("Inkling-2-Mini requires one sequence and one card, without expert skipping");
+    // STRATA_INKLING_COLD_SKIP: tiers separated by ';', each share=F,visits=A-B[:C-D][,host=N][,max=N][,cap=F]
+    // [,heavy=H,heavymax=K] (host 2, max 1 and cap 1 unless given; heavymax with H or more on the CPU; a later tier's visits override an earlier one's), plus renorm=1 or
+    // shadow=1 in any tier.  On those logical visits a serial step leaves out its weakest experts outside VRAM
+    // (Engine::moe()).
+    if (const char* spec = std::getenv("STRATA_INKLING_COLD_SKIP"); spec && *spec && std::strcmp(spec, "0") != 0) {
+        ColdSkip c;
+        const auto bad = [](const std::string& why) {
+            return std::runtime_error("STRATA_INKLING_COLD_SKIP: " + why);
+        };
+        const auto whole_int = [&](const std::string& t) {
+            size_t used = 0;
+            int v = 0;
+            try { v = std::stoi(t, &used); } catch (const std::exception&) { used = 0; }
+            if (t.empty() || used != t.size()) throw bad("not an integer: " + t);
+            return v;
+        };
+        const auto whole_float = [&](const std::string& t) {
+            size_t used = 0;
+            float v = 0.f;
+            try { v = std::stof(t, &used); } catch (const std::exception&) { used = 0; }
+            if (t.empty() || used != t.size()) throw bad("not a number: " + t);
+            return v;
+        };
+        const auto split = [](const std::string& t, char sep) {
+            std::vector<std::string> out;
+            for (size_t at = 0; at <= t.size();) {
+                size_t end = t.find(sep, at);
+                if (end == std::string::npos) end = t.size();
+                if (end > at) out.push_back(t.substr(at, end - at));
+                at = end + 1;
+            }
+            return out;
+        };
+        for (const std::string& tier : split(spec, ';')) {
+            float share = 0.f, cap = 1.f;
+            int host = 2, most = 1, heavy = 0, heavy_max = 0;
+            uint64_t visits = 0;
+            for (const std::string& item : split(tier, ',')) {
+                const size_t eq = item.find('=');
+                if (eq == std::string::npos || eq + 1 == item.size()) throw bad("expected key=value, got " + item);
+                const std::string key = item.substr(0, eq), val = item.substr(eq + 1);
+                if (key == "share") share = whole_float(val);
+                else if (key == "cap") cap = whole_float(val);
+                else if (key == "host") host = whole_int(val);
+                else if (key == "max") most = whole_int(val);
+                else if (key == "heavy") heavy = whole_int(val);
+                else if (key == "heavymax") heavy_max = whole_int(val);
+                else if (key == "renorm" || key == "shadow") {
+                    if (val != "0" && val != "1") throw bad(key + " is 0 or 1");
+                    (key == "renorm" ? c.renorm : c.shadow) = val == "1";
+                }
+                else if (key == "visits") {
+                    for (const std::string& range : split(val, ':')) {
+                        const size_t dash = range.find('-');
+                        const int lo = whole_int(range.substr(0, dash));
+                        const int hi = dash == std::string::npos ? lo : whole_int(range.substr(dash + 1));
+                        if (lo < 0 || hi >= kVisits || lo > hi) throw bad("visits are 0.." + std::to_string(kVisits - 1));
+                        for (int v = lo; v <= hi; ++v) visits |= uint64_t{1} << v;
+                    }
+                } else throw bad("unknown key " + key);
+            }
+            if (!(share > 0.f && share < 1.f) || most < 1 || host < 1 || !(cap > 0.f) || !visits ||
+                heavy < 0 || heavy_max < 0 || (heavy > 0) != (heavy_max > 0) ||
+                (heavy > 0 && (heavy <= host || heavy_max <= most)))
+                throw bad("each tier needs share in (0,1) and visits; max and host at least 1, cap above 0; heavy and "
+                          "heavymax together, above host and max");
+            for (int v = 0; v < kVisits; ++v)
+                if (visits >> v & 1u) {
+                    c.share[v] = share;
+                    c.cap[v] = cap;
+                    c.min_host[v] = host;
+                    c.max[v] = most;
+                    c.heavy_host[v] = heavy;
+                    c.heavy_max[v] = heavy_max;
+                }
+            std::fprintf(stderr, "strata-poly: STRATA_INKLING_COLD_SKIP: visits %#llx: at most %d expert(s) outside VRAM "
+                                 "under %.1f%% of a step's weight (%.1f%% together) with %d or more on the CPU, %d with %d "
+                                 "or more\n",
+                         (unsigned long long) visits, most, 100.0 * share, 100.0 * std::min(cap, 1.f), host,
+                         heavy ? heavy_max : most, heavy ? heavy : host);
+        }
+        c.on = true;
+        cold_skip_ = c;
+        std::fprintf(stderr, "strata-poly: STRATA_INKLING_COLD_SKIP: %s%s\n",
+                     c.shadow ? "shadow: decided and counted, every expert computed" : "left out on the CPU path",
+                     c.renorm ? ", kept weights renormalized" : "");
+    }
     // --draft-model is the DSpark drafter, a model of its own and not a file with a block load_shape() would look
     // for.  Without it the model checks no guesses: a window of one token.
     std::unique_ptr<Shards> drafter = std::move(dg_);
