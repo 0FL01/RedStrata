@@ -11,6 +11,10 @@ import sys
 import threading
 import time
 
+# journalctl's JSON renderer otherwise substitutes null for fields over 4096 bytes. Read the complete
+# fault text, not unrelated binary fields such as COREDUMP. JSON still includes the cursor and timestamps.
+JOURNAL_JSON = ['--no-pager', '-o', 'json', '--all', '--output-fields=MESSAGE,_COMM,SYSLOG_IDENTIFIER']
+
 
 def journal_text(value):
     if isinstance(value, str):
@@ -109,7 +113,7 @@ class Guard:
             self.reasons.append(f"free VRAM below 1536 MiB: {free:.2f}")
             self.unsafe.set()
         for scope, options in (("kernel", ["-k"]), ("desktop", ["--user"])):
-            p = subprocess.run(["journalctl", *options, "--cursor", self.cursor, "--no-pager", "-o", "json"],
+            p = subprocess.run(["journalctl", *options, "--cursor", self.cursor, *JOURNAL_JSON],
                                capture_output=True, text=True, timeout=8, check=True)
             (self.directory / f"{scope}.jsonl").write_text(p.stdout)
             for line in p.stdout.splitlines():
@@ -140,7 +144,7 @@ class Guard:
                 return
 
     def boot_clean(self):
-        p = subprocess.run(["journalctl", "-k", "-b", "0", "--no-pager", "-o", "json"], capture_output=True,
+        p = subprocess.run(["journalctl", "-k", "-b", "0", *JOURNAL_JSON], capture_output=True,
                            text=True, timeout=8, check=True)
         previous = None
         for line in p.stdout.splitlines():
