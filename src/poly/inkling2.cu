@@ -538,6 +538,9 @@ void Inkling2::load_geometry() {
     ck(cudaGetDeviceProperties(&p, device), "Inkling device properties");
     const bool rdna2 = kernels::gfx_arch_is_rdna2(p.gcnArchName);
     if (!rdna2) throw std::runtime_error("Inkling-2-Mini requires a HIP RDNA2 card");
+    if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
+    const char* scratch_alias = std::getenv("STRATA_INKLING_SCRATCH_ALIAS");
+    inkling_scratch_alias_ = scratch_alias && std::strcmp(scratch_alias, "1") == 0;
     if (opt_.batch || !opt_.layer_split.empty() || opt_.tail_skip || opt_.skip_weight > 0.f)
         throw std::runtime_error("Inkling-2-Mini requires one sequence and one card, without expert skipping");
     // --draft-model is the DSpark drafter, a model of its own and not a file with a block load_shape() would look
@@ -1699,8 +1702,30 @@ void Inkling2::load_extra(const uint8_t* src, int64_t pos) {
     }
 }
 
-void Inkling2::assign_scratch() {
+size_t Inkling2::assign_attention_scratch() {
+    // A tile takes kValueTile scores and one kHead-wide partial value vector per query head. Keep room
+    // for a single query at the configured limit, but share that room across queries on shorter prefixes.
+    constexpr int target_tiles = (1 << 20) / (kHeads * kValueTile);
+    attend_tiles_ = std::max(div_up(opt_.max_context, kValueTile),
+                             std::min(target_tiles, rows_ * div_up(opt_.max_context, kValueTile)));
+    const size_t start = scratch_at_;
+    scores_ = fbuf(inkling::plain_score_floats(attend_tiles_));
+    partial_ = fbuf(inkling::plain_partial_floats(attend_tiles_));
+    const size_t plain_end = scratch_at_;
+    if (!decode_) return plain_end - start;
+    // Plain attention needs both buffers together. Decode, verifiers and hybrid attention only use chunks_.
+    if (inkling_scratch_alias_) scratch_at_ = start;
+    const size_t chunk_start = scratch_at_;
+    chunks_ = fbuf((uses_exact_verifier() ? inkling::verifier_group4_floats() : inkling::decode_floats()) +
+                   (k256_ && inkling::k256_worthwhile(opt_.max_context) ? inkling::k256_scratch_floats() : 0));
+    const size_t separate = plain_end - start + scratch_at_ - chunk_start;
+    scratch_at_ = std::max(plain_end, scratch_at_);
+    return separate;
+}
+
+size_t Inkling2::assign_head_scratch() {
     const size_t n = rows_, width = n * kWidth;
+    const size_t start = scratch_at_;
     q_ = fbuf(n * kQuery);
     k_ = fbuf(n * kKey);
     v_ = fbuf(n * kKey);
@@ -1709,18 +1734,11 @@ void Inkling2::assign_scratch() {
     rel_ = fbuf(n * kHeads * kRelative);
     sink_ = fbuf(n * kHeads);
     taps_ = fbuf(n * kKv * kTaps);
-    halo_ = fbuf((size_t) div_up(rows_, kConvSpan) * 3 * kWidth);
-    // A tile takes kValueTile scores and one kHead-wide partial value vector per query head. Keep room
-    // for a single query at the configured limit, but share that room across queries on shorter prefixes.
-    constexpr int target_tiles = (1 << 20) / (kHeads * kValueTile);
-    attend_tiles_ = std::max(div_up(opt_.max_context, kValueTile),
-                             std::min(target_tiles, rows_ * div_up(opt_.max_context, kValueTile)));
-    scores_ = fbuf(inkling::plain_score_floats(attend_tiles_));
-    partial_ = fbuf(inkling::plain_partial_floats(attend_tiles_));
+    if (!inkling_scratch_alias_) halo_ = fbuf((size_t) div_up(rows_, kConvSpan) * 3 * kWidth);
+    const size_t attention_start = scratch_at_;
+    const size_t attention_separate = assign_attention_scratch();
+    const size_t attention_saved = attention_separate - (scratch_at_ - attention_start);
     if (decode_) {
-        chunks_ = fbuf((uses_exact_verifier() ? inkling::verifier_group4_floats() : inkling::decode_floats()) +
-                       (k256_ && inkling::k256_worthwhile(opt_.max_context)
-                                                 ? inkling::k256_scratch_floats() : 0));
         taps2_ = fbuf(n * kKv * kTaps);
         attq_ = fbuf((size_t) kStageRows * (kQuery / 32) * 36 / sizeof(float));   // Q8_1: 36 bytes a block of 32
         kq8_ = fbuf((size_t) (kWidth / 32) * 36 / sizeof(float));
@@ -1735,6 +1753,24 @@ void Inkling2::assign_scratch() {
         s3q8_ = fbuf(3 * (size_t) kStageRows * kernels::native_q8_1_bytes(kWidth) / sizeof(float));
     }
     for (auto& x : input_) x = fbuf(width);
+    if (inkling_scratch_alias_) assign_control_scratch();
+    return scratch_at_ - start + attention_saved;
+}
+
+void Inkling2::assign_control_scratch() {
+    const size_t n = rows_, width = n * kWidth;
+    msg_ = fbuf(width);
+    pair_ = fbuf(2 * width);
+    rank_ = fbuf(n * kRank);
+    gain_ = fbuf(width);
+    forget_ = fbuf(width);
+}
+
+void Inkling2::assign_scratch() {
+    const size_t n = rows_, width = n * kWidth;
+    // Large convolutions need the halo in both the head and the tail. Keep it outside the aliased views.
+    if (inkling_scratch_alias_) halo_ = fbuf((size_t) div_up(rows_, kConvSpan) * 3 * kWidth);
+    else assign_head_scratch();
     if (swa_plan_.stage_rows) {
         // fbuf() runs first without a backing allocation. Budget dedicated space in both
         // passes; bind a borrowed slice only once input_[0] has its real pointer.
@@ -1761,11 +1797,7 @@ void Inkling2::assign_scratch() {
     prelude_ = fbuf(width);
     bank0_ = fbuf(width);
     bank1_ = fbuf(width);
-    msg_ = fbuf(width);
-    pair_ = fbuf(2 * width);
-    rank_ = fbuf(n * kRank);
-    gain_ = fbuf(width);
-    forget_ = fbuf(width);
+    if (!inkling_scratch_alias_) assign_control_scratch();
     if (uses_dflash2()) {
         df_taps_ = fbuf(4 * width);
         if (df_taps_ && !dflash2_) {

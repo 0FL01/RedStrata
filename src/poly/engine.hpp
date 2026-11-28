@@ -520,6 +520,8 @@ protected:
     }
     /// The scratch of the architecture's own kernels, a fbuf() each.  Called twice: the first time only counts.
     virtual void assign_scratch() = 0;
+    /// Binds Inkling's head workspace at the current fbuf() offset; returns its unaliased size in floats.
+    virtual size_t assign_head_scratch() { return 0; }
     /// The widest input lin() gets, beside the model's width and the FFNs'.
     virtual int widest() const = 0;
     /// The copies of a token's embedding a layer's input starts from.
@@ -633,7 +635,7 @@ protected:
     void load_shape();
     void load_moe(int il, bool shared = true);
     void alloc();
-    void shared_scratch();
+    void shared_scratch(int q_max, size_t q8_bytes, bool mixed_tiles);
     float* draft_input(const int32_t* tokens, int64_t row, const float* h, int n);
     void draft_rows(const int32_t* tokens, int first, int n);
     void guess_block(int32_t token);
@@ -831,6 +833,7 @@ protected:
     bool wave_gemv_ = false;   ///< lin(): F32 products of a few tokens by gemv_f32_waves() (Inkling's decode switch)
     bool head_warps_ = false;  ///< lin(): the output head of one row by native_q6_k_mmvq_warps() (Inkling's decode switch)
     bool situ_q8_ = false;     ///< the cached experts' SiTU and Q8_1 in one launch (Inkling's decode switch)
+    bool inkling_scratch_alias_ = false;   ///< Inkling attention and MoE use the same scratch at different times
 #if defined(STRATA_USE_HIP)
     bool inkling_q4_0_slots_ = false;  ///< opt-in four-row expert MMVQ on RDNA2
     bool inkling_mixed_w1_ = false;   ///< opt-in joined NVFP4 gate/up and IQ4_NL down MMVQ on RDNA2
@@ -1014,6 +1017,7 @@ protected:
     Mapped stage_map_;                            ///< stage_'s VRAM when it can grow for a read (stage_read_mib)
     size_t stage_narrow_ = 0, stage_wide_ = 0;    ///< stage_bytes_ outside a read and inside one
     bool stage_lent_ = false;                     ///< the expert cache has lent the buffer VRAM (widen_stage())
+    bool fit_stage_ = false;                      ///< size the initial Inkling stage from the uncached layer complement
     size_t stage_cut_ = 0;                        ///< what the cache gave up for it, which it takes back
     int stage_turn_ = 0;
     std::vector<int32_t> ids_, count_, first_, group_, round_, round_row_;

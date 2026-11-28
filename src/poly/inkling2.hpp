@@ -43,6 +43,7 @@ protected:
     void run_visits(int n) override;
     void alloc_caches() override;
     void assign_scratch() override;
+    size_t assign_head_scratch() override;
     // the drafter's FFN down projection takes rows of 9216 (kDsFfn), its block 8 of them
     int widest() const override { return draft_ ? std::max(2 * kWidth, kDsFfn) : 2 * kWidth; }
     int streams() const override { return 1; }
@@ -146,6 +147,8 @@ private:
     std::array<float*, 4> depth_{};
     float *prelude_ = nullptr, *bank0_ = nullptr, *bank1_ = nullptr, *msg_ = nullptr, *pair_ = nullptr,
           *rank_ = nullptr, *gain_ = nullptr, *forget_ = nullptr;
+    size_t assign_attention_scratch();
+    void assign_control_scratch();
 
     bool q8() const { return opt_.kv_format == KvFmt::kQ8_0; }
     bool messages() const { return visit_ >= kStart + kCore && visit_ < kCoda; }

@@ -2022,6 +2022,38 @@ void Engine::fill_expert_cache() {
     std::stable_sort(cands.begin(), cands.end(),
                      [](const Cand& a, const Cand& b) { return a.value != b.value ? a.value > b.value : a.e < b.e; });
 
+    if (fit_stage_ && mmq_ && !stage_) {
+        // Charge a full stage before selecting any slots. The highest-ranked prefix that fits even then
+        // is a conservative estimate of the residents: none of its weights need staging. Stop at the
+        // first non-fitting candidate rather than counting small experts which only fill a leftover gap.
+        const size_t full = stage_bytes_, extra = full + 256 + kTail + grain_;
+        size_t room = free_b - reserve > extra ? free_b - reserve - extra : 0;
+        if (expert_kv_cap_) {
+            const size_t rows = charged_rows();
+            room = std::min(room, expert_kv_cap_ > rows + grain_ ? expert_kv_cap_ - rows - grain_ : 0);
+        }
+        std::vector<int> missing(layers_.size(), n_expert_);
+        for (const Cand& c : cands) {
+            if (c.bytes > room) break;
+            room -= c.bytes;
+            --missing[(size_t) c.il];
+        }
+        // Keep a complete packed recurrent/SWA checkpoint if the old stage held one. Swaps and KV growth
+        // can change the complement later: the existing multi-round MMQ path handles it, without a remap.
+        size_t need = std::min(card_state_bytes(), full);
+        for (size_t il = 0; il < layers_.size(); ++il) {
+            const Layer& L = layers_[il];
+            if (L.mmq) need = std::max(need, size_t(std::max(1, missing[il])) * (L.gu_step + L.d_bytes));
+        }
+        stage_bytes_ = stage_narrow_ = stage_wide_ = std::min(need, full);
+        ensure_stage();
+        ck(cudaMemGetInfo(&free_b, &total_b), "cudaMemGetInfo");
+        free_b = placement_free(free_b);
+        std::fprintf(stderr, "strata-poly: STRATA_INKLING_FIT_STAGE=1: %zu -> %zu bytes for nonresident experts\n",
+                     full, stage_bytes_);
+        if (free_b <= reserve) return;
+    }
+
     n_trade_ = (int) sizes.size();
     if (claim_later) {
         // What the engine can use is every expert's slot, the attention caches' whole address range and 512 MiB for the
@@ -3274,29 +3306,82 @@ void Engine::load_drafter() {
 }
 
 // Per-token buffers hold rows_ tokens, row after row.
-void Engine::shared_scratch() {
+void Engine::shared_scratch(int q_max, size_t q8_bytes, bool mixed_tiles) {
     const size_t n = (size_t) rows_, e = n * n_embd_;
     const size_t ff = n * std::max({n_ff_, n_ff_shexp_, 2 * n_ff_exp_});
-    // the draft block works in it too (draft_input()); read() keeps two calls' rows in it
-    // the draft block's input halves and residual (draft_input()); a looped model's guesser has its own buffers
-    r_ = fbuf(std::max(streams(), draft_ && !looped_ ? 3 : 1) * (size_t) (read_rows_ > rows_ ? 2 : 1) * rows_ * n_embd_);
-    cur_ = fbuf(e);
-    xn_ = fbuf(e);
-    ao_ = fbuf(e);
-    fo_ = fbuf(e);
-    g_ = fbuf(ff);   // a routed expert's gate and up rows come out of one launch, back to back
-    u_ = fbuf(ff);
-    h_ = fbuf(ff);
-    d_ = fbuf((size_t) card_rows() * n_embd_);   // the routed experts of a few tokens, until they are added up
-    rl_ = fbuf(n * n_expert_);
-    logits_ = fbuf((size_t) n_vocab_);
-    if (rows_ >= kStageRows && bf16_max_ > 0) wf_ = fbuf(bf16_max_);   // a BF16 matrix as floats, for lin()
-    if (mmq_) {
-        const size_t rr = n * n_used_;
+    const size_t rr = n * n_used_;
+    const auto mmvq = [&] {
+        g_ = fbuf(ff);   // a routed expert's gate and up rows come out of one launch, back to back
+        u_ = fbuf(ff);
+        h_ = fbuf(ff);
+        d_ = fbuf((size_t) card_rows() * n_embd_);   // the routed experts of a few tokens, until they are added up
+    };
+    const auto mmq = [&] {
         gu_ = fbuf(rr * 2 * n_ff_exp_);
         hx_ = fbuf(rr * n_ff_exp_);
         dx_ = fbuf(rr * n_embd_);
+    };
+    const auto bf16 = [&] {
+        if (rows_ >= kStageRows && bf16_max_ > 0) wf_ = fbuf(bf16_max_);   // a BF16 matrix as floats, for lin()
+    };
+    // the draft block works in it too (draft_input()); read() keeps two calls' rows in it
+    // the draft block's input halves and residual (draft_input()); a looped model's guesser has its own buffers
+    r_ = fbuf(std::max(streams(), draft_ && !looped_ ? 3 : 1) * (size_t) (read_rows_ > rows_ ? 2 : 1) * rows_ * n_embd_);
+    if (!inkling_scratch_alias_) cur_ = fbuf(e);
+    xn_ = fbuf(e);
+    if (!inkling_scratch_alias_) ao_ = fbuf(e);
+    fo_ = fbuf(e);
+    if (!inkling_scratch_alias_) mmvq();
+    rl_ = fbuf(n * n_expert_);
+    logits_ = fbuf((size_t) n_vocab_);
+    if (!inkling_scratch_alias_) bf16();
+    if (mmq_) {
+        if (!inkling_scratch_alias_) mmq();
         hf_ = fbuf(rr);
+    }
+    if (!inkling_scratch_alias_) return;
+
+    // Inkling finishes its head and router before the routed experts. It consumes their down rows before
+    // the next head. All three views run on st_; up_ and swap_st_ only move weights.
+    // lin_raw() uses q8_ or mqx_, one at a time, while the head is live. Routed MMVQ also uses q8_, so it
+    // must be disjoint from the MMVQ rows too. The routed MMQ view uses neither dense quantization buffer.
+    const size_t start = scratch_at_;
+    const auto quant = [&](size_t bytes) { return fbuf((bytes + sizeof(float) - 1) / sizeof(float)); };
+    q8_ = quant(q8_bytes);
+    const size_t mmvq_start = scratch_at_;
+    mmvq();
+    const size_t mmvq_end = scratch_at_;
+    size_t end = mmvq_end;
+    size_t separate_bytes = q8_bytes + (mmvq_end - mmvq_start) * sizeof(float);
+    const size_t dense_bytes = mmq_ ? Mmq::q8_bytes(rows_, q_max) : 0;
+    if (mmq_) {
+        scratch_at_ = start;
+        mmq();
+        const size_t gate_bytes = Mmq::q8_bytes((int64_t) rr, n_embd_);
+        const size_t down_bytes = Mmq::q8_bytes((int64_t) rr, n_ff_exp_);
+        separate_bytes += (scratch_at_ - start) * sizeof(float) + dense_bytes + gate_bytes + down_bytes;
+        mq_ = quant(gate_bytes);
+        mq2_ = quant(down_bytes);
+        if (mixed_tiles) {
+            mqu_ = quant(gate_bytes);
+            separate_bytes += gate_bytes;
+        }
+        end = std::max(end, scratch_at_);
+    }
+    scratch_at_ = start;
+    float* dense = quant(std::max(q8_bytes, dense_bytes));
+    if (mmq_) mqx_ = dense;
+    const size_t head_start = scratch_at_;
+    cur_ = fbuf(e);
+    ao_ = fbuf(e);
+    bf16();
+    separate_bytes += (scratch_at_ - head_start) * sizeof(float);
+    separate_bytes += assign_head_scratch() * sizeof(float);
+    scratch_at_ = std::max(end, scratch_at_);
+    if (scratch_) {
+        const size_t bytes = (scratch_at_ - start) * sizeof(float);
+        std::fprintf(stderr, "strata-poly: STRATA_INKLING_SCRATCH_ALIAS=1: %zu bytes of scratch in place of %zu bytes\n",
+                     bytes, separate_bytes);
     }
 }
 
@@ -3371,16 +3456,17 @@ void Engine::alloc() {
     }
     if (tiles) mmq_ = std::make_unique<Mmq>(nvfp4_auto);
 
-    shared_scratch();   // the first pass only counts
+    const int q_max = std::max({n_embd_, n_ff_, n_ff_exp_, n_ff_shexp_, widest(), 256});
+    const size_t q8_bytes = n * kernels::native_q8_1_bytes((q_max + 255) / 256 * 256);
+    shared_scratch(q_max, q8_bytes, mixed_tiles);   // the first pass only counts
     assign_scratch();
     scratch_ = (float*) dmalloc(scratch_at_ * sizeof(float), "scratch");
     scratch_at_ = 0;
-    shared_scratch();
+    shared_scratch(q_max, q8_bytes, mixed_tiles);
     assign_scratch();
 
-    const int q_max = std::max({n_embd_, n_ff_, n_ff_exp_, n_ff_shexp_, widest(), 256});
     xq_ = dmalloc(n * kernels::native_q8_1_bytes(n_embd_), "scratch");
-    q8_ = dmalloc(n * kernels::native_q8_1_bytes((q_max + 255) / 256 * 256), "scratch");
+    if (!inkling_scratch_alias_) q8_ = dmalloc(q8_bytes, "scratch");
 
     h_r_ = (float*) hmalloc(n * streams() * n_embd_ * sizeof(float), "pinned memory");
     const size_t at_rows = (size_t) std::max(opt_.window, opt_.batch + 1);   // window()'s tokens, step()'s
@@ -3395,10 +3481,12 @@ void Engine::alloc() {
         const size_t rr = n * n_used_,
                      tab = (3 * rr + 3 * (size_t) n_expert_ + 3 + kClasses * ((size_t) n_expert_ + 1) +
                             2 * kMaxStagedTiles * (2 * (size_t) n_expert_ + 2)) * sizeof(int32_t);
-        mq_ = dmalloc(Mmq::q8_bytes((int64_t) rr, n_embd_), "scratch");
-        mq2_ = dmalloc(Mmq::q8_bytes((int64_t) rr, n_ff_exp_), "scratch");
-        if (mixed_tiles) mqu_ = dmalloc(Mmq::q8_bytes((int64_t) rr, n_embd_), "scratch");
-        mqx_ = dmalloc(Mmq::q8_bytes(rows_, q_max), "scratch");
+        if (!inkling_scratch_alias_) {
+            mq_ = dmalloc(Mmq::q8_bytes((int64_t) rr, n_embd_), "scratch");
+            mq2_ = dmalloc(Mmq::q8_bytes((int64_t) rr, n_ff_exp_), "scratch");
+            if (mixed_tiles) mqu_ = dmalloc(Mmq::q8_bytes((int64_t) rr, n_embd_), "scratch");
+            mqx_ = dmalloc(Mmq::q8_bytes(rows_, q_max), "scratch");
+        }
         d_ids_ = (int32_t*) dmalloc(rr * sizeof(int32_t), "scratch");
         d_wts_ = (float*) dmalloc(rr * sizeof(float), "scratch");
         h_ids_ = (int32_t*) hmalloc(rr * sizeof(int32_t), "pinned memory");
@@ -3438,10 +3526,11 @@ void Engine::alloc() {
         stage_narrow_ = stage_wide_ = stage_bytes_;
         if (widens && read_mib > 0)
             stage_wide_ = std::max(stage_bytes_, std::min((size_t) read_mib << 20, (size_t) n_expert_ * one_expert));
+        fit_stage_ = fit_stage_ && widens && !pool_on_ && opt_.stage_mib == 0 && opt_.stage_read_mib < 0;
 #if defined(STRATA_GPU_METAL)
         if (!opt_.metal_balanced)
 #endif
-            ensure_stage();
+            if (!fit_stage_) ensure_stage();
         for (void** e : {&ev_stage_[0], &ev_stage_[1], &ev_ahead_, &ev_free_}) {
             cudaEvent_t ev = nullptr;
             ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");

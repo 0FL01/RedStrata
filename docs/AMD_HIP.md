@@ -812,6 +812,14 @@ RX 6700 XT / Ryzen 7 5700X with Ablit49, matched 4K/8K source-review decode rose
 30.35/37.84 tok/s. A restored 64K continuation rose from 30.62 to 31.00 tok/s. See the
 [controls and workload limits](goals/2026-11-28-native-mixed-w1.md).
 
+`STRATA_INKLING_SCRATCH_ALIAS=1` (opt-in, RDNA2 Inkling) puts the head, routed MMQ and routed
+MMVQ scratch in overlapping views. `STRATA_INKLING_FIT_STAGE=1` sizes the automatic single-card
+VMM expert stage at load from the largest projected nonresident layer. It does not change an explicit
+stage size or remap weights at phase boundaries. With Ablit49 at prompt batch 2048 the first flag
+saved 394 MiB of scratch. Together they allowed 1087 → 1213 slots at comparable process VRAM and
+31.30 → 33.38 tok/s on a restored 64K review on RX 6700 XT. More slots change which experts run
+on the CPU and can change tokens. See the [paired runs and parity check](goals/2026-11-28-unified-vram-arena.md).
+
 `STRATA_INKLING_Q4_0_SLOTS=1` (opt-in, RDNA2 with `STRATA_INKLING_DECODE=1`) runs four rows per workgroup
 for one-token cached Q4_0 expert products. It keeps the GGUF bytes, Q8_1 inputs, per-lane dot products and
 FP32 sum order. It uses four waves for gate/up and three for down, with the original fourth zero in the down sum.
