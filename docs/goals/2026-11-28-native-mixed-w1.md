@@ -1,6 +1,6 @@
 # Inkling-2-Mini: RDNA2 native mixed-quant MoE decode
 
-Status: active. Source: [original request](mixed-w1/request.md), 2026-11-28.
+Status: active. Source: [original request](mixed-w1/request.md), [copy of the frozen initial plan](mixed-w1/initial-plan.md), 2026-11-28.
 
 ## Finish line and initial plan (frozen before implementation)
 
@@ -9,7 +9,7 @@ Improve **time per generated token**, not nominal GEMV throughput, on the RX 670
 | Outcome from the request | Acceptance / primary evidence | Status |
 |---|---|---|
 | R1. RECON, upstream and previous experiments | Identify the executed W1 chain and component times on this model, distinguish upstream formats and devices from ours. | Verified below |
-| R2. Prototype, measure, review, iterate | Test competing device and hybrid execution hypotheses; compare same-prompt greedy IDs and uninstrumented decode. Record negative results and the next falsifiable experiment. | In progress |
+| R2. Prototype, measure, review, iterate | Test competing device and hybrid execution hypotheses; compare same-prompt greedy IDs and uninstrumented decode. Record negative results and the next falsifiable experiment. | Verified; selected restricted dispatch below |
 | R3. Commit, push and deploy successful changes | A repeatable E2E win at comparable placement, qualifying coding/long or prefix-return runs, reviewed HIP Release, tested production and rollback. No new binary in production without evidence. | Pending |
 
 1. Start from `3be84557`, the installed `0db4d974` text worker, production settings and private replay inputs. Trace W1 separately from prefill. Compare moving and fixed placement. Freeze the cache and total expert+KV budget for greedy comparisons.
@@ -109,6 +109,39 @@ Frozen 4800 MiB cap, 2K then a saved/restored 161-fresh continuation, diagnostic
 
 Authenticated loopback SSE with the installed text-serving settings (2048 MiB reserve, adaptive prefill, live swaps), independent profiles and caches: 34,359-token lookup → unrelated request → parked tool return, 34,358 tokens reused and 1,653 fresh. The actual tool call and returned `cobalt-73` passed in all four workers. Stock / both / both / stock time to the correct answer was **48.056 / 46.640 / 46.869 / 46.191 s**. Return generation alone was **27.79 / 25.54 / 24.65 / 26.60 ms per emitted ID** from the engine log. Output lengths on the return were 47/46/51/47, so this is a serving check with live placement, not a same-work GPU comparison; the closing control beats both candidates on total time. No whole-workflow speedup claimed.
 
+**Clean dispatch and critical path:** reviewed independent of the scratch launch, built the device unit for gfx1030–gfx1036, ran only on gfx1031. The clean kernels use 44/57 VGPR, zero LDS and no scratch. Matched moving placement (1087 initial experts; cap 4900 MiB, 2200 MiB reserve, fixed prefill; 64 swaps), 192 actual W1 steps each: 2K slice **29.024/24.466/24.752/25.158 ms** off/on/on/off; fresh 4K source review **34.452/32.021/32.080/32.532**. The opening control included a 396 ms 2K stall; even the faster closing control was slower on both prompts. All 386 IDs matched. A different, complementary eight-token crossover with low **frozen** residency did not improve: 384 matched positions, **38.4025 → 38.4018 ms**. A moving crossover with different starting slot counts (1101–1109) diverged as early as ID 11 on the append and cannot be used for paired timing. A frozen 4096-token test without headroom for the next KV page was refused, not counted. The guard stopped a separate series on `journalctl`'s null rendering of an 8160-byte unrelated host coredump message, not a GPU fault; `acfb82ed` reads full text and still fails closed.
+
+Clean off/on 32-step trace with the same 1536 visits and miss histograms: NVFP4 **2.944 → 2.544 ms/token** (1392 launches), IQ4_NL **1.672 → 0.984** (977), Q5_1 **0.786 → 0.780**, device kernel union **16.066 → 14.943**. The traced wall clock did *not* fall (31.996 → 32.342); compilation on this host overlapped part of this diagnostic series. Summed CPU completion beyond GPU was 7.76 → 8.98 ms/token. The unaffected dense segments (~3.2 ms) and the host experts at ≥2 misses remain expensive. Do not add the saved device time to E2E throughput. Test a narrower dispatch only where zero or one host expert is selected.
+
+**Remaining Q5_1 down:** real 8-slot leaf with exact code-sum contribution, not `ds.y`. Two rows share each activation partial and its signed code sum, retaining the stock lane order; all 1,179,648 FP32 words matched. Stock → prototype hot **39.90 → 27.77 µs**, rotating **57.24 → 52.40**, captured **44.43 → 34.43**. In the earlier moving host trace **all** Q5_1 down took 0.806 ms/token; even a 20% reduction on every launch would move the join by at most **0.097 ms/token** at fixed CPU completion. Keep Q5_1 down on stock rather than interpreting a cache-hot leaf as a W1 rollout.
+
+**Unrestricted Release checks:** four authenticated parked tool-return workflows, same capped initial 1098 slots and independent profile copies, all delivered the correct tool call, switch answer and final card. Stock/on/on/stock time to correct: **48.589/47.452/48.146/48.676 s**. The candidate won both orders, but return ID counts differed (47/51/47/75) and the cold lookup decode was slower; the workflow result is not a same-work or parity claim. In a separate Release diagnostic relink with identical frozen placement, all logits, SAVE, routes and 66 greedy IDs matched; digests are also identical to the scratch receipt above. Unrestricted binary SHA-256 `f96e11f9dce64283773812261d9df545f185685b9ef83c95f938137d2bc58ee3`.
+
+**Held-out 64K:** save one full 65,536-token source-review request, stop the writer, restore the same 1177 MiB state in six fresh workers, append 129 fresh tokens, generate 161 IDs. Same 1087 initial slots, cap 4900 MiB, actual 44,931/61,824 GPU expert rows and all greedy IDs matched. Stock / both / both only with ≤1 host miss / restricted / both / stock: **32.902 / 33.287 / 32.264 / 32.257 / 32.152 / 32.417 ms per step**. The unrestricted arm split. The restricted arm won both pairs but by only 0.5–2.0%; it does not demonstrate a large long-context improvement. This rule uses the actual host branch of this visit, not context length or an approximation to routing. Independent review found no new evidence to reopen CPU affinity: the earlier [197K matched-placement pairs](2026-11-25-adaptive-global-kv/hybrid-decode.md) did not win. Measuring helper scheduling delay on critical visits would be the prerequisite, not pinning threads by default.
+
+The repository replay of the clean kernels on actual Ablit49 weights, seeded activations (not SiTU outputs), matched **9,437,184 FP32 words** over the two projections and hot/rotating policies. Stock → clean hot/rotating µs: GU **71.531 → 40.545 / 82.890 → 73.090**; IQ4_NL down **66.219 → 26.488 / 69.996 → 41.066**. To repeat, build the manual `mixed-w1-replay` target. From the HIP build environment:
+
+```sh
+cmake --build build-poly-hip --target mixed-w1-replay
+python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults --output "$RUN/guard-leaf" -- \
+  python rdna2-rnd/mixed-w1/replay.py --binary build-poly-hip/mixed-w1-replay --model "$MODEL"
+```
+
+`--smoke-only` compares outputs without timing. By default it resolves actual GGUF tensors and uses 64 seeded Q8_1 inputs, all 128 experts, 128 dispatches and six counterbalanced event samples per policy. Optional `--routes`, `--gu-q8` and `--down-q8` take little-endian records of 8 distinct int32 IDs, one packed 2304-value Q8_1 row, and eight packed 1152-value rows. This is not a server benchmark. For the end-to-end source-review input use [`task_prompts.py --long-code`](arch-decode-recon/task_prompts.py) at `3be84557` (65536-ID CSV digest `b83d79a34d78766602988d9a2ec65f45d942465ab1f044dee296d0a3d7ee4d6d`). The first 4K screen was a source *slice* `[39424:43456] + [-64:]`, retaining the question tail, not a whole chat template. Raw case inputs, IDs, profile, resolved argv and env are retained privately, not embedded in this document.
+
+## Selected rule and final W1 comparison
+
+Dispatch per projection **only when the current routed visit has at most one CPU expert**. The decision uses the partition already made by `Engine::moe`; no route prediction, migration or synchronization. In the final series the actual run order was restricted / unrestricted / installed / installed / unrestricted / restricted. No profiler. Production worker settings with stable prefill (`--cpu-share 0 --stage-ahead 0`, prompt prefetch off), 4950 MiB expert+KV cap, 2048 MiB reserve, 64 swaps. For the two independent 4K/8K code-review slices keep the first and last 64 template/source tokens. 64K is the restored series described above, not the same start or cap. Numbers are the reciprocal of the arithmetic mean of both runs' actual ID gaps; pair gains are shown separately.
+
+| Prompt / generated steps per run | Stock → restricted ms/step | Stock → restricted tok/s | Gain in throughput (two pairs) |
+|---|---:|---:|---:|
+| 2K coding-history slice / 192 | 25.636 → 24.919 | 39.01 → 40.13 | **+2.88%** (+2.03 / +3.74%) |
+| 4K source review / 192 | 33.606 → 32.952 | 29.76 → 30.35 | **+1.99%** (+1.83 / +2.15%) |
+| 8K source review / 192 | 27.280 → 26.429 | 36.66 → 37.84 | **+3.22%** (+3.00 / +3.45%) |
+| restored 64K review + 129 / 160 | 32.660 → 32.261 | 30.62 → 31.00 | **+1.24%** (+1.98 / +0.50%) |
+
+All **740 greedy IDs** (193/193/193/161) matched on each comparable arm, as did the counts of resident expert rows per request. On 8K the unrestricted arm lost the closing pair (27.276 vs 27.139 ms); the restriction was not chosen from the best leaf result. Timings include the real engine, CPU misses, joins, sampling and wire delivery, but not first-token latency. They do not measure time to solve arbitrary coding tasks. Raw per-request outputs are under `build-*` and `len64-*`. Independent review verified both the paired result and that the CPU worker joins before the callback's captures go out of scope. The restricted Release `strata-poly` host `.text` and `.hip_fatbin` sections match the timed C worker byte for byte. Targeted conversation-memory, hot-cache and Inkling SWA layout checks passed.
+
 ## Current checkpoint
 
-R1 closed. For R2 separate within-position benefit from variation across starts, and qualify against the private HTTP server with production placement and a parked tool return. A restricted dispatch on visits with at most one CPU miss is justified as an experiment by the measured join, not by the length of the prompt. Leave production on the previous executable unless both the worker and actual serving workload qualify a successor.
+R1 and the matched short/long worker qualification are closed. Reprofile the selected rule, verify its final Release logits/routes/restored state, and qualify the parked tool workflow before activating the local production flag. Keep the previous executable and config available for rollback.

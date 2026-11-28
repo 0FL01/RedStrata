@@ -802,6 +802,16 @@ runs. Decode stayed within the spread.
 dot products or FP32 accumulation order. Single-matrix and grouped-ID paths keep their previous kernels;
 the grouped prefill switch above is independent. See the [decode measurements](goals/2026-11-24-inkling2-decode-implementation.md).
 
+`STRATA_INKLING_MIXED_W1=1` (opt-in, RDNA2 with `STRATA_INKLING_DECODE=1`) uses packed byte lookups
+and signed dot4 for joined NVFP4 gate/up with IQ4_NL or Q5_1 down. Independently, a wave computes two
+complete IQ4_NL down rows without LDS. It takes 2–8 resident experts on the 2304/1152 Inkling shapes,
+for one token including a one-row prompt tail, only when at most one expert runs on the CPU. It does not
+move weights, change CPU misses, or select a different SiTU, Q8_1 pack or combine. Q5_1 down, single
+experts, block passes, exact-window verification and grouped prefill keep their existing kernels. On the
+RX 6700 XT / Ryzen 7 5700X with Ablit49, matched 4K/8K source-review decode rose from 29.76/36.66 to
+30.35/37.84 tok/s. A restored 64K continuation rose from 30.62 to 31.00 tok/s. See the
+[controls and workload limits](goals/2026-11-28-native-mixed-w1.md).
+
 `STRATA_INKLING_Q4_0_SLOTS=1` (opt-in, RDNA2 with `STRATA_INKLING_DECODE=1`) runs four rows per workgroup
 for one-token cached Q4_0 expert products. It keeps the GGUF bytes, Q8_1 inputs, per-lane dot products and
 FP32 sum order. It uses four waves for gate/up and three for down, with the original fourth zero in the down sum.

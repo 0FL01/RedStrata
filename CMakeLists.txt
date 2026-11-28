@@ -2097,6 +2097,15 @@ if(STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP) AND NOT S
   if(STRATA_ENABLE_HIP)
     target_compile_definitions(strata_poly_mmq PRIVATE GGML_USE_HIP=1)
     target_link_libraries(strata_poly_mmq PUBLIC ggml-base hip::host)
+    if(STRATA_HIP_HAS_RDNA2)
+      target_sources(strata_poly_mmq PRIVATE src/poly/inkling_mixed_w1.cu)
+      set_property(SOURCE src/poly/engine.cpp src/poly/inkling2.cu APPEND PROPERTY
+                   COMPILE_DEFINITIONS STRATA_POLY_INKLING_MIXED_W1=1)
+      # Real packed GGUF weights, compared against the original slot dispatch. Not a release dependency.
+      add_executable(mixed-w1-replay EXCLUDE_FROM_ALL rdna2-rnd/mixed-w1/replay.hip)
+      target_include_directories(mixed-w1-replay PRIVATE src/poly include)
+      target_link_libraries(mixed-w1-replay PRIVATE strata_poly_mmq strata_kernels ${_strata_gpu_runtime_target})
+    endif()
   else()
     target_compile_definitions(strata_poly_mmq PRIVATE STRATA_POLY_NVFP4=1)
     target_link_libraries(strata_poly_mmq PUBLIC ggml-base ${_strata_gpu_runtime_target})

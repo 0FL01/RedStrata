@@ -833,6 +833,7 @@ protected:
     bool situ_q8_ = false;     ///< the cached experts' SiTU and Q8_1 in one launch (Inkling's decode switch)
 #if defined(STRATA_USE_HIP)
     bool inkling_q4_0_slots_ = false;  ///< opt-in four-row expert MMVQ on RDNA2
+    bool inkling_mixed_w1_ = false;   ///< opt-in joined NVFP4 gate/up and IQ4_NL down MMVQ on RDNA2
 #endif
     bool cols_kernels_ = false;   ///< lin(): Q6_K and Q8_0 for 2 to 8 rows a warp a row, each block read once (a guesser)
     /// per layer: what one use of its experts weighs for the expert cache (the fill and follow()), empty for 1.  A model

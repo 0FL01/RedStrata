@@ -574,6 +574,12 @@ void Inkling2::load_geometry() {
                          q4_slots && q4_slots[0] == '1' && q4_slots[1] == '\0';
     if (inkling_q4_0_slots_)
         std::fputs("strata-poly: STRATA_INKLING_Q4_0_SLOTS=1: four-row expert MMVQ on RDNA2\n", stderr);
+#if defined(STRATA_POLY_INKLING_MIXED_W1)
+    const char* mixed_w1 = std::getenv("STRATA_INKLING_MIXED_W1");
+    inkling_mixed_w1_ = decode_ && rdna2 && mixed_w1 && mixed_w1[0] == '1' && mixed_w1[1] == '\0';
+    if (inkling_mixed_w1_)
+        std::fputs("strata-poly: STRATA_INKLING_MIXED_W1=1: mixed expert MMVQ for one token on RDNA2\n", stderr);
+#endif
     const char* q4_dense = std::getenv("STRATA_INKLING_Q4_0_DENSE");
     dense_q4_0_ = decode_ && rdna2 &&
                   q4_dense && q4_dense[0] == '1' && q4_dense[1] == '\0';

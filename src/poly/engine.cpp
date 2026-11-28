@@ -12,6 +12,9 @@
 #if defined(STRATA_USE_HIP)
 #include "inkling2.hpp"
 #endif
+#if defined(STRATA_POLY_INKLING_MIXED_W1)
+#include "inkling_mixed_w1.hpp"
+#endif
 #include "mmq.hpp"
 #include "qwen35.hpp"
 #include "runtime.hpp"
@@ -4434,6 +4437,12 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
 
     const float limit = clamp_exp_[(size_t) il];
     const size_t xq_row = kernels::native_q8_1_bytes(n_embd_);
+#if defined(STRATA_POLY_INKLING_MIXED_W1)
+    const bool mixed_w1 = inkling_mixed_w1_ && n == 1 && !block_pass_ && !exact_window_;
+    const bool mixed_w1_gu = mixed_w1 && !L.mixed() && L.gu_type == GGML_TYPE_NVFP4 &&
+                             (L.d_type == GGML_TYPE_IQ4_NL || L.d_type == GGML_TYPE_Q5_1);
+    const bool mixed_w1_down = mixed_w1 && L.d_type == GGML_TYPE_IQ4_NL;
+#endif
     bool any_host = false;
     // A window's tokens together: the CPU reads an expert that several of them chose once.
     for (int at = 0; at < n; at += kCpuRows) {
@@ -4564,7 +4573,14 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 };
                 // a mixed layer's gate and up are each a matrix of n_ff rows of its own type, up's into the second half
                 const int gu_rows = L.mixed() ? n_ff_exp_ : 2 * n_ff_exp_;
-                const bool one = launch_slots(L.gu_type, gate_up, n_embd_, gu_rows);
+                bool one = false;
+#if defined(STRATA_POLY_INKLING_MIXED_W1)
+                // At two or more CPU misses the host normally finishes last. Shortening only the resident
+                // branch there did not reliably shorten W1 on the restored 64K Ablit49 workload.
+                if (mixed_w1_gu && m > 1 && n_host <= 1)
+                    one = inkling_mixed_w1_slots(L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
+#endif
+                one = one || launch_slots(L.gu_type, gate_up, n_embd_, gu_rows);
                 for (int j = 0; j < m && !one; ++j)
                     kernels::native_mmvq((int) L.gu_type, gate_up.w[j], gate_up.x[j], gate_up.y[j], n_embd_, gu_rows, 1,
                                          st_);
@@ -4584,7 +4600,12 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                     expert_activation(g_, h_, m, limit, es);
                     kernels::native_quantize_q8_1(h_, q8_, n_ff_exp_, m, st_);
                 }
-                if (!launch_slots(L.d_type, down, n_ff_exp_, n_embd_))
+                bool one_d = false;
+#if defined(STRATA_POLY_INKLING_MIXED_W1)
+                if (mixed_w1_down && m > 1 && n_host <= 1)
+                    one_d = inkling_mixed_w1_slots(L.d_type, down, m, n_ff_exp_, n_embd_, st_);
+#endif
+                if (!one_d && !launch_slots(L.d_type, down, n_ff_exp_, n_embd_))
                     for (int j = 0; j < m; ++j)
                         kernels::native_mmvq((int) L.d_type, down.w[j], down.x[j], down.y[j], n_ff_exp_, n_embd_, 1,
                                              st_);
