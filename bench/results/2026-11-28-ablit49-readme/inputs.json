@@ -1,0 +1,72 @@
+{
+  "commit": "7a11b80dc2e694a9f5c7606155089b3b26f3ea44",
+  "binary_sha256": "ef0063a0a7c15246376087f72fd43837126d0e8d5d23d8ea5193a2cf4e5f11a1",
+  "model": {
+    "filename": "Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf",
+    "size_bytes": 15940078688,
+    "sha256": "0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a"
+  },
+  "profile_seed_sha256": "2ac6c778228961d26632cfa06ba9fbd0ca1687bc10d69055fbb42b3e09d9d928",
+  "args": [
+    "--model",
+    "$MODEL",
+    "--kv",
+    "q8_0",
+    "--max-context",
+    "200000",
+    "--prompt-batch",
+    "2048",
+    "--vram-reserve-mib",
+    "2048",
+    "--threads",
+    "8",
+    "--expert-swaps",
+    "64",
+    "--expert-profile",
+    "$PROFILE",
+    "--conversation-cache-mib",
+    "0"
+  ],
+  "env": {
+    "DEBUG_HIP_DYNAMIC_QUEUES": "0",
+    "STRATA_INKLING_FLASH": "1",
+    "STRATA_POLY_DIRECT_STAGE": "1",
+    "STRATA_INKLING_DECODE": "1",
+    "STRATA_INKLING_PREFETCH": "1",
+    "STRATA_INKLING_BATCH_KV_RELEASE": "1",
+    "STRATA_HIP_SMALL_GEMM_2X2": "1",
+    "STRATA_INKLING_LANE_PROB": "1",
+    "STRATA_INKLING_STATE_PACK": "1",
+    "STRATA_INKLING_NORM_Q8": "1",
+    "STRATA_INKLING_TAIL_MOE": "1",
+    "STRATA_INKLING_ROUTE_DUAL": "1",
+    "STRATA_INKLING_FLASH_LEAN": "1",
+    "STRATA_INKLING_FLASH_H2": "1",
+    "STRATA_INKLING_KCOPY": "1",
+    "STRATA_INKLING_DECODE_CHUNKS": "160",
+    "STRATA_INKLING_Q4_0_SLOTS": "1",
+    "STRATA_INKLING_Q4_0_DENSE": "1",
+    "STRATA_POLY_AVX2_SAMPLE": "1",
+    "STRATA_INKLING_COMPACT_SWA": "1",
+    "STRATA_INKLING_FUND_EXPERTS": "1",
+    "STRATA_INKLING_RECLAIM_SAFE": "1",
+    "STRATA_HIP_NVFP4_LEAN": "1",
+    "STRATA_HIP_NVFP4_SCALE_BITS": "1",
+    "STRATA_INKLING_MIXED_W1": "1",
+    "STRATA_INKLING_SCRATCH_ALIAS": "1",
+    "STRATA_INKLING_FIT_STAGE": "1",
+    "STRATA_INKLING_DECODE_STAGE": "1"
+  },
+  "source": "35c899cb:src/poly/main.cpp",
+  "source_sha256": "80abfc8632d571730f48cea5e17f0d6f7710683d1065cd28cf7e4d48320b8708",
+  "inputs": {
+    "2048": {
+      "prompt_sha256": "2ef214a7d142601ec402d757c1fe2eb70a8689e9e9c0f1431b366781270b14be",
+      "follow_sha256": "31b28c1a2fc13219eac6ac37a2f9a876c059fc767080a3ba85f8241c9001f95e"
+    },
+    "16384": {
+      "prompt_sha256": "d50eb0f1049f2fe7cc42660b540e32597634735320bcedc950713eb9d39a29ed",
+      "follow_sha256": "417baa39612443fb31d7ed7c0a672a5155fe227095b7d6078e32772eb2889395"
+    }
+  }
+}

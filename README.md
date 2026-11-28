@@ -35,7 +35,35 @@ establish a general speed or answer-quality improvement. Inherited models and ba
 
 ## Inkling-2-Mini performance
 
-The RX 6700 XT production config selects **Tideglass Unbound v3** (14.4754 GiB) with a 200,000-token context limit. In a fresh same-binary v2.1/v3 comparison on that host, both passed **55/58** quality trials, not the same 55. On the 53 both solved, median wall time to a correct answer fell from **3.32 to 2.93 s**. V3 used 18.7% fewer reasoning tokens overall, but missed one of two restored 197K repository questions; v2.1 answered both.
+The RX 6700 XT production config runs **Tideglass OrcaRouter Ablit49** (14.8454 GiB, SHA-256
+`0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a`) with a 200,000-token context
+limit. Medians of three untraced forced runs on the same gfx1031 Release binary and a fresh copy of
+the model-specific expert profile per run:
+
+| Input tokens | Prefill, tok/s | Forced decode, tok/s |
+| ---: | ---: | ---: |
+| 2,048 | 879.8 | 48.28 |
+| 16,384 | 999.9 | 41.38 |
+
+Each run read the first 2,048 or 16,384 tokens of `src/poly/main.cpp` from `35c899cb` (no chat
+template) and emitted the next 256 or 128 IDs with greedy decoding. All emitted IDs matched the
+forced continuation. The benchmark used the [settings below](#run-inkling-2-mini) with a fresh copy of
+the model-specific `--expert-profile` seed per run, dense Q8_0 global KV, compact sliding-window
+attention, a 2 GiB VRAM reserve and no drafter or HTTP. These runs measure throughput and token
+agreement, not answer quality.
+[Per-run results and method](bench/results/2026-11-28-ablit49-readme/README.md).
+Compare future engine changes against **the same Ablit49 file** and the same expert-profile seed.
+
+The file is an experimental abliterated hybrid of Unsloth's UD-IQ4_XS with OrcaRouter's Mix-16G
+tensors; its refusal behavior was not evaluated. See the model card before deploying it.
+
+### Earlier Tideglass Unbound v3 comparison
+
+Before the switch to Ablit49, the production config selected **Tideglass Unbound v3** (14.4754 GiB)
+with the same context limit. In a fresh same-binary v2.1/v3 comparison on that host, both passed
+**55/58** quality trials, not the same 55. On the 53 both solved, median wall time to a correct answer
+fell from **3.32 to 2.93 s**. V3 used 18.7% fewer reasoning tokens overall, but missed one of two
+restored 197K repository questions; v2.1 answered both.
 
 | Input tokens | Prefill v2.1 → v3, tok/s | Forced decode v2.1 → v3, tok/s |
 | ---: | ---: | ---: |
@@ -44,7 +72,7 @@ The RX 6700 XT production config selects **Tideglass Unbound v3** (14.4754 GiB) 
 | 65,536 | 861.0 → 856.6 | 36.02 → 36.48 |
 | 197,000 | 543.1 → 551.1 | 22.02 → 21.90 |
 
-These post-reboot runs used the same gfx1031 Release binary and separate model-specific profiles. Two runs per arm at 2K/16K; one at 64K/197K. [Report, regressions and deployment](docs/goals/2026-11-27-tideglass-unbound-v3.md) · [Per-run measurements](bench/results/2026-11-27-tideglass-unbound-v3/measurements.json) · [GGUF manifest](bench/results/2026-11-27-tideglass-unbound-v3/v3.manifest.json).
+These post-reboot runs used the same gfx1031 Release binary and separate model-specific profiles. Two runs per arm at 2K/16K; one at 64K/197K. That comparison used the 20-flag preset recorded in its report; the current example adds later opt-ins. [Report, regressions and deployment](docs/goals/2026-11-27-tideglass-unbound-v3.md) · [Per-run measurements](bench/results/2026-11-27-tideglass-unbound-v3/measurements.json) · [GGUF manifest](bench/results/2026-11-27-tideglass-unbound-v3/v3.manifest.json).
 
 ### Earlier same-day engine comparison
 
@@ -60,13 +88,16 @@ Rates are engine tokens/s, not HTTP latency.
 | Tideglass v2.1 | `35c899cb` (deployed) | 968.1 | 49.14 | 1054.2 | 44.10 |
 
 Each cell is the median of three untraced runs. Each run started a fresh process with a copy of that model's
-expert profile, dense Q8_0 global KV, compact sliding-window attention, the settings below and no drafter.
+expert profile, dense Q8_0 global KV, compact sliding-window attention, the [settings at the
+time](https://github.com/0FL01/PolyStrata/blob/d6913676/README.md#run-inkling-2-mini) and no drafter.
 Both models read the first 2,048 or 16,384 tokens of `src/poly/main.cpp` from `35c899cb` (no chat template),
 then decoded the next 256 or 128 IDs as a forced continuation. On Tideglass, `main`'s 2K prefill median was
 3.9% higher than the same-day deployed build, but the run ranges overlap. At 16K its prefill median was
 0.6% higher and its decode median was 1.0% lower. Both builds produced the same 160 IDs in a separate greedy
 2K run. These checks measure throughput and token agreement on this workload, not answer quality.
 [Per-run results and method](bench/results/2026-11-27-rx6700xt-inkling/README.md).
+The current run example below adds later opt-ins, so these rows are not a controlled comparison with the
+Ablit49 row above.
 
 For a different workload, the earlier
 [197K agent measurements](docs/goals/2026-11-25-adaptive-global-kv/production.md#service-selection-and-deployment)
@@ -88,8 +119,7 @@ VRAM reserve, and the [settings at the time](https://github.com/0FL01/PolyStrata
 
 All rates are in tokens/s. Q4_0's decode runs ranged from 39.18 to 45.04 tokens/s at 2K and 38.48 to 42.42 at
 16K. On a separate 64-token CPU check, Q4_0 had higher perplexity than Q4_1 (5.44 vs. 5.01); that sample is
-too small to rank general answer quality. Compare future engine changes against **the same Q4_0 file**, not
-the historical UD-IQ4_XS numbers below. The Q4_0 file's SHA-256 is
+too small to rank general answer quality. The Q4_0 file's SHA-256 is
 `e8a583198523fe1119120061ed68fc3ce14dd1052ef53815014c867b307b9e37`.
 
 ### Earlier UD-IQ4_XS measurements
@@ -127,10 +157,11 @@ with the live expert cache. [Measurements and limits](docs/goals/2026-11-24-inkl
 ## Run Inkling-2-Mini
 
 Inkling is not in the interactive installer yet. On Linux, set up the [HIP build prerequisites](docs/AMD_HIP.md#build)
-and download either [Tideglass v2.1](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/resolve/0c20059bb4a345278e73cf1f9fdc320617f46cc1/Tideglass-Inkling-2-Mini-Unbound-v2.1.gguf?download=true)
-(14.47 GiB, deployed) or [Bartowski's original `Q4_0`](https://huggingface.co/bartowski/Inkling-2-Mini-GGUF/resolve/ad66863fd3b7f3236c0b7a0862412c9e00f78a6e/Inkling-2-Mini-Q4_0.gguf?download=true)
-(14.03 GiB). Use the path to your chosen file in both steps below. The example uses Bartowski's file on the
-tested RX 6700 XT (`gfx1031`). `Q4_1` and the older `UD-IQ4_XS` layout remain supported.
+and download the [Tideglass OrcaRouter Ablit49](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/resolve/65f5236b9c5eaba2d3f87f98416e05ab676373ee/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf?download=true)
+(14.85 GiB, the measured base), [Tideglass v2.1](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/resolve/0c20059bb4a345278e73cf1f9fdc320617f46cc1/Tideglass-Inkling-2-Mini-Unbound-v2.1.gguf?download=true)
+(14.47 GiB) or [Bartowski's original `Q4_0`](https://huggingface.co/bartowski/Inkling-2-Mini-GGUF/resolve/ad66863fd3b7f3236c0b7a0862412c9e00f78a6e/Inkling-2-Mini-Q4_0.gguf?download=true)
+(14.03 GiB). Use the path to your chosen file in both steps below. The example uses the Ablit49 file
+on the tested RX 6700 XT (`gfx1031`). `Q4_1` and the older `UD-IQ4_XS` layout remain supported.
 
 <details>
 <summary>Build and run on the RX 6700 XT</summary>
@@ -142,7 +173,7 @@ python -m pip install -r requirements.txt
 cmake -S . -B build-inkling -DCMAKE_BUILD_TYPE=Release \
   -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF -DCMAKE_HIP_ARCHITECTURES=gfx1031
 cmake --build build-inkling --target strata-poly -j4
-python tools/strata_tokenizer.py --gguf /path/to/Inkling-2-Mini-Q4_0.gguf --out packs/inkling2
+python tools/strata_tokenizer.py --gguf /path/to/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf --out packs/inkling2
 ```
 
 On another RDNA2 card, set `CMAKE_HIP_ARCHITECTURES` to its target (gfx1030 for the RX 6800 / 6900, gfx1032 for
@@ -150,7 +181,7 @@ the RX 6600, gfx1034 for the RX 6500 / 6400, gfx1035 / gfx1036 for Ryzen iGPUs).
 of them. The maintainers have run only the RX 6700 XT on real hardware; a community run also covers the RX 6800 (`gfx1030`) with Q4_0 ([settings and per-run results](bench/results/2026-11-27-rx6800-inkling/README.md)).
 
 Save this as `strata-inkling-2-mini.json` in the repository root, using the same GGUF path as above.
-The `env` block includes the speed options used in the measurements; they are not engine defaults.
+The `env` block is the environment used in the measurements; these are not engine defaults.
 
 ```json
 {
@@ -159,7 +190,7 @@ The `env` block includes the speed options used in the measurements; they are no
   "backend": "hip",
   "model_name": "inkling-2-mini",
   "tokenizer": "packs/inkling2/tokenizer",
-  "args": ["--model", "/path/to/Inkling-2-Mini-Q4_0.gguf",
+  "args": ["--model", "/path/to/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf",
            "--max-context", "200000", "--kv", "q8_0", "--prompt-batch", "2048",
            "--vram-reserve-mib", "2048", "--threads", "8", "--expert-swaps", "64",
            "--conversation-cache-mib", "0"],
@@ -184,7 +215,14 @@ The `env` block includes the speed options used in the measurements; they are no
     "STRATA_INKLING_Q4_0_DENSE": "1",
     "STRATA_POLY_AVX2_SAMPLE": "1",
     "STRATA_INKLING_COMPACT_SWA": "1",
-    "STRATA_INKLING_FUND_EXPERTS": "1"
+    "STRATA_INKLING_FUND_EXPERTS": "1",
+    "STRATA_INKLING_RECLAIM_SAFE": "1",
+    "STRATA_HIP_NVFP4_LEAN": "1",
+    "STRATA_HIP_NVFP4_SCALE_BITS": "1",
+    "STRATA_INKLING_MIXED_W1": "1",
+    "STRATA_INKLING_SCRATCH_ALIAS": "1",
+    "STRATA_INKLING_FIT_STAGE": "1",
+    "STRATA_INKLING_DECODE_STAGE": "1"
   }
 }
 ```
@@ -198,7 +236,7 @@ python -m serve.server --engine strata --config strata-inkling-2-mini.json --hos
 Open the web chat at `http://127.0.0.1:8080` or use `http://127.0.0.1:8080/v1` as the OpenAI-compatible base
 URL for your app. Keep the server on loopback unless you set an API key.
 If you switch GGUFs, keep separate expert profiles and disk session directories.
-A snapshot saved with a different weights file cannot be restored on Q4_0.
+A snapshot saved with a different weights file cannot be restored.
 Inkling GGUFs with supported NVFP4 expert matrices automatically use [RDNA2 W4A8 MMQ](docs/NVFP4.md#hip-rdna2-inkling-2-mini)
 for prompt batches. On older builds this needs `STRATA_HIP_NVFP4_MMQ=1` in `env`.
 
@@ -519,8 +557,12 @@ Each model's diagram and how it works: [docs/HOW_IT_WORKS_MODELS.md](docs/HOW_IT
 
 ## Credits and license
 
-Inkling-2-Mini is by Thinking Machines Lab. The Q4_0 and Q4_1 GGUFs above are by Bartowski; the
-UD-IQ4_XS GGUF from the earlier measurements is by Unsloth.
+Inkling-2-Mini is by Thinking Machines Lab. The measured Tideglass OrcaRouter Ablit49 build is by
+[MECHUK](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF), a partial
+transplant of [Unsloth's UD-IQ4_XS](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) with
+[OrcaRouter's abliterated Mix-16G](https://huggingface.co/orcarouter/Inkling-2-Mini-abliterated-GGUF);
+the Tideglass v2.1 and v3 builds above come from the same repository. The Q4_0 and Q4_1 GGUFs above
+are by Bartowski; the UD-IQ4_XS GGUF from the earlier measurements is by Unsloth.
 Qwen3.8-Flash-Next is by the [Qwen team](https://huggingface.co/Qwen/Qwen3.8-Flash-Next). It was compressed by
 [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF), UkisAI (Swift 1.5) and Unsloth.
 GLM 5.3 Flash runs from the files of
