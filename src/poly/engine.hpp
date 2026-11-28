@@ -648,6 +648,8 @@ protected:
     void expert_activation(const float* gate_up, float* out, int rows, float limit, const ExpertScales& scales);
     void fill_expert_cache();
     void ensure_stage();
+    uint8_t* decode_stage_slot(const Layer& layer);
+    void release_decode_stage();
     void start_swaps();
     void plan_ahead(Layer& L, int il);
     void run(const int32_t* tokens, int n);
@@ -1018,6 +1020,9 @@ protected:
     size_t stage_narrow_ = 0, stage_wide_ = 0;    ///< stage_bytes_ outside a read and inside one
     bool stage_lent_ = false;                     ///< the expert cache has lent the buffer VRAM (widen_stage())
     bool fit_stage_ = false;                      ///< size the initial Inkling stage from the uncached layer complement
+    bool decode_stage_ = false;                   ///< admit follower trades into the idle fitted stage during long W1 runs
+    int stage_decode_rows_ = 0;                   ///< consecutive W1 rows since the last stage/cache boundary
+    size_t stage_used_ = 0;                       ///< published or in-flight canonical slots in stage_[0..stage_used_)
     size_t stage_cut_ = 0;                        ///< what the cache gave up for it, which it takes back
     int stage_turn_ = 0;
     std::vector<int32_t> ids_, count_, first_, group_, round_, round_row_;

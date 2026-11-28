@@ -539,6 +539,7 @@ void Inkling2::load_geometry() {
     const bool rdna2 = kernels::gfx_arch_is_rdna2(p.gcnArchName);
     if (!rdna2) throw std::runtime_error("Inkling-2-Mini requires a HIP RDNA2 card");
     if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
+    if (const char* lease = std::getenv("STRATA_INKLING_DECODE_STAGE")) decode_stage_ = std::strcmp(lease, "1") == 0;
     const char* scratch_alias = std::getenv("STRATA_INKLING_SCRATCH_ALIAS");
     inkling_scratch_alias_ = scratch_alias && std::strcmp(scratch_alias, "1") == 0;
     if (opt_.batch || !opt_.layer_split.empty() || opt_.tail_skip || opt_.skip_weight > 0.f)
@@ -1101,6 +1102,7 @@ void Inkling2::touch_host_pages(uint8_t* dst, size_t bytes) const {
 }
 
 void Inkling2::fence_stage(const char* what) {
+    if (decode_stage_) release_decode_stage();
     if (up_) ck(cudaStreamSynchronize(cs(up_)), what);
     ck(cudaStreamSynchronize(cs(st_)), what);
     staged_.clear();

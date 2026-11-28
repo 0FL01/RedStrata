@@ -820,6 +820,15 @@ saved 394 MiB of scratch. Together they allowed 1087 → 1213 slots at comparabl
 31.30 → 33.38 tok/s on a restored 64K review on RX 6700 XT. More slots change which experts run
 on the CPU and can change tokens. See the [paired runs and parity check](goals/2026-11-28-unified-vram-arena.md).
 
+`STRATA_INKLING_DECODE_STAGE=1` (opt-in, requires the fitted stage) keeps additional experts in the
+idle staging buffer starting on the 40th consecutive serial decode row. It uses ordinary follower uploads;
+before a prompt, state pack or cache resize, the hottest temporary weights can take a permanent slot by
+device-to-device copy. No extra VRAM allocation. RAM/VRAM pools, frozen placement, drafts and exact
+verification/placement epochs do not use it. On RX 6700 XT / Ablit49, with the host's adaptive prefill
+and no benchmark cap, 4K decode rose from 41.07 to 41.89 tok/s and the 97-fresh append from 42.68 to
+44.08. The 2K coding slice **fell** from 39.84 to 39.18. The [goal](goals/2026-11-28-unified-vram-arena.md)
+separates this result from the fixed-budget W1 screen and the time to finish real tool tasks.
+
 `STRATA_INKLING_Q4_0_SLOTS=1` (opt-in, RDNA2 with `STRATA_INKLING_DECODE=1`) runs four rows per workgroup
 for one-token cached Q4_0 expert products. It keeps the GGUF bytes, Q8_1 inputs, per-lane dot products and
 FP32 sum order. It uses four waves for gate/up and three for down, with the original fourth zero in the down sum.

@@ -1470,6 +1470,7 @@ void Engine::settle_swaps() {
 // slots lie there and that were used more than cached ones before the cut take those ones' slots, as follow()
 // ranks them, and the others leave the cache.
 void Engine::shrink_cache(size_t bytes) {
+    if (decode_stage_) release_decode_stage();
     // STRATA_FREEZE_EXPERTS: a frozen answer reads a cache that never changes.  shrink_cache() would move
     // experts between slots mid-answer (cover() calls it when the attention caches grow, and mind_vram() when
     // another program takes VRAM), which is exactly the change the freeze is there to keep out.  A frozen
@@ -2237,6 +2238,7 @@ void Engine::resize_cache(int mib) {
 }
 
 void Engine::resize_card_cache(int mib) {
+    if (decode_stage_) release_decode_stage();
     if (!opt_.gpu_experts || n_moe_ == 0) return;
     // As shrink_cache(): a frozen answer's cache does not change under it (the vram API resizes between
     // requests; unfreeze_experts() ends the freeze before one begins).
@@ -2434,6 +2436,7 @@ size_t Engine::placement_free(size_t free, int64_t cover_rows) const {
 // keeps what was mapped.  Returns the experts it took.  `later`: the follower uploads them while the answer is
 // written (follow()), in place of a wait here: 57 ms for the 148 experts Gemma 4 lent a read's staging buffer.
 int Engine::grow_cache(size_t bytes, bool later) {
+    if (decode_stage_) release_decode_stage();
     if (!vmm_ || !exp_) return 0;
     // As shrink_cache(): a frozen answer's cache does not change under it.
     if (freeze_experts_) return 0;
@@ -2791,8 +2794,13 @@ void Engine::follow(int written, bool layer_join) {
         uint8_t*& given = layers_[(size_t) out.il].slot[(size_t) out.e];
         s->il = in.il;
         s->e = in.e;
-        s->slot = given;
-        given = nullptr;
+        if (uint8_t* extra = decode_stage_ && serial_decode_ ? decode_stage_slot(layers_[(size_t) in.il]) : nullptr) {
+            s->slot = extra;  // keep the victim; publish the extra expert only when its usual upload arrives
+            s->adds = true;
+        } else {
+            s->slot = given;
+            given = nullptr;
+        }
         staged_il_ = -1;
         coming_[(size_t) in.il * ne + (size_t) in.e] = 1;
         from_pool(*s);
@@ -2822,6 +2830,76 @@ void Engine::follow(int written, bool layer_join) {
 void Engine::decay_recent(int written) {
     const float keep = std::exp2(-(float) written / (float) kSwapHalf);
     for (float& r : recent_) r *= keep;
+}
+
+// The follower would upload this expert anyway. During a sustained serial answer its destination can be an
+// unused part of the fitted MMQ stage. Do not change the coordinator's publication schedule, claim a new VMM
+// handle, or fill speculative slots from the host. Start on the 40th serial row: short turns should not
+// leave their hottest trades in a buffer the next tool result needs.
+static constexpr int kDecodeStageWarm = 40;
+
+uint8_t* Engine::decode_stage_slot(const Layer& layer) {
+    const size_t bytes = pad(layer.slot_bytes);
+    if (stage_decode_rows_ < kDecodeStageWarm || !stage_ || bytes > stage_bytes_ - stage_used_ ||
+        cached_ + n_swap_ >= n_moe_ * n_expert_) return nullptr;
+    if (stage_used_ == 0) {
+        ck(cudaStreamSynchronize(cs(up_)), "lease expert stage");
+        ck(cudaStreamSynchronize(cs(st_)), "lease expert stage");
+    }
+    uint8_t* p = stage_ + stage_used_;
+    const size_t payload = layer.gu2() + layer.d_bytes;
+    ck(cudaMemsetAsync(p + payload, 0, bytes - payload, cs(swap_st_)), "decode slot padding");
+    stage_used_ += bytes;
+    return p;
+}
+
+void Engine::release_decode_stage() {
+    stage_decode_rows_ = 0;
+    if (!stage_used_) return;
+    // All producers publish before invalidation, and all consumers finish before these bytes are reused.
+    // No pointer into stage_ may reach a prompt, checkpoint pack or primary-arena resize.
+    settle_swaps();
+    ck(cudaStreamSynchronize(cs(st_)), "release expert stage");
+    const auto leased = [&](const uint8_t* p) { return p && uintptr_t(p) - uintptr_t(stage_) < stage_used_; };
+    struct Owner { int il, e; float recent; int64_t prior; };
+    const auto hotter = [](const Owner& a, const Owner& b) {
+        if (a.recent != b.recent) return a.recent > b.recent;
+        if (a.prior != b.prior) return a.prior > b.prior;
+        return a.il != b.il ? a.il < b.il : a.e < b.e;
+    };
+    std::vector<Owner> temporary, permanent;
+    bool moved = false;
+    for (int c = 0; c < n_trade_; ++c) {
+        temporary.clear();
+        permanent.clear();
+        for (int il = 0; il < (int) layers_.size(); ++il) {
+            const Layer& l = layers_[(size_t) il];
+            if (l.trade != c) continue;
+            for (int e = 0; e < n_expert_; ++e) if (const auto* p = l.slot[(size_t) e]) {
+                const size_t i = (size_t) il * n_expert_ + e;
+                (leased(p) ? temporary : permanent).push_back({il, e, recent_[i], weighed(il, prior_.empty() ? 0 : prior_[i])});
+            }
+        }
+        std::sort(temporary.begin(), temporary.end(), hotter);
+        std::sort(permanent.rbegin(), permanent.rend(), hotter);
+        for (size_t j = 0; j < temporary.size(); ++j) {
+            const Owner& hot = temporary[j];
+            Layer& l = layers_[(size_t) hot.il];
+            uint8_t*& src = l.slot[(size_t) hot.e];
+            if (j < permanent.size() && hot.recent >= 2.f * permanent[j].recent + kSwapMin) {
+                const Owner& cold = permanent[j];
+                uint8_t*& dst = layers_[(size_t) cold.il].slot[(size_t) cold.e];
+                ck(cudaMemcpyAsync(dst, src, l.slot_bytes, cudaMemcpyDeviceToDevice, cs(st_)), "keep hot stage expert");
+                src = dst;
+                dst = nullptr;
+                moved = true;
+            } else src = nullptr;
+            --cached_;
+        }
+    }
+    if (moved) ck(cudaStreamSynchronize(cs(st_)), "keep hot stage experts");
+    stage_used_ = 0;
+    staged_il_ = -1;
 }
 
 void Engine::decode_placement(int64_t at, bool layer_join) {
@@ -3219,6 +3297,10 @@ void Engine::load(const Options& o) {
     route_tmp_.assign((size_t) workers_->threads() * 2 * n_expert_, 0.f);
     if (opt_.cache_bias > 0.f) bias_rl_.assign((size_t) n_expert_, 0.f);
     start_swaps();
+    decode_stage_ = decode_stage_ && fit_stage_ && stage_ && n_swap_ && !pool_ && !freeze_experts_asked_ &&
+                    !draft_ && !uses_exact_verifier() && !expert_epoch_;
+    if (decode_stage_)
+        std::fputs("strata-poly: STRATA_INKLING_DECODE_STAGE=1: long serial answers admit trades into the fitted stage\n", stderr);
     reset();
     std::vector<std::pair<int, int>> outside;
     if (opt_.lock_experts) {
@@ -3581,6 +3663,7 @@ void Engine::save_profile() const {
 
 void Engine::reset() {
     OnCard here(device_, split_);
+    if (decode_stage_) release_decode_stage();
     if (expert_join_layers_) settle_swaps();
     ck(cudaMemsetAsync(state_, 0, state_n_ * sizeof(float), cs(st_)), "reset");
     pos_ = 0;
@@ -3818,6 +3901,7 @@ void Engine::relock() {
 }
 
 void Engine::trim() {
+    if (decode_stage_) release_decode_stage();
     if (expert_join_layers_) settle_swaps();
     relock();   // first: under Linux the pages dropped below must not be locked
     struct Held {
@@ -5388,6 +5472,10 @@ void* Engine::record(F&& work) {
 
 // n tokens from pos() through every layer.  The sequence is not longer for it: the caller says by how much.
 void Engine::run(const int32_t* tokens, int n) try {
+    if (decode_stage_) {
+        if (serial_decode_) stage_decode_rows_ = std::min(stage_decode_rows_ + 1, kDecodeStageWarm);
+        else release_decode_stage();  // before any prefetch, prompt MMQ or speculative window
+    }
     if (expert_join_layers_) settle_swaps();
     if (n < 1 || n > rows_) throw std::logic_error("eval takes 1 to max_rows() tokens");
     if (pos_ + n > opt_.max_context)
