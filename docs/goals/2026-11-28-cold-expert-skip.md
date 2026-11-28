@@ -1,6 +1,6 @@
 # Goal: Inkling-2-Mini calibrated skip of weak cold experts on the CPU critical path
 
-Status: active
+Status: active (paused 2026-11-28 by the user; resume in a new session from "Resume here")
 Source: [user request](cold-skip/request.md), 2026-11-28
 Last updated: 2026-11-28
 
@@ -74,7 +74,7 @@ Complete the frozen Required Outcomes using the listed Change Envelope and Prima
 - TensorRT-Edge-LLM `1f27b65`: steps of ≤4 tokens, uncached experts at rank > N whose unbiased sigmoid share of the original top-8 sum is strictly below a cutoff, no renorm by default; replaced before CPU admission.
 - faster-edge-llm-poc `0eb6749`: RTX 4060 laptop, 33.3 → 28.0–31.6 ms/token for N=6…N=4, top-50 KL vs BF16 0.002–0.010; HumanEval 153 → 156/164.
 
-## Mechanism (opt-in, in the working tree)
+## Mechanism (opt-in, `dacc440e`)
 
 `STRATA_INKLING_COLD_SKIP` (parsed in `Inkling2::load_geometry()`), applied in `Engine::moe()` after the full route has been counted into `use_`/`recent_` and before `pool_take()` / `cpu_experts()`: only serial steps (`n == 1`, no block pass, no exact verify window). Per logical visit (`Inkling2::moe_visit()` = `visit_`, not the physical layer): if at least `host` experts are cold — `L.slot[e] == nullptr` at that moment, so a decode-stage lease counts as resident — leave out up to `max` of the cold experts whose share `w/Σw` (unbiased sigmoid weights) is below `share`, weakest first, together under `cap`. `renorm=1` rescales the kept weights; `shadow=1` only counts. Tiers separated by `;` give each visit range its own values. Skipped experts are counted in `Stats::tail_experts` ("left out"), shadow decisions in `Stats::cold_shadow`. When a skip leaves one CPU expert, the existing `n_host <= 1` mixed W1 rule switches on by itself.
 
@@ -164,16 +164,36 @@ Gain is the ratio of the two arms' mean rates. Prefill and TTFT did not change; 
 
 **Decision:** ship d as the measured working point: `share=0.12,visits=0-47` (host 2, max 1, no renorm). It keeps holdout top-1 at the placement floor and the 64K tail closest to it. e4/e3 stay documented opt-ins: more speed for a heavier KL tail.
 
-## Current Checkpoint
+## Rollout (R4)
 
-- Closes: R4
-- Smallest next action: commit and push the opt-in policy, install the versioned worker with `STRATA_INKLING_COLD_SKIP=share=0.12,visits=0-47`, live smoke and rollback.
-- Expected evidence: commit on `origin/main`, installed SHA-256, authenticated live tool return, working rollback.
+- `dacc440e` on `origin/main` (code + this goal + `docs/AMD_HIP.md`). Installed worker `~/.config/strata/inkling2-mini/strata-poly-dacc440e`, SHA-256 `178a8f3db0d9de74e211b04788148a3d93e0bc3660e1cd2a5db13b7a4a0775af` (identical to the benchmarked `cand4-strata-poly`). Live config changed only `exe` and `env.STRATA_INKLING_COLD_SKIP=share=0.12,visits=0-47`; host `127.0.0.1`, API key unchanged.
+- Guarded sequence (`guard-rollout2`, no stop reasons): activate → authenticated live smoke (tool call, switch, `cobalt-73`, 2858 reused / 124 read) and the worker's environment checked → rollback to `0c929bae` → smoke on the old worker → rollback → reactivate → smoke. Time to correct in the three live smokes 9.93 / 10.04 (old) / 10.45 s.
+- The `strata` user unit was found **inactive and disabled**; it was left inactive. Start it with `systemctl --user start strata`. Roll back with `python ~/.cache/opencode-tmp/opencode/polystrata-runs/cold-skip-20261128/install_cold.py dacc440e rollback` (restores `rollout-dacc440e/rollback.json`, 0600).
+- Post-change join profile: see "Join after the change" above (same binary, diagnostic relink).
 
-## Current State
+## Next iteration (started, stopped by the user)
 
-- Resolved: R1; R2 (working point d); R3 (tasks, holdout, 64K, SAVE/RESTORE, served, agent).
-- Next: R4 rollout, then the next policy iteration on the new base (remaining wait: one-CPU visits and the prelude).
+Remaining exposed wait with d (traced 2K/8K): 2.68/2.71 ms/token; 0.46–0.52 on visits with one CPU expert (19–22 per token), 0.82–0.86 in the prelude (visits 0–5), ~1.5 on visits that still have 2+ CPU experts.
+
+| Candidate | set | skips/token | p90 | p95 | p99 | max | top-1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| d (shipped) | calibration | 13.32 | 0.0093 | 0.0210 | 0.159 | 10.4 | 98.28% |
+| f1: d + 2nd skip at ≥4 CPU on visits 30–47 only | calibration | 14.65 | 0.0087 | 0.0199 | 0.218 | 18.1 | 98.49% |
+| d (shipped) | holdout | 16.14 | 0.0068 | 0.0124 | 0.035 | 0.12 | 98.74% |
+| f1 | holdout | 18.04 | 0.0069 | 0.0153 | 0.043 | 0.22 | 98.74% |
+
+f1 spec: `share=0.12,visits=0-29;share=0.12,visits=30-47,heavy=4,heavymax=2`. Its p90 and top-1 equal d's; p95/p99 are 20–25% higher. **Not measured:** f1 speed, f1 64K, f1 tasks; f3 (`share=0.12,visits=0-47;share=0.08,visits=0-17`, a gentler prelude/first core pass) was stopped mid-calibration — no result. Earlier, e4 (second skip at ≥4 on all visits) measured about +2% forced decode over d.
+
+## Resume here
+
+1. Run directory `~/.cache/opencode-tmp/opencode/polystrata-runs/cold-skip-20261128/` (private, outside Git). Scripts (run from the repo root, GPU work under `rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults`, long series with `nohup … &` because a foreground call stops at 10 min):
+   - `mkdiag.py OUT` — diagnostic relink of the current tree: `SKV` per serial visit, `PS_CONTRIB=1` CPU-reference contributions, `PS_PHASE=1` CPU clocks, `PS_LOGIT_TAPE`, `PS_FOLLOW` (serve-mode forcing). Latest: `diag4/`.
+   - `force.py LABEL EXE CASES [ENV=V] [trace]` — forced trajectories (`cold2048`, `review4k`, `review8k`, `traj/<name>.json`, `gen:<prompt>:<n>`); `klset.py BASE CASES ARMS --drop` — pooled KL; bases `c-base` (calibration) and `h-base` (holdout) keep their tapes.
+   - Calibration cases `cold2048,cal-py,cal-logic,cal-devops,cal-hist3k`; holdout `hold-tool,hold-replay,hold-cpp,hold-billing,hold-review16k,review4k,review8k`; placement control `STRATA_INKLING_EXPERT_KV_MIB=5400`.
+   - `long.py` (64K RESTORE forcing; base tape `l-base/logits`), `join.py RUN/CASE` (exposed wait from a `trace` run with `PS_PHASE=1`), `speed.py`, `qtasks.py LABEL EXE SEEDS low [ENV]` + `qsum.py`, `servicebench.py` and `agent_probe.py` (copied from the arena campaign), `install_cold.py`.
+   - Scripts of each finished series: `q1/c1/c2/c3/h1/q2/q3/f1.sh`; guard logs `guard-*/command.log`.
+2. Next falsifiable step: forced speed of f1 vs d (mirrored, cold2048/review4k/review8k with `cand4-strata-poly`); continue only if f1 gains ≥2% — then 64K KL, 8 seeds of tasks, served bench, and a new rollout. Otherwise test f3 or stop the policy work: the remaining wait is mostly one-CPU visits, where another skip doubles the count.
+3. After the experiment writers stop: `~/.local/bin/polystrata-dedupe cold-skip-20261128` (not yet run).
 
 ## Material Decisions
 
@@ -186,10 +206,11 @@ Gain is the ratio of the two arms' mean rates. Prefill and TTFT did not change; 
 
 - 2026-11-28: contract frozen.
 - 2026-11-28: R1 shadow data and join; R2 calibration (two rounds), holdout and 64K; R3 tasks (5 arms × 280), served and agent gates passed for d.
+- 2026-11-28: R4 `dacc440e` pushed, installed with tested rollback (unit left inactive as found); f1 KL measured, f1/f3 speed not; paused by the user.
 
 ## Completion
 
-- Resolved outcomes:
-- Commands and artifacts:
-- Constraint and diff-scope check:
-- Final status:
+- Resolved outcomes: R1, R2, R3, R4 verified for the working point d; R5 (final report) pending until the next iteration closes or is dropped.
+- Commands and artifacts: see "Resume here".
+- Constraint and diff-scope check: opt-in flag, default path identical (C2), follower statistics keep full routes (C3), guarded runs (C4), loopback + key (C5); only gfx1031 tested.
+- Final status: not complete — paused.
