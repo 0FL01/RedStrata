@@ -57,51 +57,11 @@ Compare future engine changes against **the same Ablit49 file** and the same exp
 The file is an experimental abliterated hybrid of Unsloth's UD-IQ4_XS with OrcaRouter's Mix-16G
 tensors; its refusal behavior was not evaluated. See the model card before deploying it.
 
-### Earlier Tideglass Unbound v3 comparison
-
-Before the switch to Ablit49, the production config selected **Tideglass Unbound v3** (14.4754 GiB)
-with the same context limit. In a fresh same-binary v2.1/v3 comparison on that host, both passed
-**55/58** quality trials, not the same 55. On the 53 both solved, median wall time to a correct answer
-fell from **3.32 to 2.93 s**. V3 used 18.7% fewer reasoning tokens overall, but missed one of two
-restored 197K repository questions; v2.1 answered both.
-
-| Input tokens | Prefill v2.1 → v3, tok/s | Forced decode v2.1 → v3, tok/s |
-| ---: | ---: | ---: |
-| 2,048 | 826.1 → 864.1 | 45.28 → 45.81 |
-| 16,384 | 1032.7 → 1044.4 | 43.66 → 44.09 |
-| 65,536 | 861.0 → 856.6 | 36.02 → 36.48 |
-| 197,000 | 543.1 → 551.1 | 22.02 → 21.90 |
-
-These post-reboot runs used the same gfx1031 Release binary and separate model-specific profiles. Two runs per arm at 2K/16K; one at 64K/197K. That comparison used the 20-flag preset recorded in its report; the current example adds later opt-ins. [Report, regressions and deployment](docs/goals/2026-11-27-tideglass-unbound-v3.md) · [Per-run measurements](bench/results/2026-11-27-tideglass-unbound-v3/measurements.json) · [GGUF manifest](bench/results/2026-11-27-tideglass-unbound-v3/v3.manifest.json).
-
-### Earlier same-day engine comparison
-
-**Measured on November 27, 2026:** `main` at `d6913676` and the deployed `35c899cb` build on an RX 6700 XT
-(12 GiB, `gfx1031`), Ryzen 7 5700X, 32 GiB RAM and TheRock HIP 7.13. At the time the service used
-`35c899cb` with [MECHUK's Tideglass v2.1](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF).
-Rates are engine tokens/s, not HTTP latency.
-
-| GGUF | Engine | 2K prefill | 2K decode | 16K prefill | 16K decode |
-| --- | --- | ---: | ---: | ---: | ---: |
-| **Tideglass v2.1** | **`main`** | **1006.2** | **49.62** | **1060.8** | **43.65** |
-| Bartowski Q4_0 | `main` | 1027.7 | 51.68 | 1051.9 | 46.07 |
-| Tideglass v2.1 | `35c899cb` (deployed) | 968.1 | 49.14 | 1054.2 | 44.10 |
-
-Each cell is the median of three untraced runs. Each run started a fresh process with a copy of that model's
-expert profile, dense Q8_0 global KV, compact sliding-window attention, the [settings at the
-time](https://github.com/0FL01/PolyStrata/blob/d6913676/README.md#run-inkling-2-mini) and no drafter.
-Both models read the first 2,048 or 16,384 tokens of `src/poly/main.cpp` from `35c899cb` (no chat template),
-then decoded the next 256 or 128 IDs as a forced continuation. On Tideglass, `main`'s 2K prefill median was
-3.9% higher than the same-day deployed build, but the run ranges overlap. At 16K its prefill median was
-0.6% higher and its decode median was 1.0% lower. Both builds produced the same 160 IDs in a separate greedy
-2K run. These checks measure throughput and token agreement on this workload, not answer quality.
-[Per-run results and method](bench/results/2026-11-27-rx6700xt-inkling/README.md).
-The current run example below adds later opt-ins, so these rows are not a controlled comparison with the
-Ablit49 row above.
+### Earlier long-context measurements
 
 For a different workload, the earlier
 [197K agent measurements](docs/goals/2026-11-25-adaptive-global-kv/production.md#service-selection-and-deployment)
-record **22.20–24.54 decode tokens/s** across four freely generated Tideglass coding and reasoning runs after
+record **22.20–24.54 decode tokens/s** across four freely generated Inkling coding and reasoning runs after
 session restore. Those are deployed dense-mode rates, not experimental sparse-attention results.
 
 ### Earlier quant comparison
@@ -158,8 +118,7 @@ with the live expert cache. [Measurements and limits](docs/goals/2026-11-24-inkl
 
 Inkling is not in the interactive installer yet. On Linux, set up the [HIP build prerequisites](docs/AMD_HIP.md#build)
 and download the [Tideglass OrcaRouter Ablit49](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/resolve/65f5236b9c5eaba2d3f87f98416e05ab676373ee/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf?download=true)
-(14.85 GiB, the measured base), [Tideglass v2.1](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF/resolve/0c20059bb4a345278e73cf1f9fdc320617f46cc1/Tideglass-Inkling-2-Mini-Unbound-v2.1.gguf?download=true)
-(14.47 GiB) or [Bartowski's original `Q4_0`](https://huggingface.co/bartowski/Inkling-2-Mini-GGUF/resolve/ad66863fd3b7f3236c0b7a0862412c9e00f78a6e/Inkling-2-Mini-Q4_0.gguf?download=true)
+(14.85 GiB, the measured base) or [Bartowski's original `Q4_0`](https://huggingface.co/bartowski/Inkling-2-Mini-GGUF/resolve/ad66863fd3b7f3236c0b7a0862412c9e00f78a6e/Inkling-2-Mini-Q4_0.gguf?download=true)
 (14.03 GiB). Use the path to your chosen file in both steps below. The example uses the Ablit49 file
 on the tested RX 6700 XT (`gfx1031`). `Q4_1` and the older `UD-IQ4_XS` layout remain supported.
 
@@ -558,11 +517,11 @@ Each model's diagram and how it works: [docs/HOW_IT_WORKS_MODELS.md](docs/HOW_IT
 ## Credits and license
 
 Inkling-2-Mini is by Thinking Machines Lab. The measured Tideglass OrcaRouter Ablit49 build is by
-[MECHUK](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF), a partial
+[MECHUK](https://huggingface.co/MECHUK/Tideglass-Inkling-2-Mini-Unbound-v2.1-GGUF): a partial
 transplant of [Unsloth's UD-IQ4_XS](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) with
-[OrcaRouter's abliterated Mix-16G](https://huggingface.co/orcarouter/Inkling-2-Mini-abliterated-GGUF);
-the Tideglass v2.1 and v3 builds above come from the same repository. The Q4_0 and Q4_1 GGUFs above
-are by Bartowski; the UD-IQ4_XS GGUF from the earlier measurements is by Unsloth.
+[OrcaRouter's abliterated Mix-16G](https://huggingface.co/orcarouter/Inkling-2-Mini-abliterated-GGUF).
+The Q4_0 and Q4_1 GGUFs above are by Bartowski; the UD-IQ4_XS GGUF from the earlier measurements is
+by Unsloth.
 Qwen3.8-Flash-Next is by the [Qwen team](https://huggingface.co/Qwen/Qwen3.8-Flash-Next). It was compressed by
 [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF), UkisAI (Swift 1.5) and Unsloth.
 GLM 5.3 Flash runs from the files of
