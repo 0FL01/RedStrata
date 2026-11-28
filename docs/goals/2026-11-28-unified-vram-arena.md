@@ -1,12 +1,12 @@
 # Inkling-2-Mini: unified VRAM arena and phase-aware expert residency
 
-Status: active. [User request](unified-arena/request.md) · [initial plan](unified-arena/initial-plan.md) · [previous baseline](2026-11-28-native-mixed-w1.md).
+Status: complete. Production worker: `0c929bae`. [User request](unified-arena/request.md) · [initial plan](unified-arena/initial-plan.md) · [previous baseline](2026-11-28-native-mixed-w1.md).
 
 | Requested outcome | Acceptance and primary evidence | State |
 |---|---|---|
 | R1. Current allocations, phase lifetimes, upstream and history | Reconciled RX 6700 XT footprint, execution paths and previous lending costs | Verified below |
-| R2. Reduce CPU-limited decode on Ablit49 | Paired E2E decode and CPU critical-path evidence at comparable physical budget; check same-placement parity separately from changed placement, prefill/TTFT and real tool continuations | Verified for the two load-time flags |
-| R3. Roll out successful changes | Rebuild, commit, push and deploy only a repeatable E2E win; verify serving and rollback, reprofile | Verified for `a2e5506a`; follow-up screens below |
+| R2. Reduce CPU-limited decode on Ablit49 | Paired E2E decode and CPU critical-path evidence at comparable physical budget; check same-placement parity separately from changed placement, prefill/TTFT and real tool continuations | Verified for the load-time arena and the serial decode lease |
+| R3. Roll out successful changes | Rebuild, commit, push and deploy only a repeatable E2E win; verify serving and rollback, reprofile | Verified for `a2e5506a` and `0c929bae` |
 
 Scope: Inkling `src/poly/` on HIP RDNA2, matched GGUF and session settings; no Qwen, model conversion or new serving protocol. Private inputs, binaries and logs live in `~/.cache/opencode-tmp/opencode/polystrata-runs/unified-arena-20261128/`. Work on the smallest unresolved measurement and replan when it changes the case for deployment. A CPU lifetime simulation is not a HIP dependency test. More placements can change arithmetic; do not report changed trajectories as bit-exact.
 
@@ -112,6 +112,48 @@ On the uncapped production policy, 34K lookup/switch/return completed correctly 
 | 2K coding history | 36.69 | **39.84** | 39.18 | +6.78% |
 | 97 fresh tool-like suffix | 41.66 | 42.68 | 44.08 | +5.82% |
 
+For those three requests respectively, mean original → handoff time to first token was **4240 → 4174 / 1954 → 1951 / 551 → 518 ms**. Time through completion of the 161-token answers was **8146 → 7994 / 6314 → 6035 / 4392 → 4148 ms**. All six uncapped workers used **8782 MiB** of process-resident VRAM at READY (rounded). Original / fitted / handoff initial expert counts **1269 / 1403 / 1403**. After the 4K turn, DRM read **8827 / 8806 / 8806 MiB**; after the append, **8760 / 8739 / 8739 MiB**. The extra permanent experts and the temporary lease did not require more physical VRAM here.
+
 At 4K the last two versions generated **identical IDs for the whole answer in both trials**. At 2K the first difference was index 95; the original vs last at 4K differed at 7. Adaptive append IDs were not repeatable even within the original build (first difference 3; fitted 1; handoff 96). Do not multiply the fixed-budget gains to predict this result. Against the already fitted release the extra handoff gained 1.99% on 4K and 3.29% on the append but **lost 1.67% on 2K**. The deployment decision is based on repeated served decode and less exposed CPU at equal memory, not on a claim that every configuration or workload wins.
 
 Private `audit-0` read back **every** temporary slot before unpublishing it and every promoted destination after D2D. Four handoffs contained 104/104/104/103 additional resident experts and promoted 26/53/81/59 respectively. Compared 2,937,903,984 bytes (gate, up and down against their own GGUF expert, then all slot tail bytes against zero). No mismatches. The release does not read these weights back or hash on the generation path.
+
+**Second rollout:** `0c929bae` on `origin/main`; rebuilt HIP Release SHA-256 `ef0063a0a7c15246376087f72fd43837126d0e8d5d23d8ea5193a2cf4e5f11a1`, identical to the qualified worker. Kept the GGUF, KV, reserve, batch, lookup and earlier opt-ins; changed only the versioned executable and `STRATA_INKLING_DECODE_STAGE=1`. `guard-handoff-rollout`: activate → restore the active `a2e5506a` → reactivate. Each of the three live smokes dispatched the lookup and returned the correct code, 2858 reused / 124 fresh. Verified the service child executable and flags, authentication and loopback bind. Both binaries remain installed. Roll back this step with `python "$RUN/install_handoff.py" 0c929bae rollback`; the copy beside the config is `before-unified-arena-0c929bae.json.bak` (0600).
+
+## Spending the unused tails of prompt buffers
+
+With observed 2K routes held fixed, the follower replay predicted **9929 CPU rows** with a 461 MiB lease, **9691** at 569 MiB, and **9467** at 677 MiB. Actual 461 MiB execution above gave 10,022, not 9929. More space has diminishing returns even before counting the handoff or changing routes.
+
+Tested this on the GPU without adding VRAM: ten disjoint `r_`, `fo_`, `xn_`, prelude, depth and bank slices held more canonical bodies during serial W1 after the fitted stage filled. Left 32 full rows untouched at the start of each slice; excluded aliased head/SWA scratch, drafts and speculative paths. `audit-1` observed **139–144 temporary experts vs 103–104**, using 156–169 MiB in the ten tails. All tested expert bytes and padding survived W1, including the weights copied back at handoff. But in two release runs vs the stage-only lease:
+
+| Request | tok/s stage only → stage + prompt tails | Relative change |
+|---|---:|---:|
+| 64K return / 4K source | 33.79 → 34.14 / 31.92 → 32.26 | +1.03% / +1.07% |
+| 2K / 97 fresh | 40.36 → 39.57 / 40.84 → 40.50 | −1.94% / −0.82% |
+| Subsequent short history / restored | 45.13 → 44.93 / 38.10 → 37.95 | −0.46% / −0.38% |
+
+The 97-fresh append TTFT also rose 775/779 → 785/786 ms. First ID differences by table order: 68, 47, 99, 1, equal, 5. Each arm repeated its IDs. This was real reuse, not a failed allocation; it still did not pay across the workload. Leave the ten-slice allocator private.
+
+## Removing a materialized prompt intermediate
+
+Tested a second way to spend prompt memory which does **not** borrow anything during decode. Each MMQ SiTU output can overwrite its **own** gate value after it has read gate and up; the input and output must retain the original `2 × ff` row stride. Packing rows densely in the same array would clobber other workgroups' inputs. The half-sum guard and down quantizer already accept a leading dimension. Down outputs, route destinations and quantized weights do not move. This removes `hx_` as a separate full-batch slice, not the need to evaluate the activation.
+
+With the 2048 batch, head view = 339,270,144 bytes, MMVQ = 67,534,848; MMQ fell **453,021,696 → 377,524,224** (−72 MiB). This reduction reached the physical allocator: at frozen 1213 slots READY DRM fell **8,162,056 → 8,088,328 KiB**. Across six append/receipt probes and a restore, all **128 IDs, 102,429,696 bytes of logits and 129,093,352 bytes of SAVE** matched. Under uncapped placement, **1403 → 1419** initial resident experts; this changes the arithmetic just as the first round of reinvestment did.
+
+The uncapped adaptive release ABBA (against the deployed handoff, starting from the 64K restore) gave **35.27 → 35.62** tok/s on 64K, **34.25 → 34.91** on 4K, **41.80 → 41.24** on 2K, **42.64 → 45.04** on 97 fresh, **45.82 → 47.42** on short history, but **42.15 → 40.10** on the short restored continuation. The last regression was present in both pairs. TTFT for 64K rose from 904/914 to 917/1027 ms. First cross-arm ID differences were 22/6/96/26/equal/7. Apart from short history, even stock did not reproduce these adaptive IDs exactly on repeat. The 72 MiB memory measurement is reliable; free-running aggregate speed alone is not enough to justify changing service placement again. Even eliminating more routed workspace in this layout could release at most another **36.48 MiB** before the head becomes the largest live view.
+
+Replayed the earlier 193 identical tokens, reinstating deterministic prefill and allowing the candidate to spend its 72 MiB (5460/5532 MiB caps). Stage-only → in-place rates, two runs each: **43.04/42.92 → 43.06/42.84** at 2K, **39.44/40.15 → 39.93/40.26** at 4K, **41.54/41.71 → 41.99/41.73** at 8K. No clear 2K gain; the 4K/8K effects were under 1% on average. More stringent than comparing VRAM or choosing the best free-running answer. Keep the shipped worker unchanged on these results.
+
+Final uncapped agent check, control/candidate twice: C++ **1/2 → 2/2**, DevOps **2/2 → 2/2**, billing **1/2 → 1/2**. The successful billing run went from **14.77 s / 598 tokens to 36.30 s / 1584 tokens**. The failed runs took **24.10 vs 30.57 s**. This is neither a stable improvement in task time nor enough data to infer a quality rate. Keep the in-place prototype outside production: the small same-trajectory gains and freed VRAM did not overcome the measured short-restore regression.
+
+## Evidence and remaining limit
+
+The final handoff trace still exposes **3.700 ms/token**, of which **0.143 ms** is on visits with one CPU expert and **3.557 ms** on visits with at least two. In particular, 2/3/4 misses cost 0.886/0.891/0.766 ms per generated token summed over such visits. This favors eliminating groups of simultaneous misses, not just increasing overall hit rate. Any new policy has to beat the cost of trades and placement drift already measured here. For whole 34K agent transactions, cold prefill and the number of tokens the model writes remain separate limits; a faster serial step alone is not sufficient.
+
+No one physical layer accounts for most of this wait: layers 7/12/0/6 (the largest four) account for 0.217/0.210/0.206/0.195 ms per token, **22.4% combined**, despite layer 0 being visited once and the other three being visited three times. A policy tuned to just a layer index or to one-miss rate would miss most of the measured branch.
+
+How much does future knowledge matter? On the last 128 steps of that trace the actual follower missed **6706** expert rows. Given the permanent budget **plus** the whole 461 MiB stage, a static set ranked by observed uses per byte in the *preceding* 64 steps missed **15,675** on the holdout, even before paying to move weights. Ranking by uses on the *future holdout itself* missed only **2399**, but that set requires knowing the answer's future routes and differs from the seed placement by 2.71 GiB of bodies. `prior_holdout.py` keeps the observed router choices fixed. This illustrates the value of prediction, not a speed claim or a viable reason to refill on every turn.
+
+Reproduction artifacts under the run directory named above: `releasebench.py`, `abba.sh`, `diag-final.sh` and `cpu_join.py` (physical budget, full-logit parity and join); `tasks.py` and `agent_probe.py` (graded tools and authenticated switch/return); `stage/replay.py`, `canonical.sh`, `deep-stage.sh` (canonical MMQ); `release-handoff.sh`, `service-screen.sh`, `hole-screen.sh` (later placement and byte audits). Compare `metrics.jsonl`, `ready.json`, `engine.log` and guard stop reasons. Inputs, profiles, complete logits, saves and host configs stay private.
+
+**Closure:** the load-time arena and fitted stage, then the decode lease with hot handoff were built, pushed and installed separately. Other tested policies remain private. After the last `compact-screen.sh` / `last-screen.sh` probes, `guard-final-svc` verified the authenticated live lookup and parked return (2982 tokens, 2858 reused, 124 fresh). The active worker is `strata-poly-0c929bae` on `127.0.0.1:8080` with all three selected flags. Release/rollback guards finished without stops. `poly_hot_cache_test`, `conversation_memory_test` and `poly_inkling_swa_layout_test` passed; the GPU evidence here is from gfx1031, not all RDNA2 devices. After stopping the experiment writers, ran `polystrata-dedupe unified-arena-20261128` without sudo.
