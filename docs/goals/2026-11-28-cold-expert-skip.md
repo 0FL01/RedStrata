@@ -1,8 +1,8 @@
 # Goal: Inkling-2-Mini calibrated skip of weak cold experts on the CPU critical path
 
-Status: active (paused 2026-11-28 by the user; resume in a new session from "Resume here")
+Status: complete
 Source: [user request](cold-skip/request.md), 2026-11-28
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## Objective
 
@@ -20,25 +20,30 @@ Complete the frozen Required Outcomes using the listed Change Envelope and Prima
   - Source: "Начни с настоящих данных текущего production-пути … shadow policy и воспроизводимый replay"
   - Acceptance: per decode visit on the production worker: original router IDs and weights, logical visit, permanent / lease residency, CPU count, CPU/GPU branch readiness and each expert's weighted contribution. A replay states which skips a policy would make, how much exposed CPU wait they can remove and what error they introduce.
   - Primary evidence: private diagnostic logs and replay script output, summarized below.
-  - Status: pending
+  - Status: verified
+  - Evidence: "Production-path data (R1)" and "CPU/GPU join, traced" below.
 - R2: calibrated policy with a measured working point
   - Source: "калибруй по данным …", "рабочая точка «качество / время до готовности CPU / реальный decode»"
   - Acceptance: compared policy forms (threshold, contribution score, visit scope, max skips, mass cap, renormalization) on separate calibration and holdout inputs; full-logit KL distribution and tail on identical teacher-forced tokens against a perturbation (jitter) floor; CPU join and real decode measured for the chosen point.
   - Primary evidence: KL/top-1 tables, traced CPU join, untraced paired decode.
-  - Status: pending
+  - Status: verified
+  - Evidence: calibration, holdout and 64K KL tables, join after the change, untraced forced decode below.
 - R3: practical quality and end-to-end result on the binary
   - Source: "Проверяй код исполнением, DevOps диагностикой, инструменты настоящими tool-return сценариями, длинный контекст и RESTORE …", "парные прогоны decode …, TTFT, prefill, количество токенов до правильного решения и полное время задания"
   - Acceptance: free-running graded tasks with production sampling, real tool returns, long context and RESTORE show no noticeable degradation; paired decode, TTFT, prefill, tokens and time to correct answer reported.
   - Primary evidence: task harness outputs and paired release benchmarks.
-  - Status: pending
+  - Status: verified
+  - Evidence: graded tasks (280 runs per arm), served production bench and agent-over-HTTP below.
 - R4: rollout and reprofile
   - Source: "Успешные изменения … интегрируй в production-бинарник, коммить и пушь в main … перепрофилируй CPU/GPU join"
   - Acceptance: a repeatable win with normal quality is committed and pushed to `origin/main`, installed with a tested rollback, then the join is reprofiled; or the document records why no candidate qualified.
   - Primary evidence: commit hash, installed binary SHA-256, live smoke, post-rollout profile.
-  - Status: pending
+  - Status: verified
+  - Evidence: "Rollout (R4)" below: `dacc440e`, SHA-256 `178a8f3d…0775af`, live smoke, rollback tested, post-rollout join.
 - R5: final report in this document
   - Source: "В финале покажи выбранную политику, измеренный decode и время до правильного ответа, проверку качества, отрицательные результаты и готовую сборку."
-  - Status: pending
+  - Status: verified
+  - Evidence: "Final report" below.
 
 ### Constraints
 
@@ -171,7 +176,7 @@ Gain is the ratio of the two arms' mean rates. Prefill and TTFT did not change; 
 - The `strata` user unit was found **inactive and disabled**; it was left inactive. Start it with `systemctl --user start strata`. Roll back with `python ~/.cache/opencode-tmp/opencode/polystrata-runs/cold-skip-20261128/install_cold.py dacc440e rollback` (restores `rollout-dacc440e/rollback.json`, 0600).
 - Post-change join profile: see "Join after the change" above (same binary, diagnostic relink).
 
-## Next iteration (started, stopped by the user)
+## Next iteration (closed 2026-11-29: no candidate beat d)
 
 Remaining exposed wait with d (traced 2K/8K): 2.68/2.71 ms/token; 0.46–0.52 on visits with one CPU expert (19–22 per token), 0.82–0.86 in the prelude (visits 0–5), ~1.5 on visits that still have 2+ CPU experts.
 
@@ -184,16 +189,24 @@ Remaining exposed wait with d (traced 2K/8K): 2.68/2.71 ms/token; 0.46–0.52 on
 
 f1 spec: `share=0.12,visits=0-29;share=0.12,visits=30-47,heavy=4,heavymax=2`. Its p90 and top-1 equal d's; p95/p99 are 20–25% higher. **Not measured:** f1 speed, f1 64K, f1 tasks; f3 (`share=0.12,visits=0-47;share=0.08,visits=0-17`, a gentler prelude/first core pass) was stopped mid-calibration — no result. Earlier, e4 (second skip at ≥4 on all visits) measured about +2% forced decode over d.
 
-## Resume here
+**Forced speed against d** (2026-11-29, `cand4-strata-poly`, `cold2048`/`review4k`/`review8k`, order d, f1, f3, f3, f1, d, two blocks: four runs per arm, tok/s):
 
-1. Run directory `~/.cache/opencode-tmp/opencode/polystrata-runs/cold-skip-20261128/` (private, outside Git). Scripts (run from the repo root, GPU work under `rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults`, long series with `nohup … &` because a foreground call stops at 10 min):
-   - `mkdiag.py OUT` — diagnostic relink of the current tree: `SKV` per serial visit, `PS_CONTRIB=1` CPU-reference contributions, `PS_PHASE=1` CPU clocks, `PS_LOGIT_TAPE`, `PS_FOLLOW` (serve-mode forcing). Latest: `diag4/`.
-   - `force.py LABEL EXE CASES [ENV=V] [trace]` — forced trajectories (`cold2048`, `review4k`, `review8k`, `traj/<name>.json`, `gen:<prompt>:<n>`); `klset.py BASE CASES ARMS --drop` — pooled KL; bases `c-base` (calibration) and `h-base` (holdout) keep their tapes.
-   - Calibration cases `cold2048,cal-py,cal-logic,cal-devops,cal-hist3k`; holdout `hold-tool,hold-replay,hold-cpp,hold-billing,hold-review16k,review4k,review8k`; placement control `STRATA_INKLING_EXPERT_KV_MIB=5400`.
-   - `long.py` (64K RESTORE forcing; base tape `l-base/logits`), `join.py RUN/CASE` (exposed wait from a `trace` run with `PS_PHASE=1`), `speed.py`, `qtasks.py LABEL EXE SEEDS low [ENV]` + `qsum.py`, `servicebench.py` and `agent_probe.py` (copied from the arena campaign), `install_cold.py`.
-   - Scripts of each finished series: `q1/c1/c2/c3/h1/q2/q3/f1.sh`; guard logs `guard-*/command.log`.
-2. Next falsifiable step: forced speed of f1 vs d (mirrored, cold2048/review4k/review8k with `cand4-strata-poly`); continue only if f1 gains ≥2% — then 64K KL, 8 seeds of tasks, served bench, and a new rollout. Otherwise test f3 or stop the policy work: the remaining wait is mostly one-CPU visits, where another skip doubles the count.
-3. After the experiment writers stop: `~/.local/bin/polystrata-dedupe cold-skip-20261128` (not yet run).
+| Arm | cold2048 | review4k | review8k | left out (cold2048/4k/8k) |
+|---|---|---|---|---|
+| d | 46.84 / 47.74 / 47.78 / 47.82 | 44.98 / 45.46 / 45.58 / 45.58 | 46.45 / 46.49 / 46.68 / 46.55 | 2528 / 3330 / 2728 |
+| f1 | 48.10 / 47.85 / 48.31 / 48.31 (+1.3%) | 46.15 / 43.51 / 46.07 / 46.06 (+0.1%) | 46.90 / 45.81 / 47.27 / 47.08 (+0.5%) | 2818 / 3687 / 3104 |
+| f3 | 46.91 / 46.90 / 46.98 / 46.93 (−1.3%) | 44.53 / 44.32 / 44.57 / 44.66 (−1.9%) | 45.52 / 45.79 / 45.84 / 45.90 (−1.7%) | 2026 / 2751 / 2262 |
+
+f1 stays under the 2% bar set before the run, with a heavier calibration and holdout tail than d; f3 is slower than d, and d's holdout top-1 already sits at the placement floor, so f3's quality was not measured further. Both dropped. Guard `guard-s5`: no stop reasons, no amdgpu faults.
+
+## Final report (R5)
+
+- **Policy:** `STRATA_INKLING_COLD_SKIP=share=0.12,visits=0-47` (d): on every serial decode visit with at least two cold experts, leave out the one cold expert with the lowest router share if it is under 12%; kept weights are not renormalized. Off by default; switched off under an exact verifier or a draft.
+- **Decode, served at production settings** (RX 6700 XT gfx1031, Ryzen 7 5700X, Ablit49, same binary with the flag off → on): 64K RESTORE 35.4 → 38.3 tok/s (+8.0%), 4K review 34.1 → 39.5 (+15.8%), 2K coding 41.9 → 47.1 (+12.3%), append 44.0 → 48.6 (+10.4%), short 47.6 → 50.9 (+6.9%), after SAVE/RESTORE 36.9 → 43.1 (+16.7%). TTFT and prefill unchanged; request time −5…−8% for 160 tokens. Forced trajectories +8.2/+12.1/+10.4% (2K/4K/8K). Exposed CPU wait 3.96 → 2.68 ms/token.
+- **Time to correct answer:** graded tasks 3.64 → 3.58 s per solved task (tokens per solved 145 → 149); 34K agent over HTTP 45.8 → 45.3 s (the cold 34K prefill dominates).
+- **Quality:** holdout top-1 98.74% = placement jitter floor, KL p90 0.0068 vs floor 0.0022, 64K p99 0.32 vs 0.15; tasks 267/280 vs base 263/280 on the same seeds; DevOps, Russian, tool return and RESTORE checks passed.
+- **Negative results:** renormalizing (worse on every set), two or three skips on late visits only (slower and worse than one skip everywhere), choosing by `|w·y|` instead of share (5% less removed norm, needs the CPU result first), f1 (second skip at ≥4 CPU on visits 30–47: +0.1…+1.3%), f3 (gentler first 18 visits: −1.3…−1.9%). e3/e4 (second skip at ≥3/≥4 CPU everywhere) buy +2…+4% more forced decode for a 2–3× heavier holdout and 64K tail; they stay opt-in spellings, not shipped.
+- **Build:** `dacc440e`, installed `~/.config/strata/inkling2-mini/strata-poly-dacc440e` (SHA-256 `178a8f3d…0775af`); rollback `install_cold.py dacc440e rollback` from the private run directory. Remaining wait: one-CPU visits (~0.5 ms/token) and the prelude (~0.85) — a different mechanism than skipping.
 
 ## Material Decisions
 
@@ -207,10 +220,11 @@ f1 spec: `share=0.12,visits=0-29;share=0.12,visits=30-47,heavy=4,heavymax=2`. It
 - 2026-11-28: contract frozen.
 - 2026-11-28: R1 shadow data and join; R2 calibration (two rounds), holdout and 64K; R3 tasks (5 arms × 280), served and agent gates passed for d.
 - 2026-11-28: R4 `dacc440e` pushed, installed with tested rollback (unit left inactive as found); f1 KL measured, f1/f3 speed not; paused by the user.
+- 2026-11-29: f1/f3 forced speed vs d: +0.1…+1.3% / −1.3…−1.9%, both dropped; R5 written; run directory deduplicated.
 
 ## Completion
 
-- Resolved outcomes: R1, R2, R3, R4 verified for the working point d; R5 (final report) pending until the next iteration closes or is dropped.
-- Commands and artifacts: see "Resume here".
+- Resolved outcomes: R1–R5 verified; shipped working point d.
+- Commands and artifacts: private run directory `cold-skip-20261128/` (series scripts `q1/c1/c2/c3/h1/q2/q3/f1/s5.sh`, guard logs `guard-*/command.log`); deduplicated 2026-11-29.
 - Constraint and diff-scope check: opt-in flag, default path identical (C2), follower statistics keep full routes (C3), guarded runs (C4), loopback + key (C5); only gfx1031 tested.
-- Final status: not complete — paused.
+- Final status: complete.
