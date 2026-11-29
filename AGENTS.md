@@ -48,6 +48,18 @@ offers the same steps as tools.
 - Keep the docs' style: plain words, measured numbers with what they were measured on, no claims without a
   measurement.
 
+## Research artifacts (`.artifacts/`)
+
+`.artifacts/` is a local, gitignored folder (added to `.gitignore`; never commit anything from it).
+It holds the external sources downloaded for the active goal, plus `GOAL.md` (the goal prompt copy) and
+`README.md` (full layout, pinned donor commits and re-download commands). Current contents: the Apple
+LoopCD paper (arXiv 2610.02185v1, HTML+PDF in `papers/`), shallow clones of donor engines under `donors/`
+(capy-flash v0.16.5, llama-modchip, omlx, inference.rs, upstream Strata, and the Transformers
+`inkling2`/`inkling2_loop` modeling files) and the official `thinkingmachines/Inkling-2-Mini` config and
+chat template under `model/` (no weights). Checkouts are pinned to specific tags/commits — see
+`.artifacts/README.md` before citing donor code. Previous RECON records stay in the repo under
+`docs/goals/` (for example `docs/goals/native-donor-recon/contrast.md`), not in `.artifacts/`.
+
 ## Contributing a change or report
 
 - Search the open issues and pull requests first, and add to a thread that already covers your point.
