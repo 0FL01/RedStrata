@@ -47,7 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
-| [13 Nov: RDNA2 adopt boost](2026-11-13-rdna2-adopt-boost.md) | **Qwen history, outside current scope.** Two separate opt-ins qualified; other outcomes waived, not passed. |
+| [13 Nov: RDNA2 adopt boost](2026-11-13-rdna2-adopt-boost.md) | **Qwen history, outside current scope.** R1, B/C measurements, publication and bounded deployment verified; unfinished R2–R4 qualification waived, not passed. |
 | [21 Nov: native backend](2026-11-21-inkling2-mini-rdna2.md) | Completed native UD-Q4_K_XL backend, tokenizer and serving checks. |
 | [21 Nov: throughput](2026-11-21-inkling2-rdna2-throughput.md) | Growing KV, MMQ, larger batch and trained profile shipped as a configuration bundle. |
 | [21 Nov: prefill attention](2026-11-21-inkling2-prefill-attention.md) | Flash attention and direct staging shipped; registration has a first-use cost. |

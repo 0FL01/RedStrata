@@ -199,7 +199,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Verdict:** partial.
 - **Conditions:** 23 Nov IQ4_XS launch-bound cycle; norm+pack, cached sum in conv and router pinned-copy fusions vs their parents; no graph integration.
-- **Result:** **E2E** direct all-off→all-on 16K **41.84→42.81 tok/s** (+2.3%); short patch gains of 1.48/0.57/0.67% form a composite, not a separate direct +2.7% A/B. **TRACE** launches **1,105→960.7/token**. Exact P2d controller+norm fusion instead added **0.53 ms GPU busy/token**, **44.32→43.80 tok/s**.
+- **Result:** **E2E** direct all-off→all-on 16K **41.84→42.81 tok/s** (+2.3%); short patch gains of 1.48/0.57/0.67% form a composite, not a separate direct +2.7% A/B. **TRACE** launches **1,105→960.7/token**. Exact P2d (both mix+norm and controller+norm fusions) instead added **0.53 ms GPU busy/token**, **44.32→43.80 tok/s**.
 - **Why:** successful fusions removed small boundaries; larger fusions serialized producers or reduced parallelism. Pinned spin cut isolated round trip **41.5→22.2 µs** but worsened token p10. Different empty-graph probes disagreed and did not establish an engine win.
 - **Revisit:** only an exposed dependency with equivalent reduction/FMA semantics and retained parallelism; verify untraced timing, not launch count alone. Desktop stalls were observed, but MES/preemption as their cause remains UNVERIFIED.
 - **Evidence:** [experiments and direct comparison](2026-11-23-inkling2-decode-launch-bound.md#experiment-log), [throughput-cycle rejected conv fusion](2026-11-23-inkling2-decode-throughput.md#experiment-log).
@@ -290,9 +290,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 ### H-router-warming — useful cache hints can still slow the engine
 
 - **Verdict:** rejected.
-- **Conditions:** native donor RECON, Tideglass v2.1 W1, 65,600-row RESTORE, fully registered 8.1 GiB mapping and zero major faults during GEN.
-- **Result:** **MICRO/SIM** packed predictor reduced ~37–40→6–7 µs, estimated join-limited savings 0.65–0.76 ms/token. **E2E** always-on ABBA **32.85/32.38/32.92/32.69 ID/s**, cross-orientation **−1.4%/+0.7%**, all 257 IDs equal; ~15.1 GB extra host reads per 256 steps.
-- **Why:** CPU helper contended for the same RAM/current CPU branch. Apparent cache/predictor wins and diagnostic within-block savings did not become a total gain.
+- **Conditions:** native donor RECON, Tideglass v2.1 W1, 65,600-row RESTORE, fully registered 8.1 GiB mapping and zero major faults during GEN. Live prediction/reading ran on the main host thread during router wait, without a separate helper.
+- **Result:** **MICRO** packed predictor reduced ~37–40→6–7 µs; **EST** join-limited savings 0.65–0.76 ms/token from the CPU-only harness. **E2E** always-on ABBA **32.85/32.38/32.92/32.69 ID/s**, cross-orientation **−1.4%/+0.7%**, all 257 IDs equal; ~15.1 GB extra attempted cache-line reads per 256 steps, not measured memory-controller traffic.
+- **Why:** the separate **MICRO** CPU-only experiment showed an early helper slowing the current CPU branch. The live schedule was different: its extra reads and mixed engine result do not establish why no consistent E2E gain appeared.
 - **Revisit:** measured late-window bandwidth without producer interference; current result does not reject all CPU-late strategies or establish a cold-start benefit.
 - **Evidence:** [predictor, registration and engine controls](native-donor-recon/router.md).
 
@@ -300,7 +300,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Verdict:** partial.
 - **Conditions:** native donor RECON, Tideglass v2.1 2K mixed W1 capture and HIP DMA leaves; no engine speculative-H2D integration.
-- **Result:** **TRACE** previous-visit top-four cold hints had **38.2% recall / 83.8% precision**, **146.8 MB/token**, 23.8 MB wasted. **MICRO** batch DMA added **0.38–0.39 ms** vs native loop; packing 14 experts cost **3.04/4.19 ms** without/with CPU contention before DMA. **SIM** deadlines omitted bus contention.
+- **Result:** **SIM on TRACE** replay of hypothetical previous-visit top-four cold hints gave **38.2% recall / 83.8% precision**, projected full payload **146.8 MB/token**, including 23.8 MB wrong—not actual speculative H2D traffic. **MICRO** batch DMA added **0.38–0.39 ms** vs native loop; packing 14 experts cost **3.04/4.19 ms** without/with CPU contention before DMA. **SIM** deadlines omitted bus contention.
 - **Why:** donor Python-copy savings did not transfer to native C++; a follower with >21 ms slack does not expose the same critical wait. Better recall by filtering before top-K spent much more bandwidth.
 - **Revisit:** show real late consumer wait and net overlap after false bytes, packing and RAM/PCIe contention, not only predictor accuracy or byte parity.
 - **Evidence:** [capture, DMA and deadline replay](native-donor-recon/transfers.md), [local/donor differences](native-donor-recon/differential.md).
@@ -374,7 +374,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Verdict:** partial.
 - **Conditions:** full-history V4-refit, Q8 K, Tideglass v2.1; fixed-placement reader vs reinvested expert budgets distinguished; K256 combo separate from dense V4.
-- **Result:** **E2E/TRACE** near-199K backing saved **769.5 MiB**, but dense V4 global cost **10.667→13.259 ms/token** in one held-placement trace. Combo screens helped selected tasks; broader natural combo+H2 stayed 3/4 and lost a different case. Bounded compact prefill **76.95→152.43 s** before H2 mitigated it.
+- **Result:** **E2E/TRACE** near-199K backing saved **769.5 MiB**, but dense V4 global cost **10.667→13.259 ms/token** in one held-placement trace. Combo screens helped selected tasks; broader natural combo+H2 stayed 3/4 and lost a different case. Separately, cold **64K TTFT** was **76.95→152.43 s**, installed native control→K256 + V4 + funded SWA with the bounded mixed reader—not isolated V4 prefill time.
 - **Why:** unpack/instruction cost can outweigh bandwidth savings; funded whole experts reduce CPU-late work, while a different trajectory can dominate total time. Affine lower operator error did not recover lost grades and cost capacity/RESTORE time.
 - **Revisit:** a faster reader plus matched budget, cold prefill, warm tools and independent quality gates. Service retained dense global Q8, not the headline experimental combo rate.
 - **Evidence:** [physical measurements](2026-11-25-adaptive-global-kv/physical-table.md), [codec comparison](2026-11-25-adaptive-global-kv/hybrid-kv.md), [production outcome](2026-11-25-adaptive-global-kv/production.md).
@@ -456,8 +456,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 ### H-dspark-shortlist — a cheap head does not repair verifier or proposal quality
 
 - **Verdict:** partial.
-- **Conditions:** donor RECON, DSpark Q8_0/F16 head, target unsloth Q4_0 (not Tideglass), 32K global-ID shortlist.
-- **Result:** **MICRO** three-row head **1.111→0.205 ms warm**, **1.704→0.554 ms evicted**; replay JSON first-match **65/78→59/78**. **E2E** attached W1 **16.38 ID/s**, K≤2 **12.71**, K≤7 **14.33**; both speculative modes first differed at output 60.
+- **Conditions:** donor RECON, DSpark Q8_0/F16 head, target unsloth Q4_0 (not Tideglass). Three distinct experiments: indexed 32K projection leaf, masked-full-head proposal replay and a separate Dynamic K engine control.
+- **Result:** **MICRO** three-row indexed head **1.111→0.205 ms warm**, **1.704→0.554 ms evicted**. **SIM** masked full-head replay on common serial JSON history: first-match **65/78→59/78**, no shortlist speed measurement. Separately, **E2E** Dynamic K control: attached W1 **16.38 ID/s**, K≤2 **12.71**, K≤7 **14.33**, both speculative modes first differed at output **60 (1-based)**. That control did not measure an integrated shortlist or its E2E effect.
 - **Why:** shortlist normalization changes confidence/proposals; preserving global IDs and leaf values cannot make the target verifier W1-equivalent. Zero-copy avoids an extra shortlist-weight allocation, not the entire drafter footprint.
 - **Revisit:** exact live verifier, then common-history proposal quality and complete-round cost before changing K or vocabulary.
 - **Evidence:** [shortlist micro/replay/engine checks](native-donor-recon/dspark.md).
@@ -467,9 +467,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Verdict:** partial.
 - **Conditions:** five native DFlash2 profiles; fixed 709-slot zero-swap billing vs natural 2 GiB reserve/live swaps and SSE are distinct regimes.
 - **Result:** **E2E** fixed billing loaded W1→K3 **40.33→33.73 s**, 643 equal IDs and 118/118, but p90 **45.6→104.2 ms**. With natural reserve all five draft profiles lost short reasoning throughput to W1; live 64K coding **18.90→24.32 s**, same 350 IDs/grade. Interactive P4 failed; production W1 retained.
-- **Why:** replay on backend transitions, draft footprint, cadence and commit cost dominate outside stable maps. Exact attention leaves (−14–17%) and offline proposal rankings do not predict SSE. Normal cold-prefill W1/W1 parity itself failed one control at ID 92.
+- **Why:** replay on backend transitions, draft footprint, cadence and commit cost dominate outside stable maps. **MICRO** standalone full-SWA replay reduced all-proposal wall time **14–17%**; separately, **TRACE** attention compute **3.87→2.25 ms**. Neither that replay nor offline proposal rankings predict live SSE. Normal cold-prefill W1/W1 parity itself failed one control at ID 92.
 - **Revisit:** independently reproducible prefill baseline, qualified live verifier and natural-reserve time-to-correct with p90 limits; no LoopCD warm-state qualification follows from these tests.
-- **Evidence:** [DFlash2 checkpoint and finish-line decision](2026-11-26-native-dflash2.md).
+- **Evidence:** [DFlash2 checkpoint and finish-line decision](2026-11-26-native-dflash2.md), [standalone proposal and attention timings](../../rdna2-rnd/dflash2/native/opt/README.md#rx-6700-xt-gfx1031-results).
 
 ### H-weight-transplant — valid tensor replacement did not establish a better model
 
