@@ -1,0 +1,490 @@
+# Hypothesis Ledger
+
+Reusable findings from the [goal archive](README.md), consolidated on 2026-11-29. This is an
+index of decisions and their evidence, not a new goal, experiment queue or replacement for the
+reports. No new inference runs were made for this consolidation. Stable `H-` IDs name mechanisms;
+update an entry when comparable evidence changes it, retaining the old conditions and links.
+
+## Reading the ledger
+
+- **Verdict:** `accepted` within the stated conditions; `rejected` for the tested mechanism and
+  conditions, not forever; `partial` for a bounded win or incomplete qualification; `inconclusive`
+  where the evidence cannot decide. Completed research can have a rejected or inconclusive result.
+- **Evidence:** **E2E** = full engine/protocol/service path; **MICRO** = isolated operator;
+  **TRACE** = instrumentation/captured state; **SIM** = replay/oracle/model using recorded inputs;
+  **EST** = extrapolation; **UNVERIFIED** = untested assumption or explanation. A source reading
+  establishes dependencies, not timing. A fixed-input replay does not establish live performance.
+- Unless stated otherwise, local GPU measurements used **RX 6700 XT 12 GiB (`gfx1031`) + Ryzen
+  7 5700X**, HIP, eight CPU workers. This is evidence on one RDNA2 card, not a family-wide test.
+  Model names below matter: UD-Q4_K_XL, UD-IQ4_XS/NVFP4, Bartowski Q4_0 H0, Tideglass v2.1/v3 and
+  Ablit49 are different baselines. The 13 Nov Qwen work is historical and outside current scope.
+- TG/tok/s/ID/s concern generated IDs; PP concerns prefill. Separate cold start, RESTORE, TTFT,
+  inter-token latency, total time to a **correct** result and success rate. A capped or wrong answer
+  has no time-to-success. Grades such as 118/118 count grader checks, not independent tasks.
+- Greedy ID agreement is weaker than full-logit/state parity. Fixed-placement parity is weaker
+  than live equivalence. Changing CPU/GPU assignments can change arithmetic, even on forced IDs.
+  Do not sum gains or trace spans from different series; trace gaps are not proven CPU stalls.
+
+## LoopCD handoff — prepared research, not a started implementation goal
+
+### H-loopcd-hidden — a local task signal, not a qualified warm policy
+
+- **Verdict:** partial.
+- **Conditions:** Tideglass v2.1, native pilot, Hidden α=.35 immediately before visit 42; two held-out billing seeds, frozen placement, no drafter, cold rebuilds with zero prefix reuse.
+- **Result:** **E2E** all four billing runs naturally reached 118/118; READY-to-grade stock→Hidden **25.617→24.587 / 26.149→23.431 s**, final turns **382→354 / 378→309 IDs**. This is shorter successful output on two samples, not a higher pass rate or faster token step. Short JSON screen improved 4/5→5/5, but had initial stock/off drift.
+- **Why:** **TRACE** on an identical 68-ID prompt, Hidden changed new KV/conv only at coda visits 42–47, including routes, despite the same next ID. A guided terminal row cannot silently become an ordinary interior prompt row.
+- **Revisit:** explicit canonical replay/checkpoint contract for warm extend, SAVE/RESTORE and speculative rollback; then independent tasks and repeated time-to-correct comparisons. No such qualification is recorded here.
+- **Evidence:** [native pilot, state and linked tools](native-donor-recon/contrast.md#native-quality-state-and-proposal-test), [qualification](native-donor-recon/qualification.md).
+- **Tags:** pre-coda blend, terminal state, prefix reuse, policy change.
+
+### H-loopcd-logits — a different target policy, not an exact decode speedup
+
+- **Verdict:** partial.
+- **Conditions:** native Skip-Coda Logits pilot reads weak hidden before visit 30, same Q6_K head/softcap, strong coda still runs; fixed α=.25, β=.1, adaptive α_eff=α(1−p_max).
+- **Result:** **E2E** fixed/adaptive stayed at 4/5 in the short screen; fixed truncated on the frozen JSON repeat, adaptive answered at the cap. Tool-fixture off **34.43/34.69 ms/ID**, fixed **36.22/37.22**, adaptive **35.83/36.46**; single legs, not speed qualification. **TRACE** off/adaptive SAVE matched on one common history; later changed tokens need not preserve state.
+- **Why:** logit contrast, Hidden and a canonical independent reference branch are different mechanisms. The native pre-restart readout does not prove equivalence to a donor reference-coda implementation. Adaptive here scales contrast, not draft K.
+- **Revisit:** define the exact donor/operator contract and full-vocabulary normalization, then assess task outcome and total cost separately from serial-target verifier equivalence.
+- **Evidence:** [pilot and APC boundaries](native-donor-recon/contrast.md), [donor/local qualification](native-donor-recon/qualification.md).
+- **Tags:** APC, weak readout, policy identity, reference coda.
+
+### H-paired-q6k-head — share the read before adding indexed APC
+
+- **Verdict:** partial.
+- **Conditions:** real GGUF Q6_K weights, surrogate weak activations, W1 HIP-event leaf; both normalized inputs ready. Includes quantization, stock softcaps and APC apply, not obtaining weak hidden, sampling or verification.
+- **Result:** **MICRO** separate→paired heads **2.089→1.123 ms warm**, **2.557→1.692 ms** after 96 MiB eviction; all **400,116** raw scores matched separate W1 projections.
+- **Why:** paired rows share head-weight reads. This is a better baseline than two independent projections, not a 2× decoder improvement.
+- **Revisit:** start an integrated Logits comparison with paired dense as the simpler reference; measure task impact before adding indexed machinery.
+- **Evidence:** [paired and indexed GPU proof](native-donor-recon/contrast.md#a-cheaper-weak-readout-specific-to-skip-coda-logits).
+
+### H-indexed-apc — skip only weak rows excluded by the strong mask
+
+- **Verdict:** partial.
+- **Conditions:** native dense APC reference, finite strong logits, β>0; shortlist from strong `z ≥ max(z)+log β`, global IDs and full strong denominator preserved; dense fallback and α=0/β=0 semantics required.
+- **Result:** **MICRO** indexed vs paired saved **46/138 µs warm/evicted** (4.1/8.2% of the head); full **200,058-logit** vectors matched in 13 checks. **TRACE** β=.1 left 1–11 survivors on 229 archived strong rows, yet excluded up to **21.3% probability mass**.
+- **Why:** weak scores cannot affect strong APC eligibility. Renormalizing adaptive p_max over survivors is wrong; a top-1 mask does not justify omitting weak values for logprobs or arbitrary sampler modes. Initial fused cap/apply was rejected for a 1-ULP difference.
+- **Revisit:** only after integrated paired-dense guidance is useful; qualify changed histories, nonfinite inputs, reduction order and all downstream semantics. Leaf parity is not sampled-trajectory or donor parity.
+- **Evidence:** [APC screen and exact GPU leaf](native-donor-recon/contrast.md#a-cheaper-weak-readout-specific-to-skip-coda-logits).
+
+## Numerical and measurement contracts
+
+### H-visit-state — shared weights do not imply shared recurrent history
+
+- **Verdict:** accepted.
+- **Conditions:** native Inkling's 24 physical layers / 48 visits, three core passes, visit-indexed KV and convolution state.
+- **Result:** source/lifetime analysis establishes bank publication at visits 18 and 30; the banks survive the consuming pass, while live depth is overwritten. Coda uses live pass-3 residual/depth, not message banks. **UNVERIFIED** for any speed gain from changing pass count or introducing a reference branch.
+- **Why:** `depth_[2]` cannot alias the immutable bank; moving work across `head`/MoE/`tail` must preserve each visit's consumers and state. Six physical coda layers are not logical visits 18–23.
+- **Revisit:** any change to pass scheduling, reference-state reuse or prompt/terminal-row interpretation needs a fresh dependency/state proof.
+- **Evidence:** [loop lifetime graph](arch-decode-recon/loop/loop-dependency-graph.md), [architecture reference](../INKLING2.md).
+
+### H-backend-arithmetic — moving an expert changes more than the final sum
+
+- **Verdict:** accepted.
+- **Conditions:** Tideglass v2.1 Q4 paths, captured real row at visit 6; CPU AVX2 vs native GPU, not just reordered top-eight IDs.
+- **Result:** **MICRO/TRACE** matching activation codes still gave **1,152/1,152** differing gate rows on the real fixture. CPU-reference HIP pack+gate/up **22.878 µs** vs native **14.190 µs**; SiTU still differed in 58/1,152 FP32 words. No complete exact backend transplant was qualified.
+- **Why:** rounding, Q8_1 half-rounded sums/affine correction, FMA/reduction trees and libm/OCML differ. Preserving the final expert-add order alone cannot reconcile them.
+- **Revisit:** only with explicit arithmetic and aggregation contracts covering mixed CPU/GPU routes and all formats; do not claim reinvested-VRAM placement is exact from unchanged greedy IDs.
+- **Evidence:** [first divergence](arch-decode-recon/arithmetic/README.md), [CPU-reference HIP costs](arch-decode-recon/arithmetic/cpu-ref-rx6700xt.md).
+
+### H-live-verifier — fixed multirow parity does not establish serial-policy parity
+
+- **Verdict:** accepted.
+- **Conditions:** DSpark and DFlash2, live follower with changing residency; compare against the same attached W1 target/policy, not only a frozen-map verifier.
+- **Result:** **E2E/TRACE** DSpark fixed geometry fixes gave exact kept-row logits/state, yet live speculation still diverged; a conservative unchanged-map screen found **zero** width≥2 windows in three traces. DFlash2 later required both exact router/attention arithmetic and per-route backend checks with prefix commit/W1 replay.
+- **Why:** W1 may change placement before every next token; a window shares choices and can count rejected rows in history. Epoch changes the W1 policy; it does not permit ignoring a real backend transition. SAVE does not preserve arbitrary past placement or draft rings.
+- **Revisit:** qualify live W1-equivalent verifier, repair, commit, `keep()` and rollback before acceptance/cadence tuning; a LoopCD target needs its own serial reference and guided-state gates.
+- **Evidence:** [DSpark disk verifier](2026-11-24-inkling2-dspark-disk.md#verifier-measurements), [exact DSpark closeout](2026-11-24-inkling2-dspark-exact-throughput.md#closeout), [DFlash2 checkpoint](2026-11-26-native-dflash2.md#checkpoint).
+
+### H-baseline-noise — warmup and tracing can exceed a small candidate gain
+
+- **Verdict:** accepted.
+- **Conditions:** Tideglass v2.1 architecture RECON, 2K live serial baseline and separate traces; no candidate between A/A arms.
+- **Result:** **E2E** first 2K **32.86 tok/s**, warmed median **42.61**; four A/A deltas **+0.64…+1.62%** without an engine change. **TRACE** three first-run intervals accounted for 22.8% of that window; their cause was not established. The timing hook/capture itself perturbed execution.
+- **Why:** first-run tail, placement, host scheduling and instrumentation affect the denominator. An event bracket can include queued/host work; GPU union and CPU spans overlap.
+- **Revisit:** fresh same-day A/A and untraced mirrored pairs on the actual workload. The observed 1.62% is not a universal noise ceiling or a controlled cold/warm causal result.
+- **Evidence:** [baseline review](arch-decode-recon/review-baseline.md), [trace review](arch-decode-recon/review-architecture.md).
+
+## Prefill and serial compute
+
+### H-growing-kv — charge actual history before sacrificing expert residency
+
+- **Verdict:** accepted.
+- **Conditions:** initial UD-Q4_K_XL, 200K capacity, Q8 KV; final bundle also changed batch 32→512, MMQ and trained profile.
+- **Result:** **E2E** cold 2K PP **30.9→248.4 tok/s**, forced short TG **14.37→21.98**; resident experts roughly **292→1,004**. These are bundle results, not the isolated effect of growing KV.
+- **Why:** allocating whole 200K KV on a short sequence needlessly displaced expert weights; larger batched MMQ separately amortized work.
+- **Revisit:** account for real KV growth, mapping grains and resulting slots at each length; short-context residency does not predict near-cap performance.
+- **Evidence:** [final paired results](2026-11-21-inkling2-rdna2-throughput.md#final-paired-results).
+
+### H-flash-direct-stage — optimize attention and host weight delivery separately
+
+- **Verdict:** accepted.
+- **Conditions:** early UD-IQ4_XS, final flash + batch 2048 + registered direct staging vs batch 512 baseline; Q8 KV.
+- **Result:** **E2E** cold PP **2.54× at 2K / 3.55× at 8K**, short TG **−2.9%**. **TRACE** baseline 8K attention was 24.8 of 34.4 summed GPU seconds; after flash, 1.31 of 1.74 GPU-idle seconds occurred between staging copies. Direct registration pinned about **8.2 GiB** of file cache and hurt the first tiny request.
+- **Why:** `mmap→pinned` host copies, not DMA bandwidth alone, became exposed after attention accelerated. Compensation in the attention denominator mattered for dominant-key error.
+- **Revisit:** separate first registration, cold/hot file cache and actual scheduling. No full-200K E2E qualification came from the early 8K series.
+- **Evidence:** [prefill evidence and completion](2026-11-21-inkling2-prefill-attention.md#checkpoint-history).
+
+### H-prefill-pipeline — earlier upload paid more than a faster isolated activation
+
+- **Verdict:** accepted.
+- **Conditions:** UD-IQ4_XS, 22 Nov uncached prefill ABBA, independent profiles, warmup; final bundle vs `ab8507f1`, not one isolated patch.
+- **Result:** **E2E** PP 2K/8K/16K/32K/64K **763.6→991.9 / 736.2→937.4 / 695.0→883.1 / 628.4→779.8 / 517.7→627.7 tok/s**; HTTP 8K TTFT **12.654→9.789 s**. **TRACE** early uploads changed 8K kernel/DMA overlap **8.4→2,106.6 ms** with similar work. Separate state trim/packing/first-touch gains apply to other request phases, not extra steady-state percentages.
+- **Why:** upload before router submission hid delivery behind existing compute. Down-tail zero skipping, selective FP32 GEMM and exact OWNED16 flash provided smaller independent wins. A SiTU→D4 leaf **0.988→0.587 ms** instead caused **2.4–3.2% E2E loss** and was rejected.
+- **Revisit:** actual overlap and host scheduling on new workloads. Checkpoint cadence made last-chunk rebalancing a no-op in 1,479,981 CPU cases; fewer kernels or smaller resource counts alone did not predict speed.
+- **Evidence:** [final measured account](2026-11-22-inkling2-prefill-e2e.md#final-measured-account), [mechanism and rejected experiments](2026-11-22-inkling2-prefill-e2e.md#checkpoint-history).
+
+### H-nvfp4-mmq-eligibility — restore the existing batched path before tuning kernels
+
+- **Verdict:** accepted.
+- **Conditions:** unmodified `Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf`, 28 Nov, same ELF off vs MMQ+lean+scale-bits; explicit→auto separately qualified.
+- **Result:** **TRACE** `Mmq::fits()` rejected NVFP4 gate/up on **44/48 visits** without opt-in, despite compiled kernels. **E2E** 2K **141–142→1,094–1,098 tok/s**, 10,865 fresh **139–143→953–956**; 34K tool workflow **418.91→46.17 s** to correct. Explicit-on→auto matched **72 IDs and full STRSESS** at frozen placement.
+- **Why:** automatic RDNA2 eligibility restored existing W4A8 MMQ, not a newly faster W1 kernel. Ablit49 down is IQ4_NL/Q5_1, not NVFP4. <32-row calls still fall back; registration and hot append scheduling remain separate costs.
+- **Revisit:** inspect actual dispatch before new kernel work; adaptive small-batch launchers, disabling CPU share and lower thresholds did not qualify. Auto means env unset; explicit `STRATA_HIP_NVFP4_MMQ=0` still forces off.
+- **Evidence:** [cause and restored baseline](2026-11-28-native-nvfp4-mixed-prefill.md#production-cause-and-restored-baseline), [agent and rejected kernels](2026-11-28-native-nvfp4-mixed-prefill.md#agent-result-via-the-loopback-api).
+
+### H-initial-decode-bundle — launch, attention and misses were simultaneous limits
+
+- **Verdict:** accepted.
+- **Conditions:** early UD-IQ4_XS, flash/direct stage fixed; new decode path plus swaps 0→64 and reserve 3072→2048 MiB.
+- **Result:** **E2E** forced short **21.76/21.97→38.47/38.36 tok/s**, 16K **18.02/17.45→31.81/30.65**. **MICRO/TRACE** mix **21.9→4.8 µs**, launches **2,703→1,830/token** in stage 1. On-path checks then used bounded top-1/probability tolerances, not today's full-bit contract.
+- **Why:** register-resident reductions, split-key attention and a warmer expert set removed different bottlenecks. The final 1.76× cannot be credited to one kernel.
+- **Revisit:** use a current model/baseline; early 190K attention leaf timings did not establish early 200K decode performance.
+- **Evidence:** [final pair](2026-11-21-inkling2-decode.md#final-pair), [checkpoint history](2026-11-21-inkling2-decode.md#checkpoint-history).
+
+### H-dense-grouping — fuse independent projections, not dependent outputs
+
+- **Verdict:** accepted.
+- **Conditions:** early IQ4_XS and later Bartowski Q4_0; shared-input projection segments preserve their dot/reduction semantics.
+- **Result:** **E2E** early grouped projections/head median gains **4.8% short / 4.7% 16K**. Later Q4_0 four-row slots plus grouped dense direct final A/B **47.930→51.325** short, **37.206→38.140** restored 64K. These are different series, not additive gains.
+- **Why:** fewer launches amortize small independent projections. Attention output `o` depends on attention; Tideglass front Q8 projections were already grouped, leaving only **EST +0.56%** even if singleton work and adjacent pauses disappeared for free in one trace.
+- **Revisit:** only on an actually ungrouped compatible shape; do not infer new work from historical launch counts. Packed duplicate Q8 weights saved a leaf but cost ~540 MB and were rejected.
+- **Evidence:** [early dense completion](2026-11-21-inkling2-dense-decode.md#completion), [Q4_0 direct A/B](2026-11-24-inkling2-q4-0-decode.md#direct-end-to-end-comparison), [Tideglass dense no-go](arch-decode-recon/dense/README.md).
+
+### H-edge-residency — account for once-visited edges, not only core frequency
+
+- **Verdict:** accepted.
+- **Conditions:** early IQ4_XS follower; 12 once-visited physical edge layers vs repeatedly visited core, ordinary live swaps.
+- **Result:** **TRACE** edges caused ~80% of 3.1 ms/token CPU wait while core held ~1,200 of ~1,330 slots. **E2E** edge weight ×2 alone screened **39.07→40.15** short and **30.87→32.65** at 16K; PP **679.7→662.2** in that single-pass screen.
+- **Why:** repeated core use biases ordinary recency toward already-resident layers; one more hit there can be cheaper than avoiding an edge co-miss.
+- **Revisit:** remeasure with current model and memory budget. Later ×1/×4/×8 alternatives were not consistently better than ×2; this is not proof of an optimal static weighting.
+- **Evidence:** [decode-stalls checkpoints](2026-11-21-inkling2-decode-stalls.md#checkpoint-history), [historical policy reconstruction](arch-decode-recon/historical-experiment-map.md).
+
+### H-coalesced-attention — repair access layout before adding read-ahead
+
+- **Verdict:** accepted.
+- **Conditions:** early Q8_0 decode attention on gfx1031; FP16 remained on its old path.
+- **Result:** **MICRO** cold full 16K **1.061→0.438 ms/visit**, 190K **6.733→2.197**. **E2E** one 16K series gained ~13% over its stage-1 baseline; final mixed patch set gained 14.2% short / 23% 16K but lost 3.1% PP. The 190K result was a leaf, not full-engine timing.
+- **Why:** eight lanes per key replaced strided KV reads. V read-ahead alone improved some long shapes but worsened 200-key timing **0.043→0.061 ms**.
+- **Revisit:** validate actual layout and key count. Later DPP/rolling leaves and raw-ring wins did not automatically improve the live staged engine.
+- **Evidence:** [decode-stalls history and final account](2026-11-21-inkling2-decode-stalls.md#checkpoint-history), [later H2 tests](native-donor-recon/kernels.md).
+
+### H-core-pinning — routing waits are not all removable host idle
+
+- **Verdict:** rejected.
+- **Conditions:** IQ4_XS short serial decode; pin two/four core layers, with CPU or device router; ordinary and matched 5,600 MiB arena series kept separate.
+- **Result:** **E2E** no stable gain; matched-cap four-layer device path **33.55–33.76** vs ordinary **34.63–35.62 tok/s**. Core already held ~97–105 of 128 experts per chosen layer. **TRACE** a 4.46 ms router-event wait included preceding GPU work.
+- **Why:** pinning consumed general cache slots to remove few misses; device routing did not remove the queued work before the event.
+- **Revisit:** substantially different residency or a measured removable dependency, not merely a long host wait marker.
+- **Evidence:** [three-way MoE test](2026-11-21-dspark-decode-speed.md#the-three-way-moe-test).
+
+### H-host-memory — warm operator speed is not the cold expert critical path
+
+- **Verdict:** accepted.
+- **Conditions:** early IQ4_XS file-cache experiments and later Q4_0 CPU expert tests on 5700X.
+- **Result:** **E2E/TRACE** with ~0.7 GB of GGUF missing from cache, **37.7 tok/s / 8.3 ms CPU span** vs **46.7–47.3 / 4.1–4.2 ms** after reading it. **MICRO** later Q4_0 CPU payload **44.7 GB/s** vs checksum read **46.0 GB/s**. Paired/fused/warm AVX2 leaf changes did not establish repeatable engine gains.
+- **Why:** RAM bandwidth, concurrent packing/DMA and co-miss count matter more than a hot single-expert instruction win. CPU-worker increases did not reliably improve these memory-bound paths.
+- **Revisit:** compare cold/warm weights and full registration, major faults, CPU-share policy and concurrent GPU production; do not attribute cache-state improvements to a kernel patch.
+- **Evidence:** [page-cache effect](2026-11-21-inkling2-decode-stalls.md#checkpoint-history), [Q4_0 CPU tests](2026-11-24-inkling2-q4-0-decode.md#checkpoint-evidence), [64K rejected leaves](2026-11-25-tideglass-exact-64k-decode.md#evidence-and-next-checkpoint).
+
+### H-launch-fusion — preserve producer parallelism, not just arithmetic
+
+- **Verdict:** partial.
+- **Conditions:** 23 Nov IQ4_XS launch-bound cycle; norm+pack, cached sum in conv and router pinned-copy fusions vs their parents; no graph integration.
+- **Result:** **E2E** direct all-off→all-on 16K **41.84→42.81 tok/s** (+2.3%); short patch gains of 1.48/0.57/0.67% form a composite, not a separate direct +2.7% A/B. **TRACE** launches **1,105→960.7/token**. Exact P2d controller+norm fusion instead added **0.53 ms GPU busy/token**, **44.32→43.80 tok/s**.
+- **Why:** successful fusions removed small boundaries; larger fusions serialized producers or reduced parallelism. Pinned spin cut isolated round trip **41.5→22.2 µs** but worsened token p10. Different empty-graph probes disagreed and did not establish an engine win.
+- **Revisit:** only an exposed dependency with equivalent reduction/FMA semantics and retained parallelism; verify untraced timing, not launch count alone. Desktop stalls were observed, but MES/preemption as their cause remains UNVERIFIED.
+- **Evidence:** [experiments and direct comparison](2026-11-23-inkling2-decode-launch-bound.md#experiment-log), [throughput-cycle rejected conv fusion](2026-11-23-inkling2-decode-throughput.md#experiment-log).
+
+### H-lean-flash-h2 — distinguish exact scheduling from lower-precision arithmetic
+
+- **Verdict:** partial.
+- **Conditions:** 23 Nov IQ4_XS prefill donor-vector cycle, 32K engine timing, longer attention leaves; selected paths opt-in.
+- **Result:** **MICRO** exact lean flash 32K **160.1→131.7 ms**, then H2 **131.7→87.9 ms**; corresponding separate 32K E2E time reductions **4.9% / 9.2%**. H2 mean KL **0.00345**, top-1 **98.4%** on that comparison; it is not bit-exact. Full selected flag set reduced 32K prefill **43.28→~36.0 s**.
+- **Why:** schedulable DPP/far-loop instruction reduction preserved bits; packed-half QK/PV changed arithmetic. Forced occupancy, tile-local scaling and several unroll/branch variants regressed. A 196K attention speedup was not a full-200K engine result.
+- **Revisit:** precision-change quality gates separate from exact scheduling. H2's error was comparable to the measured FP32 reorder, not smaller than all residency noise; do not promote it as exact.
+- **Evidence:** [session-3 implementation](2026-11-23-inkling2-fork-vectors.md#session-3-log-implementation-newest-last-each-kept-step-is-the-next-baseline), [final account](2026-11-23-inkling2-fork-vectors.md#final-account-session-3).
+
+### H-nvfp4-mmq-scale-bits — optimize the measured dot phase without adding resource costs
+
+- **Verdict:** accepted.
+- **Conditions:** 23 Nov J64 NVFP4 batched gate/up and down-tail, same real inputs; separate from later serial scale-select and 28 Nov eligibility repair.
+- **Result:** **MICRO** gate/up **10.920→9.583 ms**, down-tail **~5.75→~4.88 ms**, bit checks passed. **E2E** final Release vs its immediate baseline 32K **34.912→34.470 s** (−1.27%, ABBA+BAAB), eight 32-ID sequences matched. Same-day 199K builds **385.164→374.381→369.126 s** were sparse per-build observations, not repeated statistical estimates.
+- **Why:** scale-bit handling reduced conversion work; aligned LDS reads alone improved a leaf but regressed combined with the accepted variant. Dot-phase timing ablation is diagnostic, not a directly removable fraction of wall time.
+- **Revisit:** new MMQ shape/format with exact output and engine checks; do not join the 580.5 s historical baseline to every later change as one matched series. Historical vs same-day token hashes differed even on the unchanged old binary.
+- **Evidence:** [checkpoints and 199K qualifications](2026-11-23-inkling2-next-levers.md#checkpoint-history).
+
+### H-nvfp4-scale-select — preserve arithmetic while simplifying scale selection
+
+- **Verdict:** partial.
+- **Conditions:** UD-IQ4_XS/NVFP4, Q8 KV, reserve 2 GiB, 64 swaps, no speculation; opt-in `e72e40d7`.
+- **Result:** **E2E** 2K+512 forced **45.91→46.29 tok/s** (+0.81%, 3/4 pairs); mirrored 1,006-position gain **0.65%**, interval **−0.09…+1.51%**. Four fixtures matched 96 greedy IDs each. **TRACE** NVFP4 slots **5.009→4.819 ms/token**. 64K effects were mixed.
+- **Why:** scale selection reduced static instructions 401→341 and EXEC branches 15→4 while preserving dot/FMA/tree. A separate VOP3/fixed-width leaf win did not improve E2E.
+- **Revisit:** a new NVFP4 shape or demonstrably exposed slot path; do not transfer this small bounded win to raw Q4_0 or Ablit49.
+- **Evidence:** [implementation checkpoints and completion](2026-11-24-inkling2-decode-implementation.md#checkpoint-evidence).
+
+### H-sampler-avx2 — exact full-vocabulary sampling is a separate optimization
+
+- **Verdict:** accepted.
+- **Conditions:** Tideglass v2.1 sampled HTTP, T=1 seed42, 65,536 input IDs, fixed actual placement/inputs; scalar remains the code-path default, AVX2 enabled in that service.
+- **Result:** **MICRO** masses, IDs and RNG matched in 2,808 cases per setting. **E2E** review **32.58→33.39 ID/s**, wall **89.087→88.633 s**; coding **35.41→36.30**, wall **141.854→140.189 s**. All **409/2,288** sampled IDs matched, p90 improved in both orientations.
+- **Why:** full-vocab draw accelerated, not greedy or cold prefill. The earlier 21 Nov sampler change preserved distribution but not necessarily same-seed IDs; do not conflate the contracts.
+- **Revisit:** active full-vocab settings on the actual workload; a greedy timing cannot measure this path, and truncated coding output did not establish patch correctness.
+- **Evidence:** [sampled decode and whole requests](2026-11-25-tideglass-agent-mode.md#checkpoint-sampled-decode), [earlier sampler](2026-11-21-inkling2-dspark.md#checkpoint-history).
+
+### H-exact-64k — several plausible leaf wins did not beat the live baseline
+
+- **Verdict:** rejected.
+- **Conditions:** Tideglass v2.1 exact greedy W1, 64K mixed/code, fixed 5,050 MiB cap, live swaps, 256 intervals; ≥1% gain beyond A/A required.
+- **Result:** **E2E** A/A spreads **1.19/1.32%**; no tested candidate qualified. Non-temporal staging leaf saved ~0.8 ms at 12 swaps, but engine **32.61→32.22 / 35.17→34.81 ID/s**, p90 worse. Early-down/SIMD had opposite signs by workload.
+- **Why:** **TRACE** exposed CPU-not-ready **8.96/6.01 ms/token**, mostly ≥3 CPU experts; sampled swap DMA finished before settlement. A presumed 0.41 ms sync gap mostly came from trace flush. The remaining opportunity is not proven removable by these leaves.
+- **Revisit:** a same-trajectory critical-path mechanism that survives untraced mirrored A/B; huge-page backing never reached the required representative condition, so its effect is unverified, not rejected.
+- **Evidence:** [evidence and closure](2026-11-25-tideglass-exact-64k-decode.md#evidence-and-next-checkpoint).
+
+### H-mixed-w1 — speed GPU products only where the CPU join can expose them
+
+- **Verdict:** accepted.
+- **Conditions:** Ablit49, raw NVFP4 GU + two-row/wave IQ4_NL down, `STRATA_INKLING_MIXED_W1=1`; **2–8 resident, ≤1 CPU expert** per serial visit. Q5_1 down, single expert and grouped/verify paths retain stock dispatch.
+- **Result:** **MICRO** 9,437,184 FP32 words matched. **E2E** matched-moving wire gains **2.88/1.99/3.22/1.24%** at 2K/4K/8K/64K restore, all **740 IDs** equal; frozen full logits/routes/SAVE also matched. Full 34K HTTP workflow was **~0.9% slower**, not a universal agent win.
+- **Why:** IQ4_NL reuses activation loads and removes inter-wave LDS while preserving arithmetic. ≥2 CPU-expert visits hide almost all faster GPU production; unrestricted kernels, selective spills and CPU-down rescheduling did not qualify. Q5_1 needs code sum, not a substituted `ds.y` term.
+- **Revisit:** different exposed join groups, with real formats and live backend checks; faster all-resident or CPU-affine leaves do not justify broadening the selected rule.
+- **Evidence:** [qualification and selected rule](2026-11-28-native-mixed-w1.md#qualification-of-the-two-projection-path), [final W1 and service limit](2026-11-28-native-mixed-w1.md#selected-rule-and-final-w1-comparison).
+
+### H-cold-expert-skip — removing one small cold contribution is a policy change
+
+- **Verdict:** accepted.
+- **Conditions:** Ablit49, policy d (`dacc440e`), serial decode only, no draft/exact verifier: with ≥2 cold experts skip at most one whose normalized route share is **strictly <12%**, no renormalization. Opt-in, not exact arithmetic.
+- **Result:** **E2E** served decode gains **8.0/15.8/12.3/10.4/6.9/16.7%** on 64K return/4K/2K/append/history/short restore; full 34K workflow **45.8→45.3 s**. Same eight-seed graded set **263/280→267/280**, not established quality improvement. **TRACE** 2K/8K exposed wait **3.960→2.677 / 4.089→2.709 ms/token**.
+- **Why:** skip before CPU admission removes work entirely; 2→1 cold also enables restricted mixed W1. Follower still sees original routing. KL tail exceeded placement jitter despite similar top-1; this is not exact or free quality.
+- **Revisit:** new tasks/long contexts need independent quality and latency controls; keep no-renorm and strict threshold semantics. Deployment guard tested activate/rollback/reactivate, then left the unit inactive/disabled as found—not a continuously running service claim.
+- **Evidence:** [mechanism and measurements](2026-11-28-cold-expert-skip.md#measurements-so-far-rx-6700-xt-gfx1031-ryzen-7-5700x-8-threads-rocm-713-ablit49-q8-kv), [rollout](2026-11-28-cold-expert-skip.md#rollout-r4), [request/model pin](cold-skip/request.md).
+
+### H-cold-skip-followup — more conservative or more aggressive is not automatically better
+
+- **Verdict:** rejected.
+- **Conditions:** follow-up against shipped d on Ablit49; f1 adds a second skip on ≥4-CPU late visits, f3 lowers early-visit threshold to 8%; late-only, renorm and broader skipping screened separately.
+- **Result:** **E2E** f1 forced 2K/4K/8K **+1.3/+0.1/+0.5% vs d**, below 2% gate; f3 **−1.3/−1.9/−1.7%**. f1 holdout KL p99 **0.043 vs 0.035**, 64K/tasks unverified; f3 calibration incomplete. No replacement deployed.
+- **Why:** extra work removal worsened error tails or offered too little speed; conservative early thresholds surrendered d's gain. Exact output-norm selection requires the contribution already computed, defeating the admission saving.
+- **Revisit:** a new selection mechanism with both material net speed and bounded quality, not another threshold chosen from a favorable short run. Later final table supersedes the earlier note that f1 speed was unmeasured.
+- **Evidence:** [closed next iteration and final report](2026-11-28-cold-expert-skip.md#next-iteration-closed-2026-11-29-no-candidate-beat-d).
+
+## Placement, prefetch and transfers
+
+### H-causal-placement — more hits need not repay map churn
+
+- **Verdict:** rejected.
+- **Conditions:** Tideglass v2.1 architecture RECON, 64K mixed and independent code holdout; fixed captured routes, same-byte budgets and explicit transfer debit.
+- **Result:** **SIM** frozen causal-32 net **+0.36 ms/token mixed / −1.02 code**; free transfers still missed the ≥2 ms gate on each request. Future oracle could save **2.64 ms/token** after pack debit, but requires future routes. No candidate engine speedup was measured.
+- **Why:** higher aggregate hit rate can leave costly simultaneous misses unchanged, or steal useful edge slots; copying replacements costs time. Debit was conservative/asymmetric and did not model live overlap.
+- **Revisit:** a stronger causal predictor on independent requests, then arithmetic/state gates and real E2E. Do not deploy an oracle or describe missing candidate timing as a measured zero effect.
+- **Evidence:** [placement replay](arch-decode-recon/placement/README.md), [causal holdout](arch-decode-recon/placement/causal-32-report.md), [independent review](arch-decode-recon/review-placement.md).
+
+### H-router-warming — useful cache hints can still slow the engine
+
+- **Verdict:** rejected.
+- **Conditions:** native donor RECON, Tideglass v2.1 W1, 65,600-row RESTORE, fully registered 8.1 GiB mapping and zero major faults during GEN.
+- **Result:** **MICRO/SIM** packed predictor reduced ~37–40→6–7 µs, estimated join-limited savings 0.65–0.76 ms/token. **E2E** always-on ABBA **32.85/32.38/32.92/32.69 ID/s**, cross-orientation **−1.4%/+0.7%**, all 257 IDs equal; ~15.1 GB extra host reads per 256 steps.
+- **Why:** CPU helper contended for the same RAM/current CPU branch. Apparent cache/predictor wins and diagnostic within-block savings did not become a total gain.
+- **Revisit:** measured late-window bandwidth without producer interference; current result does not reject all CPU-late strategies or establish a cold-start benefit.
+- **Evidence:** [predictor, registration and engine controls](native-donor-recon/router.md).
+
+### H-speculative-h2d — prediction, delivery and exposed wait are separate gates
+
+- **Verdict:** partial.
+- **Conditions:** native donor RECON, Tideglass v2.1 2K mixed W1 capture and HIP DMA leaves; no engine speculative-H2D integration.
+- **Result:** **TRACE** previous-visit top-four cold hints had **38.2% recall / 83.8% precision**, **146.8 MB/token**, 23.8 MB wasted. **MICRO** batch DMA added **0.38–0.39 ms** vs native loop; packing 14 experts cost **3.04/4.19 ms** without/with CPU contention before DMA. **SIM** deadlines omitted bus contention.
+- **Why:** donor Python-copy savings did not transfer to native C++; a follower with >21 ms slack does not expose the same critical wait. Better recall by filtering before top-K spent much more bandwidth.
+- **Revisit:** show real late consumer wait and net overlap after false bytes, packing and RAM/PCIe contention, not only predictor accuracy or byte parity.
+- **Evidence:** [capture, DMA and deadline replay](native-donor-recon/transfers.md), [local/donor differences](native-donor-recon/differential.md).
+
+### H-reclaim-safe — KFD eviction mitigation is not a blanket throughput win
+
+- **Verdict:** partial.
+- **Conditions:** original Q4_0 upload-stall investigation; opt-in before HIP init sets `GPU_PINNED_MIN_XFER_SIZE=1048576` and `HSA_USERPTR_FOR_PAGED_MEM=0` without replacing explicit values. Separate Ablit49 replay is not the same incident.
+- **Result:** **TRACE** USERPTR/SVM eviction retries overlapped long HIP waits; replay evictions **299→11**, retries **461→13**, longest wait **676→177 ms**. **E2E** cold 60,566 **71.05→70.98 s**, decode **17.84→18.12 s**. Frozen 72 IDs and full state matched; mitigation deployed opt-in.
+- **Why:** both allocation policies mattered; removing USERPTR alone left SVM behavior. The exact **571.709 s** production outlier lacked a driver trace and was not reproduced; mitigation does not establish its complete cause or eliminate every stall.
+- **Revisit:** driver-correlated waits under comparable pressure, not a generic faster-prefill claim. Ablit49 MMQ replay removed USERPTR allocations but total evictions could increase.
+- **Evidence:** [eviction evidence and production verification](2026-11-28-rdna2-expert-upload-stall.md#evidence), [separate MMQ incident](2026-11-28-native-nvfp4-mixed-prefill.md#cold-and-hot-timeline).
+
+### H-donor-h2-dpp — exact leaf speed is insufficient without engine gain
+
+- **Verdict:** rejected.
+- **Conditions:** native scalar H2 fetch and Q4 DPP prototypes, actual staged dispatch, gfx1031; no production integration.
+- **Result:** **MICRO** H2 direct ring **0.325→0.311 ms/visit**, compact V4 **11.266→11.419**; full H2 word/code checks matched. **E2E** scalar H2 **+1.0%/−1.3%** AB/BA, Q4 DPP timing deltas **+0.187/−0.087 ms/ID**, 161/161 IDs equal. Slab experiment won 0/70 pairs.
+- **Why:** occupancy, VGPR/barrier costs and the actual staged shape erased selected leaf gains. Identical integer dots still require the original FP32 final FMA/tree.
+- **Revisit:** a materially different deployed shape with enough exposed budget; synthetic four-row NVFP4 reuse is not automatically present in W1.
+- **Evidence:** [kernel and ISA checks](native-donor-recon/kernels.md).
+
+## KV, state and memory capacity
+
+### H-lossless-kv — cross-pass similarity did not yield useful exact capacity
+
+- **Verdict:** rejected.
+- **Conditions:** layout-1 full Q8 KV, five Tideglass mixed snapshots from 2K to 199,999 rows; exact codes and FP16 scale bits, including metadata/fallback.
+- **Result:** **MICRO** exact sampled round-trips passed. **EST** best practical aggregate savings **2.63%→0.80%** with length, far below 20%; matched allocation model only **0.78% near-cap**. A claimed 96→40 MiB difference disappeared to **40→40 MiB** under equal arena grouping.
+- **Why:** cross-pass entropy remained high; scales rarely matched; raw anchors and reference-chain/fallback costs consume the apparent similarity.
+- **Revisit:** genuinely different redundancy or layout with full accounting. This screen did not build a GPU codec or disprove all future lossless representations.
+- **Evidence:** [codec results](arch-decode-recon/kv/README.md), [independent extraction/denominator review](arch-decode-recon/review-kv.md).
+
+### H-controller-hoist — immutable bank work has a small measured budget
+
+- **Verdict:** partial.
+- **Conditions:** serial fused controller path, immutable banks across each core pass; separate live depth, norms and gain/forget dependencies.
+- **Result:** source analysis identifies hoistable bank RMS/query/message work. **TRACE** full controller-input dispatch **0.312/0.323 ms/token** at 2K/64K; even free removal gave **EST +0.86/+0.80%** on that traced wall. GPU hoist prototype/parity and E2E gain were not measured.
+- **Why:** bank-only hoisting leaves current RMS and dependent rank/controller work; splitting adds launches. Separately reducing message rank and then adding it changes FP32 order.
+- **Revisit:** enough measured bank-only cost or an exact producer fusion; do not use this bound to price deleting a whole core pass or changing loop semantics.
+- **Evidence:** [dependency graph](arch-decode-recon/loop/loop-dependency-graph.md), [cost/handoff](arch-decode-recon/loop/README.md).
+
+### H-compact-swa — reclaim duplicate storage without changing the operator
+
+- **Verdict:** accepted.
+- **Conditions:** exact Q8 compact SWA with per-visit ring `1023+t`, phase-preserving contiguous stage; borrowed scratch only after its last consumer; same backend placement for parity.
+- **Result:** **E2E** fresh 64K resident saving ~**170 MiB**; near-cap IDs and full SAVE matched under fixed decisions; DSpark Q8 gate **111/111**, later FP16 **35/35**, sampled deployment pairs **1,955/1,955 IDs**. General speedup was not established.
+- **Why:** one 1024 ring corrupts partial acceptance at width≥2; tree phase must survive gathering. Freed VRAM can fund experts, but CPU→GPU reassignment changes logits even when greedy IDs agree.
+- **Revisit:** qualify every new batch/verify/rollback geometry separately; distinguish byte-exact storage reclamation from changed-placement quality/performance.
+- **Evidence:** [ring invariants and gates](2026-11-25-exact-swa-memory-compaction.md), [production decision](2026-11-25-adaptive-global-kv/production.md).
+
+### H-recent-only-kv — fast fixed windows failed real tool trajectories
+
+- **Verdict:** rejected.
+- **Conditions:** dense vs W8K/W32K global attention, actual tool tasks at 129K/197K, not only repeated mixed text.
+- **Result:** **E2E** dense **6/6**, W8K **0/6** despite faster TG; W8K exhausted first-turn caps without a call. W32K variance task **8.30→12.93 s** even as TG improved. **TRACE** repeated text pages did not imply identical KV rows.
+- **Why:** old attention mass mattered during tool arguments, and even current-only failures prevent attributing all damage solely to inaccessible archive facts. Less per-token work can cause longer reasoning or no useful action.
+- **Revisit:** workload-specific approximation with real retrieval/agent gates; neither a top-1 match nor a physically smaller ring qualifies a general policy.
+- **Evidence:** [long-context tasks](2026-11-25-adaptive-global-kv/long-context-tasks.md), [physical backing vs scans](2026-11-25-adaptive-global-kv/physical-table.md), [wall decomposition](2026-11-25-adaptive-global-kv/wall-time.md).
+
+### H-k256-selector — fewer reads can help near-cap but do not free KV
+
+- **Verdict:** partial.
+- **Conditions:** resident full-history Q8, P128/K256 query selection on eligible W1 visits; prompt predictors/prefill remain dense; individual near-cap pairs, not release qualification.
+- **Result:** **E2E** 199K mixed **20.481→24.384 ID/s**, 129 equal IDs; current tool task **9.721→8.579 s**, 143 equal IDs. Index costs ~**48.8 MiB**, not a KV capacity saving. Later held-out reasoning could fail to finish despite higher TG; service left selector off.
+- **Why:** selection reduces reads, not full backing. Stronger task/mass signals differ across query/head groups; fixed IDs do not establish logits/retrieval equivalence. Cold 64K pair had almost no cadence saving.
+- **Revisit:** more independent near-cap tasks, cold/index-rebuild cost and whole-request qualification; do not extrapolate repeated mixed throughput to success rate.
+- **Evidence:** [direct Q8 pairs](2026-11-25-adaptive-global-kv/selector-near-cap.md), [cold pair](2026-11-25-adaptive-global-kv/selector-cold.md), [deployment rejection](2026-11-25-adaptive-global-kv/production.md).
+
+### H-v4-global — capacity savings and reader speed have different signs
+
+- **Verdict:** partial.
+- **Conditions:** full-history V4-refit, Q8 K, Tideglass v2.1; fixed-placement reader vs reinvested expert budgets distinguished; K256 combo separate from dense V4.
+- **Result:** **E2E/TRACE** near-199K backing saved **769.5 MiB**, but dense V4 global cost **10.667→13.259 ms/token** in one held-placement trace. Combo screens helped selected tasks; broader natural combo+H2 stayed 3/4 and lost a different case. Bounded compact prefill **76.95→152.43 s** before H2 mitigated it.
+- **Why:** unpack/instruction cost can outweigh bandwidth savings; funded whole experts reduce CPU-late work, while a different trajectory can dominate total time. Affine lower operator error did not recover lost grades and cost capacity/RESTORE time.
+- **Revisit:** a faster reader plus matched budget, cold prefill, warm tools and independent quality gates. Service retained dense global Q8, not the headline experimental combo rate.
+- **Evidence:** [physical measurements](2026-11-25-adaptive-global-kv/physical-table.md), [codec comparison](2026-11-25-adaptive-global-kv/hybrid-kv.md), [production outcome](2026-11-25-adaptive-global-kv/production.md).
+
+### H-kv-quant-v3 — codec error and projected speed do not qualify quality
+
+- **Verdict:** partial.
+- **Conditions:** real 197K Tideglass KV captures, WHT/known-norm V and K codec screens, isolated RDNA2 readers; native seal/prefill/verifier not integrated.
+- **Result:** **MICRO** 199K Q8 reader **1.338 ms**, LM6 **1.224**, LM4 **1.097**. **EST** V6 ~+4%, U4 ~+6–7% near-197K before integration; near-zero at 64K. **E2E** pooled controls **37/48**, V4 **14/24**, Fisher ~0.1: not established quality harm or safety. V6R remains a design, not a deployed codec.
+- **Why:** K needed roughly one more bit than V; WHT reduced V tail error and known norm removed scales. Teacher-forced KL did not rank downstream task outcomes. Small cohorts cannot bound a ten-percentage-point pass-rate loss.
+- **Revisit:** integrated native path and adequately powered free-running quality test (report estimated ~200 runs/arm), with same-day controls and storage-integrity checks.
+- **Evidence:** [codec, quality, reader and integration sections](2026-11-26-kv-quant-v3.md).
+
+### H-hot-cache — full-tip parking removes recomputation, not decoder work
+
+- **Verdict:** accepted.
+- **Conditions:** Tideglass v3 dense Q8 + exact compact SWA; full committed tips, semantic anchors, delta checkpoints, RAM tier and spill headroom; same-placement exactness gates separated from natural service tests.
+- **Result:** **E2E** 12-step suite TTFT sum **74.57→27.69 s**, hard suite **100.96→37.74 s**. Deep 197K return **3,780→1,023–1,106 ms** vs old spill, not 350×; **320–350×** compares with **357.5 s cold prefill**. Nine bounded GPU gates and full-state checks passed as specified in the source.
+- **Why:** retain committed assistant tip and nearby rollback state, deduplicate shared prefixes/SWA, pack chunks that fit narrow stage and avoid eager spill. Emitted-but-unfed or rejected rows are not committed state.
+- **Revisit:** measure actual L2 pressure and first post-decode SWA-save stall; lossy parking synergy remains EST and must not leak into the exact cache contract.
+- **Evidence:** [state geometry, gates, suites and deployment](2026-11-27-hot-session-cache-swa-replay.md), [current parking rules](../INKLING2.md#conversation-parking).
+
+### H-scratch-arena — spend disjoint lifetimes before lowering the stage blindly
+
+- **Verdict:** accepted.
+- **Conditions:** Ablit49, head/MMQ/MMVQ scratch alias and one-time fitted stage; equal physical-budget diagnostics separate from uncapped adaptive production. Four actual expert size classes, not one average slot.
+- **Result:** **E2E** scratch **−394.05 MiB**, reinvested **1,087→1,213 slots**, READY DRM **7,977→7,971 MiB** in matched-budget tests. **TRACE** forced 2K CPU rows **13,705→11,278**, exposed finish **5.333→4.195 ms/token**. Frozen logits/routes/SAVE and 66 IDs matched; reinvestment changes arithmetic.
+- **Why:** allocation uses the maximum of disjoint live views, not their sum; stage is sized once with safe fallback rounds. Simply shrinking stock stage **627.75→160 MiB** raised 2K TTFT **1,959→2,284 ms** despite more slots.
+- **Revisit:** new lifetime/consumer changes need HIP dependency and state gates, not only CPU byte simulation. No phase remapping or repeated host refill was part of this selected design.
+- **Evidence:** [design and equal-budget results](2026-11-28-unified-vram-arena.md#equal-budget-result), [actual-agent limits](2026-11-28-unified-vram-arena.md#what-the-agent-actually-finishes).
+
+### H-decode-stage-lease — retain hot owners at the boundary, not the whole lease
+
+- **Verdict:** accepted.
+- **Conditions:** Ablit49 serial W1 lease after 40 decode rows, drained follower/compute before prompt/checkpoint/resize; rank/promote equal-size hot bodies via D2D using existing recency rule. No new physical weight space.
+- **Result:** **TRACE** fitted→handoff CPU rows **11,278→10,022**, exposed finish **4.242→3.700 ms/token**, **3.557 ms** still on ≥2-CPU visits. **E2E** uncapped original→final gains **2.27/6.78/5.82%** on 4K/2K/97-fresh; vs already fitted, 2K **lost 1.67%**. No general time-to-correct improvement on full agent transactions.
+- **Why:** dropping all temporary owners loses recently useful experts; hot D2D handoff avoids host refill. Follower must be joined before lease expiry. Fixed-route simulation cannot predict changed live routes/quality.
+- **Revisit:** optimize co-miss groups without added churn; four worst physical layers explain only 22.4% of residual wait. Single-request gains do not qualify multi-turn lifecycle behavior.
+- **Evidence:** [handoff design, service A/B and audits](2026-11-28-unified-vram-arena.md#keeping-the-hot-owners-at-handoff), [residual limits](2026-11-28-unified-vram-arena.md#evidence-and-remaining-limit).
+
+### H-canonical-stage-retention — real avoided DMA did not repay native staging overhead
+
+- **Verdict:** rejected.
+- **Conditions:** Ablit49 MMQ canonical packet/retention prototypes, old stage budget and fixed-backend parity first, then moving/adaptive sharing. Not the accepted serial lease.
+- **Result:** **SIM** predicted −15.7% H2D; **TRACE/E2E** real retained packets **39.605→36.699 GiB**, but no steady TTFT win. Removing guards and using fenced host buffers improved only append128 in both nearest adaptive pairs; wide TTFT did not improve.
+- **Why:** guard/empty-channel and staging costs consumed saved copies; directly DMA'ing unregistered moving spans failed. A canonical expert body is not the native staged GU/down layout by pointer substitution.
+- **Revisit:** enough exposed transfer savings under actual adaptive CPU share and registration, including conversion/guard costs. Do not extrapolate the old-budget simulation to the smaller fitted pool.
+- **Evidence:** [design alternatives](2026-11-28-unified-vram-arena.md#design-and-alternatives), [real canonical MMQ and follow-up](2026-11-28-unified-vram-arena.md#first-rollout-and-post-rollout-screens).
+
+### H-more-workspace-reuse — verified extra capacity still regressed short restores
+
+- **Verdict:** rejected.
+- **Conditions:** follow-ups to deployed Ablit49 stage lease: ten prompt-buffer tails; separately in-place SiTU with original row stride. Neither was deployed.
+- **Result:** **E2E** tails admitted **139–144 vs 103–104** temporary experts but lost **1.94% 2K / 0.82% append**. In-place activation freed a measured **72 MiB**, exact frozen state/logits/IDs, yet short restored continuation **42.15→40.10 tok/s**; forced 4K/8K gains <1%, none clear at 2K.
+- **Why:** additional capacity changes placement/trajectories; memory reduction does not establish net latency or quality. In-place SiTU must preserve `2×ff` row stride or clobber other workgroups' inputs.
+- **Revisit:** materially different live-view or admission economics with same-trajectory controls and restore/agent gates; at most another **EST 36.48 MiB** remained before head scratch dominated that layout.
+- **Evidence:** [prompt tails](2026-11-28-unified-vram-arena.md#spending-the-unused-tails-of-prompt-buffers), [in-place activation and rejected rollout](2026-11-28-unified-vram-arena.md#removing-a-materialized-prompt-intermediate).
+
+## Speculation and model changes
+
+### H-dspark-draft — acceptance must repay first guess, verification and displaced experts
+
+- **Verdict:** rejected.
+- **Conditions:** early IQ4_XS sampled DSpark k3 against plain production, three seeds; later model/verifier series are separate below.
+- **Result:** **E2E** tool/code/JSON mean **+16%**, below +25% gate; Russian **−7%**, failing −3% tolerance. Drafter displaced ~130 experts. **MICRO** first guess **4.3 ms short / 6.9 ms at 4.3K**, later guesses ~0.43 ms each; oracle windows were not achieved DSpark speed.
+- **Why:** low overlap on sampled Russian trajectories could not amortize setup/verification. Faster full-vocab sampling was an independent non-speculative gain. Deployment remained without `--draft-model`.
+- **Revisit:** a qualified live verifier and task-specific net time-to-correct, not pooled acceptance; the original bounded top-1 checks were not full exactness.
+- **Evidence:** [DSpark checkpoints and completion](2026-11-21-inkling2-dspark.md#checkpoint-history).
+
+### H-dspark-fixed — attention wins survive only within their verifier contract
+
+- **Verdict:** partial.
+- **Conditions:** later Bartowski Q4_0, frozen placement/schedule, 64K restored DSpark; draft V reuse/cache specialization and target layout measured independently.
+- **Result:** **E2E** direct combined draft changes **25.928→27.800 tok/s** at 64K; separate target chunk-adjacent A/B **29.540→31.178** with checked IDs/logits/proposals/state. Do not add these percentages. Live exact W2 later still lost **41.137→39.097** at 2K and **34.047→33.449** at 64K.
+- **Why:** verifier replay cost and live placement divergence remained after attention sped up. Wider expert tiles reduced traced GPU sums but lost ~3–4% untraced throughput.
+- **Revisit:** solve the live serial-policy cost first; persistence restores committed prefixes cheaply but does not qualify faster decode.
+- **Evidence:** [exact-throughput closeout](2026-11-24-inkling2-dspark-exact-throughput.md#closeout), [disk and restore](2026-11-24-inkling2-dspark-disk.md#evidence).
+
+### H-dspark-shortlist — a cheap head does not repair verifier or proposal quality
+
+- **Verdict:** partial.
+- **Conditions:** donor RECON, DSpark Q8_0/F16 head, target unsloth Q4_0 (not Tideglass), 32K global-ID shortlist.
+- **Result:** **MICRO** three-row head **1.111→0.205 ms warm**, **1.704→0.554 ms evicted**; replay JSON first-match **65/78→59/78**. **E2E** attached W1 **16.38 ID/s**, K≤2 **12.71**, K≤7 **14.33**; both speculative modes first differed at output 60.
+- **Why:** shortlist normalization changes confidence/proposals; preserving global IDs and leaf values cannot make the target verifier W1-equivalent. Zero-copy avoids an extra shortlist-weight allocation, not the entire drafter footprint.
+- **Revisit:** exact live verifier, then common-history proposal quality and complete-round cost before changing K or vocabulary.
+- **Evidence:** [shortlist micro/replay/engine checks](native-donor-recon/dspark.md).
+
+### H-dflash2 — high fixed-placement acceptance did not qualify interactive serving
+
+- **Verdict:** partial.
+- **Conditions:** five native DFlash2 profiles; fixed 709-slot zero-swap billing vs natural 2 GiB reserve/live swaps and SSE are distinct regimes.
+- **Result:** **E2E** fixed billing loaded W1→K3 **40.33→33.73 s**, 643 equal IDs and 118/118, but p90 **45.6→104.2 ms**. With natural reserve all five draft profiles lost short reasoning throughput to W1; live 64K coding **18.90→24.32 s**, same 350 IDs/grade. Interactive P4 failed; production W1 retained.
+- **Why:** replay on backend transitions, draft footprint, cadence and commit cost dominate outside stable maps. Exact attention leaves (−14–17%) and offline proposal rankings do not predict SSE. Normal cold-prefill W1/W1 parity itself failed one control at ID 92.
+- **Revisit:** independently reproducible prefill baseline, qualified live verifier and natural-reserve time-to-correct with p90 limits; no LoopCD warm-state qualification follows from these tests.
+- **Evidence:** [DFlash2 checkpoint and finish-line decision](2026-11-26-native-dflash2.md).
+
+### H-weight-transplant — valid tensor replacement did not establish a better model
+
+- **Verdict:** inconclusive.
+- **Conditions:** Bartowski Q4_0 H0→H1/H2/H3 selective precision restoration, A1 OrcaRouter attention outputs; eight documents ×256 NLL targets, bounded task checks, no finalist timing.
+- **Result:** **E2E** H0 NLL **1.093820**, H3 **1.089813**, A1 **1.102403 nat/token**; all reported paired-document intervals crossed zero. A1 worsened 6/8 documents; false-refusal symptom not reproduced on H0/H3. Final decision **keep H0**, A1 experimental only, not Ablit49 evidence.
+- **Why:** a large gain on one document failed to generalize; offline geometry/hash and finite-logit smoke prove integrity/loadability, not quality or speed. CoW retained tensor bytes despite different offsets/full hashes.
+- **Revisit:** a reproducible target symptom and independent quality benefit before expensive timing or promotion; D0/A2 were not opened.
+- **Evidence:** [final precision decision](inkling2-weights/f0-precision-report.md), [refusal baseline](inkling2-weights/orca-low-baseline-report.md), [execution closure](2026-11-24-inkling2-weights-execution.md#final-decision).
+
+### H-tideglass-v3 — fewer reasoning tokens, not a demonstrated engine-speed gain
+
+- **Verdict:** accepted.
+- **Conditions:** Tideglass Unbound v2.1→v3 compact Q4_0, post-reboot matched engine/settings; verified Q8 donor fallback, not a verified BF16 master and not Ablit49.
+- **Result:** **E2E** natural **55/58→55/58**, median time on 53 common successes **3.318→2.928 s**, reasoning IDs **9,712→7,896**. Forced throughput was small/mixed; 197K decode **22.02→21.90 tok/s**, one long measurement per arm. v3 solved billing high/42 but lost an exact-format Python case and 197K seed79 case.
+- **Why:** a model change shortened some trajectories without raising aggregate success in this set. Payload provenance and separate model-specific slots matter; an engine optimization is not the explanation.
+- **Revisit:** independent long-context/formatting and image quality; no universal reasoning or throughput improvement follows. Pre-/post-reboot timings were kept separate; storage incident root cause was not assigned to a hardware component.
+- **Evidence:** [post-reboot results](2026-11-27-tideglass-unbound-v3.md#post-reboot-results), [model-only deployment](2026-11-27-tideglass-unbound-v3.md#deployment-and-rollback).

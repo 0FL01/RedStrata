@@ -1,0 +1,84 @@
+# R&D anchor — `docs/goals/`
+
+Start here before repeating an experiment. The [Hypothesis Ledger](ledger.md) indexes reusable
+findings, including negative results and the conditions that would justify a retest. The goal
+documents and their working directories remain the primary evidence: contracts, evolving plans,
+measurements, reviews and artifact locations. This index does not reopen their execution plans.
+
+## Prepared next goal — not started
+
+**Inkling-2-Mini: Native Adaptive LoopCD Architecture on RDNA2** has research inputs prepared,
+but no execution document here yet. The working agent creates that document when the user starts
+the goal. Read [the prior native pilot](native-donor-recon/contrast.md),
+[qualification limits](native-donor-recon/qualification.md), and ledger entries
+[Hidden](ledger.md#h-loopcd-hidden--a-local-task-signal-not-a-qualified-warm-policy),
+[Logits](ledger.md#h-loopcd-logits--a-different-target-policy-not-an-exact-decode-speedup) and
+[paired head](ledger.md#h-paired-q6k-head--share-the-read-before-adding-indexed-apc).
+
+External papers, pinned donor checkouts and official model config/template files are in the
+repo-root `.artifacts/` directory. It is **local and gitignored**, not part of this tracked index;
+its own `.artifacts/README.md` records provenance and download commands. No model weights are
+stored there. Prior local RECON stays here, not in `.artifacts/`.
+
+## Architecture and measurement boundaries
+
+- [Engine reference](../INKLING2.md) and [loop dependency graph](arch-decode-recon/loop/loop-dependency-graph.md):
+  24 physical layers, 48 logical visits. Zero-based prelude visits `0–5` use physical `0–5`;
+  core visits `6–17`, `18–29`, `30–41` each use physical `6–17`; coda visits `42–47` use physical
+  `18–23`. Weights are shared across core passes; KV and convolution histories are visit-specific.
+- There are eight full-context visits (`5,11,17,23,29,35,41,47`) and 40 SWA visits. A full-context
+  query scans history; eight visits does **not** mean eight cached rows read per token.
+- At visits 18 and 30, completed core block outputs are published to immutable message banks and
+  residual restarts from the saved prelude. Coda inherits pass 3's live depth/residual, not those
+  banks. `layer_head`, grouped `heads()` and `layer_tail` are distinct dependency boundaries.
+- Model, placement and verifier policy are part of a baseline. Early UD-Q4_K_XL, UD-IQ4_XS/NVFP4,
+  Bartowski Q4_0, Tideglass v2.1/v3 and Ablit49 records are **not interchangeable**. A task grade
+  such as 118/118 is a grader result, not an Ablit49 benchmark.
+- [Evidence labels and interpretation](ledger.md#reading-the-ledger) distinguish E2E, MICRO,
+  TRACE, SIM, EST and UNVERIFIED. Same-placement parity does not establish live-placement parity;
+  a faster token stream does not establish less time to a correct answer. Do not add gains from
+  different series or treat a completed investigation as a successful optimization.
+
+## Goal map
+
+Status below is historical, not a live service inspection. See each deployment receipt and
+[current runtime documentation](../INKLING2.md) before selecting flags or a production baseline.
+Unless a row says otherwise, it concerns Inkling on RDNA2.
+
+| Goal / primary record | Outcome and useful handoff |
+|---|---|
+| [13 Nov: RDNA2 adopt boost](2026-11-13-rdna2-adopt-boost.md) | **Qwen history, outside current scope.** Two separate opt-ins qualified; other outcomes waived, not passed. |
+| [21 Nov: native backend](2026-11-21-inkling2-mini-rdna2.md) | Completed native UD-Q4_K_XL backend, tokenizer and serving checks. |
+| [21 Nov: throughput](2026-11-21-inkling2-rdna2-throughput.md) | Growing KV, MMQ, larger batch and trained profile shipped as a configuration bundle. |
+| [21 Nov: prefill attention](2026-11-21-inkling2-prefill-attention.md) | Flash attention and direct staging shipped; registration has a first-use cost. |
+| [21 Nov: decode](2026-11-21-inkling2-decode.md) | Decode kernels, swaps and lower reserve qualified together. |
+| [21 Nov: dense decode](2026-11-21-inkling2-dense-decode.md) | Grouped projections and head improvements; packed duplicate weights rejected. |
+| [21 Nov: decode stalls](2026-11-21-inkling2-decode-stalls.md) | Edge weighting, launch reductions and coalesced attention; host page cache materially changed timings. |
+| [21 Nov: vision](2026-11-21-inkling2-vision.md) | CPU projector and real-image HTTP checks completed; not a throughput study. |
+| [21 Nov: DSpark](2026-11-21-inkling2-dspark.md) | Speed target unmet; sampled Russian regressed; deployed without drafter. |
+| [21 Nov: DSpark / pinned MoE](2026-11-21-dspark-decode-speed.md) | Speed target unmet; core pinning and device routing rejected. |
+| [22 Nov: prefill E2E](2026-11-22-inkling2-prefill-e2e.md) | Prefill changes shipped; compare the direct final configuration, not summed patch gains. |
+| [23 Nov: launch bound](2026-11-23-inkling2-decode-launch-bound.md) | Selected fusions shipped; graphs, broad fusion and spin changes did not qualify. |
+| [23 Nov: decode throughput](2026-11-23-inkling2-decode-throughput.md) | Partial: attention tuning shipped, requested decode target not met. |
+| [23 Nov: fork vectors](2026-11-23-inkling2-fork-vectors.md) | Selected donor mechanisms shipped; H2 attention is an opt-in numerical change. |
+| [23 Nov: next levers](2026-11-23-inkling2-next-levers.md) | NVFP4 scale-bits/down-tail work shipped; routing and lending did not qualify. |
+| [24 Nov: architecture contract](2026-11-24-inkling2-architecture-aware-decode-recon.md), [results](2026-11-24-inkling2-architecture-aware-results.md) | RECON complete, speed target unmet. [Working evidence](arch-decode-recon/research-manifest.md): placement, arithmetic, lossless KV and controller lifetime. |
+| [24 Nov: decode implementation](2026-11-24-inkling2-decode-implementation.md) | NVFP4 scale-select shipped opt-in; VOP3 leaf win did not survive engine checks. |
+| [24 Nov: Q4_0 decode](2026-11-24-inkling2-q4-0-decode.md) | Four-row slots and grouped dense shipped; separate baseline from earlier NVFP4. |
+| [24 Nov: DSpark disk](2026-11-24-inkling2-dspark-disk.md) | Persistence and draft budget shipped, live speculation qualification unmet. |
+| [24 Nov: exact DSpark throughput](2026-11-24-inkling2-dspark-exact-throughput.md) | Fixed-placement attention wins; live exact verifier remained slower than serial. |
+| [24 Nov: weight execution](2026-11-24-inkling2-weights-execution.md) | Keep H0. [Weight evidence](inkling2-weights/f0-precision-report.md): H1–H3 benefits inconclusive, A1 experimental only. |
+| [25 Nov: exact SWA compaction](2026-11-25-exact-swa-memory-compaction.md) | Borrowed staging selected; parity conditional on placement. Later deployment below. |
+| [25 Nov: sampled agent mode](2026-11-25-tideglass-agent-mode.md) | AVX2 full-vocabulary sampler qualified separately from greedy and cold prefill. |
+| [25 Nov: exact 64K decode](2026-11-25-tideglass-exact-64k-decode.md) | Target unmet; CPU-late work identified, tested changes did not clear controls. |
+| [25 Nov: adaptive global KV](2026-11-25-adaptive-global-kv/README.md), [production decision](2026-11-25-adaptive-global-kv/production.md) | Dense global Q8 + exact compact SWA shipped; K256, V4 and H2 remained off in service. |
+| [25 Nov: native donor RECON](2026-11-25-rdna2-native-donor-recon.md) | Completed through 26 Nov. [Integration handoff](native-donor-recon/integration.md), not a deployment. |
+| [26 Nov: KV quant v3](2026-11-26-kv-quant-v3.md) | Research complete; V6R reader/integration and quality qualification not complete. |
+| [26 Nov: native DFlash2](2026-11-26-native-dflash2.md) | Fixed-placement wins did not qualify the interactive production target; dense W1 retained. |
+| [27 Nov: hot session cache](2026-11-27-hot-session-cache-swa-replay.md) | Full-tip parking, exact SWA replay and tiered cache deployed. |
+| [27 Nov: Tideglass v3](2026-11-27-tideglass-unbound-v3.md) | v3 deployed after task/time comparison, not on short throughput alone. |
+| [28 Nov: NVFP4 mixed prefill](2026-11-28-native-nvfp4-mixed-prefill.md) | Missing MMQ eligibility fixed; first-use registration cost separated from hot execution. |
+| [28 Nov: upload stall](2026-11-28-rdna2-expert-upload-stall.md) | Safe reclaim opt-in deployed for observed USERPTR/SVM eviction stalls. |
+| [28 Nov: unified arena](2026-11-28-unified-vram-arena.md) | Scratch alias, fitted stage and decode-stage handoff deployed; later prompt-tail/in-place prototypes not deployed. [Request](unified-arena/request.md), [initial plan](unified-arena/initial-plan.md). |
+| [28 Nov: mixed W1](2026-11-28-native-mixed-w1.md) | Restricted rule deployed; all-resident arithmetic change remains separate. [Request](mixed-w1/request.md), [initial plan](mixed-w1/initial-plan.md). |
+| [28 Nov: cold expert skip](2026-11-28-cold-expert-skip.md) | Policy d deployed; follow-up f1/f3 rejected on 29 Nov. [Request](cold-skip/request.md). |

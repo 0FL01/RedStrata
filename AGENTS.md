@@ -48,6 +48,12 @@ offers the same steps as tools.
 - Keep the docs' style: plain words, measured numbers with what they were measured on, no claims without a
   measurement.
 
+## Research findings
+
+Before choosing an R&D hypothesis, read the [goal map](docs/goals/README.md) and search the
+[Hypothesis Ledger](docs/goals/ledger.md) for prior results and their conditions. Keep detailed
+evidence in the goal reports; update the ledger when a finding changes future decisions.
+
 ## Research artifacts (`.artifacts/`)
 
 `.artifacts/` is a local, gitignored folder (added to `.gitignore`; never commit anything from it).
