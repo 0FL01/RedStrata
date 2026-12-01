@@ -185,7 +185,15 @@ All runs used `strata-poly` (`build-gfx1103-rocm713`, `STRATA_INKLING_FLASH=1`, 
 | **Iter 3 (P2)** | `d454fb60` | Wave32 `Q4_K`/`Q5_K`/`Q6_K`/`IQ4_XS` + Q5_K head + `segments` (`native_mmvq.cu`) | **15.47** | **63.554** | **65.673** | **+14.7% / −9.51 ms** | **Shipped** |
 | Iter 4a (P3b) | reverted | LDS-staged `EdGrid` in `Split<16/17/18/21/22>` slots (`iq_kernels.cu`) | 15.43 | 63.692 | 65.233 | 0.0% vs Iter 3 (128/128 exact) | **Rejected** (neutral) |
 | Iter 4b (P3b) | reverted | 32-lane/superblock LDS `IQ3_S`/`IQ3_XXS` slots (`iq_kernels.cu`) | 15.10 | 65.134 | 66.914 | −2.4% vs Iter 3 (+1.58 ms) | **Rejected** (scalar byte loads & LDS bank conflicts slower than stock 8-lane/sb `get_int_b2`) |
+| **Iter 5 (P8)** | `6c6790d8` | Opt-in `STRATA_RDNA3_UMA_EXPERTS=1`: zero-copy `cudaHostRegisterReadOnly\|Mapped` for uncached mmap experts (`src/poly/engine.{hpp,cpp}`) | **15.76** | **62.367** | **63.477** | **+16.8% / −10.70 ms** | **Shipped** (145/145 supported uncached experts mapped; 128/128 exact vs Iter 3) |
+| Iter 6/6b (P5a) | reverted | Device-side top-8 router (`MmvqIds`) without HIP Graph capture | 15.29–15.49 | 63.52–64.11 | 64.59–65.17 | −1.7% to −3.0% vs Iter 5 | **Rejected standalone** (host `router wait` already overlaps GPU; 45 extra launches + `MmvqIds` indirection adds +1.15 ms/tok; revisit only with P5b HIP Graphs) |
+| **Iter 7 (IQ1_S)** | `a1a4676e` | GPU `vec_dot_iq1_s_q8_1` (`Fmt<19>`, `iq_kernels.cu` + `native_mmvq.cu`) + `STRATA_RDNA3_UMA_EXPERTS=1` | **17.18** | **56.950** | **57.888** | **+27.4% / −16.12 ms** | **Shipped** (100.0% GPU experts: 2,670 VRAM + 402 UMA; CPU experts `2.6 → 0.0 ms/tok`; prefill `154.1 → 189.3 tok/s`, TTFT `26.58 → 21.64 s`) |
+| **Iter 7 + Fusions** | `a1a4676e` | Above + `STRATA_INKLING_NORM_Q8=1`, `STRATA_INKLING_TAIL_MOE=1`, `STRATA_INKLING_ROUTE_DUAL=1` | **17.28** | **56.549** | **57.588** | **+28.1% / −16.52 ms** | **Verified** (128/128 exact vs Iter 7; prefill **190.4 tok/s**, TTFT **21.51 s**) |
 
-### Next Unblocked High-Impact Step
+### Remaining High-Impact Opportunities
 
-With P1 + P2 + P3a shipped (**13.49 → 15.47 tok/s**, **−9.51 ms/tok**), the remaining biggest lever is **P8 + P5** (`hipHostRegister(mmap)` cold experts + GPU-side top-8 routing + HIP Graph capture in `src/poly/engine.cpp` and `src/poly/inkling2.cu`), which should be implemented once the uncommitted LoopCD WIP in `src/poly/{engine,inkling2}.{cpp,hpp,cu}` is settled.
+With P1 + P2 + P3a + P8 + GPU `IQ1_S` shipped (**13.49 → 17.28 tok/s**, **−16.52 ms/tok**, **100% GPU experts**, prefill **154.1 → 190.4 tok/s**):
+
+1. **P5b: HIP Graph capture for `Inkling2::run_visits`** — Now that 100% of experts execute on GPU (zero CPU expert dispatch), capturing the 48-visit decode loop into a HIP Graph (pairing device-side `at_` position pointers in attention with `P5a` Wave32 GPU top-8 routing) can eliminate the ~1,200 `hipLaunchKernel` calls/token and remaining `router wait 6.2 ms/tok` host-GPU bubbles.
+2. **P7: 64K+ long-context attention (`src/poly/inkling_attend.cu`)** — KV-group head reuse (3 Q heads sharing 1 Q8_0 K/V read per KV head) to recover the 4K → 64K decode drop.
+3. **P6: Multi-token WMMA verifier (`rdna_q80_wmma_t8_kernel`)** — For DFlash2 K1/K3 verification once the pre-existing ID-49 divergence is isolated.

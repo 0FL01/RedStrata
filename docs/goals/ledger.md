@@ -505,3 +505,12 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Why:** a model change shortened some trajectories without raising aggregate success in this set. Payload provenance and separate model-specific slots matter; an engine optimization is not the explanation.
 - **Revisit:** independent long-context/formatting and image quality; no universal reasoning or throughput improvement follows. Pre-/post-reboot timings were kept separate; storage incident root cause was not assigned to a hardware component.
 - **Evidence:** [post-reboot results](2026-11-27-tideglass-unbound-v3.md#post-reboot-results), [model-only deployment](2026-11-27-tideglass-unbound-v3.md#deployment-and-rollback).
+
+### H-rdna3-native-decode — Wave32 kernels, GPU IQ1_S and UMA zero-copy beat planar repacking and standalone GPU routing on gfx1103
+
+- **Verdict:** accepted.
+- **Conditions:** Radeon 780M (`gfx1103`, 12 CU, Wave32, UMA DDR5), Ryzen 7 7840HS, HIP/TheRock 7.13; `Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf` (Q5_K head, `IQ1_S` `blk.0-2` experts), 4K prompt, 128 greedy IDs, Q8_0 KV, `--vram-reserve-mib 3072 --expert-swaps 0`.
+- **Result:** **E2E** decode **13.49→17.18 tok/s** (+27.4%, p50 **73.065→56.950 ms**), **17.28 tok/s** (+28.1%, p50 **56.549 ms**) with existing Inkling fusion flags (`NORM_Q8`/`TAIL_MOE`/`ROUTE_DUAL`); prefill **154.1→190.4 tok/s** (TTFT **26.58→21.51 s**); GPU experts **50.5%→100.0%**, CPU experts **2.6→0.0 ms/token**. Rejected leaves on `gfx1103`: planar Q5_K head (−26%), planar IQ4_NL (−3%), LDS-staged `IQ2`/`IQ3` slots (0% to −2.4%), standalone device top-8 routing without HIP Graphs (−1.7% to −3.0%).
+- **Why:** Wave32 `uint4` BF16 GEMV, 2-row/wave `IQ4_NL` slots (`__builtin_amdgcn_perm` + `sudot4`), Strata Wave32 `Q4_K`/`Q5_K`/`Q6_K`/`IQ4_XS` + `segments`, GPU `vec_dot_iq1_s_q8_1`, and opt-in `STRATA_RDNA3_UMA_EXPERTS=1` (`cudaHostRegisterReadOnly|Mapped`) removed launch geometry waste, CPU expert stalls, and host copies. Planar repacking split DRAM/TLB streams; standalone GPU routing added 45 launches + indirect loads without removing host launch overhead.
+- **Revisit:** pair device top-8 routing with full-visit HIP Graph capture (`P5b`), optimize 64K+ KV-group head reuse (`P7`), and qualify WMMA DFlash2 verification (`P6`) after isolating ID-49 divergence.
+- **Evidence:** [RDNA3 native decode RECON and iterative E2E results](2026-12-01-rdna3-native-decode-recon.md#4-iterative-e2e-implementation-results-gfx1103-4k--128-greedy).
