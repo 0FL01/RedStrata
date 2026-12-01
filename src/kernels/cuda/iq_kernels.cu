@@ -12,6 +12,7 @@
 #include "strata/kernels/q8_1_finite.hpp"
 #include "s26_tsum.cuh"
 #include "slots.cuh"
+#include "slot_groups.cuh"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -782,7 +783,7 @@ template<int TY> inline constexpr bool kStageIqGrid = (TY == 16 || TY == 17 || T
 template<> inline constexpr bool kSplit<16> = true;
 template<> struct Split<16> {   // IQ2_XXS
     struct W { int g[8]; int ls; float dw; };
-    template<bool STAGE_GRID = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq2_xxs* bq2 = (const block_iq2_xxs*) vbq + kbx;
         const int q2 = get_int_b2(bq2->qs, iqs);
@@ -797,9 +798,9 @@ template<> struct Split<16> {   // IQ2_XXS
             const uint2 grid_pos = grid_lut[aux8[k0 / 2]];
             const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-            r.g[k0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+            r.g[k0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-            r.g[k0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            r.g[k0 + 1] = PackedSigns ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         }
         r.ls = aux32 >> 27 | 1;
         r.dw = __half2float(bq2->d);
@@ -850,7 +851,7 @@ struct SplitLs2 {
 };
 template<> inline constexpr bool kSplit<17> = true;
 template<> struct Split<17> : SplitLs2 {   // IQ2_XS
-    template<bool STAGE_GRID = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq2_xs* bq2 = (const block_iq2_xs*) vbq + kbx;
         const int2 q2_packed = make_int2(get_int_b2(bq2->qs, iqs + 0), get_int_b2(bq2->qs, iqs + 1));
@@ -866,9 +867,9 @@ template<> struct Split<17> : SplitLs2 {   // IQ2_XS
             const uint2 grid_pos = grid_lut[q2[l0 / 2] & 0x1FF];
             const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-            r.g[l0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+            r.g[l0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-            r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            r.g[l0 + 1] = PackedSigns ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         }
         r.dw = __half2float(bq2->d);
         return r;
@@ -876,7 +877,7 @@ template<> struct Split<17> : SplitLs2 {   // IQ2_XS
 };
 template<> inline constexpr bool kSplit<22> = true;
 template<> struct Split<22> : SplitLs2 {   // IQ2_S
-    template<bool STAGE_GRID = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq2_s* bq2 = (const block_iq2_s*) vbq + kbx;
         const int qs_packed = get_int_b2(bq2->qs, iqs / 2);
@@ -895,8 +896,9 @@ template<> struct Split<22> : SplitLs2 {   // IQ2_S
             const int* grid_pos = (const int*) (grid_lut + (qs[l0 / 2] | ((qh << (8 - l0)) & 0x300)));
             const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
             const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-            r.g[l0 + 0] = __vsub4(grid_pos[0] ^ signs0, signs0);
-            r.g[l0 + 1] = __vsub4(grid_pos[1] ^ signs1, signs1);
+            const uint32_t bits = signs_packed_8[l0 / 2];
+            r.g[l0 + 0] = PackedSigns ? negate_grid4(grid_pos[0], bits) : __vsub4(grid_pos[0] ^ signs0, signs0);
+            r.g[l0 + 1] = PackedSigns ? negate_grid4(grid_pos[1], bits >> 4) : __vsub4(grid_pos[1] ^ signs1, signs1);
         }
         r.dw = __half2float(bq2->d);
         return r;
@@ -905,7 +907,7 @@ template<> struct Split<22> : SplitLs2 {   // IQ2_S
 template<> inline constexpr bool kSplit<18> = true;
 template<> struct Split<18> {   // IQ3_XXS
     struct W { int g[8]; int ls; float dw; };
-    template<bool STAGE_GRID = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq3_xxs* bq3 = (const block_iq3_xxs*) vbq + kbx;
         const int2 q3_packed = make_int2(get_int_b2(bq3->qs, iqs), get_int_b2(bq3->qs, iqs + 1));
@@ -920,9 +922,9 @@ template<> struct Split<18> {   // IQ3_XXS
             const int2 grid_pos = make_int2(grid_lut[q3[l0 + 0]], grid_lut[q3[l0 + 1]]);
             const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-            r.g[l0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+            r.g[l0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-            r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            r.g[l0 + 1] = PackedSigns ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         }
         r.ls = aux32 >> 28;
         r.dw = __half2float(bq3->d);
@@ -948,7 +950,7 @@ template<> struct Split<18> {   // IQ3_XXS
 template<> inline constexpr bool kSplit<21> = true;
 template<> struct Split<21> {   // IQ3_S
     struct W { int g[8]; int ls; float dw; };
-    template<bool STAGE_GRID = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq3_s* bq3 = (const block_iq3_s*) vbq + kbx;
         const int2 qs_packed = make_int2(get_int_b2(bq3->qs, iqs + 0), get_int_b2(bq3->qs, iqs + 1));
@@ -966,8 +968,9 @@ template<> struct Split<21> {   // IQ3_S
                                             grid_lut[qs[l0 + 1] | ((qh << (7 - l0)) & 0x100)]);
             const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
             const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-            r.g[l0 + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
-            r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            const uint32_t bits = signs_packed_8[l0 / 2];
+            r.g[l0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, bits) : __vsub4(grid_pos.x ^ signs0, signs0);
+            r.g[l0 + 1] = PackedSigns ? negate_grid4(grid_pos.y, bits >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         }
         r.ls = 1 + 2 * ((bq3->scales[iqs / 4] >> ((iqs << 1) & 0x04)) & 0x0F);
         r.dw = __half2float(bq3->d);
@@ -990,6 +993,33 @@ template<> struct Split<21> {   // IQ3_S
         return d * sumi;
     }
 };
+// Used only for ragged IQ1_S slots. Keep the rounded Q8_1 sum in ds.y.
+struct Iq1sSlotSplit {
+    struct W { int g[8]; float d1q, delta; };
+    template<bool, bool>
+    __device__ static W load(const void* vbq, int kbx, int iqs) {
+        const auto* b = static_cast<const block_iq1_s*>(vbq) + kbx;
+        const uint32_t qs = get_int_b2(b->qs, iqs);
+        const uint16_t qh = b->qh[iqs];
+        W w;
+#pragma unroll
+        for (int l = 0; l < 4; ++l) {
+            const int g = iq1s_grid_gpu[((qs >> (8 * l)) & 255) | (((qh >> (3 * l)) & 7) << 8)];
+            w.g[2 * l] = g & 0x0F0F0F0F;
+            w.g[2 * l + 1] = (g >> 4) & 0x0F0F0F0F;
+        }
+        w.delta = (qh & 0x8000u) ? (-1.0f - IQ1S_DELTA) : (-1.0f + IQ1S_DELTA);
+        w.d1q = __half2float(b->d) * float(2 * ((qh >> 12) & 7) + 1);
+        return w;
+    }
+    __device__ static float apply_u(const W& w, const int (&u)[8], float2 ds) {
+        int s = 0;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) s = ggml_cuda_dp4a(w.g[j], u[j], s);
+        return w.d1q * (ds.x * float(s) + ds.y * w.delta);
+    }
+};
+
 template<> inline constexpr bool kSplit<29> = true;
 template<> struct Split<29> {   // IQ1_M
     struct W { int g[8]; float delta[4]; int sc0, sc1; float dw; };
@@ -3610,6 +3640,74 @@ __global__ void __launch_bounds__(128) mmvq_slot_lanes_kernel(S slots, size_t ro
     if (part == 0 && row < n_out) at.y[row] = s;
 }
 
+#if defined(__HIP_PLATFORM_AMD__)
+// Joined Inkling gate/up: two output rows share each activation fragment, and
+// every token routed to this expert shares the two decoded weight fragments.
+template<int TY, int C, bool Packed>
+__global__ void __launch_bounds__(128) iq_paired_gate_slots(MmvqSlots slots, SlotGroups groups, size_t rb) {
+    using F = Fmt<TY>;
+    using D = std::conditional_t<TY == 19, Iq1sSlotSplit, Split<TY>>;
+    const int row = blockIdx.x * 4 + threadIdx.y, lane = threadIdx.x;
+    const int first = groups.start[blockIdx.y], n = groups.start[blockIdx.y + 1] - first;
+    const auto* w = static_cast<const uint8_t*>(slots.w[groups.slot[first]]) + size_t(row) * rb;
+    const auto* up = w + size_t(1152) * rb;
+    float sum[C][2]{};
+    for (int k = lane; k < (2304 / F::qk) * F::ipb; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const auto g = D::template load<false, Packed>(w, kbx, iqs);
+        const auto u = D::template load<false, Packed>(up, kbx, iqs);
+#pragma unroll
+        for (int c = 0; c < C; ++c)
+            if (c < n) {
+                const int ix = groups.slot[first + c];
+                const auto& x = static_cast<const block_q8_1*>(slots.x[ix])[kbx * 8 + (TY == 19 ? iqs : iqs / 2)];
+                int words[8];
+#pragma unroll
+                for (int j = 0; j < 8; ++j) words[j] = get_int_b4(x.qs, j);
+                if constexpr (TY == 19) {
+                    const float2 ds = __half22float2(x.ds);
+                    sum[c][0] += D::apply_u(g, words, ds);
+                    sum[c][1] += D::apply_u(u, words, ds);
+                } else {
+                    const float d = __low2float(x.ds);
+                    sum[c][0] += D::apply_u(g, words, d);
+                    sum[c][1] += D::apply_u(u, words, d);
+                }
+            }
+    }
+#pragma unroll
+    for (int c = 0; c < C; ++c)
+        if (c < n) {
+            const float g = Packed ? rdna3_slot_sum(sum[c][0]) : warp_sum(sum[c][0]);
+            const float u = Packed ? rdna3_slot_sum(sum[c][1]) : warp_sum(sum[c][1]);
+            if (lane == 0) {
+                auto* y = slots.y[groups.slot[first + c]];
+                y[row] = g;
+                y[row + 1152] = u;
+            }
+        }
+}
+
+template<int TY, bool Packed>
+void launch_iq_ragged(const MmvqSlots& s, SlotGroups g, size_t rb, void* st) {
+    const dim3 grid(1152 / 4, g.count), block(32, 4);
+#define COL(C) iq_paired_gate_slots<TY, C, Packed><<<grid, block, 0, (cudaStream_t) st>>>(s, g, rb)
+    if (g.largest == 2) { COL(2); }
+    else if (g.largest == 3) { COL(3); }
+    else if (g.largest == 4) { COL(4); }
+    else { COL(8); }
+#undef COL
+}
+
+bool iq_packed_slots_enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_RDNA3_IQ_PACKED_SIGNS");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    return on;
+}
+#endif
+
 template<typename S>
 void slots_of(int t, const S& slots, int count, int n_in, int n_out, void* stream) {
     const size_t rb = iq_row_bytes(t, n_in);
@@ -3642,11 +3740,7 @@ void slots_of(int t, const S& slots, int count, int n_in, int n_out, void* strea
     const dim3 grid((unsigned) ((n_out + 3) / 4), (unsigned) count), block(32, 4);
 #if defined(__HIP_PLATFORM_AMD__)
     if constexpr (std::is_same_v<S, MmvqSlots>) {
-        static const bool packed = [] {
-            const char* v = std::getenv("STRATA_RDNA3_IQ_PACKED_SIGNS");
-            return v && v[0] == '1' && v[1] == '\0';
-        }();
-        if (packed && n_in == 2304 && n_out == 2304) {
+        if (iq_packed_slots_enabled() && n_in == 2304 && n_out == 2304) {
             switch (t) {
 #define STRATA_PACKED_SIGNS(T) case T:                                                                                  \
                 mmvq_slots_kernel<T, S, true><<<grid, block, 0, (cudaStream_t) stream>>>(slots, rb, n_in, n_out);         \
@@ -3668,6 +3762,23 @@ void slots_of(int t, const S& slots, int count, int n_in, int n_out, void* strea
     check("iq_mmvq_slots");
 }
 }  // namespace
+
+#if defined(__HIP_PLATFORM_AMD__)
+void iq_rdna3_ragged_slots(int t, const MmvqSlots& s, const SlotGroups& g, void* st) {
+    const size_t rb = iq_row_bytes(t, 2304);
+    const bool packed = iq_packed_slots_enabled();
+    switch (t) {
+#define RAGGED(T) case T:                                                                                              \
+        if (packed) launch_iq_ragged<T, true>(s, g, rb, st);                                                            \
+        else launch_iq_ragged<T, false>(s, g, rb, st);                                                                  \
+        break;
+        RAGGED(16) RAGGED(17) RAGGED(18) RAGGED(21) RAGGED(22)
+#undef RAGGED
+        case 19: launch_iq_ragged<19, false>(s, g, rb, st); break;
+    }
+    check("iq_rdna3_ragged_slots");
+}
+#endif
 
 void iq_mmvq_slots(int t, const MmvqSlots& slots, int count, int n_in, int n_out, void* stream) {
     slots_of(t, slots, count, n_in, n_out, stream);

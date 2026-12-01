@@ -31,6 +31,7 @@
 #include "strata/core/sm75_series.hpp"
 #include "s26_tsum.cuh"
 #include "slots.cuh"
+#include "slot_groups.cuh"
 #if !defined(__HIPCC__)
 #include "q8_1_il.cuh"
 #endif
@@ -2894,12 +2895,12 @@ __device__ __forceinline__ uint32_t iq4_lut4(uint32_t idx) {
 
 // Q6_K: 1 Wave32 per row, 8 waves/block (256 threads), DPP wsum32, zero LDS.
 // Adapted from Strata rdna_mmvq.cu (8db8753).
-template<int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2)>
-__launch_bounds__(256)
+template<int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2), int Waves = 8>
+__launch_bounds__(32 * Waves)
 __global__ void q6k_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x,
                            float* __restrict__ y, int n_in, int n_out) {
     const int lane = int(threadIdx.x) & 31;
-    const int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    const int row = int(blockIdx.x) * Waves + (int(threadIdx.x) >> 5);
     if (row >= n_out) return;
     const int nsb = n_in / 256, xs = n_in / 32;
     const int n = lane >> 4, qd = (lane >> 2) & 3, l = (lane & 3) * 8;
@@ -2947,10 +2948,11 @@ template<> struct KFmt<23> { static constexpr int B = 136; };
 
 // Q4_K (12), Q5_K (13), IQ4_XS (23): 1 Wave32 per row, 8 waves/block (256 threads), DPP wsum32, zero LDS.
 // Adapted from Strata rdna_mmvq.cu (8db8753).
-template<int FMT, int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2)>
+template<int FMT, int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2), bool Head = false>
 __launch_bounds__(256)
 __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x,
                           float* __restrict__ y, int n_in, int n_out) {
+    static_assert(!Head || FMT == 13);
     constexpr int BB = KFmt<FMT>::B;
     const int lane = int(threadIdx.x) & 31;
     const int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
@@ -2999,17 +3001,22 @@ __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restr
         }
 #pragma unroll
         for (int c = 0; c < NC; ++c) {
-            const Q81Block* xb8 = x + std::size_t(c) * xs + sb * 8 + j;
-            const int* q = reinterpret_cast<const int*>(xb8->qs) + (l0 >> 2);
-            const float d8 = __low2float(xb8->ds);
-            int s1 = STRATA_DP4A(w0, q[0], 0);
-            s1 = STRATA_DP4A(w1, q[1], s1);
+            int a, b, sum8 = 0;
+            float d8;
+            if constexpr (Head) {
+                const int4 q = reinterpret_cast<const int4*>(x)[(std::size_t(c) * xs + sb * 8 + j) * 4 + (lane & 3)];
+                a = q.x; b = q.y; d8 = __int_as_float(q.z); sum8 = q.w;
+            } else {
+                const Q81Block* xb8 = x + std::size_t(c) * xs + sb * 8 + j;
+                const int* q = reinterpret_cast<const int*>(xb8->qs) + (l0 >> 2);
+                a = q[0]; b = q[1]; d8 = __low2float(xb8->ds);
+            }
+            const int s1 = STRATA_DP4A(w1, b, STRATA_DP4A(w0, a, 0));
             if constexpr (FMT == 23) {
                 acc[c] = fmaf(d8 * f1, float(s1), acc[c]);
             } else {
-                int s2 = STRATA_DP4A(0x01010101, q[0], 0);
-                s2 = STRATA_DP4A(0x01010101, q[1], s2);
-                acc[c] = fmaf(d8, f1 * float(s1) - f2 * float(s2), acc[c]);
+                if constexpr (!Head) sum8 = STRATA_DP4A(0x01010101, b, STRATA_DP4A(0x01010101, a, 0));
+                acc[c] = fmaf(d8, f1 * float(s1) - f2 * float(sum8), acc[c]);
             }
         }
     }
@@ -3020,10 +3027,21 @@ __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restr
     }
 }
 
+__global__ void prepare_q5_head_x(const Q81Block* x, int4* packed, int count) {
+    const int i = int(blockIdx.x) * 128 + int(threadIdx.x);
+    if (i >= count) return;
+    const auto& b = x[i / 4];
+    const int* q = reinterpret_cast<const int*>(b.qs) + 2 * (i & 3);
+    const int a = q[0], c = q[1];
+    const int sum = STRATA_DP4A(0x01010101, c, STRATA_DP4A(0x01010101, a, 0));
+    packed[i] = make_int4(a, c, __float_as_int(__low2float(b.ds)), sum);
+}
+
 // Wave32 segments kernel for Q6_K (14), Q5_K (13), Q8_0 (8): 1 Wave32 per row, 8 waves/block, zero LDS.
-template<int FMT>
+template<int FMT, int NC = 1>
 __launch_bounds__(256)
 __global__ void segments_kernel(MmvqSegments s, int n_in) {
+    static_assert(FMT == 8 || NC == 1);
     const int lane = int(threadIdx.x) & 31;
     int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
     int seg = 0;
@@ -3091,7 +3109,7 @@ __global__ void segments_kernel(MmvqSegments s, int n_in) {
             d2 = STRATA_DP4A(0x01010101, q[1], d2);
             acc = fmaf(__low2float(xb8->ds), dm.x * float(sc) * float(d1) - dm.y * float(m) * float(d2), acc);
         }
-    } else {
+    } else if constexpr (NC == 1) {
         // FMT == 8 (Q8_0): 4 lanes per 32-element block, 8 blocks/round
         const int nb = n_in / 32;
         const int iqs = (lane & 3) * 2;
@@ -3104,6 +3122,28 @@ __global__ void segments_kernel(MmvqSegments s, int n_in) {
             sum = STRATA_DP4A(load_int_b2(wb->qs, iqs + 1), q8[1], sum);
             acc = fmaf(__half2float(wb->d) * __low2float(xb->ds), float(sum), acc);
         }
+    } else {
+        const int nb = n_in / 32, iqs = (lane & 3) * 2;
+        const auto* wr = reinterpret_cast<const Q80Block*>(w) + size_t(row) * nb;
+        float sums[NC]{};
+        for (int k = lane >> 2; k < nb; k += 8) {
+            const auto& wb = wr[k];
+            const int a = load_int_b2(wb.qs, iqs), b = load_int_b2(wb.qs, iqs + 1);
+            const float dw = __half2float(wb.d);
+#pragma unroll
+            for (int c = 0; c < NC; ++c) {
+                const auto& xb = x[size_t(c) * nb + k];
+                const int* q = reinterpret_cast<const int*>(xb.qs) + iqs;
+                const int dot = STRATA_DP4A(b, q[1], STRATA_DP4A(a, q[0], 0));
+                sums[c] = fmaf(dw * __low2float(xb.ds), float(dot), sums[c]);
+            }
+        }
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const float sum = wsum32(sums[c]);
+            if (lane == 0) y[size_t(c) * s.rows[seg] + row] = sum;
+        }
+        return;
     }
     acc = wsum32(acc);
     if (lane == 0) y[row] = acc;
@@ -3143,10 +3183,20 @@ void launch_kq(const void* weights, const void* x_q8_1, float* y, int n_in, int 
     }
 }
 
-void launch_q6k(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
+void launch_q6k(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s,
+                bool wave4 = false) {
     const auto* wb = static_cast<const uint8_t*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+    if (wave4) {
+        const unsigned more = unsigned((std::size_t(n_out) + 3) / 4);
+        switch (ncols) {
+#define COL(N) case N: q6k_kernel<N, 2, 4><<<more, 128, 0, s>>>(wb, x, y, n_in, n_out); break;
+            COL(2) COL(3) COL(4) COL(5) COL(6) COL(7) COL(8)
+#undef COL
+        }
+        return;
+    }
     switch (ncols) {
     case 1: q6k_kernel<1><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
     case 2: q6k_kernel<2><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
@@ -3850,8 +3900,9 @@ bool native_q8_0_mmvq_warps_cols(const void* weights, const void* x_q8_1, float*
 }
 #undef STRATA_WARPS_COLS
 
-bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* stream) {
-    if (s.count < 1 || s.count > MmvqSegments::kMost || n_in <= 0) return false;
+namespace {
+unsigned mmvq_segment_rows(int ggml_type, const MmvqSegments& s, int n_in) {
+    if (s.count < 1 || s.count > MmvqSegments::kMost || n_in <= 0) return 0;
     // the formats and shapes whose one-column call is the one-block-a-row kernel run here, and nothing else would
     // have taken it (a matrix with a packed copy, the wave layout)
     bool ok = false;
@@ -3867,7 +3918,7 @@ bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* 
 #if defined(STRATA_HIP_GFX906)
     ok = ok && g_wave_off;
 #endif
-    if (!ok) return false;
+    if (!ok) return 0;
     unsigned blocks = 0;
     for (int j = 0; j < s.count; ++j) {
         if (s.rows[j] <= 0) throw std::invalid_argument("native_mmvq_segments: a segment without rows");
@@ -3876,6 +3927,13 @@ bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* 
         validate_pointer(s.y[j]);
         blocks += unsigned(s.rows[j]);
     }
+    return blocks;
+}
+} // namespace
+
+bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* stream) {
+    const unsigned blocks = mmvq_segment_rows(ggml_type, s, n_in);
+    if (!blocks) return false;
     validate_stream(stream);
     const auto st = static_cast<cudaStream_t>(stream);
 #if defined(__HIP_PLATFORM_AMD__)
@@ -3901,6 +3959,70 @@ bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* 
 }
 
 #if defined(STRATA_USE_HIP)
+bool native_rdna3_q5_head(const void* w, const void* x, void* scratch, float* y,
+                         int ni, int no, int n, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ni != 2304 || no < 100000 || n < 2 || n > 8 || !rdna3_mmvq::enabled()) return false;
+    validate_pointer(w);
+    validate_pointer(x);
+    validate_pointer(scratch);
+    validate_pointer(y);
+    validate_stream(stream);
+    const auto st = static_cast<cudaStream_t>(stream);
+    auto* buf = static_cast<int4*>(scratch);
+    const int count = ni * n / 8;
+    rdna3_mmvq::prepare_q5_head_x<<<(count + 127) / 128, 128, 0, st>>>(static_cast<const Q81Block*>(x), buf, count);
+    const auto* px = reinterpret_cast<const Q81Block*>(buf);
+    const auto* pw = static_cast<const uint8_t*>(w);
+    switch (n) {
+#define COL(N) case N: rdna3_mmvq::kq_kernel<13, N, 2, true><<<(no + 7) / 8, 256, 0, st>>>(pw, px, y, ni, no); break;
+        COL(2) COL(3) COL(4) COL(5) COL(6) COL(7) COL(8)
+#undef COL
+    }
+    launch_check();
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool native_rdna3_q6_k_cols(const void* w, const void* x, float* y, int ni, int no, int n, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ni <= 0 || ni % 256 || no <= 0 || n < 2 || n > 8 ||
+        !rdna3_mmvq::enabled() || q6_packed_registry().count(w)) return false;
+    validate_pointer(w);
+    validate_pointer(x);
+    validate_pointer(y);
+    validate_stream(stream);
+    rdna3_mmvq::launch_q6k(w, x, y, ni, no, n, static_cast<cudaStream_t>(stream), true);
+    launch_check();
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool native_rdna3_q8_0_segments_cols(const MmvqSegments& s, int n_in, int ncols, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ncols < 2 || ncols > 8 || !rdna3_mmvq::enabled()) return false;
+    // Test the whole same-type segment set, just as W1 does, including packed weights.
+    const unsigned rows = mmvq_segment_rows(8, s, n_in);
+    if (!rows) return false;
+    validate_stream(stream);
+    const auto st = static_cast<cudaStream_t>(stream);
+    const unsigned groups = (rows + 7) / 8;
+    switch (ncols) {
+#define COL(N) case N: rdna3_mmvq::segments_kernel<8, N><<<groups, 256, 0, st>>>(s, n_in); break;
+        COL(2) COL(3) COL(4) COL(5) COL(6) COL(7) COL(8)
+#undef COL
+    }
+    launch_check();
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool native_inkling_q4_0_segments(const MmvqSegments& s, int n_in, void* stream) {
     if (s.count < 2 || s.count > MmvqSegments::kMost || n_in != 2304) return false;
     unsigned blocks = 0;
@@ -4088,7 +4210,86 @@ bool enabled() {
     return ok[dev] == 2;
 }
 
+template<int C, int Rows>
+__global__ void __launch_bounds__(128) iq4nl_ragged_slots(MmvqSlots slots, SlotGroups g, int n_in) {
+    const int first = g.start[blockIdx.y], n = g.start[blockIdx.y + 1] - first;
+    const int row = (int(blockIdx.x) * 4 + (int(threadIdx.x) >> 5)) * Rows, lane = int(threadIdx.x) & 31;
+    const int nb = n_in / 32, iqs = lane & 3;
+    const auto* w = static_cast<const IQ4NLBlock*>(slots.w[g.slot[first]]) + size_t(row) * nb;
+    // Inkling's width is a multiple of the entire workgroup output tile.
+    float acc[C][Rows]{};
+    for (int k = lane >> 2; k < nb; k += 8) {
+        int lo[Rows], hi[Rows];
+        float dw[Rows];
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const auto& b = w[r * nb + k];
+            const uint32_t v = static_cast<uint32_t>(load_int_b2(b.qs, iqs));
+            lo[r] = static_cast<int>(lut4(v & 0x0F0F0F0Fu));
+            hi[r] = static_cast<int>(lut4((v >> 4) & 0x0F0F0F0Fu));
+            dw[r] = __half2float(b.d);
+        }
+#pragma unroll
+        for (int c = 0; c < C; ++c)
+            if (c < n) {
+                const auto& x = static_cast<const Q81Block*>(slots.x[g.slot[first + c]])[k];
+                const int* q = reinterpret_cast<const int*>(x.qs);
+                const int a = q[iqs], b = q[iqs + 4];
+                const float d = __low2float(x.ds);
+#pragma unroll
+                for (int r = 0; r < Rows; ++r) {
+                    const int s = STRATA_DP4A(hi[r], b, STRATA_DP4A(lo[r], a, 0));
+                    acc[c][r] = fmaf(dw[r] * d, float(s), acc[c][r]);
+                }
+            }
+    }
+#pragma unroll
+    for (int c = 0; c < C; ++c)
+        if (c < n) {
+#pragma unroll
+            for (int r = 0; r < Rows; ++r) {
+                const float s = wsum32(acc[c][r]);
+                if (lane == 0) slots.y[g.slot[first + c]][row + r] = s;
+            }
+        }
+}
+
 }  // namespace rdna3_iq4nl
+
+// K=1152 maps 16 quant blocks to the first Wave32 and two to the next in
+// native_mmvq_slots_kernel. Put the second wave's four terms back on the same
+// lanes and keep the original three partial adds and descending XOR sum.
+template<class S>
+__global__ void __launch_bounds__(128) q20_slots_wave(S slots) {
+    using F = Q20Traits;
+    constexpr int nb = 1152 / F::DIV, rows = 2;
+    static_assert(nb < F::BPI && nb * F::T > WARP);
+    const auto at = slot_ptrs(slots, int(blockIdx.y));
+    const int row = (int(blockIdx.x) * 4 + int(threadIdx.y)) * rows;
+    const int lane = threadIdx.x, k = lane / F::T, iqs = F::kqs(lane);
+    const auto* w = static_cast<const Q20Block*>(at.w) + size_t(row) * nb;
+    const auto* x = static_cast<const Q81Block*>(at.x);
+#pragma unroll
+    for (int r = 0; r < rows; ++r) {
+        const auto* wr = w + r * nb;
+        float s = 0.f + F::apply(F::load(wr + k, iqs), x + k * F::KBY, iqs);
+        const int k1 = k + WARP / F::T;
+        const float other = k1 < nb ? 0.f + F::apply(F::load(wr + k1, iqs), x + k1 * F::KBY, iqs) : 0.f;
+        s += other;
+        s += 0.f;
+        s += 0.f;
+        const float v = warp_sum(s);
+        if (lane == r) at.y[row + r] = v;
+    }
+}
+
+bool q20_wave_enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_RDNA3_Q2_SLOTS");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    return on && rdna3_mmvq::enabled();
+}
 #endif
 
 template<typename S>
@@ -4110,6 +4311,19 @@ void launch_slots_of(int ggml_type, const S& slots, int count, int n_in, int n_o
     case 20:
 #if defined(__HIP_PLATFORM_AMD__)
         if (rdna3_iq4nl::enabled()) {
+            if constexpr (std::is_same_v<S, MmvqSlots>) {
+                static const bool wave4 = [] {
+                    const char* v = std::getenv("STRATA_RDNA3_IQ4NL_SLOTS_R4");
+                    return v && v[0] == '1' && v[1] == '\0';
+                }();
+                if (wave4 && n_in == 1152 && n_out == 2304) {
+                    SlotGroups groups;
+                    groups.count = count;
+                    for (int i = 0; i < count; ++i) groups.slot[i] = i, groups.start[i + 1] = i + 1;
+                    rdna3_iq4nl::iq4nl_ragged_slots<1, 4><<<dim3(n_out / 16, count), 128, 0, s>>>(slots, groups, n_in);
+                    break;
+                }
+            }
             const dim3 blocks(unsigned((std::size_t(n_out) + 7) / 8), unsigned(count));
             rdna3_iq4nl::iq4nl_slots_2rows_wave_kernel<S><<<blocks, 128, 0, s>>>(slots, n_in, n_out);
             break;
@@ -4124,7 +4338,14 @@ void launch_slots_of(int ggml_type, const S& slots, int count, int n_in, int n_o
     case 13: launch_slots<Q5KTraits>(slots, count, n_in, n_out, s); break;
     case 14: launch_slots<Q6KTraits>(slots, count, n_in, n_out, s); break;
     case 23: launch_slots<IQ4XSTraits>(slots, count, n_in, n_out, s); break;
-    default: launch_slots<Q20Traits>(slots, count, n_in, n_out, s); break;
+    default:
+#if defined(__HIP_PLATFORM_AMD__)
+        if (n_in == 1152 && n_out == 2304 && q20_wave_enabled()) {
+            q20_slots_wave<<<dim3(n_out / 8, count), dim3(32, 4), 0, s>>>(slots);
+            break;
+        }
+#endif
+        launch_slots<Q20Traits>(slots, count, n_in, n_out, s); break;
     }
     launch_check();
 }
@@ -4163,6 +4384,45 @@ bool native_mmvq_slots(int ggml_type, const MmvqSlots& slots, int count, int n_i
 }
 
 #if defined(STRATA_USE_HIP)
+bool native_inkling_rdna3_grouped_slots(int type, const MmvqSlots& s, int count, int ni, int no, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    if (no != 2304 || count < 2 || count > kMmvqSlotsMax) return false;
+    const bool iq = type == 16 || type == 17 || type == 18 || type == 19 || type == 21 || type == 22;
+    if ((!iq || ni != 2304) && (type != 20 || ni != 1152)) return false;
+    // Independent of the dense MMVQ toggle. Only Wave32 gfx110x uses this slot geometry.
+    static thread_local int last = -1;
+    static thread_local bool rdna3 = false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess) return false;
+    if (dev != last) {
+        cudaDeviceProp p{};
+        rdna3 = cudaGetDeviceProperties(&p, dev) == cudaSuccess && p.warpSize == 32 && gfx_arch_is_rdna3(p.gcnArchName);
+        last = dev;
+    }
+    if (!rdna3 || (type == 20 && !rdna3_iq4nl::enabled())) return false;
+    const SlotGroups g = slot_groups(s, count);
+    if (g.largest < 2 || g.largest > 8) return false;
+    validate_slots(s, count, no);
+    validate_stream(stream);
+    if (iq) {
+        iq_rdna3_ragged_slots(type, s, g, stream);
+        return true;
+    }
+    const auto st = static_cast<cudaStream_t>(stream);
+    const auto run = [&]<int C>() {
+        rdna3_iq4nl::iq4nl_ragged_slots<C, 4><<<dim3(no / 16, g.count), 128, 0, st>>>(s, g, ni);
+    };
+    if (g.largest == 2) run.template operator()<2>();
+    else if (g.largest == 3) run.template operator()<3>();
+    else if (g.largest == 4) run.template operator()<4>();
+    else run.template operator()<8>();
+    launch_check();
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool native_inkling_q4_0_slots(const MmvqSlots& slots, int count, int n_in, int n_out, void* stream) {
     if (count < 2 || count > 8 || n_out != 2304 || (n_in != 2304 && n_in != 1152)) return false;
     validate_slots(slots, count, n_out);

@@ -1,4 +1,4 @@
-// src/poly/mmvq_segments_test.cu - native_mmvq_segments() against one native_mmvq() call a matrix: the shapes of an
+// src/poly/mmvq_segments_test.cu - native_mmvq_segments() against one W1 call a matrix: the shapes of an
 // Inkling-2-Mini decode step's q, gate, rel, k and v (2,304 inputs; k and v with inputs of their own), in Q8_0,
 // Q5_K and Q6_K, every output bit for bit. Also times a step's five Q8_0 projections both ways, over copies of the
 // weights that keep each call out of the cache the one before it read. And native_q6_k_mmvq_warps() against
@@ -8,6 +8,7 @@
 // The few-row kernels a guesser uses (cols()).
 // usage: poly_mmvq_segments_test   (exit 0: all equal, the head within tolerance; 1: not; 77: no card)
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/gfx_arch.hpp"
 
 #include <cuda_runtime.h>
 
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <vector>
@@ -43,6 +45,14 @@ std::vector<uint8_t> blocks(int type, size_t bytes, std::mt19937& rng) {
 }
 
 bool check(int type, const char* name, std::mt19937& rng, cudaStream_t st) {
+    int dev = 0;
+    cudaDeviceProp prop{};
+    const char* mmvq = std::getenv("STRATA_RDNA3_MMVQ");
+    // Inkling's gfx11 Q8_0 W1 uses segments' Wave32 tree, not the four-wave
+    // native_mmvq() tree. Compare one matrix at a time in the matching family.
+    const bool wave_q8 = type == 8 && !(mmvq && std::strcmp(mmvq, "0") == 0) &&
+        cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+        strata::kernels::gfx_arch_is_rdna3(prop.gcnArchName);
     std::vector<void*> w(kSegs), x(kSegs);
     std::vector<float*> a(kSegs), b(kSegs);
     std::vector<float> xf(kIn);
@@ -70,7 +80,11 @@ bool check(int type, const char* name, std::mt19937& rng, cudaStream_t st) {
     MmvqSegments s;
     s.count = kSegs;
     for (int j = 0; j < kSegs; ++j) {
-        strata::kernels::native_mmvq(type, w[j], x[j], a[j], kIn, kRows[j], 1, st);
+        if (wave_q8) {
+            MmvqSegments one;
+            one.count = 1; one.w[0] = w[j]; one.x[0] = x[j]; one.y[0] = a[j]; one.rows[0] = kRows[j];
+            if (!strata::kernels::native_mmvq_segments(type, one, kIn, st)) return false;
+        } else strata::kernels::native_mmvq(type, w[j], x[j], a[j], kIn, kRows[j], 1, st);
         s.w[j] = w[j];
         s.x[j] = x[j];
         s.y[j] = b[j];

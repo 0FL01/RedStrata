@@ -161,6 +161,9 @@ struct MmvqSlots {
 };
 bool native_mmvq_slots(int ggml_type, const MmvqSlots& slots, int count, int n_in, int n_out, void* stream);
 #if defined(STRATA_USE_HIP)
+// Reuse weight fragments across equal matrix pointers in an Inkling verifier slot launch.
+// Same arithmetic and original destinations as native_mmvq_slots; false means nothing launched.
+bool native_inkling_rdna3_grouped_slots(int ggml_type, const MmvqSlots& slots, int count, int n_in, int n_out, void* stream);
 // Opt-in RDNA2 Inkling Q4_0, 2..8 experts, 2304 outputs and 2304 or 1152 inputs. Same sums as the regular
 // slots path. The caller selects the device and format; unsupported shapes return false without launching.
 bool native_inkling_q4_0_slots(const MmvqSlots& slots, int count, int n_in, int n_out, void* stream);
@@ -205,6 +208,15 @@ struct MmvqSegments {
     int rows[kMost] = {};
 };
 bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* stream);
+#if defined(STRATA_USE_HIP)
+// Wave32 Q8_0 attention projections with contiguous column and output rows in each segment.
+bool native_rdna3_q8_0_segments_cols(const MmvqSegments& s, int n_in, int ncols, void* stream);
+bool native_rdna3_q6_k_cols(const void* w, const void* x, float* y, int n_in, int n_out, int ncols, void* stream);
+// Packed activation records for the wide Inkling Q5_K vocabulary head. The
+// scratch takes 16 bytes per 8 inputs in each column.
+bool native_rdna3_q5_head(const void* w, const void* x, void* scratch, float* y,
+                         int n_in, int n_out, int ncols, void* stream);
+#endif
 #if defined(STRATA_USE_HIP)
 // Opt-in RDNA2 Inkling Q4_0 projections: 2304 inputs and output rows in groups of four. Same per-row
 // sums as separate native_mmvq calls. The caller selects the format and device.

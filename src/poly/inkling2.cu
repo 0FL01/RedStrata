@@ -538,8 +538,12 @@ void Inkling2::load_geometry() {
     ck(cudaGetDevice(&device), "Inkling device");
     ck(cudaGetDeviceProperties(&p, device), "Inkling device properties");
     const bool rdna2 = kernels::gfx_arch_is_rdna2(p.gcnArchName);
-    if (!rdna2 && !(p.warpSize == 32 && kernels::gfx_arch_is_rdna3(p.gcnArchName)))
+    const bool rdna3 = p.warpSize == 32 && kernels::gfx_arch_is_rdna3(p.gcnArchName);
+    if (!rdna2 && !rdna3)
         throw std::runtime_error("Inkling-2-Mini requires a wave32 HIP RDNA2 or RDNA3 card");
+    const char* exact = std::getenv("STRATA_RDNA3_EXACT_MULTI");
+    const char* mmvq = std::getenv("STRATA_RDNA3_MMVQ");
+    rdna3_exact_multi_ = rdna3 && exact && std::strcmp(exact, "1") == 0 && !(mmvq && std::strcmp(mmvq, "0") == 0);
     if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
     if (const char* lease = std::getenv("STRATA_INKLING_DECODE_STAGE")) decode_stage_ = std::strcmp(lease, "1") == 0;
     const char* scratch_alias = std::getenv("STRATA_INKLING_SCRATCH_ALIAS");
@@ -788,8 +792,9 @@ void Inkling2::load_geometry() {
     clamp_exp_.assign(kPhysical + 1, INFINITY);
     if (uses_dflash2()) {
         if (!decode_ || !q8() || k256_ || v4_ || drafter ||
-            !rdna2 || device != 0)
-            throw std::runtime_error("DFlash2 needs RDNA2 device 0, dense Q8_0 KV and STRATA_INKLING_DECODE=1");
+            (!rdna2 && !rdna3_exact_multi_) || device != 0)
+            throw std::runtime_error("DFlash2 needs device 0, dense Q8_0 KV and STRATA_INKLING_DECODE=1 "
+                                     "(RDNA2, or RDNA3 with STRATA_RDNA3_EXACT_MULTI=1 and RDNA3 MMVQ)");
         if (window > opt_.prompt_batch)
             throw std::runtime_error("DFlash2 needs --prompt-batch at least --window");
         if (opt_.max_context > dflash2::max_positions)
@@ -1892,7 +1897,8 @@ void Inkling2::assign_scratch() {
     if (uses_dflash2()) {
         df_taps_ = fbuf(4 * width);
         if (df_taps_ && !dflash2_) {
-            if (output_.type != GGML_TYPE_Q6_K) throw std::runtime_error("DFlash2 requires the target Q6_K head");
+            if (rdna3_exact_multi_ ? output_.type != GGML_TYPE_Q5_K : output_.type != GGML_TYPE_Q6_K)
+                throw std::runtime_error("DFlash2 requires a Q6_K target head on RDNA2 or a Q5_K target head on RDNA3");
             ck(cudaStreamSynchronize(cs(st_)), "share target head with DFlash2");
             dflash2_ = std::make_unique<dflash2::Runtime>(opt_.dflash2_model.c_str(), opt_.model.c_str(), output_.p);
         }
@@ -2288,7 +2294,8 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
     // they share the input). The matrix-matrix prompt path uses its own layout instead.
     if (mmv && !q8in) kernels::native_quantize_q8_1(xq, xq_, kWidth * n, 1, st_);
     const void* shared = three ? s3q8_ : mmv ? xq_ : nullptr;
-    if (fused(n) && n == 1) project(b, xq, xk, xv, streams == 1, shared, kq, vq);
+    if (fused(n) && (n == 1 || (exact_window_ && rdna3_exact_multi_)))
+        project(b, xq, xk, xv, streams == 1, shared, kq, vq, n);
     else {
         lin(b.q, xq, q_, n, shared);
         lin(b.k, xk, k_, n, streams == 1 ? shared : kq);
@@ -2377,12 +2384,16 @@ float* Inkling2::snap_of(float* state) const {
 // inputs: one launch a weight format (kernels::native_mmvq_segments(), the rows bit for bit lin()'s), lin() for what
 // that does not take.
 void Inkling2::project(const Block& b, const float* xq, const float* xk, const float* xv, bool shared_kv,
-                       const void* q8, const void* k8, const void* v8) {
+                       const void* q8, const void* k8, const void* v8, int n) {
     if (!shared_kv && !k8) {
-        kernels::native_quantize_q8_1(xk, kq8_, kWidth, 1, st_);
-        kernels::native_quantize_q8_1(xv, vq8_, kWidth, 1, st_);
-        k8 = kq8_;
-        v8 = vq8_;
+        // The W1 buffers have one row. If heads() did not produce batched K/V, its three-stream
+        // quant scratch is unused here (q8 points to the separate xq_ buffer).
+        void* k_dst = n == 1 ? kq8_ : s3q8_;
+        void* v_dst = n == 1 ? vq8_ : static_cast<uint8_t*>(s3q8_) + n * kernels::native_q8_1_bytes(kWidth);
+        kernels::native_quantize_q8_1(xk, k_dst, kWidth * n, 1, st_);
+        kernels::native_quantize_q8_1(xv, v_dst, kWidth * n, 1, st_);
+        k8 = k_dst;
+        v8 = v_dst;
     }
     struct Part {
         const Dev* w;
@@ -2400,6 +2411,7 @@ void Inkling2::project(const Block& b, const float* xq, const float* xk, const f
         if (parts[i].done || !fits(*parts[i].w)) continue;
         kernels::MmvqSegments s;
         const uint32_t type = parts[i].w->type;
+        if (n > 1 && type != GGML_TYPE_Q8_0) continue;
         for (int j = i; j < 5; ++j)
             if (!parts[j].done && parts[j].w->type == type && fits(*parts[j].w)) {
                 s.w[s.count] = parts[j].w->p;
@@ -2407,14 +2419,16 @@ void Inkling2::project(const Block& b, const float* xq, const float* xk, const f
                 s.y[s.count] = parts[j].y;
                 s.rows[s.count++] = parts[j].w->n_out;
             }
-        const bool q4 = dense_q4_0_ && !block_pass_ && type == GGML_TYPE_Q4_0 &&
-                        kernels::native_inkling_q4_0_segments(s, kWidth, st_);
-        if (!q4 && !kernels::native_mmvq_segments((int) type, s, kWidth, st_)) continue;
+        const bool launched = n > 1 ? kernels::native_rdna3_q8_0_segments_cols(s, kWidth, n, st_) :
+            ((dense_q4_0_ && !block_pass_ && type == GGML_TYPE_Q4_0 &&
+              kernels::native_inkling_q4_0_segments(s, kWidth, st_)) ||
+             kernels::native_mmvq_segments((int) type, s, kWidth, st_));
+        if (!launched) continue;
         for (int j = i; j < 5; ++j)
             if (parts[j].w->type == type && fits(*parts[j].w)) parts[j].done = true;
     }
     for (const Part& p : parts)
-        if (!p.done) lin(*p.w, p.x, p.y, 1, p.xq);
+        if (!p.done) lin(*p.w, p.x, p.y, n, p.xq);
 }
 
 void Inkling2::moe_add(int n) {

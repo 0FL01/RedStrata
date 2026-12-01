@@ -3584,6 +3584,10 @@ void Engine::alloc() {
 
     xq_ = dmalloc(n * kernels::native_q8_1_bytes(n_embd_), "scratch");
     if (!inkling_scratch_alias_) q8_ = dmalloc(q8_bytes, "scratch");
+#if defined(STRATA_USE_HIP)
+    if (rdna3_exact_multi_ && uses_exact_verifier() && output_.type == GGML_TYPE_Q5_K && n_embd_ == 2304)
+        rdna3_q5_head_x_ = dmalloc(2 * 8 * n_embd_, "scratch");
+#endif
 
     h_r_ = (float*) hmalloc(n * streams() * n_embd_ * sizeof(float), "pinned memory");
     const size_t at_rows = (size_t) std::max(opt_.window, opt_.batch + 1);   // window()'s tokens, step()'s
@@ -4228,6 +4232,14 @@ void Engine::lin_raw(const Dev& w, const float* x, float* y, int n, const void* 
         kernels::native_quantize_q8_1(x, q8_, w.n_in * n, 1, st_);
         xq = q8_;
     }
+#if defined(STRATA_USE_HIP)
+    if (rdna3_exact_multi_ && exact_window_ && n > 1) {
+        if (rdna3_q5_head_x_ && w.type == GGML_TYPE_Q5_K && w.p == output_.p &&
+            kernels::native_rdna3_q5_head(w.p, xq, rdna3_q5_head_x_, y, w.n_in, w.n_out, n, st_)) return;
+        if (w.type == GGML_TYPE_Q6_K && w.p != output_.p &&
+            kernels::native_rdna3_q6_k_cols(w.p, xq, y, w.n_in, w.n_out, n, st_)) return;
+    }
+#endif
     if (head_warps_ && n == 1 && w.type == GGML_TYPE_Q6_K && w.p == output_.p &&
         kernels::native_q6_k_mmvq_warps(w.p, xq, y, w.n_in, w.n_out, st_))
         return;
@@ -4243,7 +4255,8 @@ void Engine::lin_raw(const Dev& w, const float* x, float* y, int n, const void* 
     // for eight rows of a tall matrix (the drafter's block: 132 against 185 us at 9216 x 2304; at four rows 84
     // against 65, and with fewer rows of output the launch has too few blocks for the card).
     if (cols_kernels_ && n >= 2 && n <= 8 &&
-        ((w.type == GGML_TYPE_Q6_K && kernels::native_q6_k_mmvq_warps_cols(w.p, xq, y, w.n_in, w.n_out, n, st_)) ||
+        ((w.type == GGML_TYPE_Q6_K && (!rdna3_exact_multi_ || !exact_window_ || (head_warps_ && w.p == output_.p)) &&
+          kernels::native_q6_k_mmvq_warps_cols(w.p, xq, y, w.n_in, w.n_out, n, st_)) ||
          (w.type == GGML_TYPE_Q8_0 && n == 8 && w.n_out >= 8192 &&
           kernels::native_q8_0_mmvq_warps_cols(w.p, xq, y, w.n_in, w.n_out, n, st_))))
         return;
@@ -4895,6 +4908,12 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 const auto launch_slots = [&](uint32_t type, const kernels::MmvqSlots& s, int ni, int no) {
                     if (m <= 1) return false;
 #if defined(STRATA_USE_HIP)
+                    static const bool ragged = [] {
+                        const char* v = std::getenv("STRATA_RDNA3_RAGGED_MOE");
+                        return v && v[0] == '1' && v[1] == '\0';
+                    }();
+                    if (ragged && exact_window_ && n > 1 &&
+                        kernels::native_inkling_rdna3_grouped_slots((int) type, s, m, ni, no, st_)) return true;
                     if (inkling_q4_0_slots_ && n == 1 && !block_pass_ && type == GGML_TYPE_Q4_0 &&
                         kernels::native_inkling_q4_0_slots(s, m, ni, no, st_)) return true;
 #endif
@@ -6543,6 +6562,19 @@ int Engine::verified_width(int most) const {
     }
     // Do not change the KV high-water mark or give up expert slots for guesses.
     if (!kv_.empty()) width = std::min(width, kv_rows_ - pos_);
+    if (rdna3_exact_multi_ && width > 1) {
+        // A W1 launch with one GPU expert uses native_mmvq(), not the slots
+        // kernel, and some formats have different trees there. With all eight
+        // experts GPU-accessible on every row, slot chunks cannot become a
+        // singleton in only one of W1 or Wn. Recheck after cache/KV changes.
+        if (n_swap_ != 0) return 1;
+        for (const Layer& l : layers_) {
+            if (!l.moe) continue;
+            if (l.slot.size() != size_t(n_expert_)) return 1;
+            for (size_t e = 0; e < l.slot.size(); ++e)
+                if (!l.slot[e] && (l.uma_gu.empty() || !l.uma_gu[e])) return 1;
+        }
+    }
     return (int) std::max<int64_t>(1, width);
 }
 

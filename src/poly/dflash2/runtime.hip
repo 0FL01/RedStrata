@@ -38,11 +38,14 @@ void select_device() {
     hip_check(hipSetDevice(0), "hipSetDevice(0)");
 }
 
-void check_arch() {
+bool check_arch() {
     hipDeviceProp_t props{};
     hip_check(hipGetDeviceProperties(&props, 0), "hipGetDeviceProperties(0)");
-    if (!strata::kernels::gfx_arch_is_rdna2(props.gcnArchName) || props.warpSize != 32)
-        throw std::runtime_error(std::string("RDNA2 wave32 required, got ") + props.gcnArchName);
+    const char* exact = std::getenv("STRATA_RDNA3_EXACT_MULTI");
+    const bool rdna3 = exact && std::strcmp(exact, "1") == 0 && sk::gfx_arch_is_rdna3(props.gcnArchName);
+    if ((!sk::gfx_arch_is_rdna2(props.gcnArchName) && !rdna3) || props.warpSize != 32)
+        throw std::runtime_error(std::string("DFlash2 needs RDNA2 or opt-in RDNA3 Wave32, got ") + props.gcnArchName);
+    return rdna3;
 }
 
 void check_model(const GgufFile& draft, const GgufFile& target) {
@@ -163,7 +166,7 @@ struct Runtime::Impl {
     int proposal_floor = window;
     bool poisoned = false;
 
-    Impl(const char* draft_path, const char* target_path, const void* shared_head)
+    Impl(const char* draft_path, const char* target_path, const void* shared_head, bool rdna3)
         : draft(need_path(draft_path)), target(need_path(target_path)) {
         check_model(draft, target);
         const char* partial = std::getenv("STRATA_DFLASH2_PARTIAL");
@@ -180,8 +183,8 @@ struct Runtime::Impl {
         books.load(pred, succ, stream);
 
         auto head_tensor = tensor(target, "output.weight", {hidden, padded_vocab});
-        if (shared_head && head_tensor.type != GGML_TYPE_Q6_K)
-            throw std::runtime_error("borrowed output.weight must be raw Q6_K");
+        if (shared_head && head_tensor.type != (rdna3 ? GGML_TYPE_Q5_K : GGML_TYPE_Q6_K))
+            throw std::runtime_error("borrowed output.weight must be raw Q6_K on RDNA2 or Q5_K on RDNA3");
         head.load(head_tensor, vocab, stream, shared_head);
         embedding = tensor(target, "token_embd.weight", {hidden, padded_vocab});
         load_f32(embd_norm, tensor(target, "token_embd_norm.weight", {hidden}), stream);
@@ -382,8 +385,8 @@ struct Runtime::Impl {
 
 Runtime::Runtime(const char* draft, const char* target, const void* head) {
     select_device();
-    check_arch();
-    impl_ = std::make_unique<Impl>(draft, target, head);
+    const bool rdna3 = check_arch();
+    impl_ = std::make_unique<Impl>(draft, target, head, rdna3);
 }
 Runtime::~Runtime() { (void)hipSetDevice(0); }
 bool Runtime::usable() const { return !impl_->poisoned; }

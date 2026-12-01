@@ -48,6 +48,22 @@ slots, without changing their dot products. With the above prefill switches on, 
 **17.37–17.42** to **17.71–17.73 tok/s**; all 128 generated IDs and all floats in the real-weight slot check
 matched. It does not enable a drafter.
 
+### Wave32 routed slots and opt-in multi-token verification
+
+`STRATA_RDNA3_Q2_SLOTS=1` keeps the Q2_0 down slot's original sum order while moving the partials
+into one wave. `STRATA_RDNA3_IQ4NL_SLOTS_R4=1` reads each IQ4_NL down activation once for four output
+rows per wave instead of two. Both switches are for Inkling-shaped `1152 → 2304` slots, not prompt MMQ.
+They do not load a drafter.
+
+For research on gfx110x, `STRATA_RDNA3_EXACT_MULTI=1` admits DFlash2 with a raw Q5_K target head,
+dense Q8_0 KV, `STRATA_INKLING_DECODE=1` and RDNA3 MMVQ enabled. DFlash2 still requires an explicit
+`--dflash2-model` and does not change the RDNA2 gate. Verifier windows need swaps off and all routed
+experts accessible to the GPU (resident or UMA-mapped); otherwise decoding stays W1.
+`STRATA_RDNA3_RAGGED_MOE=1` reuses repeated
+IQ2/IQ3/IQ1_S gate/up and IQ4_NL down matrices; `STRATA_RDNA3_MULTI_QUERY=1` shares dense global K/V
+within a verifier cohort. The [gfx1103 study](goals/2026-12-01-rdna3-exact-multitoken.md) records
+the measured W1 parity, accepted output rates and latency. These are not default serving switches.
+
 ### Inkling serial decode trace and drafter pilot
 
 Same 7840HS, Fedora and ROCm as above, RedStrata `326e648f`, GSQ-RCO IQ3_S target with its raw Q5_K head.

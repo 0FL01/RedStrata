@@ -136,7 +136,7 @@ private:
     float *s3cur_ = nullptr, *s3msg_ = nullptr, *s3pair_ = nullptr, *s3rank_ = nullptr, *s3in_ = nullptr;
     void* s3q8_ = nullptr;
     void project(const Block& b, const float* xq, const float* xk, const float* xv, bool shared_kv, const void* q8,
-                 const void* k8 = nullptr, const void* v8 = nullptr);
+                 const void* k8, const void* v8, int n);
     bool heads(const Block& b, int il, bool swa, bool loop, int n, const Dev* const* norm);
     bool fused(int n) const;   // decode_ and fewer rows than a prompt batch
     float* snap_of(float* state) const;

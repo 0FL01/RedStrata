@@ -24,11 +24,11 @@ struct Proposal {
 
 // Native Inkling 2 Mini DFlash2 runtime, ported from rdna2-rnd/dflash2/native
 // at fa000e5c with its opt/attention_exact.cuh overlay. One handle per sequence,
-// on RDNA2 device 0; model paths are local single-file GGUFs. Calls throw on
+// on RDNA2 or opt-in RDNA3 device 0; model paths are local single-file GGUFs. Calls throw on
 // invalid inputs or device errors. A device failure poisons the handle: destroy it.
 // Not thread-safe. Construction and use select device 0 on the calling thread.
 //
-// shared_head, if non-null, is the target's raw resident Q6_K output.weight;
+// shared_head, if non-null, is the target's raw resident Q6_K (RDNA2) or Q5_K (RDNA3) output.weight;
 // the caller owns it, keeps it alive, and finishes writing it before construction.
 // A null head loads a private copy from target_path.
 class Runtime {

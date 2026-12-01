@@ -1019,6 +1019,29 @@ int q8_chunk(int span, int most) {
     return std::max(32, div_up(div_up(span, std::min(most, preferred)), step) * step);
 }
 
+#if defined(STRATA_USE_HIP)
+#include "inkling_attend_shared.cuh"
+
+bool rdna3_multi_query() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("STRATA_RDNA3_MULTI_QUERY");
+        if (!v || v[0] != '1' || v[1] != '\0') return false;
+        int dev = 0;
+        cudaDeviceProp p{};
+        return cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
+               p.warpSize == 32 && kernels::gfx_arch_is_rdna3(p.gcnArchName);
+    }();
+    return enabled;
+}
+
+template<int Rows, int Groups = (Rows == 8 ? 1 : 2), int Steps = (Rows == 8 ? 16 : 8)>
+void shared_verifier(const Attend& a, int r, int chunk, int chunks, float* scratch, cudaStream_t st) {
+    decode_q8_shared<Rows, Groups, Steps><<<dim3(kKv / Groups, chunks), 32 * Rows * Groups, 0, st>>>(
+        a.q + size_t(r) * kQuery, a.rel + size_t(r) * kHeads * kRelative, a.table, a.k, a.v,
+        int(a.pos) + r, chunk, scratch);
+}
+#endif
+
 void check_mixed(const Attend& a, V4View v4) {
     if (a.window || a.ring || !a.k.scales || !a.v.scales || !v4.cold.data || !v4.cold.scales ||
         v4.hot_ring <= 0 || v4.sealed < 0 || v4.sealed > a.pos || v4.sealed % kKvPage ||
@@ -1168,13 +1191,29 @@ void attend_verifier(const Attend& a, float* scratch, size_t scratch_floats, cud
         const int span = span_of(r), chunk = q8_chunk(span, serial_max), chunks = div_up(span, chunk);
         const bool grouped = group4 && scratch_floats >= verifier_group4_floats() && !a.window &&
                              span >= 32768 && chunks <= 160;
-        const int max_rows = grouped ? 4 : serial_max / chunks;
+        int max_rows = grouped ? 4 : serial_max / chunks;
+#if defined(STRATA_USE_HIP)
+        const bool shared = !a.window && !a.ring && span >= 2048 && rdna3_multi_query();
+        if (shared) max_rows = std::max(max_rows, int(std::min<size_t>(8, scratch_floats /
+                    (size_t(chunks) * kKv * kChunkFloats))));
+#endif
         int count = 1;
         while (r + count < a.n && count < max_rows) {
             const int next = span_of(r + count);
             if (q8_chunk(next, serial_max) != chunk || div_up(next, chunk) != chunks) break;
             ++count;
         }
+#if defined(STRATA_USE_HIP)
+        if (shared && count > 1) {
+            if (count > 4 && count < 8) count = 4;
+            switch (count) {
+            case 2: shared_verifier<2>(a, r, chunk, chunks, scratch, st); break;
+            case 3: shared_verifier<3>(a, r, chunk, chunks, scratch, st); break;
+            case 4: shared_verifier<4>(a, r, chunk, chunks, scratch, st); break;
+            case 8: shared_verifier<8>(a, r, chunk, chunks, scratch, st); break;
+            }
+        } else
+#endif
         if (grouped && count > 1)
             decode_q8_kernel<4><<<dim3(kKv / 4, count, chunks), 4 * 32, 0, st>>>(
                 a.q + qr, a.rel + hr * kRelative, a.table, a.k, a.v, a.pos + r, a.window, a.ring, chunk, scratch);

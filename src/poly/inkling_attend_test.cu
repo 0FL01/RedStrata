@@ -477,6 +477,8 @@ int main() {
         {"decode: full, 16K", 16384, 1, false, true, 0.f, false, true},
         {"decode: full, 31 rows", 5003, 31, false, true, 0.f, false, true},
         {"decode: verifier full, first", 0, 8, false, true, 0.f, false, true},
+        {"decode: verifier shared W3", 8191, 3, false, true, 0.f, false, true},
+        {"decode: verifier shared W8", 8196, 8, false, true, 0.f, false, true},
         {"decode: verifier chunk boundary", 65726, 4, false, true, 0.f, false, true},
         {"decode: verifier group4", 32768, 4, false, true, 0.f, false, true},
         {"decode: window, fp16", 3001, 3, true, false, 0.f, false, true},
