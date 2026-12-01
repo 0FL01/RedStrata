@@ -170,3 +170,22 @@ All microbenchmarks were compiled with `.venv/bin/hipcc -O3 --offload-arch=gfx11
 | **9** | **P6: Multi-token WMMA verifier (`rdna_q80_wmma_t8_kernel` + `rdna_kq_kernel<NC=4..8>`)** | `src/kernels/cuda/rdna_mmvq.cu`, `src/poly/dflash2/runtime.hip` | **3–5× faster DFlash2 verify** | After isolating DFlash2 loaded-W1 vs W2 ID 49 divergence |
 
 > **Rejected / Skipped**: P4 planar weight repacking for Q5_K (−26%) and IQ4_NL (−3%) on `gfx1103`; changing F32 `ffn_gate_inp` (`2304×128`) away from `gemv_rows_kernel` (−6%).
+
+---
+
+## 4. Iterative E2E Implementation Results (`gfx1103`, 4K / 128 greedy)
+
+All runs used `strata-poly` (`build-gfx1103-rocm713`, `STRATA_INKLING_FLASH=1`, `STRATA_INKLING_DECODE=1`), `Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf`, Q8_0 KV, `--vram-reserve-mib 3072 --expert-swaps 0 --temperature 0 --lookup 0 --no-draft`, `prompt-4096.ids`, 2,543/3,072 VRAM experts, `strata` service stopped.
+
+| Iteration | Commit | Change | Decode (tok/s) | Interval p50 (ms) | Interval p90 (ms) | Delta vs Baseline | Decision |
+|---|---|---|---:|---:|---:|---:|---|
+| Baseline | `d99932a9` | Stock RDNA3 baseline | 13.49 | 73.065 | 74.533 | — | Reference |
+| **Iter 1 (P1)** | `82f5b164` | Vectorized `uint4` Wave32 BF16 GEMV (`src/poly/kernels.cu`) | **14.08** | **69.851** | **72.097** | **+4.4% / −3.21 ms** | **Shipped** |
+| **Iter 2 (P3a)** | `3a3d57ae` | Wave32 2-row/wave `IQ4_NL` down slots (`src/kernels/cuda/native_mmvq.cu`) | **14.75** | **66.635** | **68.598** | **+9.3% / −6.43 ms** | **Shipped** |
+| **Iter 3 (P2)** | `d454fb60` | Wave32 `Q4_K`/`Q5_K`/`Q6_K`/`IQ4_XS` + Q5_K head + `segments` (`native_mmvq.cu`) | **15.47** | **63.554** | **65.673** | **+14.7% / −9.51 ms** | **Shipped** |
+| Iter 4a (P3b) | reverted | LDS-staged `EdGrid` in `Split<16/17/18/21/22>` slots (`iq_kernels.cu`) | 15.43 | 63.692 | 65.233 | 0.0% vs Iter 3 (128/128 exact) | **Rejected** (neutral) |
+| Iter 4b (P3b) | reverted | 32-lane/superblock LDS `IQ3_S`/`IQ3_XXS` slots (`iq_kernels.cu`) | 15.10 | 65.134 | 66.914 | −2.4% vs Iter 3 (+1.58 ms) | **Rejected** (scalar byte loads & LDS bank conflicts slower than stock 8-lane/sb `get_int_b2`) |
+
+### Next Unblocked High-Impact Step
+
+With P1 + P2 + P3a shipped (**13.49 → 15.47 tok/s**, **−9.51 ms/tok**), the remaining biggest lever is **P8 + P5** (`hipHostRegister(mmap)` cold experts + GPU-side top-8 routing + HIP Graph capture in `src/poly/engine.cpp` and `src/poly/inkling2.cu`), which should be implemented once the uncommitted LoopCD WIP in `src/poly/{engine,inkling2}.{cpp,hpp,cu}` is settled.
