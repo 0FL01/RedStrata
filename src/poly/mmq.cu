@@ -180,7 +180,7 @@ void Mmq::quantize(const float* x, const int32_t* ids, void* xq, int type, int64
 
 void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t stride, int n, const void* xq,
               const int32_t* bounds, const int32_t* ids, int64_t total_rows, int64_t max_rows, float* dst,
-              int64_t ld_dst, void* stream) {
+              int64_t ld_dst, void* stream, [[maybe_unused]] int j_hint) {
     if (n <= 0 || max_rows <= 0) return;
     const ggml_type t = (ggml_type) type;
     // the matrices are the channels of x; the tokens' rows are the columns of y and of dst
@@ -204,6 +204,15 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
     a.nsamples_y = 1;
     a.ncols_max = max_rows;
     a.ncols_opt = max_rows;
+#if defined(GGML_USE_HIP)
+    if (j_hint > 0) {
+        const auto& dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
+        if (GGML_CUDA_CC_IS_RDNA3_0(dev.cc)) {
+            const auto c = ggml_cuda_mmq_get_config(t, j_hint, w_rows % 128 != 0, dev.cc);
+            if (c.type != GGML_TYPE_COUNT && mmq_get_nbytes_shared(c, dev.cc) <= dev.smpbo) a.ncols_opt = j_hint;
+        }
+    }
+#endif
 
     auto& ctx = *(ggml_backend_cuda_context*) ctx_;
     const cudaStream_t s = (cudaStream_t) stream;

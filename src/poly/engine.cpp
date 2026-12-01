@@ -2964,6 +2964,14 @@ void Engine::load(const Options& o) {
             kernels::gfx_arch_is_rdna3(prop.gcnArchName))
             uma_experts_ = true;
     }
+    if (const char* v = std::getenv("STRATA_RDNA3_MMQ_ADAPTIVE"); v && std::strcmp(v, "1") == 0) {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, device_) == cudaSuccess && kernels::gfx_arch_is_rdna3(prop.gcnArchName)) {
+            // A 2304-row matrix has at least 18 output CTAs for these tiles. Require two waves of CTAs
+            // even before splitting the token axis, so thin launches retain their stock behavior.
+            mmq_narrow_min_experts_ = std::max(2, (2 * prop.multiProcessorCount + 17) / 18);
+        }
+    }
 #endif
     gg_ = std::make_unique<Shards>(opt_.model);
     if (!opt_.dflash2_model.empty()) {
@@ -5438,9 +5446,23 @@ void Engine::moe_rows(Layer& L, int il, int n) {
     // A mixed layer multiplies gate and up apart, n_ff rows each, up's into the second half of a row: its rows
     // quantized for up's type too, since quantize() writes them for the matrix type they meet.
     const int64_t gu_rows = L.mixed() ? ff : ff2;
-    const auto up_mul = [&](const uint8_t* w, size_t stride, int m, const int32_t* bounds, int64_t most) {
+    const int narrow_min = looped_ && gu_rows == 2304 && n_embd_ == 2304 ? mmq_narrow_min_experts_ : 0;
+    const auto j_for = [&](int m, int most, auto&& load) {
+        if (narrow_min == 0 || m < narrow_min || most <= 96) return 0;
+        int tiles64 = 0, tiles128 = 0, active = 0;
+        for (int j = 0; j < m; ++j) {
+            const int rows = load(j);
+            tiles64 += (rows + 63) / 64;
+            tiles128 += (rows + 127) / 128;
+            active += rows > 0;
+        }
+        // J64 can reload weights more often. Prefer it only if it reduces padded token columns
+        // by at least 1/8 versus J128; use the existing selector otherwise.
+        return active >= narrow_min && tiles64 * 8 <= tiles128 * 14 ? 64 : 0;
+    };
+    const auto up_mul = [&](const uint8_t* w, size_t stride, int m, const int32_t* bounds, int64_t most, int j) {
         if (L.mixed())
-            mmq_->mul(w + L.gu_bytes, ut, ff, n_embd_, stride, m, mqu_, bounds, iota_, rg, most, gu_ + ff, ff2, st_);
+            mmq_->mul(w + L.gu_bytes, ut, ff, n_embd_, stride, m, mqu_, bounds, iota_, rg, most, gu_ + ff, ff2, st_, j);
     };
     int holds = -1;   // the round in the buffer when this call is done
     // The card's part.  With the CPU's beside it, the rows of its experts' places are left at nothing.
@@ -5480,10 +5502,17 @@ void Engine::moe_rows(Layer& L, int il, int n) {
             }
             j += m;
         }
+        const auto cached_j = [&](const Run& r) {
+            return j_for(r.m, r.most, [&](int j) {
+                const int rows = count_[(size_t) chan_[(size_t) r.j + j]];
+                return tile_class(rows) == r.c ? rows : 0;
+            });
+        };
         for (const Run& r : runs_) {
+            const int j = cached_j(r);
             mmq_->mul(slot_of(r.j), gt, gu_rows, n_embd_, L.slot_bytes, r.m, mq_, d_cb + (size_t) r.c * cb_row + r.j,
-                      iota_, rg, r.most, gu_, ff2, st_);
-            up_mul(slot_of(r.j), L.slot_bytes, r.m, d_cb + (size_t) r.c * cb_row + r.j, r.most);
+                      iota_, rg, r.most, gu_, ff2, st_, j);
+            up_mul(slot_of(r.j), L.slot_bytes, r.m, d_cb + (size_t) r.c * cb_row + r.j, r.most, j);
         }
         if (rc > 0) {
             expert_activation(gu_, hx_, rc, limit, es);
@@ -5492,7 +5521,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
         }
         for (const Run& r : runs_)
             mmq_->mul(slot_of(r.j) + gu2, dt, n_embd_, ff, L.slot_bytes, r.m, mq2_, d_cb + (size_t) r.c * cb_row + r.j,
-                      d_place, rc, r.most, dx_, n_embd_, st_);
+                      d_place, rc, r.most, dx_, n_embd_, st_, cached_j(r));
         if (guard && rc > 0) scale_rows(dx_, n_embd_, n_embd_, rc, d_place, hf_, false, st_);
 
         // The round the buffer holds goes first and is not copied.  If it holds none of this call's, the experts
@@ -5530,10 +5559,17 @@ void Engine::moe_rows(Layer& L, int il, int n) {
                     if (top > 0) launch(k, top);
                 }
             };
+            const auto staged_j = [&](int k, int top) {
+                return j_for(m, top, [&](int j) {
+                    const int rows = rows_of(g0 + j);
+                    return tile_of(rows) == k ? rows : 0;
+                });
+            };
             each_class([&](int k, int top) {
+                const int j = staged_j(k, top);
                 const int32_t* b = n_tile == 1 ? d_bounds + g0 : d_tb + (size_t) k * tile_row + (size_t) (g0 - n_cached + r);
-                mmq_->mul(stage_, gt, gu_rows, n_embd_, step, m, mq_, b, iota_, rg, top, gu_, ff2, st_);
-                up_mul(stage_, step, m, b, top);
+                mmq_->mul(stage_, gt, gu_rows, n_embd_, step, m, mq_, b, iota_, rg, top, gu_, ff2, st_, j);
+                up_mul(stage_, step, m, b, top, j);
             });
             ExpertScales er = es;
             if (er.ids) er.ids += r0;
@@ -5544,7 +5580,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
                 const int32_t* b = (n_tile == 1 ? d_rel + (g0 - n_cached + r)
                                                 : d_tb + (size_t) (n_tile + k) * tile_row + (size_t) (g0 - n_cached + r));
                 mmq_->mul(stage_ + down_at, dt, n_embd_, ff, L.d_bytes, m, mq2_, b, d_place + r0, rows, top, dx_, n_embd_,
-                          st_);
+                          st_, staged_j(k, top));
             });
             if (guard) scale_rows(dx_, n_embd_, n_embd_, rows, d_place + r0, hf_ + r0, false, st_);
         }

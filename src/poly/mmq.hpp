@@ -41,10 +41,11 @@ public:
     /// [bounds[e], bounds[e + 1]) of xq, which quantize() wrote with total_rows rows.  Row i's product goes to row
     /// ids[i] of dst, ld_dst floats a row.  bounds (n + 1 values) and ids are on the device.  max_rows is the most
     /// rows one of the matrices has.  With one matrix, bounds and ids may both be null: it takes every row, and
-    /// row i goes to row i.  Throws std::runtime_error.
+    /// row i goes to row i.  On RDNA3, a supported j_hint can select the tile without changing the launch bounds.
+    /// Throws std::runtime_error.
     void mul(const void* w, int ggml_type, int64_t w_rows, int64_t w_cols, size_t stride, int n, const void* xq,
              const int32_t* bounds, const int32_t* ids, int64_t total_rows, int64_t max_rows, float* dst,
-             int64_t ld_dst, void* stream);
+             int64_t ld_dst, void* stream, int j_hint = 0);
 
 private:
     void* ctx_ = nullptr;   ///< llama.cpp's launch context: a small scratch pool

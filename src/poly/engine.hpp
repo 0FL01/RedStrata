@@ -856,6 +856,7 @@ protected:
     bool head_warps_ = false;  ///< lin(): the output head of one row by native_q6_k_mmvq_warps() (Inkling's decode switch)
     bool situ_q8_ = false;     ///< the cached experts' SiTU and Q8_1 in one launch (Inkling's decode switch)
     bool inkling_scratch_alias_ = false;   ///< Inkling attention and MoE use the same scratch at different times
+    int mmq_narrow_min_experts_ = 0;      ///< RDNA3 opt-in: minimum live matrices for histogram-based narrow tiles
 #if defined(STRATA_USE_HIP)
     bool inkling_q4_0_slots_ = false;  ///< opt-in four-row expert MMVQ on RDNA2
     bool inkling_mixed_w1_ = false;   ///< opt-in joined NVFP4 gate/up and IQ4_NL down MMVQ on RDNA2
