@@ -74,6 +74,14 @@ __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_
 }
 #define ggml_cuda_dp4a(a, b, c) STRATA_DP4A((a), (b), (c))
 
+// IQ2_*/IQ3_* codebook bytes are strictly positive. Spread four sign bits to
+// four byte LSBs. A complemented magnitude is never 0xff, so adding the
+// individual ones implements packed negation without a carry between bytes.
+__device__ __forceinline__ int negate_grid4(int grid, uint32_t bits) {
+    const uint32_t one = ((bits & 15u) * 0x00204081u) & 0x01010101u;
+    return (uint32_t(grid) ^ (one * 255u)) + one;
+}
+
 // ---------------------------------------------------------------- the dot products (vecdotq.cuh)
 __device__ __forceinline__ float vec_dot_q2_0_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                    const int& kbx, const int& iqs) {
@@ -98,6 +106,7 @@ __device__ __forceinline__ float vec_dot_q2_0_q8_1(const void* __restrict__ vbq,
     return d2 * d8 * sumi;
 }
 
+template <bool PackedSigns = false>
 __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                       const int& kbx, const int& iqs) {
     const block_iq2_xxs* bq2 = (const block_iq2_xxs*) vbq + kbx;
@@ -110,11 +119,11 @@ __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ v
         const uint2 grid_pos = ((const uint2*) iq2xxs_grid)[aux8[k0 / 2]];
         const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-        const int grid0 = __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid0 = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, k0 + 0);
         sumi = ggml_cuda_dp4a(grid0, u0, sumi);
         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-        const int grid1 = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid1 = PackedSigns ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, k0 + 1);
         sumi = ggml_cuda_dp4a(grid1, u1, sumi);
     }
@@ -124,6 +133,7 @@ __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ v
     return d * sumi;
 }
 
+template <bool PackedSigns = false>
 __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                      const int& kbx, const int& iqs) {
     const block_iq2_xs* bq2 = (const block_iq2_xs*) vbq + kbx;
@@ -137,10 +147,10 @@ __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vb
         const uint2 grid_pos = ((const uint2*) iq2xs_grid)[q2[l0 / 2] & 0x1FF];
         const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-        const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid_l = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-        const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid_h = PackedSigns ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         if (l0 < 4) {
             sumi0 = ggml_cuda_dp4a(grid_l, u0, sumi0);
@@ -155,6 +165,7 @@ __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vb
     return d * sumi;
 }
 
+template <bool PackedSigns = false>
 __device__ __forceinline__ float vec_dot_iq2_s_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                     const int& kbx, const int& iqs) {
     const block_iq2_s* bq2 = (const block_iq2_s*) vbq + kbx;
@@ -171,8 +182,9 @@ __device__ __forceinline__ float vec_dot_iq2_s_q8_1(const void* __restrict__ vbq
         const int* grid_pos = (const int*) (iq2s_grid + (qs[l0 / 2] | ((qh << (8 - l0)) & 0x300)));
         const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
         const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-        const int grid_l = __vsub4(grid_pos[0] ^ signs0, signs0);
-        const int grid_h = __vsub4(grid_pos[1] ^ signs1, signs1);
+        const uint32_t bits = signs_packed_8[l0 / 2];
+        const int grid_l = PackedSigns ? negate_grid4(grid_pos[0], bits) : __vsub4(grid_pos[0] ^ signs0, signs0);
+        const int grid_h = PackedSigns ? negate_grid4(grid_pos[1], bits >> 4) : __vsub4(grid_pos[1] ^ signs1, signs1);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         if (l0 < 4) {
@@ -188,6 +200,7 @@ __device__ __forceinline__ float vec_dot_iq2_s_q8_1(const void* __restrict__ vbq
     return d * sumi;
 }
 
+template <bool PackedSigns = false>
 __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                       const int& kbx, const int& iqs) {
     const block_iq3_xxs* bq3 = (const block_iq3_xxs*) vbq + kbx;
@@ -200,10 +213,10 @@ __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ v
         const int2 grid_pos = make_int2(iq3xxs_grid[q3[l0 + 0]], iq3xxs_grid[q3[l0 + 1]]);
         const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
-        const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid_l = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
-        const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+        const int grid_h = PackedSigns ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         sumi = ggml_cuda_dp4a(grid_l, u0, sumi);
         sumi = ggml_cuda_dp4a(grid_h, u1, sumi);
@@ -214,6 +227,7 @@ __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ v
     return d * sumi;
 }
 
+template <bool PackedSigns = false>
 __device__ __forceinline__ float vec_dot_iq3_s_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                     const int& kbx, const int& iqs) {
     const block_iq3_s* bq3 = (const block_iq3_s*) vbq + kbx;
@@ -229,8 +243,9 @@ __device__ __forceinline__ float vec_dot_iq3_s_q8_1(const void* __restrict__ vbq
                                         iq3s_grid[qs[l0 + 1] | ((qh << (7 - l0)) & 0x100)]);
         const int signs0 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x03) << 7) | ((signs_packed_8[l0 / 2] & 0x0C) << 21), 0x00000000);
         const int signs1 = __vcmpne4(((signs_packed_8[l0 / 2] & 0x30) << 3) | ((signs_packed_8[l0 / 2] & 0xC0) << 17), 0x00000000);
-        const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
-        const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+        const uint32_t bits = signs_packed_8[l0 / 2];
+        const int grid_l = PackedSigns ? negate_grid4(grid_pos.x, bits) : __vsub4(grid_pos.x ^ signs0, signs0);
+        const int grid_h = PackedSigns ? negate_grid4(grid_pos.y, bits >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
         const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         sumi = ggml_cuda_dp4a(grid_l, u0, sumi);
@@ -700,15 +715,37 @@ __device__ __forceinline__ float warp_sum(float v) {
     return v;
 }
 
+__device__ __forceinline__ float rdna3_slot_sum(float v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    // Keep the stock descending XOR tree (16,8,4,2,1) and use VALU lane moves.
+    v += __int_as_float(__builtin_amdgcn_permlanex16(0, __float_as_int(v), 0x76543210, 0xfedcba98, false, false));
+    v += __int_as_float(__builtin_amdgcn_permlane16(0, __float_as_int(v), 0xfedcba98, 0x76543210, false, false));
+    float r;
+    asm("v_add_f32_dpp %0, %1, %1 dpp8:[4,5,6,7,0,1,2,3]" : "=v"(r) : "v"(v));
+    asm("v_add_f32_dpp %0, %1, %1 dpp8:[2,3,0,1,6,7,4,5]" : "=v"(v) : "v"(r));
+    asm("v_add_f32_dpp %0, %1, %1 dpp8:[1,0,3,2,5,4,7,6]" : "=v"(r) : "v"(v));
+    return r;
+#else
+    return warp_sum(v);
+#endif
+}
+
 // One row against one q8_1 activation, the whole warp: call k = (block, part) is lane-strided.
-template<int TY>
+template<int TY, bool PackedSigns = false>
 __device__ __forceinline__ float row_dot(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
     using F = Fmt<TY>;
     float s = 0.0f;
     for (int k = lane; k < nb * F::ipb; k += 32) {
         const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
-        s += F::dot(row, x + kbx * (F::qk / 32), kbx, iqs);
+        const auto* xb = x + kbx * (F::qk / 32);
+        if constexpr (PackedSigns && TY == 16) s += vec_dot_iq2_xxs_q8_1<true>(row, xb, kbx, iqs);
+        else if constexpr (PackedSigns && TY == 17) s += vec_dot_iq2_xs_q8_1<true>(row, xb, kbx, iqs);
+        else if constexpr (PackedSigns && TY == 18) s += vec_dot_iq3_xxs_q8_1<true>(row, xb, kbx, iqs);
+        else if constexpr (PackedSigns && TY == 21) s += vec_dot_iq3_s_q8_1<true>(row, xb, kbx, iqs);
+        else if constexpr (PackedSigns && TY == 22) s += vec_dot_iq2_s_q8_1<true>(row, xb, kbx, iqs);
+        else s += F::dot(row, xb, kbx, iqs);
     }
+    if constexpr (PackedSigns) return rdna3_slot_sum(s);
     return warp_sum(s);
 }
 
@@ -3532,14 +3569,18 @@ void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n
 
 namespace {
 // mmvq_kernel for one column, with the matrix, its column and its output taken from blockIdx.y's slot.
-template<int TY, typename S>
+template<int TY, typename S, bool PackedSigns = false>
 __global__ void __launch_bounds__(128) mmvq_slots_kernel(S slots, size_t row_bytes, int n_in, int n_out) {
     const int row = blockIdx.x * 4 + threadIdx.y;
     if (row >= n_out) return;
     const int lane = threadIdx.x;
     const SlotPtrs at = slot_ptrs(slots, int(blockIdx.y));
     const uint8_t* wr = (const uint8_t*) at.w + (size_t) row * row_bytes;
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    const float s = row_dot<TY, PackedSigns>(wr, (const block_q8_1*) at.x, n_in / Fmt<TY>::qk, lane);
+#else
     const float s = row_dot<TY>(wr, (const block_q8_1*) at.x, n_in / Fmt<TY>::qk, lane);
+#endif
     if (lane == 0) at.y[row] = s;
 }
 
@@ -3599,6 +3640,25 @@ void slots_of(int t, const S& slots, int count, int n_in, int n_out, void* strea
         return;
     }
     const dim3 grid((unsigned) ((n_out + 3) / 4), (unsigned) count), block(32, 4);
+#if defined(__HIP_PLATFORM_AMD__)
+    if constexpr (std::is_same_v<S, MmvqSlots>) {
+        static const bool packed = [] {
+            const char* v = std::getenv("STRATA_RDNA3_IQ_PACKED_SIGNS");
+            return v && v[0] == '1' && v[1] == '\0';
+        }();
+        if (packed && n_in == 2304 && n_out == 2304) {
+            switch (t) {
+#define STRATA_PACKED_SIGNS(T) case T:                                                                                  \
+                mmvq_slots_kernel<T, S, true><<<grid, block, 0, (cudaStream_t) stream>>>(slots, rb, n_in, n_out);         \
+                check("iq_mmvq_slots");                                                                                \
+                return;
+                STRATA_PACKED_SIGNS(16) STRATA_PACKED_SIGNS(17) STRATA_PACKED_SIGNS(18)
+                STRATA_PACKED_SIGNS(21) STRATA_PACKED_SIGNS(22)
+#undef STRATA_PACKED_SIGNS
+            }
+        }
+    }
+#endif
     switch (t) {
 #define STRATA_MMVQ(T) case T: mmvq_slots_kernel<T, S><<<grid, block, 0, (cudaStream_t) stream>>>(slots, rb, n_in, n_out); break;
         STRATA_MMVQ_FMTS(STRATA_MMVQ)
