@@ -993,15 +993,27 @@ size_t decode_floats() { return (size_t) kDecodeBlocks * kChunkFloats; }
 
 namespace {
 int q8_chunk(int span, int most) {
-    // STRATA_INKLING_DECODE_CHUNKS=N: up to N chunks instead of 128. See the native Q8 reader's tuning.
+    // STRATA_INKLING_DECODE_CHUNKS=N: up to N chunks instead of default. See the native Q8 reader's tuning.
     static const int preferred = [] {
         const char* v = std::getenv("STRATA_INKLING_DECODE_CHUNKS");
         char* end = nullptr;
         const long n = v ? std::strtol(v, &end, 10) : 0;
-        if (!v || end == v || *end != '\0' || n < 1 || n > 512) return 128;
-        std::fprintf(stderr, "strata-poly: STRATA_INKLING_DECODE_CHUNKS=%ld: decode attention in up to %ld chunks\n",
-                     n, n);
-        return (int) n;
+        if (v && end != v && *end == '\0' && n >= 1 && n <= 512) {
+            std::fprintf(stderr, "strata-poly: STRATA_INKLING_DECODE_CHUNKS=%ld: decode attention in up to %ld chunks\n",
+                         n, n);
+            return (int) n;
+        }
+#if defined(STRATA_USE_HIP)
+        int dev = 0;
+        cudaDeviceProp prop{};
+        if (cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+            kernels::gfx_arch_is_rdna3(prop.gcnArchName) && prop.multiProcessorCount > 0) {
+            // Each decode_q8_kernel block launches 8 waves (one per KV head); 1 block/CU saturates RDNA3
+            // without tail rounds or excess decode_combine_kernel partial reduction traffic.
+            return std::clamp(prop.multiProcessorCount, 12, 128);
+        }
+#endif
+        return 128;
     }();
     constexpr int step = 4 * kAttUnroll;
     return std::max(32, div_up(div_up(span, std::min(most, preferred)), step) * step);
