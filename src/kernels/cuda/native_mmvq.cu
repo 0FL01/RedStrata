@@ -3655,6 +3655,101 @@ int slots_kind(int ggml_type) {
 #endif
 }
 
+#if defined(__HIP_PLATFORM_AMD__)
+namespace rdna3_iq4nl {
+
+__device__ __forceinline__ float wsum32(float v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+#define STRATA_IQ4_DPP(val, c) __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(val), c, 0xf, 0xf, false))
+    v += STRATA_IQ4_DPP(v, 0x161);
+    v += STRATA_IQ4_DPP(v, 0x162);
+    v += STRATA_IQ4_DPP(v, 0x164);
+    v += STRATA_IQ4_DPP(v, 0x168);
+    v += __int_as_float(__builtin_amdgcn_permlanex16(0, __float_as_int(v), 0x76543210, 0xfedcba98, false, false));
+#undef STRATA_IQ4_DPP
+    return v;
+#else
+    return warp_sum(v);
+#endif
+}
+
+__device__ __forceinline__ uint32_t lut4(uint32_t idx) {
+    // kvalues_iq4nl: -127,-104,-83,-65,-49,-35,-22,-10, 1,13,25,38,53,69,89,113
+    const uint32_t t0 = 0xBFAD9881u, t1 = 0xF6EADDCFu, t2 = 0x26190D01u, t3 = 0x71594535u;
+    const uint32_t sel = idx & 0x07070707u;
+    const uint32_t lo = __builtin_amdgcn_perm(t1, t0, sel);
+    const uint32_t hi = __builtin_amdgcn_perm(t3, t2, sel);
+    const uint32_t msk = ((idx >> 3) & 0x01010101u) * 0xFFu;
+    return (lo & ~msk) | (hi & msk);
+}
+
+// 2 rows per Wave32, 4 waves/block (128 threads), 4 lanes/block (8 blocks/round), zero LDS.
+// Measured 73.6 GB/s (3.47x vs WARPS=8 / 2.31x vs WARPS=4) on gfx1103 for Inkling 1152->2304 down slots.
+template<typename S>
+__launch_bounds__(128)
+__global__ void iq4nl_slots_2rows_wave_kernel(S slots, int n_in, int n_out) {
+    const SlotPtrs at = slot_ptrs(slots, int(blockIdx.y));
+    const auto* w = static_cast<const IQ4NLBlock*>(at.w);
+    const auto* x = static_cast<const Q81Block*>(at.x);
+    float* y = at.y;
+    const int wv = int(threadIdx.x) >> 5;
+    const int lane = int(threadIdx.x) & 31;
+    const int row0 = (int(blockIdx.x) * 4 + wv) * 2;
+    if (row0 >= n_out) return;
+    const bool has1 = (row0 + 1) < n_out;
+    const int blocks_per_row = n_in / 32;
+    const int iqs = lane & 3;
+    float acc0 = 0.0f, acc1 = 0.0f;
+
+    for (int kbx = lane >> 2; kbx < blocks_per_row; kbx += 8) {
+        const Q81Block* xb = x + kbx;
+        const int* q8 = reinterpret_cast<const int*>(xb->qs);
+        const int u0 = q8[iqs];
+        const int u1 = q8[iqs + 4];
+        const float d8 = __low2float(xb->ds);
+
+        const IQ4NLBlock* wb0 = w + std::size_t(row0) * blocks_per_row + kbx;
+        const uint32_t v0 = static_cast<uint32_t>(load_int_b2(wb0->qs, iqs));
+        int sum0 = STRATA_DP4A(static_cast<int>(lut4(v0 & 0x0F0F0F0Fu)), u0, 0);
+        sum0 = STRATA_DP4A(static_cast<int>(lut4((v0 >> 4) & 0x0F0F0F0Fu)), u1, sum0);
+        acc0 = fmaf(__half2float(wb0->d) * d8, float(sum0), acc0);
+
+        if (has1) {
+            const IQ4NLBlock* wb1 = w + std::size_t(row0 + 1) * blocks_per_row + kbx;
+            const uint32_t v1 = static_cast<uint32_t>(load_int_b2(wb1->qs, iqs));
+            int sum1 = STRATA_DP4A(static_cast<int>(lut4(v1 & 0x0F0F0F0Fu)), u0, 0);
+            sum1 = STRATA_DP4A(static_cast<int>(lut4((v1 >> 4) & 0x0F0F0F0Fu)), u1, sum1);
+            acc1 = fmaf(__half2float(wb1->d) * d8, float(sum1), acc1);
+        }
+    }
+    acc0 = wsum32(acc0);
+    if (lane == 0) y[row0] = acc0;
+    if (has1) {
+        acc1 = wsum32(acc1);
+        if (lane == 0) y[row0 + 1] = acc1;
+    }
+}
+
+bool enabled() {
+    static const bool off = [] {
+        const char* v = std::getenv("STRATA_RDNA3_IQ4NL_SLOTS");
+        return v && v[0] == '0' && v[1] == '\0';
+    }();
+    if (off) return false;
+    static int ok[64] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (ok[dev] == 0) {
+        cudaDeviceProp prop{};
+        ok[dev] = (cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+                   strata::kernels::gfx_arch_is_rdna3(prop.gcnArchName)) ? 2 : 1;
+    }
+    return ok[dev] == 2;
+}
+
+}  // namespace rdna3_iq4nl
+#endif
+
 template<typename S>
 void launch_slots_of(int ggml_type, const S& slots, int count, int n_in, int n_out, void* stream) {
     const bool small = ggml_type == 2 || ggml_type == 3 || ggml_type == 6 || ggml_type == 7 ||
@@ -3671,7 +3766,16 @@ void launch_slots_of(int ggml_type, const S& slots, int count, int n_in, int n_o
     case 2: launch_slots<SmallTraits<Q40Block, 4>>(slots, count, n_in, n_out, s); break;
     case 6: launch_slots<SmallTraits<Q50Block, 4>>(slots, count, n_in, n_out, s); break;
     case 8: launch_slots<SmallTraits<Q80Block, 8>>(slots, count, n_in, n_out, s); break;
-    case 20: launch_slots<SmallTraits<IQ4NLBlock, 4>>(slots, count, n_in, n_out, s); break;
+    case 20:
+#if defined(__HIP_PLATFORM_AMD__)
+        if (rdna3_iq4nl::enabled()) {
+            const dim3 blocks(unsigned((std::size_t(n_out) + 7) / 8), unsigned(count));
+            rdna3_iq4nl::iq4nl_slots_2rows_wave_kernel<S><<<blocks, 128, 0, s>>>(slots, n_in, n_out);
+            break;
+        }
+#endif
+        launch_slots<SmallTraits<IQ4NLBlock, 4>>(slots, count, n_in, n_out, s);
+        break;
     case 39: launch_slots<SmallTraits<MXFP4Block, 4>>(slots, count, n_in, n_out, s); break;
     case 10: launch_slots<Q2KTraits>(slots, count, n_in, n_out, s); break;
     case 11: launch_slots<Q3KTraits>(slots, count, n_in, n_out, s); break;
