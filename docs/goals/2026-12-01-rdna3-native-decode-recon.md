@@ -189,11 +189,15 @@ All runs used `strata-poly` (`build-gfx1103-rocm713`, `STRATA_INKLING_FLASH=1`, 
 | Iter 6/6b (P5a) | reverted | Device-side top-8 router (`MmvqIds`) without HIP Graph capture | 15.29–15.49 | 63.52–64.11 | 64.59–65.17 | −1.7% to −3.0% vs Iter 5 | **Rejected standalone** (host `router wait` already overlaps GPU; 45 extra launches + `MmvqIds` indirection adds +1.15 ms/tok; revisit only with P5b HIP Graphs) |
 | **Iter 7 (IQ1_S)** | `a1a4676e` | GPU `vec_dot_iq1_s_q8_1` (`Fmt<19>`, `iq_kernels.cu` + `native_mmvq.cu`) + `STRATA_RDNA3_UMA_EXPERTS=1` | **17.18** | **56.950** | **57.888** | **+27.4% / −16.12 ms** | **Shipped** (100.0% GPU experts: 2,670 VRAM + 402 UMA; CPU experts `2.6 → 0.0 ms/tok`; prefill `154.1 → 189.3 tok/s`, TTFT `26.58 → 21.64 s`) |
 | **Iter 7 + Fusions** | `a1a4676e` | Above + `STRATA_INKLING_NORM_Q8=1`, `STRATA_INKLING_TAIL_MOE=1`, `STRATA_INKLING_ROUTE_DUAL=1` | **17.28** | **56.549** | **57.588** | **+28.1% / −16.52 ms** | **Verified** (128/128 exact vs Iter 7; prefill **190.4 tok/s**, TTFT **21.51 s**) |
+| Iter 8 (P5b) | reverted | Opt-in HIP Graph capture for all 48 visits (`d_pos_` + Wave32 GPU top-8 router + `TailSum::dw`) | 17.20 | 56.550 | 57.617 | 0.0% p50 vs Iter 7+F | **Rejected** (~1 ms untraced host launch saving fully offset by `MmvqIds` + 45 GPU router kernels; chunk-boundary re-captures cost ~30 ms) |
+| **Iter 9 (P7)** | `a7096225` | Auto CU-matched `q8_chunk()` on RDNA3 (`clamp(multiProcessorCount, 12, 128)`, `inkling_attend.cu`) | **17.37** | **56.336** | **57.388** | **+28.8% / −16.73 ms** | **Shipped & Deployed to prod** (128/128 exact vs Iter 7+F; thermal ABBA 128→24→12→24→128 confirmed +1.1% / −0.65 ms p50) |
 
-### Remaining High-Impact Opportunities
+### Production Deployment (`phoenix-nxm`, `strata` service)
 
-With P1 + P2 + P3a + P8 + GPU `IQ1_S` shipped (**13.49 → 17.28 tok/s**, **−16.52 ms/tok**, **100% GPU experts**, prefill **154.1 → 190.4 tok/s**):
+Deployed `a7096225` (`build-gfx1103-rocm713/strata-poly`) with `STRATA_RDNA3_UMA_EXPERTS=1`, `STRATA_INKLING_NORM_Q8=1`, `STRATA_INKLING_TAIL_MOE=1`, and `STRATA_INKLING_ROUTE_DUAL=1` in `~/.config/strata/inkling2-mini/strata-inkling-2-mini.json` (backup saved as `.bak-2026-12-01`).
 
-1. **P5b: HIP Graph capture for `Inkling2::run_visits`** — Now that 100% of experts execute on GPU (zero CPU expert dispatch), capturing the 48-visit decode loop into a HIP Graph (pairing device-side `at_` position pointers in attention with `P5a` Wave32 GPU top-8 routing) can eliminate the ~1,200 `hipLaunchKernel` calls/token and remaining `router wait 6.2 ms/tok` host-GPU bubbles.
-2. **P7: 64K+ long-context attention (`src/poly/inkling_attend.cu`)** — KV-group head reuse (3 Q heads sharing 1 Q8_0 K/V read per KV head) to recover the 4K → 64K decode drop.
-3. **P6: Multi-token WMMA verifier (`rdna_q80_wmma_t8_kernel`)** — For DFlash2 K1/K3 verification once the pre-existing ID-49 divergence is isolated.
+### Remaining Opportunities
+
+With P1 + P2 + P3a + P7 (CU-matched chunks) + P8 + GPU `IQ1_S` shipped (**13.49 → 17.37 tok/s**, **−16.73 ms/tok**, **100% GPU experts**, prefill **154.1 → 188.5–190.4 tok/s**):
+
+1. **P6: Multi-token WMMA verifier (`rdna_q80_wmma_t8_kernel`)** — For DFlash2 K1/K3 verification once the pre-existing ID-49 divergence is isolated.
