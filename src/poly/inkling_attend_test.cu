@@ -149,14 +149,15 @@ bool run(const Case& c, float* scores, float* partial, int tiles, bool timed) {
         diff = std::max(diff, (double) std::fabs(hp[i] - hf[i]));
     }
     const double relative = diff / std::max(top, 1e-30);
-    static const bool half = [] {   // as attend_flash() decides it: both switches, on RDNA2
+    static const bool half = [] {   // as attend_flash() decides it: both switches, on RDNA2/3
         const char* v = std::getenv("STRATA_INKLING_FLASH_H2");
         const char* l = std::getenv("STRATA_INKLING_LANE_PROB");
         cudaDeviceProp prop{};
         int device = 0;
-        const bool rdna2 = cudaGetDevice(&device) == cudaSuccess && cudaGetDeviceProperties(&prop, device) == cudaSuccess &&
-                           strata::kernels::gfx_arch_is_rdna2(prop.gcnArchName);
-        return v && std::string(v) == "1" && l && std::string(l) == "1" && rdna2;
+        const bool supported = cudaGetDevice(&device) == cudaSuccess &&
+            cudaGetDeviceProperties(&prop, device) == cudaSuccess &&
+            (strata::kernels::gfx_arch_is_rdna2(prop.gcnArchName) || strata::kernels::gfx_arch_is_rdna3(prop.gcnArchName));
+        return v && std::string(v) == "1" && l && std::string(l) == "1" && supported;
     }();
     const double limit = half && !c.dec && a.k.scales ? 1e-3 : 1e-4;
     bool ok = finite && relative <= limit;

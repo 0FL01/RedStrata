@@ -1246,15 +1246,15 @@ void attend_flash(const Attend& a, cudaStream_t st) {
         if (error == cudaSuccess) error = cudaGetDeviceProperties(&prop, device);
         if (error != cudaSuccess)
             throw std::runtime_error(std::string("Inkling lane probabilities: ") + cudaGetErrorString(error));
-        if (!kernels::gfx_arch_is_rdna2(prop.gcnArchName)) return false;
-        std::fputs("strata-poly: STRATA_INKLING_LANE_PROB=1: lane-owned FP32 flash probabilities on RDNA2\n", stderr);
+        if (!kernels::gfx_arch_is_rdna2(prop.gcnArchName) && !kernels::gfx_arch_is_rdna3(prop.gcnArchName)) return false;
+        std::fputs("strata-poly: STRATA_INKLING_LANE_PROB=1: lane-owned FP32 flash probabilities on RDNA2/3\n", stderr);
         return true;
     }();
     static const bool lean = [] {
         const char* value = std::getenv("STRATA_INKLING_FLASH_LEAN");
         if (!value || value[0] != '1' || value[1] != '\0') return false;
         if (!lane_prob) {
-            std::fputs("strata-poly: STRATA_INKLING_FLASH_LEAN=1 needs STRATA_INKLING_LANE_PROB=1 on RDNA2; ignored\n",
+            std::fputs("strata-poly: STRATA_INKLING_FLASH_LEAN=1 needs STRATA_INKLING_LANE_PROB=1 on RDNA2/3; ignored\n",
                        stderr);
             return false;
         }
@@ -1265,7 +1265,7 @@ void attend_flash(const Attend& a, cudaStream_t st) {
         const char* value = std::getenv("STRATA_INKLING_FLASH_H2");
         if (!value || value[0] != '1' || value[1] != '\0') return false;
         if (!lane_prob) {
-            std::fputs("strata-poly: STRATA_INKLING_FLASH_H2=1 needs STRATA_INKLING_LANE_PROB=1 on RDNA2; ignored\n",
+            std::fputs("strata-poly: STRATA_INKLING_FLASH_H2=1 needs STRATA_INKLING_LANE_PROB=1 on RDNA2/3; ignored\n",
                        stderr);
             return false;
         }
