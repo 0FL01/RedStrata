@@ -1,6 +1,6 @@
 # Goal: Exact grouped DFlash2 verification on Radeon 780M
 
-Status: active
+Status: complete — correctness verified in the prototype; production promotion rejected
 
 Source: user follow-up after the [Phase 2 grouped verifier experiment](rdna3-phase2/experiments.md#dflash2-scratch-rdna3q5_k-admission-not-deployed): “потом допиливай этот вариант, ищи root cause и чини, это хороший вектор для поднятия decode”
 Last updated: 2026-12-01
@@ -13,17 +13,14 @@ Continue after the Phase 2 rollout. Find and fix the arithmetic or state differe
 
 | Outcome | Acceptance and primary evidence | Status |
 |---|---|---|
-| R1 — root cause and fix | Trace the first mismatching operation on equal input and placement, correct it, and verify equal target picks against loaded W1 on the original witness and a held-out prompt. Include an accepted and a rejected window so `keep()` is covered. Compare aligned logits and state to distinguish a changed distribution from merely matching argmax. | in_progress |
-| R2 — useful decode gain | Measure the corrected grouped K3 against loaded and bare W1, stock K3 and the prior grouped K3, with real proposals. Report decode throughput, p90 gaps, accepted/offered and placement. Test a scheduling or width change only after target parity, and leave production on W1 until qualified. | pending |
+| R1 — root cause and fix | Trace the first mismatching operation on equal input and placement, correct it, and verify equal target picks against loaded W1 on the original witness and a held-out prompt. Include an accepted and a rejected window so `keep()` is covered. Compare aligned logits and state to distinguish a changed distribution from merely matching argmax. | verified in the scratch implementation |
+| R2 — useful decode gain | Measure the corrected grouped K3 against loaded and bare W1, stock K3 and the prior grouped K3, with real proposals. Report decode throughput, p90 gaps, accepted/offered and placement. Test a scheduling or width change only after target parity, and leave production on W1 until qualified. | verified, measured no-ship decision |
 
 Constraints: gfx1103 Wave32, HIP/TheRock 7.13, GSQ-RCO-IQ3_S, dense Q8_0 KV, same placement and prompt within an A/B. Explicit opt-in; production W1 path and existing RDNA2 contract remain. Work only on Inkling target verification, routed-slot reuse and the direct DFlash2 proposer/scheduling path. Raw tensors, snapshots and probe builds stay in the isolated run, not Git.
 
 ## Current checkpoint
 
-- Closes: R2, whether reducing the verifier width or applying the existing round budget removes the p90 spike without losing to bare W1.
-- Run: in host `polystrata-runs/rdna3-dflash2-followup/latency/`, compare corrected grouped K2 and K3 with `--dflash2-budget-ms 155` to bare W1 and the existing corrected grouped K3. Use the same 4K and 8K prompts, production prefill settings, loaded width cap 4, and 128 real greedy IDs. Check the real Q8_0 projection at every width W2–W8 with `q80-check.hip`.
-- Expected evidence: retained loaded-W1 greedy sequence, lower p90 than fixed K3, and a throughput gain that survives comparing against bare W1. Use the acceptance and round count to distinguish fewer correct offers from a slower verifier.
-- Stop or replan if: the holdout still loses or lowering p90 trades away the throughput margin. The next distinct hypothesis would need a measured breakdown of time in proposal, verification, and commit, not another blind width sweep.
+- Closed. The hybrid improved the 4K p90 against fixed K3 but still trails bare W1 by 8K and loads the draft on every request. Keep production W1. Another run needs a different target-verifier cost or proposer-footprint mechanism, not another width or budget sweep.
 
 ## Current state and R&D handoff
 
@@ -50,3 +47,51 @@ resident plus 566 mapped experts. Grouping still helps the corrected 4K trajecto
 **176.12 → 170.21 ms** p90), but copying the legacy 21.56 number to the exact verifier would be wrong.
 It accepted fewer offers on the corrected trajectory and 39 rather than 35 draft rounds were needed. The 8K
 result is a regression even against drafter-loaded W1. Receipts under `batched-q6-q80-exact/` and `e2e-pilot/`.
+
+## Lower-width and round-budget screen
+
+| Corrected grouped arm | 4K decode / p90 | 8K decode / p90 | Correct proposals, 4K / 8K |
+| --- | ---: | ---: | ---: |
+| Bare W1, same physical reserve, no draft | 17.74 / 56.05 ms | 17.52 / 58.16 ms | — |
+| Fixed K2 | 18.08 / 139.36 ms | 15.89 / 144.02 ms | 76/98, 71/112 |
+| Budget 155 ms, lookup off | 17.36 / 57.51 ms | 16.94 / 59.46 ms | 1/1, 1/3 |
+
+Every K2 and budget run matches its loaded W1's 128 IDs. Bare W1 has more resident experts at the same
+reserve and a different 4K trajectory (first at ID42); it is a service speed control, not the parity reference.
+K2 lowers p90 by **31–32 ms** vs the corrected K3 but still loses on 8K. The budget drops back to W1 for
+**125/126** rounds at 4K and **124/126** at 8K, bringing normal gaps back but losing the serial speed margin.
+The batched Q8_0 kernel matches repeated W1 bitwise for **W2–W8** on the real `blk.2.attn_v.weight` with
+seeded activations (W4 **167.2 → 44.1 μs** vs four W1 launches, not vs legacy nonexact multi-column).
+Receipts: `latency/` and [leaf](rdna3-dflash2/q80-check.hip).
+
+## Round cost, hybrid and decision
+
+With `--lookup 6 --dflash2-budget-ms 155`, 4K measured **18.07 tok/s / 114.46 ms p90** with 27 lookup and
+1 draft round; 8K measured **17.16 / 59.52 ms** with 4 lookup and 2 draft rounds. All 128 IDs remain exact
+against loaded W1. Neither arm earns deployment: 8K loses to bare W1 (**17.52**) and the draft's memory
+still removes **164 resident experts**, making 8K prompt reading **244.6 vs 256.4 tok/s**. Budgeting is a
+rough cost heuristic, not a latency deadline.
+
+The private K3 timer averaged the following over actual W4 rounds, including partial accepts:
+
+| Input | Rounds | Kept rows/round | Propose (ms) | Target verify (ms) | Commit (ms) | Round wall (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4K | 39 | 3.231 | 23.38 | 143.14 | 0.90 | 168.00 |
+| 8K | 48 | 2.625 | 23.49 | 149.89 | 0.90 | 174.68 |
+
+Target verification is **85–86%** of the round; commit is under **1 ms**. At the observed 8K acceptance,
+matching bare W1 needs an average round around **150 ms** (2.625 / 17.52 s), about **25 ms** less than the
+timed round. Even zero proposer time would not beat the bare control at the measured verify and commit
+costs. A next design should change verifier cost or accepted rows per paid window, and account for draft
+placement and TTFT. Do not spend the next cycle on shaving the commit sync alone.
+
+## Completion
+
+- R1 and R2 resolved. Code changes stay in the reproducible research pilot; no new runtime admission, product
+  defaults, or production configuration changes. `/health` loaded on `phoenix-nxm` after the last guard; the
+  actual Phase 2 executable hash was still `ad6e88d589049c0a3087228acd0f2000a4f44d6e65f0df4f99eea85e3e837e58`
+  and there was no `--dflash2-model` in its arguments.
+- Host `polystrata-runs/rdna3-dflash2-followup/evidence.tar.zst` contains the private tapes, aggregate summaries,
+  build and run logs. Its SHA256 is `8b67bbd6367cd9f0075ebd8d07ca03675533f172f0430f718961cf9d4cd3f4b7`.
+  Keep the single `fixed-grouped-poly` replay ELF (`e7e25a19060b5c1be174beeaea0bbb5862ad6e4b8c62ae1f0807b160c32f7b2a`),
+  not the temporary source trees and intermediate builds. General reviewed the dispatch constraints.

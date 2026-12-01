@@ -46,3 +46,19 @@ python3 "$d/compare-probe.py" "$run/source" "$run/batched-q6-q80-exact"
 
 `STRATA_PILOT_IQ_GROUPS=1` enables the ragged grouping arm. It is not needed to compare the attention
 arithmetic. The perf runs do not set `DIV_TAPE`; they use real draft proposals rather than the forced IDs.
+
+After the speed build, reproduce the real-weight Q8_0 leaf using the same TheRock environment and serialized
+GPU access (`$rocm` is the SDK root and `$model` the target GSQ-RCO-IQ3_S GGUF):
+
+```sh
+cd "$run/gfx1103"
+c="$rocm/llvm/bin/clang++"
+"$c" --offload-arch=gfx1103 -std=c++20 -O3 -I"$run/source/include" -x hip \
+  -c "$d/q80-check.hip" -o q80-check.o
+"$c" --offload-arch=gfx1103 --hip-link q80-check.o libstrata_kernels.a libstrata_core.a -latomic -o q80-check
+./q80-check "$model"
+```
+
+`make-round-timing.py "$run/overlay/src/poly/main.cpp" "$run/source/src/poly/main.cpp"` adds the diagnostic
+`DIV_ROUND_TIME=1` receipt after rebuilding the private binary. It reports separately the synchronous draft
+proposal, target verified window, and state commit. Do not enable this logger in throughput comparisons.
