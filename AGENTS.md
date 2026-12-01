@@ -1,8 +1,7 @@
 # AGENTS.md
 
-This fork targets **AMD RDNA2 only**, using HIP and system RAM. Develop, optimize, and validate for RDNA2; other GPU
-architectures and backends are out of scope. Inherited backends may remain, but do not add compatibility work or
-require builds and tests for them.
+This fork targets **AMD RDNA2 and RDNA3**, using HIP and system RAM. Other GPU architectures and backends are out of
+scope; inherited backends may remain but do not require builds or tests for them.
 
 The primary focus is developing and optimizing [Inkling 2 Mini](docs/INKLING2.md) inference in `strata-poly` (`src/poly/`).
 Qwen-specific work is deferred and out of scope.
@@ -31,7 +30,7 @@ offers the same steps as tools.
 - An RDNA2 optimization covers all of gfx1030–gfx1036, never one gfx name: gate it with `kernels::gfx_arch_is_rdna2()`
   on the host, ggml's `RDNA2` / `GGML_CUDA_CC_IS_RDNA2` in device code and `STRATA_HIP_HAS_RDNA2` in CMake.
   Gate on a single card only for a measured reason, and state it in a comment.
-- Build the affected HIP target and run the closest relevant checks on RDNA2; report the GPU tested. See
+- Build the affected HIP target and run the closest relevant checks on the affected architecture; report the GPU tested. See
   [docs/AMD_HIP.md](docs/AMD_HIP.md) for build and validation.
 - For each inference optimization, compare generated token IDs before and after on the same GPU and model,
   using the same prompts that exercise the optimized path and the same greedy decoding settings.

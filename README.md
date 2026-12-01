@@ -1,12 +1,12 @@
 <h1 align="center"><img src="docs/media/redstrata-logo.svg" width="56" alt=""> RedStrata</h1>
 
 <p align="center"><b>Hardware-aware LLM inference</b><br>
-RDNA2 · HIP · Hybrid CPU/GPU · Long-context agents</p>
+RDNA2 / RDNA3 · HIP · Hybrid CPU/GPU · Long-context agents</p>
 
-<p align="center"><b>Run Inkling-2-Mini on AMD RDNA2</b><br>
+<p align="center"><b>Run Inkling-2-Mini on AMD RDNA2 and RDNA3</b><br>
 Local inference with HIP and system RAM · free and open source</p>
 
-RedStrata is an AMD RDNA2-focused fork of PolyStrata, which builds on
+RedStrata is an AMD RDNA2/RDNA3 fork of PolyStrata, which builds on
 [Strata](https://github.com/Niko1221/Strata).
 [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) runs natively in `strata-poly` on Linux
 using one Radeon GPU. Frequently used expert weights stay in VRAM; the CPU runs the experts that stay in system RAM.
@@ -68,6 +68,10 @@ and download the [Tideglass OrcaRouter Ablit49](https://huggingface.co/MECHUK/Ti
 (14.03 GiB). Use the path to your chosen file in both steps below. The example uses the Ablit49 file
 on the tested RX 6700 XT (`gfx1031`). `Q4_1` and the older `UD-IQ4_XS` layout remain supported.
 
+Inkling has basic RDNA3 support (`gfx1100`–`gfx1103`). Build `strata-poly` for your GPU and start without the RDNA2
+tuning block below. See [Inkling on Radeon 780M](docs/RADEON_780M.md#inkling-2-mini-on-radeon-780m) for the tested
+`gfx1103` setup. The settings below are not a recommended memory budget for RDNA3 APUs.
+
 <details>
 <summary>Build and run on the RX 6700 XT</summary>
 
@@ -83,7 +87,7 @@ python tools/strata_tokenizer.py --gguf /path/to/Tideglass-OrcaRouter-Inkling-2-
 
 On another RDNA2 card, set `CMAKE_HIP_ARCHITECTURES` to its target (gfx1030 for the RX 6800 / 6900, gfx1032 for
 the RX 6600, gfx1034 for the RX 6500 / 6400, gfx1035 / gfx1036 for Ryzen iGPUs). The speed options below take any
-of them. The maintainers have run only the RX 6700 XT on real hardware; a community run also covers the RX 6800 (`gfx1030`) with Q4_0.
+of them. Of the RDNA2 cards, the maintainers have run the RX 6700 XT; a community run covers the RX 6800 (`gfx1030`) with Q4_0.
 
 Save this as `strata-inkling-2-mini.json` in the repository root, using the same GGUF path as above.
 The `env` block is the environment used in the measurements; these are not engine defaults.
@@ -148,7 +152,7 @@ for prompt batches. On older builds this needs `STRATA_HIP_NVFP4_MMQ=1` in `env`
 ## Other models
 
 The catalog, demos and benchmarks below are inherited from PolyStrata and Strata. They are not results from this
-fork's Inkling testing. This fork targets AMD RDNA2; other backends are outside its scope.
+fork's Inkling testing. This fork targets AMD RDNA2 and RDNA3; other backends are outside its scope.
 
 <details>
 <summary>Other models, their setup guides and earlier benchmarks</summary>

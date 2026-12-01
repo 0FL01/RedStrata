@@ -538,7 +538,8 @@ void Inkling2::load_geometry() {
     ck(cudaGetDevice(&device), "Inkling device");
     ck(cudaGetDeviceProperties(&p, device), "Inkling device properties");
     const bool rdna2 = kernels::gfx_arch_is_rdna2(p.gcnArchName);
-    if (!rdna2) throw std::runtime_error("Inkling-2-Mini requires a HIP RDNA2 card");
+    if (!rdna2 && !(p.warpSize == 32 && kernels::gfx_arch_is_rdna3(p.gcnArchName)))
+        throw std::runtime_error("Inkling-2-Mini requires a wave32 HIP RDNA2 or RDNA3 card");
     if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
     if (const char* lease = std::getenv("STRATA_INKLING_DECODE_STAGE")) decode_stage_ = std::strcmp(lease, "1") == 0;
     const char* scratch_alias = std::getenv("STRATA_INKLING_SCRATCH_ALIAS");

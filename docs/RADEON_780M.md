@@ -1,5 +1,34 @@
 # Radeon 780M / 760M (Ryzen 7040 / 8040, gfx1103): build from source on Linux
 
+## Inkling 2 Mini on Radeon 780M
+
+RedStrata's `strata-poly` accepts all RDNA3 targets (`gfx1100`–`gfx1103`) on its baseline HIP path. Build it by hand
+for your GPU; Inkling is not in the installer, and does not need `STRATA_EXPERIMENTAL_GFX1103`. RDNA2-only kernels
+remain gated to RDNA2. The Radeon 780M (`gfx1103`) is the RDNA3 card tested here; the discrete variants were not run.
+
+On a Ryzen 7 7840HS with Fedora 45 and kernel `7.3.6-300.fc45.x86_64`, use the TheRock
+`7.13.0a20260515` wheels from `https://rocm.nightlies.amd.com/v2/gfx110X-all/` (`rocm[libraries,devel]`).
+Build the `strata-poly` target with `STRATA_ENABLE_HIP=ON` and `CMAKE_HIP_ARCHITECTURES=gfx1103`.
+Put the `gfx110X-all` library directory before the ROCm development library directory on `LD_LIBRARY_PATH` if
+the latter was used with a different GPU family. The 7.14 nightly
+`7.14.0a20260612` crashed in ROCr initialization on this host. No architecture override or kernel change was used.
+
+With `Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf`, Q8_0 KV, a 200,000-token limit, eight CPU threads, 3 GiB GPU memory
+reserve and no expert swaps, a fresh 4,096-token prompt read at 94.8 / 116.1 / 138.1 / 151.6 tokens/s at prompt
+batch 256 / 512 / 1024 / 2048 respectively (two starts each at 1024 and 2048, one at the other sizes). All sizes
+gave the same 16 greedy token IDs in the first round. Batch 2048 was selected for prefill; at 4K it decoded at
+about 12.1 tokens/s versus 13.9 at batch 1024. This uses the existing `STRATA_INKLING_FLASH=1` and
+`STRATA_INKLING_DECODE=1` paths, without RDNA2-specific tuning or an RDNA3-specific Inkling kernel.
+
+At batch 2048, one fresh run read 65,536 tokens at **108.8 tokens/s** and generated 128 greedy tokens at
+**10.64 tokens/s**. Peak GTT use was 10.7 GiB. The server advertises the 200,000-token limit; the benchmark does
+not establish throughput or stability at that limit.
+
+For images, build the separate [CPU vision helper](../tools/vision/INKLING.md). The Qwen results and installer
+switches below are inherited; they are not Inkling results.
+
+---
+
 The Radeon 780M (Phoenix / Hawk Point, RDNA3, `gfx1103`) runs PolyStrata through the same HIP backend as the Radeon
 cards in [AMD_HIP.md](AMD_HIP.md). **Status: experimental and opt-in** (`STRATA_EXPERIMENTAL_GFX1103=1`): the port
 is measured on one machine (the numbers below), the maintainers have not run one, and the chip is not Strix Halo.

@@ -1746,7 +1746,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
     if (inkling2) {
 #if defined(STRATA_USE_HIP)
 #ifdef __linux__
-        // Inkling requires RDNA2. Set these before the first HIP call: KFD can stop every queue in this process
+        // Set these before the first HIP call: KFD can stop every queue in this process
         // while restoring invalidated host mappings. Keep pageable transfers in ROCclr's staging buffers and
         // keep ROCr's pageable allocations off KFD USERPTR. Explicitly registered expert uploads, the cache
         // layout and the stream dependencies stay unchanged.
@@ -1763,7 +1763,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         engine->load(o);
         return engine;
 #else
-        throw std::runtime_error("Inkling-2-Mini requires a HIP build on RDNA2");
+        throw std::runtime_error("Inkling-2-Mini requires a HIP build on RDNA2 or RDNA3");
 #endif
     }
     const auto make = [&]() -> std::unique_ptr<Engine> {

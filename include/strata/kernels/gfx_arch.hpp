@@ -45,4 +45,10 @@ inline bool gfx_arch_is_rdna2(const char* gcn) {
     return false;
 }
 
+/// RDNA3: Navi 31/32/33 and Phoenix/Hawk Point. RDNA3.5 (gfx115x) is a separate family.
+inline bool gfx_arch_is_rdna3(const char* gcn) {
+    return gfx_arch_is(gcn, "gfx1100") || gfx_arch_is(gcn, "gfx1101") || gfx_arch_is(gcn, "gfx1102") ||
+           gfx_arch_is(gcn, "gfx1103");
+}
+
 }  // namespace strata::kernels
