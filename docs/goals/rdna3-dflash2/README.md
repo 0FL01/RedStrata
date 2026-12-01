@@ -26,3 +26,23 @@ Phase 2 pinned 4096-ID prompt, Q4_K-mixed draft, identical placement and the pre
 continuation. `compare-probe.py` requires NumPy, verifies that the analyzed input and placement match and
 prints only error statistics. Tops at the first two outputs are equal in the source logs. Do not compare
 traced rates, and don't infer correctness from the forced output IDs.
+
+## Batched arithmetic and grouped slots
+
+From the diagnostic build above, with the original `src/kernels/cuda/{native_mmvq,iq_kernels}.cu` still
+untouched, extract `pilot-p5/src/kernels/cuda/iq_kernels.cu` from the Phase 2 host evidence archive. Then:
+
+```sh
+tar --zstd -xOf "$run/../rdna3-phase2/evidence.tar.zst" \
+  pilot-p5/src/kernels/cuda/iq_kernels.cu > "$run/iq-kernels-phase2-pilot.cu"
+python3 -B "$d/make-speed-pilot.py" "$run/source" "$run/overlay" \
+  "$run/iq-kernels-phase2-pilot.cu" "$run/speed-overlay"
+cp -a "$run/speed-overlay/." "$run/source/"
+cmake --build "$run/gfx1103" --target strata-poly -j 8
+DIV_KEEP_RDNA3_Q6=1 DIV_KEEP_Q80_SEGMENTS=1 DIV_Q80_BATCH=1 \
+  bash "$d/run-probe.sh" batched-q6-q80-exact
+python3 "$d/compare-probe.py" "$run/source" "$run/batched-q6-q80-exact"
+```
+
+`STRATA_PILOT_IQ_GROUPS=1` enables the ragged grouping arm. It is not needed to compare the attention
+arithmetic. The perf runs do not set `DIV_TAPE`; they use real draft proposals rather than the forced IDs.
