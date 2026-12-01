@@ -2861,6 +2861,307 @@ void native_rms_norm_q8_1_rows(const NormQ8Row* rows, int count, int n, int toke
     launch_check();
 }
 
+#if defined(__HIP_PLATFORM_AMD__)
+namespace rdna3_mmvq {
+
+__device__ __forceinline__ float wsum32(float v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+#define STRATA_RDNA3_DPP(val, c) __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(val), c, 0xf, 0xf, false))
+    v += STRATA_RDNA3_DPP(v, 0x161);
+    v += STRATA_RDNA3_DPP(v, 0x162);
+    v += STRATA_RDNA3_DPP(v, 0x164);
+    v += STRATA_RDNA3_DPP(v, 0x168);
+    v += __int_as_float(__builtin_amdgcn_permlanex16(0, __float_as_int(v), 0x76543210, 0xfedcba98, false, false));
+#undef STRATA_RDNA3_DPP
+    return v;
+#else
+    return warp_sum(v);
+#endif
+}
+
+__device__ __forceinline__ uint32_t ld32u(const uint8_t* p) {
+    return *reinterpret_cast<const uint32_t*>(p);
+}
+
+__device__ __forceinline__ uint32_t iq4_lut4(uint32_t idx) {
+    const uint32_t t0 = 0xBFAD9881u, t1 = 0xF6EADDCFu, t2 = 0x26190D01u, t3 = 0x71594535u;
+    const uint32_t sel = idx & 0x07070707u;
+    const uint32_t lo = __builtin_amdgcn_perm(t1, t0, sel);
+    const uint32_t hi = __builtin_amdgcn_perm(t3, t2, sel);
+    const uint32_t msk = ((idx >> 3) & 0x01010101u) * 0xFFu;
+    return (lo & ~msk) | (hi & msk);
+}
+
+// Q6_K: 1 Wave32 per row, 8 waves/block (256 threads), DPP wsum32, zero LDS.
+// Adapted from Strata rdna_mmvq.cu (8db8753).
+template<int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2)>
+__launch_bounds__(256)
+__global__ void q6k_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x,
+                           float* __restrict__ y, int n_in, int n_out) {
+    const int lane = int(threadIdx.x) & 31;
+    const int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    if (row >= n_out) return;
+    const int nsb = n_in / 256, xs = n_in / 32;
+    const int n = lane >> 4, qd = (lane >> 2) & 3, l = (lane & 3) * 8;
+    const int ql_off = n * 64 + (qd & 1) * 32 + l;
+    const int qh_off = 128 + n * 32 + l;
+    const int sc_off = 192 + n * 8 + (l >> 4) + 2 * qd;
+    const int xb = n * 4 + qd, xi = l >> 2;
+    const int hs = 2 * qd, ns = (qd >= 2) ? 4 : 0;
+    float acc[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
+    const uint8_t* wr = w + std::size_t(row) * nsb * 210;
+#pragma unroll UNR
+    for (int sb = 0; sb < nsb; ++sb) {
+        const uint8_t* b = wr + std::size_t(sb) * 210;
+        const uint32_t l0 = ld32u(b + ql_off), l1 = ld32u(b + ql_off + 4);
+        const uint32_t h0 = ld32u(b + qh_off), h1 = ld32u(b + qh_off + 4);
+        const int sc = int(static_cast<int8_t>(b[sc_off]));
+        const float d = __half2float(*reinterpret_cast<const __half*>(b + 208));
+        const uint32_t lo0 = (l0 >> ns) & 0x0f0f0f0fu, lo1 = (l1 >> ns) & 0x0f0f0f0fu;
+        const uint32_t hi0 = ((h0 >> hs) & 0x03030303u) << 4, hi1 = ((h1 >> hs) & 0x03030303u) << 4;
+        const int w0 = int((((lo0 | hi0) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const int w1 = int((((lo1 | hi1) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const float ds = d * float(sc);
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const Q81Block* xb8 = x + std::size_t(c) * xs + sb * 8 + xb;
+            const int* q = reinterpret_cast<const int*>(xb8->qs) + xi;
+            int s = STRATA_DP4A(w0, q[0], 0);
+            s = STRATA_DP4A(w1, q[1], s);
+            acc[c] = fmaf(ds * __low2float(xb8->ds), float(s), acc[c]);
+        }
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        const float v = wsum32(acc[c]);
+        if (lane == 0) y[std::size_t(c) * n_out + row] = v;
+    }
+}
+
+template<int FMT> struct KFmt;
+template<> struct KFmt<12> { static constexpr int B = 144; };
+template<> struct KFmt<13> { static constexpr int B = 176; };
+template<> struct KFmt<23> { static constexpr int B = 136; };
+
+// Q4_K (12), Q5_K (13), IQ4_XS (23): 1 Wave32 per row, 8 waves/block (256 threads), DPP wsum32, zero LDS.
+// Adapted from Strata rdna_mmvq.cu (8db8753).
+template<int FMT, int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2)>
+__launch_bounds__(256)
+__global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x,
+                          float* __restrict__ y, int n_in, int n_out) {
+    constexpr int BB = KFmt<FMT>::B;
+    const int lane = int(threadIdx.x) & 31;
+    const int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    if (row >= n_out) return;
+    const int nsb = n_in / 256, xs = n_in / 32;
+    const int j = lane >> 2, l0 = (lane & 3) * 8;
+    float acc[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
+    const uint8_t* wr = w + std::size_t(row) * nsb * BB;
+#pragma unroll UNR
+    for (int sb = 0; sb < nsb; ++sb) {
+        const uint8_t* b = wr + std::size_t(sb) * BB;
+        int w0, w1;
+        float f1, f2 = 0.0f;
+        if constexpr (FMT == 23) {
+            const int hl = l0 >= 16 ? 4 : 0;
+            const uint32_t q0 = ld32u(b + 8 + 16 * j + (l0 & 15));
+            const uint32_t q1 = ld32u(b + 8 + 16 * j + (l0 & 15) + 4);
+            w0 = int(iq4_lut4((q0 >> hl) & 0x0f0f0f0fu));
+            w1 = int(iq4_lut4((q1 >> hl) & 0x0f0f0f0fu));
+            const uint16_t sh = *reinterpret_cast<const uint16_t*>(b + 2);
+            const int ls = ((b[4 + j / 2] >> (4 * (j & 1))) & 0xf) | (((sh >> (2 * j)) & 3) << 4);
+            f1 = __half2float(*reinterpret_cast<const __half*>(b)) * float(ls - 32);
+        } else {
+            const int qo = (FMT == 12 ? 16 : 48) + (j >> 1) * 32 + l0, ns = 4 * (j & 1);
+            uint32_t v0 = (ld32u(b + qo) >> ns) & 0x0f0f0f0fu;
+            uint32_t v1 = (ld32u(b + qo + 4) >> ns) & 0x0f0f0f0fu;
+            if constexpr (FMT == 13) {
+                v0 |= ((ld32u(b + 16 + l0) >> j) & 0x01010101u) << 4;
+                v1 |= ((ld32u(b + 16 + l0 + 4) >> j) & 0x01010101u) << 4;
+            }
+            w0 = int(v0);
+            w1 = int(v1);
+            const uint32_t s0 = ld32u(b + 4), s1 = ld32u(b + 8), s2 = ld32u(b + 12);
+            auto sb8 = [&](int k) -> int {
+                const uint32_t wd = k < 4 ? s0 : (k < 8 ? s1 : s2);
+                return int((wd >> (8 * (k & 3))) & 0xffu);
+            };
+            int sc, m;
+            if (j < 4) { sc = sb8(j) & 63; m = sb8(j + 4) & 63; }
+            else { sc = (sb8(j + 4) & 0xF) | ((sb8(j - 4) >> 6) << 4); m = (sb8(j + 4) >> 4) | ((sb8(j) >> 6) << 4); }
+            const float2 dm = __half22float2(*reinterpret_cast<const half2*>(b));
+            f1 = dm.x * float(sc);
+            f2 = dm.y * float(m);
+        }
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const Q81Block* xb8 = x + std::size_t(c) * xs + sb * 8 + j;
+            const int* q = reinterpret_cast<const int*>(xb8->qs) + (l0 >> 2);
+            const float d8 = __low2float(xb8->ds);
+            int s1 = STRATA_DP4A(w0, q[0], 0);
+            s1 = STRATA_DP4A(w1, q[1], s1);
+            if constexpr (FMT == 23) {
+                acc[c] = fmaf(d8 * f1, float(s1), acc[c]);
+            } else {
+                int s2 = STRATA_DP4A(0x01010101, q[0], 0);
+                s2 = STRATA_DP4A(0x01010101, q[1], s2);
+                acc[c] = fmaf(d8, f1 * float(s1) - f2 * float(s2), acc[c]);
+            }
+        }
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        const float v = wsum32(acc[c]);
+        if (lane == 0) y[std::size_t(c) * n_out + row] = v;
+    }
+}
+
+// Wave32 segments kernel for Q6_K (14), Q5_K (13), Q8_0 (8): 1 Wave32 per row, 8 waves/block, zero LDS.
+template<int FMT>
+__launch_bounds__(256)
+__global__ void segments_kernel(MmvqSegments s, int n_in) {
+    const int lane = int(threadIdx.x) & 31;
+    int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    int seg = 0;
+    while (seg < s.count && row >= s.rows[seg]) {
+        row -= s.rows[seg];
+        ++seg;
+    }
+    if (seg >= s.count) return;
+    const uint8_t* w = static_cast<const uint8_t*>(s.w[seg]);
+    const Q81Block* x = static_cast<const Q81Block*>(s.x[seg]);
+    float* y = s.y[seg];
+    float acc = 0.0f;
+    if constexpr (FMT == 14) {
+        const int nsb = n_in / 256;
+        const int n = lane >> 4, qd = (lane >> 2) & 3, l = (lane & 3) * 8;
+        const int ql_off = n * 64 + (qd & 1) * 32 + l;
+        const int qh_off = 128 + n * 32 + l;
+        const int sc_off = 192 + n * 8 + (l >> 4) + 2 * qd;
+        const int xb = n * 4 + qd, xi = l >> 2;
+        const int hs = 2 * qd, ns = (qd >= 2) ? 4 : 0;
+        const uint8_t* wr = w + std::size_t(row) * nsb * 210;
+#pragma unroll 4
+        for (int sb = 0; sb < nsb; ++sb) {
+            const uint8_t* b = wr + std::size_t(sb) * 210;
+            const uint32_t l0 = ld32u(b + ql_off), l1 = ld32u(b + ql_off + 4);
+            const uint32_t h0 = ld32u(b + qh_off), h1 = ld32u(b + qh_off + 4);
+            const int sc = int(static_cast<int8_t>(b[sc_off]));
+            const float d = __half2float(*reinterpret_cast<const __half*>(b + 208));
+            const uint32_t lo0 = (l0 >> ns) & 0x0f0f0f0fu, lo1 = (l1 >> ns) & 0x0f0f0f0fu;
+            const uint32_t hi0 = ((h0 >> hs) & 0x03030303u) << 4, hi1 = ((h1 >> hs) & 0x03030303u) << 4;
+            const int w0 = int((((lo0 | hi0) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+            const int w1 = int((((lo1 | hi1) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+            const Q81Block* xb8 = x + sb * 8 + xb;
+            const int* q = reinterpret_cast<const int*>(xb8->qs) + xi;
+            int sum = STRATA_DP4A(w0, q[0], 0);
+            sum = STRATA_DP4A(w1, q[1], sum);
+            acc = fmaf(d * float(sc) * __low2float(xb8->ds), float(sum), acc);
+        }
+    } else if constexpr (FMT == 13) {
+        const int nsb = n_in / 256;
+        const int j = lane >> 2, l0 = (lane & 3) * 8;
+        const int qo = 48 + (j >> 1) * 32 + l0, ns = 4 * (j & 1);
+        const uint8_t* wr = w + std::size_t(row) * nsb * 176;
+#pragma unroll 4
+        for (int sb = 0; sb < nsb; ++sb) {
+            const uint8_t* b = wr + std::size_t(sb) * 176;
+            uint32_t v0 = (ld32u(b + qo) >> ns) & 0x0f0f0f0fu;
+            uint32_t v1 = (ld32u(b + qo + 4) >> ns) & 0x0f0f0f0fu;
+            v0 |= ((ld32u(b + 16 + l0) >> j) & 0x01010101u) << 4;
+            v1 |= ((ld32u(b + 16 + l0 + 4) >> j) & 0x01010101u) << 4;
+            const uint32_t s0 = ld32u(b + 4), s1 = ld32u(b + 8), s2 = ld32u(b + 12);
+            auto sb8 = [&](int k) -> int {
+                const uint32_t wd = k < 4 ? s0 : (k < 8 ? s1 : s2);
+                return int((wd >> (8 * (k & 3))) & 0xffu);
+            };
+            int sc, m;
+            if (j < 4) { sc = sb8(j) & 63; m = sb8(j + 4) & 63; }
+            else { sc = (sb8(j + 4) & 0xF) | ((sb8(j - 4) >> 6) << 4); m = (sb8(j + 4) >> 4) | ((sb8(j) >> 6) << 4); }
+            const float2 dm = __half22float2(*reinterpret_cast<const half2*>(b));
+            const Q81Block* xb8 = x + sb * 8 + j;
+            const int* q = reinterpret_cast<const int*>(xb8->qs) + (l0 >> 2);
+            int d1 = STRATA_DP4A(int(v0), q[0], 0);
+            d1 = STRATA_DP4A(int(v1), q[1], d1);
+            int d2 = STRATA_DP4A(0x01010101, q[0], 0);
+            d2 = STRATA_DP4A(0x01010101, q[1], d2);
+            acc = fmaf(__low2float(xb8->ds), dm.x * float(sc) * float(d1) - dm.y * float(m) * float(d2), acc);
+        }
+    } else {
+        // FMT == 8 (Q8_0): 4 lanes per 32-element block, 8 blocks/round
+        const int nb = n_in / 32;
+        const int iqs = (lane & 3) * 2;
+        const Q80Block* wr = reinterpret_cast<const Q80Block*>(w) + std::size_t(row) * nb;
+        for (int kbx = lane >> 2; kbx < nb; kbx += 8) {
+            const Q80Block* wb = wr + kbx;
+            const Q81Block* xb = x + kbx;
+            const int* q8 = reinterpret_cast<const int*>(xb->qs) + iqs;
+            int sum = STRATA_DP4A(load_int_b2(wb->qs, iqs), q8[0], 0);
+            sum = STRATA_DP4A(load_int_b2(wb->qs, iqs + 1), q8[1], sum);
+            acc = fmaf(__half2float(wb->d) * __low2float(xb->ds), float(sum), acc);
+        }
+    }
+    acc = wsum32(acc);
+    if (lane == 0) y[row] = acc;
+}
+
+bool enabled() {
+    static const bool off = [] {
+        const char* v = std::getenv("STRATA_RDNA3_MMVQ");
+        return v && v[0] == '0' && v[1] == '\0';
+    }();
+    if (off) return false;
+    static int ok[64] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (ok[dev] == 0) {
+        cudaDeviceProp prop{};
+        ok[dev] = (cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+                   strata::kernels::gfx_arch_is_rdna3(prop.gcnArchName)) ? 2 : 1;
+    }
+    return ok[dev] == 2;
+}
+
+template<int FMT>
+void launch_kq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
+    const auto* wb = static_cast<const uint8_t*>(weights);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+    switch (ncols) {
+    case 1: kq_kernel<FMT, 1><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 2: kq_kernel<FMT, 2><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 3: kq_kernel<FMT, 3><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 4: kq_kernel<FMT, 4><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 5: kq_kernel<FMT, 5><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 6: kq_kernel<FMT, 6><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 7: kq_kernel<FMT, 7><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    default: kq_kernel<FMT, 8><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    }
+}
+
+void launch_q6k(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
+    const auto* wb = static_cast<const uint8_t*>(weights);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+    switch (ncols) {
+    case 1: q6k_kernel<1><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 2: q6k_kernel<2><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 3: q6k_kernel<3><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 4: q6k_kernel<4><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 5: q6k_kernel<5><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 6: q6k_kernel<6><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    case 7: q6k_kernel<7><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    default: q6k_kernel<8><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
+    }
+}
+
+}  // namespace rdna3_mmvq
+#endif
+
 void native_q5_k_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream) {
     validate_shape(n_in, ncols, QK);
@@ -2869,6 +3170,13 @@ void native_q5_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     validate_pointer(x_q8_1);
     validate_pointer(y);
     validate_stream(stream);
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ncols >= 1 && ncols <= 8 && rdna3_mmvq::enabled()) {
+        rdna3_mmvq::launch_kq<13>(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream));
+        launch_check();
+        return;
+    }
+#endif
     STRATA_WAVE_MMVQ(Q5KTraits)
     if (ncols > 1) {
         launch_multi<Q5KTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
@@ -3122,6 +3430,13 @@ void native_iq4_xs_mmvq(const void* weights, const void* x_q8_1, float* y,
     validate_pointer(x_q8_1);
     validate_pointer(y);
     validate_stream(stream);
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ncols >= 1 && ncols <= 8 && rdna3_mmvq::enabled()) {
+        rdna3_mmvq::launch_kq<23>(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream));
+        launch_check();
+        return;
+    }
+#endif
     STRATA_WAVE_MMVQ(IQ4XSTraits)
     if (ncols > 1) {
         launch_multi<IQ4XSTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
@@ -3174,6 +3489,13 @@ void native_q4_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     validate_pointer(x_q8_1);
     validate_pointer(y);
     validate_stream(stream);
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ncols >= 1 && ncols <= 8 && rdna3_mmvq::enabled()) {
+        rdna3_mmvq::launch_kq<12>(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream));
+        launch_check();
+        return;
+    }
+#endif
     STRATA_WAVE_MMVQ(Q4KTraits)
     if (ncols > 1) {
         launch_multi<Q4KTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
@@ -3215,6 +3537,13 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     validate_pointer(x_q8_1);
     validate_pointer(y);
     validate_stream(stream);
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ncols >= 1 && ncols <= 8 && rdna3_mmvq::enabled()) {
+        rdna3_mmvq::launch_q6k(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream));
+        launch_check();
+        return;
+    }
+#endif
     STRATA_WAVE_MMVQ(Q6KTraits)
     if (ncols > 1) {
         launch_multi<Q6KTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
@@ -3549,6 +3878,18 @@ bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* 
     }
     validate_stream(stream);
     const auto st = static_cast<cudaStream_t>(stream);
+#if defined(__HIP_PLATFORM_AMD__)
+    if (rdna3_mmvq::enabled()) {
+        const unsigned wblocks = (blocks + 7u) / 8u;
+        switch (ggml_type) {
+        case 8: rdna3_mmvq::segments_kernel<8><<<wblocks, 256, 0, st>>>(s, n_in); break;
+        case 13: rdna3_mmvq::segments_kernel<13><<<wblocks, 256, 0, st>>>(s, n_in); break;
+        default: rdna3_mmvq::segments_kernel<14><<<wblocks, 256, 0, st>>>(s, n_in); break;
+        }
+        launch_check();
+        return true;
+    }
+#endif
     const dim3 threads(WARP, WARPS);
     switch (ggml_type) {
     case 8: native_mmvq_segments_kernel<8><<<blocks, threads, 0, st>>>(s, n_in); break;
