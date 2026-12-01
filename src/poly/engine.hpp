@@ -178,6 +178,9 @@ struct Layer {
     Dev s_gate, s_up, s_down;
     std::vector<float> h_s_gate, h_s_up, h_s_down;
     std::vector<uint8_t*> slot;        ///< per expert: gate | up | down in VRAM, or null
+    std::vector<const uint8_t*> uma_gu;   ///< RDNA3 UMA zero-copy device ptrs for uncached experts
+    std::vector<const uint8_t*> uma_up;
+    std::vector<const uint8_t*> uma_down;
     size_t slot_bytes = 0;             ///< from a slot of the layer to the one behind it: whole blocks of both types
     std::vector<int32_t> ahead;        ///< experts a full prompt batch stages before it routes
     int trade = -1;                    ///< layers with the same number can take each other's slots: same size
@@ -1204,7 +1207,9 @@ protected:
     std::vector<std::pair<uintptr_t, uintptr_t>> registered_;   ///< the registered spans, in order
     std::atomic<bool> direct_ready_{false};        ///< direct_ and registered_ are complete
     std::vector<int> bounce_;                      ///< stage(): a call's experts that are not direct_
+    bool uma_experts_ = false;                     ///< RDNA3 APU: zero-copy GPU execution of uncached mmap experts
     void register_outside(const std::vector<std::pair<int, int>>& outside);
+    void register_uma_outside(const std::vector<std::pair<int, int>>& outside);
 };
 
 }  // namespace strata::poly

@@ -2957,6 +2957,14 @@ void Engine::load(const Options& o) {
                      stream_stage_ ? "streaming CPU stores for expert staging" : "unsupported CPU build; stock copies");
     const char* direct_stage = std::getenv("STRATA_POLY_DIRECT_STAGE");
     direct_stage_ = direct_stage && std::atoi(direct_stage) == 1;
+#if defined(STRATA_USE_HIP)
+    if (const char* uma_env = std::getenv("STRATA_RDNA3_UMA_EXPERTS"); uma_env && std::atoi(uma_env) == 1) {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, device_) == cudaSuccess && prop.integrated &&
+            kernels::gfx_arch_is_rdna3(prop.gcnArchName))
+            uma_experts_ = true;
+    }
+#endif
     gg_ = std::make_unique<Shards>(opt_.model);
     if (!opt_.dflash2_model.empty()) {
         const auto* arch = gg_->get("general.architecture");
@@ -3365,9 +3373,23 @@ void Engine::load(const Options& o) {
             }
         } else
 #endif
+        // RDNA3 APU: register uncached mmap experts (GPU-supported types) read-only+mapped for zero-copy GPU execution
+        if (uma_experts_ && !pool_) {
+            std::vector<std::pair<int, int>> uma_list;
+            for (size_t il = 0; il < layers_.size(); ++il) {
+                const Layer& L = layers_[il];
+                if (!L.moe || !kernels::native_mmvq_supported((int) L.gu_type) ||
+                    (L.mixed() && !kernels::native_mmvq_supported((int) L.u_type)) ||
+                    !kernels::native_mmvq_supported((int) L.d_type))
+                    continue;
+                for (int e = 0; e < n_expert_; ++e)
+                    if (!L.slot[(size_t) e]) uma_list.emplace_back((int) il, e);
+            }
+            if (!uma_list.empty()) register_uma_outside(uma_list);
+        }
         // the experts outside VRAM as the load left them, for STRATA_POLY_DIRECT_STAGE
         std::vector<std::pair<int, int>> direct;
-        for (size_t il = 0; direct_stage_ && !pool_ && mmq_ && il < layers_.size(); ++il)
+        for (size_t il = 0; direct_stage_ && !uma_experts_ && !pool_ && mmq_ && il < layers_.size(); ++il)
             for (int e = 0; layers_[il].moe && e < n_expert_; ++e)
                 if (!layers_[il].slot[(size_t) e]) direct.emplace_back((int) il, e);
         mapper_ = std::thread([this, cpu = std::move(cpu), outside = std::move(outside), direct = std::move(direct)] {
@@ -3824,6 +3846,78 @@ void Engine::register_outside(const std::vector<std::pair<int, int>>& outside) {
     std::fprintf(stderr, "strata-poly: STRATA_POLY_DIRECT_STAGE=1: %.1f GiB of experts outside VRAM registered for "
                          "direct uploads%s\n", bytes / double(1ull << 30), refused ? " (the card refused some)" : "");
     direct_ready_.store(true, std::memory_order_release);
+}
+
+void Engine::register_uma_outside(const std::vector<std::pair<int, int>>& outside) {
+    cudaSetDevice(device_);
+    const size_t page = 4096;
+    std::vector<std::pair<uintptr_t, uintptr_t>> spans;
+    for (const auto& [il, e] : outside)
+        expert_bytes(layers_[(size_t) il], e, e + 1, [&](const uint8_t* p, size_t n) {
+            const uintptr_t a = (uintptr_t) p / page * page, b = ((uintptr_t) p + n + page - 1) / page * page;
+            spans.emplace_back(a, b);
+        });
+    std::sort(spans.begin(), spans.end());
+    std::vector<std::pair<uintptr_t, uintptr_t>> merged;
+    for (const auto& s : spans) {
+        if (!merged.empty() && s.first <= merged.back().second) merged.back().second = std::max(merged.back().second, s.second);
+        else merged.push_back(s);
+    }
+    struct DevSpan { uintptr_t a, b, d; };
+    std::vector<DevSpan> dev_spans;
+    size_t bytes = 0;
+    bool refused = false;
+    volatile uint8_t sink = 0;
+    for (const auto& [a, b] : merged) {
+        for (uintptr_t p = a; p < b; p += page) sink = uint8_t(sink + *reinterpret_cast<const uint8_t*>(p));
+        std::lock_guard<std::mutex> lock(reg_m_);
+        if (cudaHostRegister((void*) a, b - a, cudaHostRegisterReadOnly | cudaHostRegisterMapped) != cudaSuccess) {
+            cudaGetLastError();
+            refused = true;
+            continue;
+        }
+        void* dp = nullptr;
+        if (cudaHostGetDevicePointer(&dp, (void*) a, 0) != cudaSuccess || !dp) {
+            cudaGetLastError();
+            cudaHostUnregister((void*) a);
+            refused = true;
+            continue;
+        }
+        registered_.emplace_back(a, b);
+        dev_spans.push_back({a, b, (uintptr_t) dp});
+        bytes += b - a;
+    }
+    (void) sink;
+    auto map_ptr = [&](const uint8_t* p, size_t n) -> const uint8_t* {
+        if (!p || !n) return nullptr;
+        const uintptr_t addr = (uintptr_t) p;
+        auto it = std::upper_bound(dev_spans.begin(), dev_spans.end(), addr,
+                                   [](uintptr_t v, const DevSpan& s) { return v < s.a; });
+        if (it == dev_spans.begin()) return nullptr;
+        const DevSpan& s = *std::prev(it);
+        if (addr + n > s.b) return nullptr;
+        return reinterpret_cast<const uint8_t*>(s.d + (addr - s.a));
+    };
+    size_t mapped_experts = 0;
+    for (const auto& [il, e] : outside) {
+        Layer& L = layers_[(size_t) il];
+        if (L.uma_gu.empty()) {
+            L.uma_gu.assign((size_t) n_expert_, nullptr);
+            L.uma_up.assign((size_t) n_expert_, nullptr);
+            L.uma_down.assign((size_t) n_expert_, nullptr);
+        }
+        const uint8_t* gu = map_ptr(L.exp_gate + (size_t) e * L.gu_stride, L.gu_bytes);
+        const uint8_t* up = L.mixed() ? map_ptr(L.exp_up + (size_t) e * L.u_stride, L.u_bytes) : nullptr;
+        const uint8_t* dn = map_ptr(L.exp_down + (size_t) e * L.d_bytes, L.d_bytes);
+        if (gu && dn && (!L.mixed() || up)) {
+            L.uma_gu[(size_t) e] = gu;
+            L.uma_up[(size_t) e] = up;
+            L.uma_down[(size_t) e] = dn;
+            ++mapped_experts;
+        }
+    }
+    std::fprintf(stderr, "strata-poly: STRATA_RDNA3_UMA_EXPERTS=1: %zu/%zu uncached experts (%.2f GiB) mapped zero-copy for GPU%s\n",
+                 mapped_experts, outside.size(), bytes / double(1ull << 30), refused ? " (some refused)" : "");
 }
 
 void Engine::lock_outside(const std::vector<std::pair<int, int>>& outside) {
@@ -4627,7 +4721,9 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
     for (int at = 0; at < n; at += kCpuRows) {
         const int m = std::min(kCpuRows, n - at);
         struct Cached {
-            const uint8_t* slot;
+            const uint8_t* gu;
+            const uint8_t* up;
+            const uint8_t* down;
             float w;
             int row;
             int e;
@@ -4671,7 +4767,11 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 // NVFP4's down scale goes on the weight (ExpertScales)
                 const float we = L.h_s_down.empty() ? w[k] : w[k] * L.h_s_down[e];
                 if (const uint8_t* s = L.slot[e]) {
-                    cached[n_cached++] = {s, we, at + t, (int) e};
+                    cached[n_cached++] = {s, s + L.gu_bytes, s + L.gu2(), we, at + t, (int) e};
+                    continue;
+                }
+                if (!L.uma_gu.empty() && L.uma_gu[e] != nullptr) {
+                    cached[n_cached++] = {L.uma_gu[e], L.uma_up[e], L.uma_down[e], we, at + t, (int) e};
                     continue;
                 }
                 host_e[n_host] = (int32_t) e;
@@ -4774,13 +4874,13 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 kernels::MmvqSlots gate_up{}, up{}, down{};
                 for (int j = 0; j < m; ++j) {
                     const Cached& c = cached[i0 + j];
-                    gate_up.w[j] = c.slot;
+                    gate_up.w[j] = c.gu;
                     gate_up.x[j] = (const uint8_t*) xq_ + (size_t) c.row * xq_row;
                     gate_up.y[j] = g_ + (size_t) j * 2 * ff;
-                    up.w[j] = c.slot + L.gu_bytes;
+                    up.w[j] = c.up;
                     up.x[j] = gate_up.x[j];
                     up.y[j] = gate_up.y[j] + ff;
-                    down.w[j] = c.slot + L.gu2();
+                    down.w[j] = c.down;
                     down.x[j] = (const uint8_t*) q8_ + (size_t) j * q8_row;
                     down.y[j] = d_ + (size_t) ((i0 + j) % kSumRows) * e_row;
                 }
