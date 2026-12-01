@@ -568,3 +568,30 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Why:** Wave32 `uint4` BF16 GEMV, 2-row/wave `IQ4_NL` slots (`__builtin_amdgcn_perm` + `sudot4`), Strata Wave32 `Q4_K`/`Q5_K`/`Q6_K`/`IQ4_XS` + `segments`, GPU `vec_dot_iq1_s_q8_1`, CU-matched decode attention chunks (12 blocks = 1 block/CU on 780M vs 128 default), and opt-in `STRATA_RDNA3_UMA_EXPERTS=1` (`cudaHostRegisterReadOnly|Mapped`) removed launch geometry waste, CPU expert stalls, excess partial reduction traffic, and host copies. Planar repacking split DRAM/TLB streams; HIP Graph capture's ~1 ms untraced host-launch saving was fully offset by `MmvqIds` indirection + 45 GPU router launches.
 - **Revisit:** qualify WMMA DFlash2 verification (`P6`) after isolating ID-49 divergence.
 - **Evidence:** [RDNA3 native decode RECON and iterative E2E results](2026-12-01-rdna3-native-decode-recon.md#4-iterative-e2e-implementation-results-gfx1103-4k--128-greedy).
+
+### H-gfx1103-exact-weight-stationary — choose geometry by actual slot use
+
+- **Verdict:** accepted for measured IQ kernels; reject grouping Q2_0 on the tested shape.
+- **Conditions:** Radeon 780M `gfx1103`, real GSQ-RCO-IQ3_S matrices and 48 exact W4 rounds at 8K, fixed cache placement, no swaps. The replay uses seeded activations; end-to-end compares real greedy IDs and actual DFlash2 acceptance.
+- **Result:** **MICRO/E2E** IQ4_NL had **39.6%** repeat pointer occurrences. Four rows per Wave32 cut full C4-max launch **715→471 μs**, whereas one row per wave lost. At C4 max, grouped packed-sign IQ3_S **1,212→837 μs**. Q2_0 independent Wave32 **913→445 μs** across separate runs; grouping that geometry still cost **501 μs**. Integrated exact fixed K3 **18.59→19.76 tok/s** at 4K, **15.05→15.88** at 8K versus old exact grouped; **128/128** IDs on each prompt. Bare 8K W1 still **17.47 tok/s**.
+- **Why:** reuse requires the old per-output lane and FP32 tree, not the old workgroup. Q2_0's four spillover K terms can fold into the first wave without LDS while retaining that tree. More reuse does not make the higher-pressure grouped kernel faster.
+- **Revisit:** use full routed launch shapes, including singletons and mapped weights. Do not rank widths by max multiplicity alone or count the faster independent Q2_0 kernel as a grouping gain.
+- **Evidence:** [exact engine, routed replay and round timing](rdna3-exact-engine/experiments.md#p1-stationary-routed-weights).
+
+### H-gfx1103-serial-tree-multiquery — share global Q8 KV, not SWA halo
+
+- **Verdict:** accept global sharing as an opt-in verifier kernel; reject shared SWA halo.
+- **Conditions:** Radeon 780M `gfx1103`, dense Q8_0 KV, same W1 chunk geometry. Real 8K model E2E; donor port's read-flushed 8K/64K/199K attention tests.
+- **Result:** **MICRO/E2E** global shared W4 **1.185→0.771 ms** per visit at 8K, **9.308→6.235 ms** at 64K. Global-only improved **13.93→14.60 tok/s**; SWA-only **13.67**. All 64 IDs and 35/79 acceptances match. The exact small-M release also passed all 21 real-weight W2–W8 cases with the W1 Q5_K/Q6_K/Q8_0 trees.
+- **Why:** cooperate on dense K/V loads within equal chunk geometry. At short SWA spans the extra shared staging and workgroup sync do not pay.
+- **Revisit:** use multi-query attention as a verifier building block, not a reason to default to wider speculation.
+- **Evidence:** [attention and projections](rdna3-exact-engine/experiments.md#p2-shared-kv-on-phoenix).
+
+### H-gfx1103-draft-cost-per-kept-row — verify below 125 ms is not a rollout gate
+
+- **Verdict:** no production speculative rollout for this model/workload; keep the two independent W1 gains.
+- **Conditions:** Radeon 780M `gfx1103`, GSQ-RCO-IQ3_S, DFlash2 Q4_K mixed, 128 greedy IDs on 4K/8K, reserve 3072 MiB, swaps off. Compare loaded W1 independently from bare.
+- **Result:** **TRACE/E2E** 8K W4 verify **149.75→124.26 ms**, proposal **23.06 ms**, commit **0.89 ms**, **78/144** accepted. Matched release 8K K3 **17.87 tok/s / 148.63 ms p90**, bare W1 **17.98 / 56.43 ms**. The restored 64K W4 **11.65 / 188.62 ms**, bare W1 **14.45 / 70.62 ms**, same 128 IDs. Prompt shortlist saves **6.40 ms** proposal but lowers useful acceptance and throughput at 8K. D-cut replay **17.54→17.72** with more paid proposals, not a live win.
+- **Why:** low-yield rounds still pay both GPU passes; cadence is worse even when accepted rows/s roughly tie. A cheap pre-proposal gate needs a held-out signal, not confidence computed by the very draft it might skip.
+- **Revisit:** a predictor that actually skips expensive low-yield calls, or a drafter/target change with matched-placement E2E gains on longer contexts. Not another fixed K sweep.
+- **Evidence:** [compact draft and acceptance](rdna3-exact-engine/experiments.md#p4p5-cost-to-the-speculative-consumer).

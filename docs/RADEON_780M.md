@@ -58,7 +58,9 @@ They do not load a drafter.
 For research on gfx110x, `STRATA_RDNA3_EXACT_MULTI=1` admits DFlash2 with a raw Q5_K target head,
 dense Q8_0 KV, `STRATA_INKLING_DECODE=1` and RDNA3 MMVQ enabled. DFlash2 still requires an explicit
 `--dflash2-model` and does not change the RDNA2 gate. Verifier windows need swaps off and all routed
-experts accessible to the GPU (resident or UMA-mapped); otherwise decoding stays W1.
+experts accessible to the GPU (resident or UMA-mapped); otherwise decoding stays W1. On Phoenix,
+use `--kv-whole` with a context limit that fits for a fixed-placement experiment. Growing KV can
+evict experts that were resident at load and therefore have no UMA mapping.
 `STRATA_RDNA3_RAGGED_MOE=1` reuses repeated
 IQ2/IQ3/IQ1_S gate/up and IQ4_NL down matrices; `STRATA_RDNA3_MULTI_QUERY=1` shares dense global K/V
 within a verifier cohort. The [gfx1103 study](goals/2026-12-01-rdna3-exact-multitoken.md) records

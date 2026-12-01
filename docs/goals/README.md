@@ -84,3 +84,4 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 | [28 Nov: unified arena](2026-11-28-unified-vram-arena.md) | Scratch alias, fitted stage and decode-stage handoff deployed; later prompt-tail/in-place prototypes not deployed. [Request](unified-arena/request.md), [initial plan](unified-arena/initial-plan.md). |
 | [28 Nov: mixed W1](2026-11-28-native-mixed-w1.md) | Restricted rule deployed; all-resident arithmetic change remains separate. [Request](mixed-w1/request.md), [initial plan](mixed-w1/initial-plan.md). |
 | [28 Nov: cold expert skip](2026-11-28-cold-expert-skip.md) | Policy d deployed; follow-up f1/f3 rejected on 29 Nov. [Request](cold-skip/request.md). |
+| [1 Dec: RDNA3 exact multi-token](2026-12-01-rdna3-exact-multitoken.md) | Gfx1103 W2–W8: routed weight reuse and exact KV/projection experiments. [Measurements](rdna3-exact-engine/experiments.md). |
