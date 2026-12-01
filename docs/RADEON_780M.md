@@ -27,6 +27,57 @@ not establish throughput or stability at that limit.
 For images, build the separate [CPU vision helper](../tools/vision/INKLING.md). The Qwen results and installer
 switches below are inherited; they are not Inkling results.
 
+### Inkling serial decode trace and drafter pilot
+
+Same 7840HS, Fedora and ROCm as above, RedStrata `326e648f`, GSQ-RCO IQ3_S target with its raw Q5_K head.
+Each untraced CLI run was a fresh process, with a 4,096-token prompt from the repository documentation,
+128 greedy output tokens, the profile above, and `--lookup 0`. Drafter runs used `--window 4` and left
+the memory reserve fixed (expert slots can differ). `K` is the maximum guesses, not necessarily the width used.
+The prompt ID CSV SHA-256 was `621b3709ac2a9d609d8bcd19bea4757417e43d5ddd2a3ba95e1a685dbf036eb3`.
+
+| Engine run | Decode (tokens/s) | Token gap p90 (ms) | Accepted / offered | First different greedy ID vs bare W1 |
+|---|---:|---:|---:|---:|
+| Bare W1, two starts | 13.46 / 13.36 | 74.7 / 75.2 | — | none |
+| W1, `STRATA_INKLING_ROUTE_DUAL=1` | 13.33 | 75.6 | — | none |
+| DSpark loaded W1, K=0 | 13.36 | 75.7 | — | 40 |
+| DSpark K=1 | 12.15 | 76.3 | 5 / 5 | 40 |
+| DSpark K=3 | 12.14 | 76.7 | 5 / 5 | 40 |
+| DFlash2 prototype, bare W1 | 13.33 | 75.2 | — | none |
+| DFlash2 loaded W1, K=0 | 13.12 | 77.2 | — | 40 |
+| DFlash2 K=1 | 12.71 | 147.9 | 59 / 66 | 40 |
+| DFlash2 K=3 | 12.76 | 244.2 | 86 / 119 | 40 |
+
+DSpark (`dspark-Inkling-2-Mini-Q8_0-F16-head.gguf`) displaced 165 of the 2,543 resident experts.
+Both speculative runs also differed from DSpark loaded W1 at ID 49. Route-dual matched all 128 IDs but
+didn't improve speed in its single comparison.
+
+DFlash2 (`Inkling-2-Mini-DFlash2-Q4_K-mixed.gguf`) was tested in a separate `gfx1103` build. The scratch patch
+admitted RDNA3 at both architecture checks and let the runtime borrow the target's raw Q5_K head rather than
+requiring Q6_K. It did not change the proposal kernels or verifier. Bare W1 on that build matched all 128 IDs.
+Attaching the drafter displaced 155 resident experts. Relative to its own loaded W1, both speculative widths
+first differed at ID 49, with zero placement replays reported and swaps off. The cause of the divergence was
+not isolated. Neither drafter was deployed. These are one-workload CLI results, not a long-context or task-quality gate.
+
+**TRACE:** A separate timing build matched the original IDs and accept counts at each width. Host wall time
+per draft round (mean of 66 / 40 rounds) was 29.4 / 36.1 ms for proposals, 113.3 / 203.7 ms in target
+verification, and 1.1 / 1.5 ms elsewhere at K=1 / K=3. This times whole calls, not individual kernels.
+Verification was about 79–84% of draft-round time; a cheaper proposer alone would not fix W1 parity or the
+long token gaps.
+
+**TRACE:** rocprofv3 1.3.0 captured HIP, kernels and copies for 32 serial gaps; all 33 boundaries were logits
+copy blits, and all 33 generated IDs matched bare W1. Per token: 84.83 ms wall, 68.54 ms kernel union,
+16.29 ms not covered by a kernel or recorded copy. Kernel categories: routed-expert matvecs 27.60 ms
+(IQ4_NL slot dispatch alone 12.30 ms), other projections 23.96 ms, Q5_K output head 5.87 ms and attention
+4.08 ms. Host synchronize durations overlap device work and are not extra time; the uncovered portion
+is not an attribution to CPU experts. Traced decode ran at 11.78 tokens/s, so these are trace costs,
+not an untraced speed prediction.
+
+Keep bare W1 on this profile. For a first decode optimization on this model, measure an exact IQ4_NL
+expert-slot change using the actual weights and routed row shapes, then repeat untraced W1 with the same
+expert placement. The RDNA2 [mixed-W1 results](goals/2026-11-28-native-mixed-w1.md) are a method to reuse,
+not an RDNA3 speed estimate. Before retrying speculation, isolate the W2 versus loaded-W1 divergence;
+check Q5_K head/verify cost, decode throughput and token gaps separately on held-out coding/tool and chat inputs.
+
 ---
 
 The Radeon 780M (Phoenix / Hawk Point, RDNA3, `gfx1103`) runs PolyStrata through the same HIP backend as the Radeon

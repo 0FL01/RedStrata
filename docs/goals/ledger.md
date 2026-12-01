@@ -105,6 +105,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ## Prefill and serial compute
 
+### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
+
+- **Verdict:** partial; traced priority, no new kernel gain measured.
+- **Conditions:** Radeon 780M / TheRock 7.13, IQ3_S, bare W1 with 4K history; 32 logits-copy-anchored gaps.
+- **Result:** **TRACE** 68.54 of 84.83 ms/token covered by kernels: routed-expert matvecs **27.60** (IQ4_NL slots **12.30**), other projections **23.96**, Q5_K head **5.87**, attention **4.08**. The uncovered gap is not a CPU-work measurement. **E2E** route-dual matched all 128 IDs but its **13.33 tok/s** did not beat W1 **13.36–13.46** in one comparison.
+- **Revisit:** use actual IQ4_NL blocks and routed shapes for exact leaf parity, then check held-out W1 with fixed placement; profile longer history separately before ranking attention there.
+- **Evidence:** [Radeon 780M decode trace and drafter pilot](../RADEON_780M.md#inkling-serial-decode-trace-and-drafter-pilot).
+
 ### H-growing-kv — charge actual history before sacrificing expert residency
 
 - **Verdict:** accepted.
@@ -434,6 +442,15 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Evidence:** [prompt tails](2026-11-28-unified-vram-arena.md#spending-the-unused-tails-of-prompt-buffers), [in-place activation and rejected rollout](2026-11-28-unified-vram-arena.md#removing-a-materialized-prompt-intermediate).
 
 ## Speculation and model changes
+
+### H-gfx1103-iq3s-draft — neither tested drafter beats bare W1 on the 780M pilot
+
+- **Verdict:** rejected.
+- **Conditions:** Radeon 780M / TheRock 7.13, IQ3_S target with Q5_K head, 4K documentation prompt, 128 greedy IDs, fixed 3 GiB reserve and no swaps. Separate loaded-W1 controls; DFlash2 used a scratch RDNA3/Q5_K admission patch.
+- **Result:** **E2E** bare W1 **13.36–13.46 tok/s**; DSpark **12.14–12.15**, DFlash2 **12.71–12.76**. DFlash2 p90 **147.9–244.2 ms** vs **77.2 ms** loaded W1 even with **59/66** or **86/119** accepted. Both drafters' speculative arms first differed from their respective loaded W1 at ID 49.
+- **Why:** **TRACE** DFlash2 proposal **29.4/36.1 ms** vs target verify **113.3/203.7 ms** per draft round (K=1/K=3). ID divergence cause not isolated. This is a one-workload rejection, not an architecture-wide result.
+- **Revisit:** establish loaded-W1 equivalence, then qualify real tool and chat workloads including token gaps. This is separate from the RDNA2 fixed-placement results.
+- **Evidence:** [Radeon 780M decode trace and drafter pilot](../RADEON_780M.md#inkling-serial-decode-trace-and-drafter-pilot).
 
 ### H-dspark-draft — acceptance must repay first guess, verification and displaced experts
 
