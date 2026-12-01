@@ -3558,7 +3558,7 @@ void Engine::alloc() {
                                              Mmq::fits((int) L.u_type, n_ff_exp_, n_embd_, nvfp4_auto)
                                        : Mmq::fits((int) L.gu_type, 2 * n_ff_exp_, n_embd_, nvfp4_auto);
         L.mmq = opt_.gpu_experts && rows_ >= kStageRows && gu_fits &&
-                Mmq::fits((int) L.d_type, n_embd_, n_ff_exp_, nvfp4_auto);
+                Mmq::fits((int) L.d_type, n_embd_, n_ff_exp_, nvfp4_auto, looped_);
         tiles = tiles || L.mmq;
         mixed_tiles = mixed_tiles || (L.mmq && L.mixed());
         one_expert = std::max(one_expert, L.gu_step + L.d_bytes);

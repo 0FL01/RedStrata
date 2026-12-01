@@ -47,6 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [1 Dec: RDNA3 native prefill and decode, phase 2](2026-12-01-rdna3-native-phase2.md) | Active on Radeon 780M. Start with the Q2_0 MMQ admission and same-day 4K controls. |
 | [13 Nov: RDNA2 adopt boost](2026-11-13-rdna2-adopt-boost.md) | **Qwen history, outside current scope.** R1, B/C measurements, publication and bounded deployment verified; unfinished R2–R4 qualification waived, not passed. |
 | [21 Nov: native backend](2026-11-21-inkling2-mini-rdna2.md) | Completed native UD-Q4_K_XL backend, tokenizer and serving checks. |
 | [21 Nov: throughput](2026-11-21-inkling2-rdna2-throughput.md) | Growing KV, MMQ, larger batch and trained profile shipped as a configuration bundle. |

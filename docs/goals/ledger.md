@@ -105,6 +105,15 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ## Prefill and serial compute
 
+### H-gfx1103-q2-mmq — one missing down type disabled the whole batched expert layer
+
+- **Verdict:** accepted opt-in, not exact to slot prefill.
+- **Conditions:** Radeon 780M `gfx1103`, TheRock 7.13, Inkling-2-Mini GSQ-RCO IQ3_S, Q8_0 KV, 4,096 prompt IDs in two 2,048-row batches, 2,670 resident plus 402 UMA experts, no swaps, 128 greedy W1 IDs.
+- **Result:** **E2E** final binary flag off/on **189.1 → 250.6 tok/s** prefill, **17.43 → 17.42** serial, CPU expert time rounded to **0.0 ms/token**. Off matched the installed 128 IDs. On was repeatable but first diverged at ID 40 (`68199 → 68120`). **TRACE** slot matvecs **6.03 s → 42 ms**, Q2_0 MMQ **122 ms**, combined other MMQ **8.46 → 8.78 s**, end-to-end GPU span **22.44 → 16.83 s**.
+- **Why:** down `Q2_0` failed admission; all gate/up slot calls of three physical layers fell back with it. The pinned grouped kernel restores batch reuse for both products. `K=1152` needs two extra Q2_0 blocks (36 bytes) readable with finite scales; cached/staged weights provide the zero tail. MMQ uses a different activation layout and arithmetic; keep it opt-in.
+- **Revisit:** use the measured P0 build as the new prefill control, separately checking narrow batches, staged placement, and long-context quality. Do not expect a W1 kernel gain from this change.
+- **Evidence:** [RDNA3 Phase 2](2026-12-01-rdna3-native-phase2.md#rd-handoff).
+
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 
 - **Verdict:** partial; traced priority, no new kernel gain measured.

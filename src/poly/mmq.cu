@@ -89,7 +89,8 @@ Mmq::~Mmq() { delete (ggml_backend_cuda_context*) ctx_; }
 // step they read on into what lies behind it, and multiply that by the zeros quantize() pads the rows of x with.
 // So what lies behind a matrix must be readable and must not be read as an infinite block scale: the engine keeps
 // zero bytes there (kTail in runtime.hpp), as ggml-cuda does behind its tensors.
-bool Mmq::fits(int type, int64_t w_rows, int64_t w_cols, [[maybe_unused]] bool nvfp4_auto) {
+bool Mmq::fits(int type, int64_t w_rows, int64_t w_cols, [[maybe_unused]] bool nvfp4_auto,
+               [[maybe_unused]] bool inkling_down) {
     const ggml_type t = (ggml_type) type;
     const auto& dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
     switch (t) {
@@ -97,6 +98,20 @@ bool Mmq::fits(int type, int64_t w_rows, int64_t w_cols, [[maybe_unused]] bool n
         STRATA_POLY_MMQ_TYPES(X)
 #undef X
         break;
+#if defined(GGML_USE_HIP)
+        case GGML_TYPE_Q2_0: {
+            if (!inkling_down || w_rows != 2304 || w_cols != 1152 || !GGML_CUDA_CC_IS_RDNA3_0(dev.cc)) return false;
+            // Admitting down to MMQ also changes gate/up from per-slot to batched arithmetic.
+            static const bool enabled = [] {
+                const char* v = std::getenv("STRATA_RDNA3_Q2_0_MMQ");
+                const bool on = v && v[0] == '1' && v[1] == '\0';
+                if (on) std::fputs("strata-poly: STRATA_RDNA3_Q2_0_MMQ=1: batched Inkling Q2_0 down on RDNA3\n", stderr);
+                return on;
+            }();
+            if (!enabled) return false;
+            break;
+        }
+#endif
 #if STRATA_POLY_NVFP4
         case GGML_TYPE_NVFP4:
             if (w_cols % QK_NVFP4 != 0) return false;
@@ -196,6 +211,9 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
 #define X(T) case GGML_TYPE_##T: mul_mat_q_case<GGML_TYPE_##T>(ctx, a, s); break;
         STRATA_POLY_MMQ_TYPES(X)
 #undef X
+#if defined(GGML_USE_HIP)
+        case GGML_TYPE_Q2_0: mul_mat_q_case<GGML_TYPE_Q2_0>(ctx, a, s); break;
+#endif
 #if STRATA_POLY_NVFP4
         case GGML_TYPE_NVFP4:
             if (nvfp4_fp4(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {

@@ -27,6 +27,15 @@ not establish throughput or stability at that limit.
 For images, build the separate [CPU vision helper](../tools/vision/INKLING.md). The Qwen results and installer
 switches below are inherited; they are not Inkling results.
 
+### Opt-in batched Q2_0 experts
+
+`STRATA_RDNA3_Q2_0_MMQ=1` enables grouped prompt products for Inkling's `1152 → 2304` Q2_0 routed down
+matrices on gfx110x. It also brings those layers' gate/up products onto the batched path. In a same-binary
+4,096-token pair on Radeon 780M, with the GSQ-RCO IQ3_S model, Q8_0 KV and prompt batch 2048, prefill went
+from **189.1 to 250.6 tok/s**; serial decode went from **17.43 to 17.42 tok/s**. The first 39 greedy IDs
+matched; ID 40 differed. Leave the switch unset when you need the original prefill arithmetic. See the
+[Phase 2 run](goals/2026-12-01-rdna3-native-phase2.md) for profiling and run conditions.
+
 ### Inkling serial decode trace and drafter pilot
 
 Same 7840HS, Fedora and ROCm as above, RedStrata `326e648f`, GSQ-RCO IQ3_S target with its raw Q5_K head.
