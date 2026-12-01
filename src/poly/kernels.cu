@@ -2966,8 +2966,137 @@ void gemv_f32_waves_segments(const F32Segments& s, int count, int n_in, int n_ou
     else launch.template operator()<4>();
 }
 
+#if defined(STRATA_USE_HIP)
+namespace rdna3_bf16 {
+
+__device__ __forceinline__ float wsum32(float v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+#define STRATA_BF16_DPP(val, c) __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(val), c, 0xf, 0xf, false))
+    v += STRATA_BF16_DPP(v, 0x161);
+    v += STRATA_BF16_DPP(v, 0x162);
+    v += STRATA_BF16_DPP(v, 0x164);
+    v += STRATA_BF16_DPP(v, 0x168);
+    v += __int_as_float(__builtin_amdgcn_permlanex16(0, __float_as_int(v), 0x76543210, 0xfedcba98, false, false));
+#undef STRATA_BF16_DPP
+    return v;
+#else
+    return warp_sum(v);
+#endif
+}
+
+// 2 output rows per Wave32, 4 waves/block (128 threads), uint4 (8x BF16) + 2x float4 loads,
+// reusing x in registers with zero LDS. Measured 79.6 GB/s (3.67x vs 1024-thread stock) on gfx1103.
+__global__ void __launch_bounds__(128)
+gemv_bf16_2rows_wave_vec8_kernel(const uint16_t* __restrict__ w, const float* __restrict__ x, float* __restrict__ y,
+                                 int n_in, int n_out) {
+    const int wv = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int o0 = (blockIdx.x * 4 + wv) * 2;
+    const size_t tok = blockIdx.y;
+    if (o0 >= n_out) return;
+    const float4* xr = reinterpret_cast<const float4*>(x + tok * size_t(n_in));
+    const uint4* w0 = reinterpret_cast<const uint4*>(w + size_t(o0) * n_in);
+    const bool has1 = (o0 + 1) < n_out;
+    const uint4* w1 = has1 ? reinterpret_cast<const uint4*>(w + size_t(o0 + 1) * n_in) : nullptr;
+    const int n8 = n_in >> 3;
+    float acc0 = 0.0f, acc1 = 0.0f;
+    for (int i = lane; i < n8; i += 32) {
+        const float4 x0 = xr[i * 2];
+        const float4 x1 = xr[i * 2 + 1];
+        const uint4 a = w0[i];
+        acc0 = fmaf(__uint_as_float(a.x << 16), x0.x, acc0);
+        acc0 = fmaf(__uint_as_float(a.x & 0xFFFF0000u), x0.y, acc0);
+        acc0 = fmaf(__uint_as_float(a.y << 16), x0.z, acc0);
+        acc0 = fmaf(__uint_as_float(a.y & 0xFFFF0000u), x0.w, acc0);
+        acc0 = fmaf(__uint_as_float(a.z << 16), x1.x, acc0);
+        acc0 = fmaf(__uint_as_float(a.z & 0xFFFF0000u), x1.y, acc0);
+        acc0 = fmaf(__uint_as_float(a.w << 16), x1.z, acc0);
+        acc0 = fmaf(__uint_as_float(a.w & 0xFFFF0000u), x1.w, acc0);
+        if (has1) {
+            const uint4 b = w1[i];
+            acc1 = fmaf(__uint_as_float(b.x << 16), x0.x, acc1);
+            acc1 = fmaf(__uint_as_float(b.x & 0xFFFF0000u), x0.y, acc1);
+            acc1 = fmaf(__uint_as_float(b.y << 16), x0.z, acc1);
+            acc1 = fmaf(__uint_as_float(b.y & 0xFFFF0000u), x0.w, acc1);
+            acc1 = fmaf(__uint_as_float(b.z << 16), x1.x, acc1);
+            acc1 = fmaf(__uint_as_float(b.z & 0xFFFF0000u), x1.y, acc1);
+            acc1 = fmaf(__uint_as_float(b.w << 16), x1.z, acc1);
+            acc1 = fmaf(__uint_as_float(b.w & 0xFFFF0000u), x1.w, acc1);
+        }
+    }
+    acc0 = wsum32(acc0);
+    if (lane == 0) y[tok * size_t(n_out) + o0] = acc0;
+    if (has1) {
+        acc1 = wsum32(acc1);
+        if (lane == 0) y[tok * size_t(n_out) + o0 + 1] = acc1;
+    }
+}
+
+// 2 waves/row (64 threads) for small n_out (< 128, e.g. attn_sink_proj 24, conv_proj 32).
+__global__ void __launch_bounds__(64)
+gemv_bf16_64_vec8_kernel(const uint16_t* __restrict__ w, const float* __restrict__ x, float* __restrict__ y,
+                         int n_in, int n_out) {
+    __shared__ float part[2];
+    const int o = blockIdx.x;
+    const size_t tok = blockIdx.y;
+    const uint4* wr = reinterpret_cast<const uint4*>(w + size_t(o) * n_in);
+    const float4* xr = reinterpret_cast<const float4*>(x + tok * size_t(n_in));
+    const int n8 = n_in >> 3;
+    float acc = 0.0f;
+    for (int i = threadIdx.x; i < n8; i += 64) {
+        const uint4 a = wr[i];
+        const float4 x0 = xr[i * 2];
+        const float4 x1 = xr[i * 2 + 1];
+        acc = fmaf(__uint_as_float(a.x << 16), x0.x, acc);
+        acc = fmaf(__uint_as_float(a.x & 0xFFFF0000u), x0.y, acc);
+        acc = fmaf(__uint_as_float(a.y << 16), x0.z, acc);
+        acc = fmaf(__uint_as_float(a.y & 0xFFFF0000u), x0.w, acc);
+        acc = fmaf(__uint_as_float(a.z << 16), x1.x, acc);
+        acc = fmaf(__uint_as_float(a.z & 0xFFFF0000u), x1.y, acc);
+        acc = fmaf(__uint_as_float(a.w << 16), x1.z, acc);
+        acc = fmaf(__uint_as_float(a.w & 0xFFFF0000u), x1.w, acc);
+    }
+    acc = wsum32(acc);
+    if ((threadIdx.x & 31) == 0) part[threadIdx.x >> 5] = acc;
+    __syncthreads();
+    if (threadIdx.x == 0) y[tok * size_t(n_out) + o] = part[0] + part[1];
+}
+
+bool enabled() {
+    static const bool off = [] {
+        const char* v = std::getenv("STRATA_RDNA3_BF16_GEMV");
+        return v && v[0] == '0' && v[1] == '\0';
+    }();
+    if (off) return false;
+    static int ok[64] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (ok[dev] == 0) {
+        cudaDeviceProp prop{};
+        ok[dev] = (cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+                   kernels::gfx_arch_is_rdna3(prop.gcnArchName)) ? 2 : 1;
+    }
+    return ok[dev] == 2;
+}
+
+}  // namespace rdna3_bf16
+#endif
+
 void gemv_bf16(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int rows_per_x, int rows,
                void* stream) {
+#if defined(STRATA_USE_HIP)
+    if (rows_per_x == n_out && n_in % 8 == 0 &&
+        (reinterpret_cast<uintptr_t>(w) | reinterpret_cast<uintptr_t>(x)) % 16 == 0 && rdna3_bf16::enabled()) {
+        const cudaStream_t st = (cudaStream_t) stream;
+        if (n_out >= 128) {
+            rdna3_bf16::gemv_bf16_2rows_wave_vec8_kernel<<<dim3((n_out + 7) / 8, rows), 128, 0, st>>>(w, x, y, n_in,
+                                                                                                       n_out);
+        } else {
+            rdna3_bf16::gemv_bf16_64_vec8_kernel<<<dim3(n_out, rows), 64, 0, st>>>(w, x, y, n_in, n_out);
+        }
+        return;
+    }
+#endif
     gemv(w, x, y, n_in, n_out, rows_per_x, rows, stream);
 }
 
