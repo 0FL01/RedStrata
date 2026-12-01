@@ -146,7 +146,7 @@ def main():
                    DF2_LIBRARY=str(a.library.resolve()), DF2_WEIGHTS=str(a.weights.resolve()), DF2_K='3', DF2_SERIAL_VERIFY='0')
         if a.audit:
             env['DF2_PARITY_TAPE'] = str(d/'parity.bin')
-        command = [sys.executable, str(ROOT/'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults', '--output',
+        command = [sys.executable, str(ROOT/'rdna2-rnd/scripts/run_guarded.py'), '--output',
                    str(d/'guard'), '--', 'timeout', '--kill-after=10s', '600', str(a.binary.resolve()), *args]
         put(d/'launch.json', dict(argv=command, env=env))
         clean = {k: v for k,v in os.environ.items() if not k.startswith(('DF2_', 'STRATA_', 'RECON_', 'IX_'))}

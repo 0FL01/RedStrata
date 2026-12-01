@@ -1,6 +1,6 @@
 # DFlash2 × existing Inkling long-context options
 
-These are research probes, not a rollout or a change to the target's supported modes. RX 6700 XT (gfx1031), Ryzen 7 5700X, Tideglass-Inkling-2-Mini-Unbound-v2.1, native DFlash2 Q4_0. Every device process takes the same RECON `gpu.lock` and uses `run_guarded.py --warn-amdgpu-faults`, with the 1536 MiB floor unchanged. Results and captures are private under `R/interactions/`, where `R=~/.cache/opencode-tmp/opencode/polystrata-runs/dflash2-recon`.
+These are research probes, not a rollout or a change to the target's supported modes. RX 6700 XT (gfx1031), Ryzen 7 5700X, Tideglass-Inkling-2-Mini-Unbound-v2.1, native DFlash2 Q4_0. Every device process takes the same RECON `gpu.lock` and uses `run_guarded.py`, with the 1536 MiB floor unchanged. Results and captures are private under `R/interactions/`, where `R=~/.cache/opencode-tmp/opencode/polystrata-runs/dflash2-recon`.
 
 ## Exact SWA: direct guarded pair with DFlash2 loaded
 

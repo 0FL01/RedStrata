@@ -50,11 +50,12 @@ def main():
               "profile_seed_sha256": hashlib.sha256(a.profile.read_bytes()).hexdigest(),
               "capacity": 200000, "kv": "q8_0", "env": c["env"], "valid": False}
     try:
-        with Guard(a.output) as guard, (a.output / "stdout.txt").open("w") as out, \
+        with Guard(a.output, probe_env=env) as guard, (a.output / "stdout.txt").open("w") as out, \
                 (a.output / "stderr.txt").open("w") as err:
-            guard.proc = subprocess.Popen([str(a.binary), *args], env=env, stdout=out, stderr=err,
-                                          start_new_session=True)
-            result["exit_code"] = guard.proc.wait(timeout=300)
+            proc = guard.launch([str(a.binary), *args], env=env, stdout=out, stderr=err)
+            result["exit_code"] = proc.wait(timeout=300)
+            if result["exit_code"]:
+                guard.fail(f"command exited {result['exit_code']}")
         protocol = (a.output / "stdout.txt").read_text().strip()
         result["forced_ids_match"] = protocol == ",".join(map(str, follow))
         match = re.search(r"^prompt (\d+) tokens ([\d.]+) tok/s, generated (\d+) tokens ([\d.]+) tok/s \((\w+)\)",

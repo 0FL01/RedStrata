@@ -43,7 +43,7 @@ python -B "$p/generate_probe.py" --queries-from "$model" > "$p/queries.f32"
 2. If warranted, first run the generated probe guarded with no arguments (synthetic smoke). For real fixtures, make a separate capture build: after each bank publication enqueue nonblocking D2H copies of both `bank*` arrays into per-pass pinned staging; capture the 3 `s3cur_` rows just before `control_in3` and FFN `cur_` before `control_in` for each physical layer. Preserve per-token/per-pass buffers until all copies complete, collect the bytes after the call, and do not use dump-run timings. File format (little-endian binary FP32, no header): `bank0[2304],bank1[2304]`, then 48 current rows in physical 6–17 × Q/K/V/FFN order; 460,800 bytes. Queries use the matching frozen GGUF in the same order. Capture both passes at multiple positions, e.g. 2K prose and 16K code, and before/after a restored continuation. Keep pos/pass/input/model hash in a separate manifest. Use a one-threaded timing harness only after fixture byte parity. Example invocation after assignment:
 
    ```sh
-   python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults --output "$p/probe-guard" -- \
+   python rdna2-rnd/scripts/run_guarded.py --output "$p/probe-guard" -- \
      timeout 120 "$p/generated_probe" "$p/banks-current.f32" "$p/queries.f32" 80
    ```
 

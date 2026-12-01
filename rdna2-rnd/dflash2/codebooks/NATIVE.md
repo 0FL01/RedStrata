@@ -117,7 +117,7 @@ weight=Q4_0-mixed
 for mode in host gpu host-lru; do
   out=$B/replay/$weight-$mode
   flock -x "$R/gpu.lock" env DF2_BOOKS="$mode" DF2_BOOKS_TIMING=0 DF2_BOOKS_PINNED=0 \
-    python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults --output "$out" -- \
+    python rdna2-rnd/scripts/run_guarded.py --output "$out" -- \
     "$B/dflash2-replay" --target "$M/Tideglass-Inkling-2-Mini-Unbound-v2.1.gguf" \
     --model "$M/DFlash2/Inkling-2-Mini-DFlash2-$weight.gguf" --replay "$R/taps/code_python.dft1" \
     --mode all-positions --max-steps 32 --dump-json "$out/replay.json" --dump-steps "$out/steps.jsonl" --dump-hidden

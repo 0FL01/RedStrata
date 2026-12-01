@@ -114,12 +114,12 @@ def main():
                     return json.load(response)
 
             with (run / "server.log").open("w") as log:
-                guard.proc = subprocess.Popen([str(a.python), "serve/server.py", "--engine", "strata", "--config",
+                proc = guard.launch([str(a.python), "serve/server.py", "--engine", "strata", "--config",
                     str(run / "config.json"), "--host", "127.0.0.1", "--port", str(port)],
-                    cwd=ROOT, env=env, stdout=log, stderr=log, start_new_session=True)
+                    cwd=ROOT, env=env, stdout=log, stderr=log)
                 deadline = time.monotonic() + 300
                 while True:
-                    if guard.unsafe.is_set() or guard.proc.poll() is not None or time.monotonic() > deadline:
+                    if guard.unsafe.is_set() or proc.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(f"{name}: startup failed or timed out")
                     try:
                         if http("/health").get("loaded"):
@@ -127,7 +127,7 @@ def main():
                     except (OSError, urllib.error.URLError):
                         pass
                     time.sleep(1)
-                children = Path(f"/proc/{guard.proc.pid}/task/{guard.proc.pid}/children").read_text().split()
+                children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
                 found = False
                 for pid in children:
                     if Path(f"/proc/{pid}/exe").resolve() != a.binary.resolve():
@@ -159,7 +159,6 @@ def main():
                             raise RuntimeError(f"{name}: long-context retrieval failed")
                     print(name, turn, "elapsed_s", round(time.monotonic() - before, 3), flush=True)
                 guard.terminate()
-                guard.proc = None
             guard.check()
             rows = []
             for match in SUMMARY.finditer((run / "engine.log").read_text()):

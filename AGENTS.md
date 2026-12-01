@@ -19,9 +19,10 @@ offers the same steps as tools.
 ## Working on the code
 
 - During R&D, you may stop the production server at any time, even while people are using it.
-- Run guarded RDNA2 benchmarks with `rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults`.
-  Continue using the GPU after a memory/page fault alone or a past `ring vcn_dec_0 timeout` (video decode).
-  A fresh timeout, GPU reset or hang, OOM, failed command or free-VRAM limit still stops the run.
+- Run guarded RDNA2/RDNA3 benchmarks with `rdna2-rnd/scripts/run_guarded.py --output DIR -- COMMAND`.
+  All harnesses use the same [recovery-aware GPU guard](rdna2-rnd/scripts/README.md). Historical memory faults and
+  confirmed recoveries require a passing HIP health probe, not a reboot. Failed/unresolved recoveries, fresh
+  timeout/reset/hang, OOM, failed command or free-VRAM limit stop the run; fresh user memory diagnostics warn.
 - On the Btrfs profiling host, keep each A/B series in `~/.cache/opencode-tmp/opencode/polystrata-runs/<run>/`.
   Reuse read-only inputs or copy with `cp --reflink=always`. Keep SAVE outputs independent until validated;
   once writers and benchmarks stop, run `~/.local/bin/polystrata-dedupe <run>` without sudo.

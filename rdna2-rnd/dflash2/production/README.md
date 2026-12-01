@@ -106,7 +106,7 @@ an estimate and p90 here comes from the same CLI markers, not measured HTTP deli
 `build_parity.py` produces a separate diagnostic ELF from the configured HIP Ninja build. Compare the
 two diagnostic workers' logits, slot/recency/use fingerprints, saved profile and SAVE. Do not time that
 binary or use it on production. Run each fresh leg with a private profile copy under
-`rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults`; serialize GPU work. The snapshot fixtures and
+`rdna2-rnd/scripts/run_guarded.py`; serialize GPU work. The snapshot fixtures and
 raw logs belong only in the host-local run folder, not Git.
 
 ## Repeated RESTORE, live swaps

@@ -185,7 +185,7 @@ def main():
     clean={k:v for k,v in os.environ.items() if not k.startswith(('STRATA_', 'DF2_', 'RECON_', 'IX_'))}
     results = {}
     def guarded(d, env, command):
-        argv=[sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--warn-amdgpu-faults','--output',str(d),'--',
+        argv=[sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--output',str(d),'--',
               'timeout','--kill-after=10s','240',*command]
         put(d.parent/(d.name+'-launch.json'), dict(argv=argv, env=env))
         with (R/'gpu.lock').open('a+') as lock:

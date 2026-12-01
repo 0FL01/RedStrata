@@ -56,7 +56,7 @@ def main():
             if not (q in (2,8,12,13,14,20,23) and width<=9216): raise ValueError((name,q,width))
             path=d/f'x-{width}.f32'; rows.reshape(8,-1)[:,:width].copy().tofile(path)
             out=d/f'{j}-{name}'; print(g.name,name,flush=True)
-            subprocess.run(['flock','-x',str(a.run/'gpu.lock'),sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--warn-amdgpu-faults','--output',str(out),
+            subprocess.run(['flock','-x',str(a.run/'gpu.lock'),sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--output',str(out),
                             '--',str(d/'bench'),str(g),str(t.data_offset),str(q),str(nr),str(width),str(path)],check=True,env=env,start_new_session=True)
             print((out/'command.log').read_text(),flush=True)
 

@@ -12,7 +12,7 @@ From the repository root, use the same untouched config, binary, profile seed, a
 D="$HOME/.cache/opencode-tmp/opencode/arch-campaign.XWM1yK"
 trial="$D/profile-2048-r1"
 config="$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json"
-python -B rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults --output "$trial/guard" -- \
+python -B rdna2-rnd/scripts/run_guarded.py --output "$trial/guard" -- \
   timeout 180s .venv/bin/python -B docs/goals/arch-decode-recon/profiler/collect.py \
   "$trial/run" 2048 --steps 32 --workload mixed --binary "$PWD/build-poly-hip/strata-poly" \
   --config "$config" --profile-seed "$D/profile.seed" --prompt-csv "$D/mixed-2048/prompt.csv"

@@ -73,8 +73,7 @@ def prepare(label, width, snapshot, baseline, settings):
     (out / 'request.json').write_text(json.dumps(request, indent=2) + '\n')
     with (R.parent / 'gpu.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        sp.run([str(PY), str(REPO / 'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults',
-                '--output', str(out / 'guard'), '--', 'timeout', '--kill-after=15s', '180s',
+        sp.run([str(PY), str(REPO / 'rdna2-rnd/scripts/run_guarded.py'), '--output', str(out / 'guard'), '--', 'timeout', '--kill-after=15s', '180s',
                 sys.executable, '-B', __file__, '--drive', str(out)], env=env, cwd=REPO, check=True)
     print(out / 'receipt.json')
 

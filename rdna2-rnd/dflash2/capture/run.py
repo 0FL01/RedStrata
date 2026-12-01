@@ -56,7 +56,7 @@ def guarded(run, output, command, env, timeout):
     lock = run / 'gpu.lock'
     # The detached flock process holds this through GPU teardown even if the coordinator is killed.
     argv = ['flock', '--exclusive', str(lock), sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'),
-            '--warn-amdgpu-faults', '--output', str(guard), '--', 'timeout', '--kill-after=15s', str(timeout), *command]
+            '--output', str(guard), '--', 'timeout', '--kill-after=15s', str(timeout), *command]
     rc = subprocess.Popen(argv, env=env, cwd=ROOT, start_new_session=True).wait()
     if rc:
         raise RuntimeError(f'guard did not complete cleanly (exit {rc}): {guard}')

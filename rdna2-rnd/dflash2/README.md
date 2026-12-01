@@ -18,7 +18,7 @@ separate target arithmetic and are off in that control.
 Use the [active campaign record](../../docs/goals/2026-11-26-native-dflash2.md) to locate the build
 and its matching receipts. Keep prompts, states, weights, raw scores, private seed profiles and
 generated output files outside git. All GPU legs must hold the campaign's shared `gpu.lock` and
-use `rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults`.
+use `rdna2-rnd/scripts/run_guarded.py`.
 
 Interpret the measurements separately. **Replay** measures proposals on a fixed history and
 has no verifier cost. The **oracle** measures an upper bound with perfect inputs, not the live

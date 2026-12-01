@@ -82,7 +82,7 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(cp.main(), 0)
             run.assert_not_called()
         cmd = cp.shlex.split(stdout.getvalue())
-        self.assertIn('--warn-amdgpu-faults', cmd)
+        self.assertNotIn('--warn-amdgpu-faults', cmd)
         self.assertIn(str(self.dir / 'cpu-ref-guard'), cmd)
         self.assertEqual(Path(cmd[-8]).name, 'parity-hip-ref')
         self.assertEqual(cmd[-1], '--suite')

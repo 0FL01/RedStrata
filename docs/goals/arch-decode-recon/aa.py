@@ -59,7 +59,7 @@ def guarded_leg(command, telemetry, paths):
 
 def command(a, name):
     return [sys.executable, str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),
-            '--warn-amdgpu-faults', '--output', str(a.run/f'guard-{name}'), '--',
+            '--output', str(a.run/f'guard-{name}'), '--',
             'timeout', '1500', sys.executable, str(HERE/'baseline_run.py'), str(a.run/name),
             str(LENGTH), '--steps', str(STEPS), '--binary', str(a.binary), '--config', str(a.config),
             '--profile-seed', str(a.run/'profile.seed'), '--prompt-csv', str(a.run/'prompt.csv')]

@@ -306,8 +306,7 @@ def main():
         if service != 'inactive':
             raise RuntimeError(f'strata.service is {service}; stop it before running')
         try:
-            subprocess.run([sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults',
-                            '--output', str(out / 'guard'), '--', 'timeout', '--kill-after=45s', '2400',
+            subprocess.run([sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--output', str(out / 'guard'), '--', 'timeout', '--kill-after=45s', '2400',
                             sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(out)],
                            cwd=ROOT, env=trajectory.base_env(), check=True)
         finally:

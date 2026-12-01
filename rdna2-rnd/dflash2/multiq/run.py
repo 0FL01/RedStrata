@@ -68,7 +68,7 @@ def main():
     print(f'Built {out / "bench"}; waiting for {a.run / "gpu.lock"}', flush=True)
     proc = subprocess.run(['flock', '-x', '-w', str(a.lock_wait), str(a.run / 'gpu.lock'),
                            sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'),
-                           '--warn-amdgpu-faults', '--output', str(out / 'guard'), '--',
+                           '--output', str(out / 'guard'), '--',
                            'timeout', '--kill-after=10s', '120', str(out / 'bench'), str(a.samples)], env=env)
     log = out / 'guard/command.log'
     if log.is_file():

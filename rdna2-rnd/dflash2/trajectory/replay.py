@@ -226,8 +226,7 @@ def main():
         with (R / 'gpu.lock').open('a+') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             assert subprocess.check_output(['systemctl', '--user', 'show', 'strata.service', '-p', 'ActiveState', '--value'], text=True).strip() == 'inactive'
-            subprocess.run([sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults',
-                            '--output', str(out / f'guard-{i}'), '--', 'timeout', '--kill-after=15s', '900',
+            subprocess.run([sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--output', str(out / f'guard-{i}'), '--', 'timeout', '--kill-after=15s', '900',
                             sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(out), str(i)],
                            cwd=ROOT, env=base_env(), check=True)
         turns.append(json.loads((out / f'turn-{i}/result.json').read_text()))

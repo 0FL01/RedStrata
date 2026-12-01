@@ -45,7 +45,7 @@ class SweepTest(unittest.TestCase):
                 sweep.guarded_arm(arm, req, {}, fixture, profile, self.root / "gpu.lock", 30)
             args = popen.call_args.args[0]
             self.assertEqual(args[:3], ["flock", "--exclusive", str(self.root / "gpu.lock")])
-            self.assertIn("--warn-amdgpu-faults", args)
+            self.assertNotIn("--warn-amdgpu-faults", args)
         [partial] = list(arm.iterdir())
         self.assertEqual((partial / "profile.seed").read_text(), "original")
         self.assertFalse((partial / "complete.json").exists())

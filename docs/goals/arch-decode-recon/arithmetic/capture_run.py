@@ -137,8 +137,7 @@ def main():
         evidence, command = (cpu_ref_suite if is_ref else replay)(directory, a.backend)
         if a.backend == 'hip':
             out = a.guard_output.resolve() if a.guard_output else directory / ('cpu-ref-guard' if is_ref else 'replay-guard')
-            command = [sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults',
-                       '--output', str(out), '--', 'timeout', '120' if is_ref else '60', *command]
+            command = [sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--output', str(out), '--', 'timeout', '120' if is_ref else '60', *command]
         elif a.guard_output:
             p.error('--guard-output is only valid for --backend hip')
         print(json.dumps(evidence), file=sys.stderr)

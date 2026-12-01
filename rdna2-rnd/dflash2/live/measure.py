@@ -94,7 +94,7 @@ def main():
     else:
         args.append('--no-draft')
     guard = out/'guard'
-    cmd = [sys.executable, str(ROOT/'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults', '--output', str(guard),
+    cmd = [sys.executable, str(ROOT/'rdna2-rnd/scripts/run_guarded.py'), '--output', str(guard),
            '--', 'timeout','--kill-after=10s','900', '/usr/bin/time','-f','PEAK_RSS_KiB %M', str(exe), *args]
     subprocess.run(['flock','-x',str(a.run/'gpu.lock'),*cmd],env=env,check=True,start_new_session=True)
     text = (guard/'command.log').read_text()

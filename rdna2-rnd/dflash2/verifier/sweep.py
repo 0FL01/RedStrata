@@ -232,7 +232,7 @@ def guarded_arm(arm, req, env, baseline, profile, gpu_lock, timeout):
         env = env | {"RECON_FOLLOW_FILE": str(out / "follow.csv")}
     put(out / "env.json", env)
     command = ["flock", "--exclusive", str(gpu_lock), sys.executable, str(ROOT / "rdna2-rnd/scripts/run_guarded.py"),
-               "--warn-amdgpu-faults", "--output", str(out / "guard"), "--", "timeout", "--kill-after=15s", str(timeout),
+               "--output", str(out / "guard"), "--", "timeout", "--kill-after=15s", str(timeout),
                sys.executable, "-B", str(Path(__file__).resolve()), "--serve-request", str(out / "request.json")]
     # Cancellation of this coordinator cannot release flock while the guard's detached GPU process still runs.
     print(f"running {arm.parent.name}/{arm.name}: {out}", flush=True)

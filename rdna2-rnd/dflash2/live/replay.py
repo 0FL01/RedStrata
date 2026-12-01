@@ -72,6 +72,6 @@ if __name__=='__main__':
     else:
         os.umask(0o077); a.out.mkdir(parents=True,exist_ok=False)
         cfg=json.loads(a.config.read_text()); env=dict(os.environ,LD_LIBRARY_PATH=':'.join(cfg['lib_dirs']))
-        subprocess.run(['flock','-x',str(a.run/'gpu.lock'),sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--warn-amdgpu-faults','--output',str(a.out/'guard'),'--',
+        subprocess.run(['flock','-x',str(a.run/'gpu.lock'),sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--output',str(a.out/'guard'),'--',
                         'timeout','--kill-after=10s','900',sys.executable,*sys.argv,'--worker'],env=env,check=True,start_new_session=True)
         print((a.out/'result.json').read_text(),flush=True)

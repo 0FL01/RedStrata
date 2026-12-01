@@ -53,7 +53,7 @@ To test partial-window rollback with a known wrong proposal, set `RECON_BAD_DRAF
 output index, e.g. 1) in a fixed JSON copy and select only `--modes accepted` with a width above one.
 Compare the whole emitted sequence with W1; a lower accepted/offered count alone is not sufficient.
 
-Each engine process runs under `flock R/gpu.lock` and `run_guarded.py --warn-amdgpu-faults`.
+Each engine process runs under `flock R/gpu.lock` and `run_guarded.py`.
 Fresh timeout/reset/hang/OOM, insufficient free VRAM or a nonzero exit stops the sweep. A guard
 warning for a memory fault or a past decoder timeout is not a failure. Rerun the same command to
 reuse only matching validated `complete.json` checkpoints under `R/verifier/<series>/`; an interrupted

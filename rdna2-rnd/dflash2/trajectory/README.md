@@ -10,7 +10,7 @@ grade has no time to correct. Do not use `--follow` for these runs.
 Keep logs, prompts, tool replies and IDs under `$R/trajectory`, where `$R` is
 `~/.cache/opencode-tmp/opencode/polystrata-runs/dflash2-recon`. The service must
 already be stopped by the coordinating GPU owner. The runner holds `$R/gpu.lock`
-and uses the ordinary guard with `--warn-amdgpu-faults`.
+and uses the ordinary guard with the default recovery-aware policy.
 
 Default primary seed 42, optional held-out 79; low reasoning, T=1, unrestricted
 top-k/top-p/min-p, 768 IDs per turn, lookup off. Use the installed ELF and settings

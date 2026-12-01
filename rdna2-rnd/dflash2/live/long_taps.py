@@ -75,7 +75,7 @@ def main():
         cmd=[str(a.binary.resolve()),*args,'--serve','--no-draft','--lookup','0','--eos-ids','200006'])))
     with (a.run/'gpu.lock').open('a+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        subprocess.run([sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--warn-amdgpu-faults','--output',str(out/'guard'),'--',
+        subprocess.run([sys.executable,str(ROOT/'rdna2-rnd/scripts/run_guarded.py'),'--output',str(out/'guard'),'--',
                         'timeout','--kill-after=15s','400',sys.executable,__file__,'worker',str(req)],env=env,check=True)
     print((out/'result.json').read_text(),flush=True)
 

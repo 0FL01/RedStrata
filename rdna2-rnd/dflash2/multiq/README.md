@@ -97,4 +97,4 @@ python -B rdna2-rnd/dflash2/multiq/run.py --out "$R/multiq/my-test"
 python -B rdna2-rnd/dflash2/multiq/report.py "$R/multiq/my-test"
 ```
 
-GPU work is serialized with `flock "$R/gpu.lock"` and `run_guarded.py --warn-amdgpu-faults`.
+GPU work is serialized with `flock "$R/gpu.lock"` and `run_guarded.py`.

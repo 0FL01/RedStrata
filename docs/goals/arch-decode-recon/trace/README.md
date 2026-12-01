@@ -26,7 +26,7 @@ and the exact prompt and profile seed is the private CP-01 runner. From the main
 Release binary, `SEED` to the same read-only expert profile seed as CP-01, and `OUT` to a new absolute directory:
 
 ```sh
-python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults --output "$OUT" -- \
+python rdna2-rnd/scripts/run_guarded.py --output "$OUT" -- \
   python docs/goals/arch-decode-recon/baseline_run.py "$OUT/run" 2048 \
   --binary "$BIN" --profile-seed "$SEED" --steps 256 \
   --visit-trace "$OUT/run/visits.psv"

@@ -3,7 +3,7 @@
 Results and context: [docs/goals/2026-11-26-kv-quant-v3.md](../../docs/goals/2026-11-26-kv-quant-v3.md).
 All scripts expect the private run directory `~/.cache/opencode-tmp/opencode/polystrata-runs/kvq-v3/` and a research
 build of `strata-poly` with `capture-follow.patch` (STRATA_KVQ_CAPTURE capture; per-request `kvq_follow=` /
-`kvq_logits=` / `kvq_top=` GEN keys). Run GPU steps under `rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults`.
+`kvq_logits=` / `kvq_top=` GEN keys). Run GPU steps under `rdna2-rnd/scripts/run_guarded.py`.
 
 | File | Role |
 | --- | --- |

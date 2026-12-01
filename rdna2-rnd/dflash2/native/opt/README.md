@@ -67,7 +67,7 @@ B=$O/exact-new-build
 D=$O/exact-new-receipts
 python -B rdna2-rnd/dflash2/native/opt/build.py "$B"
 flock -x -w 480 "$R/gpu.lock" python rdna2-rnd/scripts/run_guarded.py \
-  --warn-amdgpu-faults --output "$D" -- \
+  --output "$D" -- \
   bash rdna2-rnd/dflash2/native/opt/bench.sh "$R" "$M" "$B" "$D"
 python -B rdna2-rnd/dflash2/native/opt/summarize.py "$D"
 python -B rdna2-rnd/dflash2/native/opt/trace_summary.py "$D"

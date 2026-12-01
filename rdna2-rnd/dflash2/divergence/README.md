@@ -20,7 +20,7 @@ FP32 or quantized tapes, request files, token IDs, or snapshots.
   has no separate buffer, so it is compared at the shared visit output rather than at `moe_gpu_sum`.
 - `build.py` copies and instruments the relevant translation units into the private directory and relinks from
   an existing Release HIP build. While tracing, W1 emits the final norm outside its graph (same operations).
-  `leg.py` takes the shared GPU lock for each leg and invokes `run_guarded.py --warn-amdgpu-faults`.
+  `leg.py` takes the shared GPU lock for each leg and invokes `run_guarded.py`.
   `compare.py` only emits aggregates. Each new leg name is write-once.
 
 ## Short witness: first query at position 2305 (zero-based)

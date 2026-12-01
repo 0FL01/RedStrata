@@ -16,7 +16,7 @@ This builds `$R/dflash2-replay` and `$R/libstrata-dflash2.so`. Example with a re
 ```sh
 M="$HOME/.lmstudio/models/unsloth/Inkling-2-Mini"
 out="$R/runs/native-bf16-check"
-flock -x "$R/gpu.lock" python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults \
+flock -x "$R/gpu.lock" python rdna2-rnd/scripts/run_guarded.py \
   --output "$out" -- "$R/dflash2-replay" \
   --target "$M/Tideglass-Inkling-2-Mini-Unbound-v2.1.gguf" \
   --model "$M/DFlash2/Inkling-2-Mini-DFlash2-BF16.gguf" \

@@ -44,7 +44,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith(('STRATA_', 'HIP_VISIBLE', 'ROCR_VISIBLE',
                                                                      'HSA_OVERRIDE', 'GGML_', 'LD_PRELOAD'))}
     env.update(cfg['env'], LD_LIBRARY_PATH=':'.join(cfg['lib_dirs']), STRATA_TOKEN_TIMING='1')
-    cmd = [sys.executable, 'rdna2-rnd/scripts/run_guarded.py', '--warn-amdgpu-faults', '--output', str(out/'guard'),
+    cmd = [sys.executable, 'rdna2-rnd/scripts/run_guarded.py', '--output', str(out/'guard'),
            '--', '/usr/bin/time', '-f', 'peak_rss_kib=%M', 'timeout', '--foreground', '3600', str(args.exe.resolve()),
            *flags, '--tokens', '-', '--follow', follow, '--temperature', '0', '--max-new', str(m)]
     subprocess.run(cmd, input=prefix, env=env, text=True, check=True)

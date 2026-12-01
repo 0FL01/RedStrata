@@ -284,8 +284,7 @@ def main():
         service = subprocess.check_output(['systemctl', '--user', 'show', 'strata.service', '-p', 'ActiveState', '--value'], text=True).strip()
         if service != 'inactive':
             raise RuntimeError(f'strata.service is {service}; refuse to launch')
-        subprocess.run([sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--warn-amdgpu-faults',
-                        '--output', str(out / 'guard'), '--', 'timeout', '--kill-after=15s', '900',
+        subprocess.run([sys.executable, str(ROOT / 'rdna2-rnd/scripts/run_guarded.py'), '--output', str(out / 'guard'), '--', 'timeout', '--kill-after=15s', '900',
                         sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(out)],
                        cwd=ROOT, env=base_env(), check=True)
 

@@ -3,7 +3,6 @@
 
 import argparse
 from contextlib import suppress
-from functools import partial
 import hashlib
 import json
 import math
@@ -129,7 +128,7 @@ def run_one(guard_type, run, release, flags, sampling, model, seed, env, prefix,
     write_json(run / "command.json", dict(argv=timer + argv, environment=run_env, cwd=str(run), timeout_s=limit))
     threads = int(flags[flags.index("--threads") + 1])
     with (run / "stdout.txt").open("wb") as out, (run / "stderr.log").open("wb") as err, \
-            (run / "sensors.jsonl").open("w") as observed, guard_type(guard_dir) as guard:
+            (run / "sensors.jsonl").open("w") as observed, guard_type(guard_dir, probe_env=run_env) as guard:
         def record(phase):
             observed.write(json.dumps(sample(sensors, phase)) + "\n")
             observed.flush()
@@ -137,17 +136,17 @@ def run_one(guard_type, run, release, flags, sampling, model, seed, env, prefix,
         record("before")
         require(not guard.unsafe.is_set(), "guard marked the device unsafe before launch")
         deadline = time.monotonic() + limit
-        guard.proc = subprocess.Popen(timer + argv, cwd=run, env=run_env, stdin=subprocess.DEVNULL,
-                                      stdout=out, stderr=err, start_new_session=True)
+        proc = guard.launch(timer + argv, cwd=run, env=run_env, stdin=subprocess.DEVNULL,
+                     stdout=out, stderr=err)
         code = None
         try:
-            code = wait_timed(guard.proc, deadline, limit, record)
+            code = wait_timed(proc, deadline, limit, record)
             record("after")
         finally:
             if code != 0 or guard.unsafe.is_set():
                 # Guard monitors the whole process group; reap any timed child that outlives GNU time.
                 with suppress(ProcessLookupError):
-                    os.killpg(guard.proc.pid, signal.SIGKILL)
+                    os.killpg(proc.pid, signal.SIGKILL)
     require(code == 0, f"timed process exited {code}: {run}")
     metrics = parse_cli((run / "stdout.txt").read_bytes(), (run / "stderr.log").read_text(errors="replace"),
                         n, suffix, threads)
@@ -244,12 +243,12 @@ def execute(args, out):
                hardware=hw, boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                release=lock["release_binary"], profile_seed_sha256=standalone["profile_seed_sha256"], models=models,
                 warmup_order="AB", measured_order=orders if args.quick else ORDER,
-                quick_screen=args.quick, amdgpu_fault_policy="warn", timeout_s=limit,
+                quick_screen=args.quick, amdgpu_fault_policy="recovery-aware-v2", timeout_s=limit,
                 sensor_paths={k: str(v) for k, v in sensors.items()}))
     sys.path.insert(0, str(GUARD.parent))
     sys.dont_write_bytecode = True
     from run_guarded import Guard
-    guard_type = partial(Guard, warn_amdgpu_faults=True)
+    guard_type = Guard
 
     # Guard uses journalctl by name. The child engine gets only the run's explicitly recorded environment.
     os.environ["PATH"] = "/usr/bin:/bin"

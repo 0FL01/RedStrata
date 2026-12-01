@@ -57,7 +57,7 @@ python "$A/build.py" --hip
 **Do not run the following without an orchestrator-granted slot.** The standalone HIP probe uses the actual fused norm and fused SiTU→Q8_1, `native_inkling_q4_0_slots` (two slots with the same expert to enter the production specialization), `native_mmvq` (one resident expert fallback), separate SiTU and Q8_1 diagnostic launches, down, and actual `add_scaled()` for one contribution. It compares proxy norm bits; then CPU and both device arms use the same FP32 input. It also compares both device arms and verifies the duplicate slot results. The local production config has both `STRATA_INKLING_Q4_0_SLOTS=1` and `STRATA_INKLING_TAIL_MOE=1`; this probe runs the slots path but not the tail convolution or the mixed top-8 sum. It does not touch the service. Probe binary SHA-256: `041fe9c8f5d8e86410da6224a02b3c1a9bdaa0a2c10f68cd6e03e1cca5578f92`.
 
 ```sh
-python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults \
+python rdna2-rnd/scripts/run_guarded.py \
   --output "$A/out/guard-parity-1" -- \
   timeout 60 "$A/out/parity-hip" "$MODEL" 3 0 64 0.125
 ```
@@ -78,7 +78,7 @@ python -B "$A/capture_run.py" prepare "$D"
 The ready-to-use private directory for this handoff is `~/.cache/opencode-tmp/opencode/arch-cp04-capture.tBbJzJ` (directory `0700`, config `0600`). Its production config copy adds only `STRATA_CP04_CAPTURE=$D/run/input.bin`, `STRATA_CP04_POSITION=2048` and `STRATA_CP04_VISIT=6`. Use this dir as `D`, or create a fresh one as above. **For the orchestrator’s granted slot only:**
 
 ```sh
-python rdna2-rnd/scripts/run_guarded.py --warn-amdgpu-faults --output "$D/guard" -- \
+python rdna2-rnd/scripts/run_guarded.py --output "$D/guard" -- \
   timeout 300 .venv/bin/python docs/goals/arch-decode-recon/baseline_run.py "$D/run" 2048 \
   --binary "$A/out/capture/strata-poly" --profile-seed "$BASE/profile.seed" \
   --config "$D/capture-config.json" --steps 2 --prompt-csv "$BASE/mixed-2048/prompt.csv" \
