@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize rocprofv3 CSVs from bench-prefill.sh with one output token (sixth argument)."""
+"""Summarize one-output prefill traces or multi-output 780M Q5_K-head serial traces."""
 
 import argparse
 import csv
@@ -51,6 +51,10 @@ def summarize(path):
             tiles[shape] += dt
             counts[shape] += 1
             group = "MMQ Q2_0" if qt == "42" else "MMQ other (MoE and dense)"
+        elif "pilot_rco_down" in name:
+            group = "experimental register-reuse RCO MMQ"
+        elif "pilot_wmma_ctrl" in name or "ctrl_wmma_kernel" in name:
+            group = "split-half controller WMMA (pilot also BF16)"
         elif "mmvq_slots" in name or "rdna3_iq4nl" in name:
             group = "expert slot matvecs"
         elif "situ_rows" in name:
@@ -59,9 +63,10 @@ def summarize(path):
             group = "MMQ activation quant (MoE and dense)"
         elif "moe_sum" in name:
             group = "MoE reduction"
-        elif "flash_kernel" in name or "flash_lean_kernel" in name or "flash_h2_kernel" in name:
+        elif any(k in name for k in ("flash_kernel", "flash_lean_kernel", "flash_h2_kernel", "pilot_wmma_flash")):
+            # Inkling runs 48 visits per prompt batch, with every sixth visit global.
+            group = "prefill flash attention / " + ("global" if flashes % 6 == 5 else "SWA")
             flashes += 1
-            group = "prefill flash attention"
         elif "copy2_kernel" in name:
             group = "router/table copy kernels"
         elif "gemv_rows_dual" in name:
@@ -89,12 +94,49 @@ def summarize(path):
               f"MMQ type={qt} J={j} fallback={fallback} WG={x}×{y} VGPR={vgpr} LDS={lds}")
 
 
+def summarize_decode(path):
+    kernels = sorted(rows(path, "kernel"), key=lambda r: int(r["Start_Timestamp"]))
+
+    def head(row):
+        return "rdna3_mmvq::kq_kernel<13, 1," in row["Kernel_Name"] and int(row["Grid_Size_X"]) > 1_000_000
+
+    heads = [row for row in kernels if head(row)]
+    if len(heads) < 2:
+        raise ValueError(f"{path}: need at least two serial Q5_K head dispatches")
+    n = len(heads) - 1
+    lo, hi = interval(heads[0])[1], interval(heads[-1])[1]
+    steps = [row for row in kernels if lo <= interval(row)[0] < hi]
+    groups, counts = Counter(), Counter()
+    for row in steps:
+        name = row["Kernel_Name"]
+        if head(row):
+            group = "Q5_K head"
+        elif any(k in name for k in ("mmvq_slots_kernel", "iq4nl_slots", "pilot_slot_groups")):
+            group = "expert slots"
+        elif any(k in name for k in ("decode_q8_kernel", "decode_combine_kernel")):
+            group = "attention (+ combine)"
+        elif any(k in name for k in ("mmvq", "gemv", "gemm", "control", "mix", "norm", "quantize")):
+            group = "projections, controllers, norms and quantization"
+        else:
+            group = "other kernels"
+        start, end = interval(row)
+        groups[group] += end - start
+        counts[group] += 1
+    busy = union([interval(row) for row in steps])
+    print(f"{n} intervals: {(hi-lo)/n/1e6:.3f} ms/token, kernel union {busy/n/1e6:.3f} ms/token, "
+          f"uncovered {(hi-lo-busy)/n/1e6:.3f} ms/token")
+    for group, dt in groups.most_common():
+        print(f"{dt/n/1e6:9.3f} ms/token / {counts[group]:6d}  {group}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--decode", action="store_true", help="summarize the serial decode tail (gfx1103 Q5_K head)")
     parser.add_argument("trace", nargs="+", type=Path)
-    for path in parser.parse_args().trace:
+    args = parser.parse_args()
+    for path in args.trace:
         print(path)
-        summarize(path)
+        (summarize_decode if args.decode else summarize)(path)
 
 
 if __name__ == "__main__":

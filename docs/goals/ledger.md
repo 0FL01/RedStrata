@@ -114,6 +114,23 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** use the measured P0 build as the new prefill control, separately checking narrow batches, staged placement, and long-context quality. Do not expect a W1 kernel gain from this change.
 - **Evidence:** [RDNA3 Phase 2](2026-12-01-rdna3-native-phase2.md#rd-handoff).
 
+### H-gfx1103-mmq-skew — J64 pays for padding, not for uniform occupancy alone
+
+- **Verdict:** accepted opt-in adaptive MMQ; rejected a blanket staged split and the tested raw-register down transplant.
+- **Conditions:** Radeon 780M/12 CU, TheRock 7.13, GSQ-RCO IQ3_S, Q8_0 and P0 on, 4K with two 2048-row batches, 2670 resident experts.
+- **Result:** **E2E** pilot auto/adaptive/fixed J64 **252.9/257.0/256.8 tok/s**, all 128 IDs match. Clean off/on **243.2/255.4** in a separate pair. Staged classes 32,64,96,128 and early prefetch/KCOPY were neutral to slower. Same-D4 TG4 register reuse **249.9** vs **252.9** despite leaf wins; exact 128 IDs.
+- **Why:** resident loads span p10/p90 **11/281** and staged **10/299**. J64 lowers wasted token columns for skew but can reload weights and raise dispatch count. Q2_0 also changes I and workgroup between J64 and J112/128; a register count in isolation does not settle the policy.
+- **Revisit:** use full-expert real distributions, adjacency and current tile costs before selecting I/J/K or splitting launches. With the tested register kernel, large mapped expert groups are 4–5× slower than GTT; do not generalize W1 mapped performance to MMQ.
+- **Evidence:** [Phase 2 tile, placement and RCO experiments](rdna3-phase2/experiments.md).
+
+### H-gfx1103-prefill-h2 — packed halves beat both tested FP32 and WMMA attention paths
+
+- **Verdict:** accepted precision opt-in; the tested gfx11 WMMA attention port did not qualify.
+- **Conditions:** Radeon 780M, GSQ-RCO IQ3_S, Q8_0; final clean P0+adaptive off/on for H2, 2048 batch. Timings are fresh, not prefix cached.
+- **Result:** **E2E** prefill **255.4 → 267.2** at 4K and **239.8 → 256.7 tok/s** at 8K, W1 rates unchanged within noise. Greedy changes at IDs 42 and 5 vs P0+adaptive. **TRACE** at 8K SWA **3.38 → 2.29 s**, global **2.81 → 1.81 s**. Existing H2 check passes (**worst 8.67e-4**, gate **1e-3**). First Q8_0 WMMA port **248.9** vs **251.5** stock at 4K and **1.92e-3** worst error on the 190K dominant key fixture. Lane/lean FP32 were not faster at 4K.
+- **Revisit:** for a new WMMA design, demonstrate better Q8 dequant/layout, FP16 error at a dominant key and long-context gain on both attention kinds. Do not copy the gfx12 FP16 cache layout unchanged.
+- **Evidence:** [Phase 2 attention experiments](rdna3-phase2/experiments.md).
+
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 
 - **Verdict:** partial; traced priority, no new kernel gain measured.
@@ -460,6 +477,33 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Why:** **TRACE** DFlash2 proposal **29.4/36.1 ms** vs target verify **113.3/203.7 ms** per draft round (K=1/K=3). ID divergence cause not isolated. This is a one-workload rejection, not an architecture-wide result.
 - **Revisit:** establish loaded-W1 equivalence, then qualify real tool and chat workloads including token gaps. This is separate from the RDNA2 fixed-placement results.
 - **Evidence:** [Radeon 780M decode trace and drafter pilot](../RADEON_780M.md#inkling-serial-decode-trace-and-drafter-pilot).
+
+### H-gfx1103-ragged-iq-verifier — reusing weights helps K3 but does not restore W1
+
+- **Verdict:** faster verifier on one trajectory; not qualified for release or production speculation.
+- **Conditions:** Phase 2, gfx1103 with P0+adaptive, H2 off; same Q4_K-mixed DFlash2, 4K IDs, 2506 resident experts, swaps off, 128 greedy outputs, scratch RDNA3/Q5_K admission.
+- **Result:** **E2E** loaded W1 **17.06**, stock K3 **20.15**, grouped K3 **21.56 tok/s**; both K3 take **91/103** and match 128/128 each other, not W1 (first ID 40, `68120 → 68199`). Gap p90 **58.66 / 175.80 / 164.99 ms**. K7 grouped paid more for worse acceptance and fell to **19.67 tok/s / 267.88 ms p90**. Bare W1 was **17.36–17.43**.
+- **Why:** reuse sign/codebook decode when a real IQ2/IQ3 weight pointer repeats; **36%** of K3 slot entries are duplicates within the launch. The ungrouped verifier already differs from W1. A better grouped kernel changes neither that contract nor the round's burstiness.
+- **Revisit:** find the first logits/operation mismatch on a fixed W1 history before promoting RDNA3 DFlash2; then qualify time to correct and delivery latency, not just acceptance or throughput. W16 was only a leaf workload, not engine verification.
+- **Discriminator:** forced 39-token continuation keeps the ID 40 split at `STRATA_RDNA3_MMVQ=0`, reversing the direction. Wave32 dense projection arithmetic affects logits but disabling it does not restore parity.
+- **Evidence:** [Phase 2 grouped verifier and donor review](rdna3-phase2/experiments.md#dflash2-scratch-rdna3q5_k-admission-not-deployed).
+
+### H-gfx1103-packed-iq-signs — preserve dot4 and the XOR tree but use fewer instructions
+
+- **Verdict:** accepted opt-in for the tested IQ2/IQ3 slot shapes.
+- **Conditions:** gfx1103/TheRock 7.13, GSQ-RCO-IQ3_S, Q8_0, 4K/128 greedy W1 tokens, all qualified prefill flags on.
+- **Result:** **E2E** control **17.37–17.42** vs packed **17.71–17.73 tok/s**, all 128 IDs exact, prefill in the same **267–269 tok/s** spread. **LEAF** eight real experts per IQ type, reduction **4–21%** and bitwise-equal float outputs. **TRACE** slots **24.25 → 22.79 ms/token** at unchanged dispatch count. `iq_multi_parity` passed.
+- **Why:** pinned IQ2/IQ3 grids have no zero byte, so adding per-byte one after complement does not carry. Permlane/DPP retains the stock descending XOR tree. No LDS lookup, weight copies or approximation.
+- **Revisit:** slots remain about **22.8 ms/token** in this trace; distinguish mapped weight traffic from decode overhead, and do not assume further arithmetic savings at the same dispatch count scale the same way.
+- **Evidence:** [Phase 2 slot experiment](rdna3-phase2/experiments.md#third-screen-rco-gateup-dense-wmma-and-ragged-verification).
+
+### H-gfx1103-rank64-wmma — split halves accelerate prefill but miss the precision screen
+
+- **Verdict:** no production rank-64 or BF16-rel WMMA from this design.
+- **Conditions:** gfx1103/TheRock 7.13, GSQ-RCO-IQ3_S, Q8_0 and qualified prefill switches on; rank-only F32 loop controllers.
+- **Result:** **E2E** 4K **266.8–269.7 → 276.4–277.8 tok/s**, all 128 IDs fixed. Held-out 8K **256.0 → 264.6**, first split ID 49 (`151632 → 220`). **LEAF** actual 4608→64, relative L2 **2.997e-5**; scaled residuals **1.462e-5**, still misses the **1e-5** pilot gate. BF16 relative-only lost E2E.
+- **Revisit:** prefer a distinct exact strategy (e.g. adjacent-gate epilogue fusion) or show that a more accurate split survives the complete held-out replay before proposing it for production.
+- **Evidence:** [Phase 2 controller measurements](rdna3-phase2/experiments.md#third-screen-rco-gateup-dense-wmma-and-ragged-verification).
 
 ### H-dspark-draft — acceptance must repay first guess, verification and displaced experts
 

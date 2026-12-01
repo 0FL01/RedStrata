@@ -1,6 +1,6 @@
 # Goal: RDNA3 Native Prefill & Decode Acceleration — Phase 2
 
-Status: active  
+Status: complete
 Source: [request and initial plan](rdna3-phase2/request.md)  
 Last updated: 2026-12-01
 
@@ -13,9 +13,9 @@ Improve native Inkling-2-Mini prefill first and serial decode where hardware evi
 | Outcome | Acceptance and primary evidence | Status |
 |---|---|---|
 | R1 — P0, eliminate Q2_0 prefill fallback | Grouped Q2_0 down and accompanying gate/up profiled on the three affected layers, with same-day 4K A/B and greedy ID comparison. Measure the whole MoE path, not just down GEMM. | verified, opt-in and not exact |
-| R2 — P1–P5, pursue hardware-testable levers | Document adaptive tiling, RCO MoE WMMA, attention (SWA and global), ragged verifier/DFlash2, and remaining serial decode/staging hypotheses with evidence, dispositions, and the next distinct experiment if any; integrate qualified wins only. | in_progress |
-| R3 — publish and roll out | Atomic commits in RedStrata `origin/main`; gfx1103 build in the existing `strata` user service on `phoenix-nxm`, production config points to that binary and enables qualified wins. Check actual process executable and HTTP inference, 4K prefill/decode, and long context after deployment. | pending |
-| R4 — handoff | Keep this goal and the ledger current; final report includes before/after, failed experiments, residual bottlenecks, SHA and production state. Retain useful rerun inputs/results; remove Phase 2 throwaways. General subagent review. | in_progress |
+| R2 — P1–P5, pursue hardware-testable levers | Document adaptive tiling, RCO MoE WMMA, attention (SWA and global), ragged verifier/DFlash2, and remaining serial decode/staging hypotheses with evidence, dispositions, and the next distinct experiment if any; integrate qualified wins only. | verified, [experiment record](rdna3-phase2/experiments.md) |
+| R3 — publish and roll out | Atomic commits in RedStrata `origin/main`; gfx1103 build in the existing `strata` user service on `phoenix-nxm`, production config points to that binary and enables qualified wins. Check actual process executable and HTTP inference, 4K prefill/decode, and long context after deployment. | verified, [production receipts](rdna3-phase2/experiments.md#production-rollout) |
+| R4 — handoff | Keep this goal and the ledger current; final report includes before/after, failed experiments, residual bottlenecks, SHA and production state. Retain useful rerun inputs/results; remove Phase 2 throwaways. General subagent review. | verified, [archive and replay tooling](rdna3-phase2/experiments.md#production-rollout), reviews noted below |
 
 ## Constraints and change envelope
 
@@ -25,12 +25,14 @@ Improve native Inkling-2-Mini prefill first and serial decode where hardware evi
 
 ## Current checkpoint
 
-- R2: P1/P3 isolated probes, using P0 as the control. Compare actual grouped dispatch with J caps 64/96 and staged classes, then test gfx11 admission of existing lane/lean/H2 flash kernels and the experimental gfx11 WMMA attention kernel. Compare timings and IDs separately and retain only measured wins.
+- Phase 2 closed after the rollout. The user-requested DFlash2 verifier follow-up is a separate goal; it does not change this deployment.
 
 ## Current state
 
-- `origin/main` started at `28ce217146ed90517492f5cda42d481d0af626c4`; it documents the `a7096225` production rollout. Production unchanged during P0; service brought back up after benchmark isolation and `/health` confirmed loaded.
+- `origin/main` started at `28ce217146ed90517492f5cda42d481d0af626c4`; it documents the `a7096225` production rollout. The original service was restored after the guards and supplied the HTTP baseline.
 - Both original checkouts have unrelated changes. Phase 2 uses an isolated source/build under `~/.cache/opencode-tmp/opencode/polystrata-runs/rdna3-phase2/`. Previous results: [RECON](2026-12-01-rdna3-native-decode-recon.md), [ledger](ledger.md) and host `polystrata-runs/redstrata-recon/`.
+- P0, P1, H2 and packed signs are on `origin/main` as `06a72ceb`, `81b4521a`, `c1ea220e` and `04bd7658`. The [experiment record](rdna3-phase2/experiments.md) contains P1–P5 screens, measured rates and rejected directions.
+- Production is `04bd7658` on `phoenix-nxm`; the running ELF matches the qualified release. Controlled 4K **267.1–268.8 prefill / 17.71–17.73 decode tok/s**, versus historical **188.5 / 17.37**; CPU experts remain **0.0 ms/token** on that fixture. HTTP **255.0 / 18.2** on 4,128 tokens and **185.0 / 13.9** on 65,548 tokens. DFlash2 is off.
 
 ## R&D handoff
 
@@ -47,3 +49,14 @@ Improve native Inkling-2-Mini prefill first and serial decode where hardware evi
 - 2026-12-01: isolated clean main, verified target service and compiler paths, froze P0 A/B. The existing remote RedStrata checkout is not the candidate source.
 - 2026-12-01: P0 repeatable +34–35% prefill versus same-day flag-off/installed, no W1 gain, non-exact greedy trajectory. Reprofiled before picking the next tiles/attention probes. Reviewed narrower admission under validation; no deployment decision yet.
 - 2026-12-01: final narrowed admission repeated both ID streams and +32.5% prefill on the same binary. Land behind `STRATA_RDNA3_Q2_0_MMQ=1`; use it as the next experimental baseline, not a byte-identical substitute for stock.
+- 2026-12-01: first two P1/P3 screens: adaptive MMQ **252.9 → 257.0 tok/s**, all 128 IDs match P0. Packed-half H2 **230.2 → 246.3 tok/s** in a separate traced 8K pair, both SWA and global faster; H2 is non-exact. Gfx11 WMMA attention and staged partition/copy switches did not win. RCO down leaf gains did not survive E2E; rejected even with the same D4 quantization and 128 exact IDs. Continue with the distinct gate/up and verifier experiments, not more of the same downs.
+- 2026-12-01: RCO gate/up also lost at 4K. K3 ragged reuse **20.15 → 21.56 tok/s** at 128 outputs and identical IDs vs stock K3; not equal to loaded W1 at ID40 and p90 gaps still **165 ms**. Packed signs landed with a repeatable exact W1 gain: **17.37–17.42 → 17.71–17.73 tok/s** and **24.25 → 22.79 ms** in expert slots. Rank-only WMMA was the last promising prefill arm from the rank/relative split; BF16 relative projection was slower.
+- 2026-12-01: rank-only WMMA made 4K **276–278 tok/s** but missed the real-controller precision gate even with scaled correction halves, and the original arm differed at ID49 on held-out 8K. No promotion. Forced-history DFlash2 still differs at ID40 with RDNA3 MMVQ off; broad kernel toggles did not restore parity. Rollout uses only the four already qualified optimizations.
+- 2026-12-01: first rollout rolled back cleanly. `serve/server.py` derives the engine family from the binary name; a custom arch-suffixed name made it add `--vision`, which Poly rejects. Retry with `strata-poly` as the basename and the code SHA and arch in its parent directory. No launcher or sidecar code changes.
+- 2026-12-01: rollout succeeded with the corrected basename. Checked executable bytes and enabled flags in `/proc`, loopback smoke, untraced HTTP 4K and 64K, and unchanged vision setup. Removed scratch executables/sources/builds after archiving and verifying the evidence.
+
+## Completion
+
+- R1–R4 verified. Code changes are opt-in; the final build with all Phase 2 flags off matched the original 128 greedy IDs. Production opts into two arithmetic-changing prefill paths: first difference at output ID 40 (`68199 → 68120`) on the controlled 4K fixture. Adaptive MMQ and packed signs each kept all 128 IDs in their isolated on/off checks.
+- Radeon 780M HIP checks: `poly_mmq_tiles_test` 57 cases; `poly_inkling_attend_test` with H2; `iq_multi_parity`; real-weight IQ slot byte comparison. The joined-RCO model is not supported by the older `poly_expert_parity` fixture. Results are hardware-specific and not a sampled model-quality claim.
+- Production binary is isolated from both original development checkouts. Backup config and original executable are intact; host receipt archive retains traces, throwaway source overlays and build logs without putting those files into the repo.

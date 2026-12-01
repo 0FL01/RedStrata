@@ -36,6 +36,18 @@ from **189.1 to 250.6 tok/s**; serial decode went from **17.43 to 17.42 tok/s**.
 matched; ID 40 differed. Leave the switch unset when you need the original prefill arithmetic. See the
 [Phase 2 run](goals/2026-12-01-rdna3-native-phase2.md) for profiling and run conditions.
 
+For skewed expert loads, `STRATA_RDNA3_MMQ_ADAPTIVE=1` lets grouped Inkling launches take narrower tiles
+without changing the original results in the tested 128 greedy IDs. `STRATA_INKLING_LANE_PROB=1` plus
+`STRATA_INKLING_FLASH_H2=1` enables packed-half Q8_0 prefill attention. H2 changes the arithmetic; do not
+enable it for exact FP32 flash comparisons. On the same measured card with P0 and adaptive MMQ, H2 moved
+prefill **255.4 → 267.2 tok/s** at 4K and **239.8 → 256.7 tok/s** at 8K. W1 stayed within run-to-run variance;
+the first different greedy ID was 42 at 4K and 5 at 8K versus H2 off.
+
+`STRATA_RDNA3_IQ_PACKED_SIGNS=1` reduces the sign expansion and wave reductions in the IQ2/IQ3 expert
+slots, without changing their dot products. With the above prefill switches on, 4K greedy W1 went from
+**17.37–17.42** to **17.71–17.73 tok/s**; all 128 generated IDs and all floats in the real-weight slot check
+matched. It does not enable a drafter.
+
 ### Inkling serial decode trace and drafter pilot
 
 Same 7840HS, Fedora and ROCm as above, RedStrata `326e648f`, GSQ-RCO IQ3_S target with its raw Q5_K head.
