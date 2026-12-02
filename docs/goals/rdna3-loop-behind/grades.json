@@ -1,0 +1,1546 @@
+{
+ "grades-01": {
+  "d1": {
+   "layout": [],
+   "elapsed_s": 17.458,
+   "outputs": 576,
+   "decode_tps": 39.001,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 5.568,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 5.844,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 101,
+     "seconds": 6.046,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "d2": {
+   "layout": [],
+   "elapsed_s": 25.652,
+   "outputs": 576,
+   "decode_tps": 25.961,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 0,
+     "seconds": 8.211,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 0,
+     "seconds": 8.584,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 101,
+     "seconds": 8.857,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "d3": {
+   "layout": [],
+   "elapsed_s": 28.478,
+   "outputs": 426,
+   "decode_tps": 19.558,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.616,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.252,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 166,
+     "thinking": 74,
+     "seconds": 12.611,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "diagonal-03": {
+  "0-0-0": {
+   "layout": [],
+   "elapsed_s": 31.177,
+   "outputs": 424,
+   "decode_tps": 19.069,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 5.102,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.169,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.906,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "1-0-0": {
+   "layout": [],
+   "elapsed_s": 19.116,
+   "outputs": 576,
+   "decode_tps": 38.828,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.045,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.353,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 130,
+     "seconds": 6.718,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "2-3-1": {
+   "layout": [],
+   "elapsed_s": 30.847,
+   "outputs": 572,
+   "decode_tps": 26.143,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 8.39,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 8.779,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 188,
+     "thinking": 96,
+     "seconds": 13.678,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "3-0-0": {
+   "layout": [],
+   "elapsed_s": 33.65,
+   "outputs": 576,
+   "decode_tps": 19.593,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.836,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 11.21,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 130,
+     "seconds": 11.604,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "3-1-1": {
+   "layout": [],
+   "elapsed_s": 33.545,
+   "outputs": 576,
+   "decode_tps": 19.652,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.816,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 11.142,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 165,
+     "seconds": 11.587,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "3-2-1": {
+   "layout": [],
+   "elapsed_s": 32.996,
+   "outputs": 477,
+   "decode_tps": 19.869,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 6.393,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 11.15,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 15.453,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "3-3-0": {
+   "layout": [],
+   "elapsed_s": 35.371,
+   "outputs": 518,
+   "decode_tps": 19.656,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.879,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 11.244,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 134,
+     "thinking": 42,
+     "seconds": 13.248,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "3-3-1": {
+   "layout": [],
+   "elapsed_s": 35.011,
+   "outputs": 518,
+   "decode_tps": 19.938,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.737,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 11.112,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 134,
+     "thinking": 42,
+     "seconds": 13.162,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "fold-05": {
+  "f0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 30.317,
+   "outputs": 424,
+   "decode_tps": 19.135,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.563,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.199,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.555,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 26.1,
+   "outputs": 449,
+   "decode_tps": 25.592,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 98,
+     "thinking": 90,
+     "seconds": 4.876,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 8.717,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 159,
+     "thinking": 67,
+     "seconds": 12.508,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f2": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 27.341,
+   "outputs": 416,
+   "decode_tps": 22.201,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 71,
+     "thinking": 63,
+     "seconds": 4.23,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 175,
+     "seconds": 9.978,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 153,
+     "thinking": 61,
+     "seconds": 13.132,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f3": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 28.495,
+   "outputs": 446,
+   "decode_tps": 21.869,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 112,
+     "thinking": 104,
+     "seconds": 6.094,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 177,
+     "seconds": 9.973,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 142,
+     "thinking": 50,
+     "seconds": 12.428,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f4": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 26.48,
+   "outputs": 576,
+   "decode_tps": 25.83,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 8.435,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 170,
+     "seconds": 8.818,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 22,
+     "seconds": 9.227,
+     "capped": true,
+     "calls": []
+    }
+   }
+  }
+ },
+ "phase4-06": {
+  "grade0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 32.738,
+   "outputs": 477,
+   "decode_tps": 19.917,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 6.37,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 11.029,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 15.339,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "grade1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 31.241,
+   "outputs": 477,
+   "decode_tps": 21.236,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.987,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.404,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 14.849,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "last-pass-07": {
+  "f5": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 26.336,
+   "outputs": 629,
+   "decode_tps": 35.825,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 147,
+     "thinking": 139,
+     "seconds": 5.148,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 140,
+     "seconds": 6.666,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 290,
+     "thinking": 214,
+     "seconds": 14.523,
+     "capped": true,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f6": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 15.962,
+   "outputs": 463,
+   "decode_tps": 38.94,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 5.992,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.274,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 79,
+     "thinking": 9,
+     "seconds": 3.697,
+     "capped": false,
+     "calls": []
+    }
+   }
+  },
+  "f7": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 20.149,
+   "outputs": 576,
+   "decode_tps": 35.927,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.376,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.687,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 24,
+     "seconds": 7.086,
+     "capped": true,
+     "calls": []
+    }
+   }
+  }
+ },
+ "budget-08": {
+  "f0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 69.885,
+   "outputs": 985,
+   "decode_tps": 19.371,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 128,
+     "thinking": 118,
+     "seconds": 7.858,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.499,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 127,
+     "seconds": 8.907,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.182,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 113,
+     "thinking": 97,
+     "seconds": 7.137,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.803,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 175,
+     "thinking": 73,
+     "seconds": 15.5,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "f2": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 60.923,
+   "outputs": 931,
+   "decode_tps": 22.056,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 139,
+     "thinking": 129,
+     "seconds": 7.514,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 71,
+     "thinking": 63,
+     "seconds": 4.244,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 117,
+     "thinking": 99,
+     "seconds": 6.722,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 196,
+     "thinking": 175,
+     "seconds": 10.285,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 88,
+     "thinking": 72,
+     "seconds": 5.282,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 153,
+     "thinking": 61,
+     "seconds": 12.832,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 167,
+     "thinking": 65,
+     "seconds": 14.044,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "f5": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 77.842,
+   "outputs": 2249,
+   "decode_tps": 35.469,
+   "cases": {
+    "2k-logic-02": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 15.688,
+     "capped": true,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 147,
+     "thinking": 139,
+     "seconds": 5.13,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": false,
+     "output": 166,
+     "thinking": 131,
+     "seconds": 6.061,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 201,
+     "thinking": 140,
+     "seconds": 6.942,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": false,
+     "output": 101,
+     "thinking": 70,
+     "seconds": 4.137,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 610,
+     "thinking": 534,
+     "seconds": 23.635,
+     "capped": true,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 16.248,
+     "capped": true,
+     "calls": []
+    }
+   }
+  }
+ },
+ "dynamic-08": {
+  "f10": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 28.941,
+   "outputs": 438,
+   "decode_tps": 21.793,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.474,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 10.872,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 72,
+     "seconds": 13.596,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f11": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 29.499,
+   "outputs": 439,
+   "decode_tps": 21.146,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.249,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.373,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 179,
+     "thinking": 87,
+     "seconds": 14.877,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "f8": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 19.68,
+   "outputs": 450,
+   "decode_tps": 28.977,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 66,
+     "thinking": 58,
+     "seconds": 3.642,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 8.661,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 6,
+     "seconds": 7.376,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "f9": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 25.171,
+   "outputs": 411,
+   "decode_tps": 25.113,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 3.757,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 8.951,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 151,
+     "thinking": 59,
+     "seconds": 12.463,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "drain-10": {
+  "f0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 64.006,
+   "outputs": 955,
+   "decode_tps": 19.337,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 128,
+     "thinking": 118,
+     "seconds": 7.941,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.551,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 127,
+     "seconds": 8.927,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.163,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 113,
+     "thinking": 97,
+     "seconds": 7.165,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 166,
+     "thinking": 74,
+     "seconds": 12.614,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 143,
+     "thinking": 44,
+     "seconds": 11.645,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "f2": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 66.33,
+   "outputs": 910,
+   "decode_tps": 17.501,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 139,
+     "thinking": 129,
+     "seconds": 8.775,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 71,
+     "thinking": 63,
+     "seconds": 5.199,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 117,
+     "thinking": 99,
+     "seconds": 7.775,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 196,
+     "thinking": 175,
+     "seconds": 11.648,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 88,
+     "thinking": 72,
+     "seconds": 6.384,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 156,
+     "thinking": 64,
+     "seconds": 13.703,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 143,
+     "thinking": 44,
+     "seconds": 12.847,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  }
+ },
+ "proj-11": {
+  "p0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 31.367,
+   "outputs": 477,
+   "decode_tps": 21.128,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.961,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.48,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 14.927,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "p1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 30.368,
+   "outputs": 477,
+   "decode_tps": 22.117,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.791,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.016,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 14.562,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "learned-13": {
+  "mean": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 20.162,
+   "outputs": 576,
+   "decode_tps": 35.994,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.39,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.693,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 163,
+     "seconds": 7.08,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "ridge": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 17.264,
+   "outputs": 469,
+   "decode_tps": 35.713,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.414,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.735,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 85,
+     "thinking": 12,
+     "seconds": 4.114,
+     "capped": false,
+     "calls": []
+    }
+   }
+  },
+  "uniform": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 67.7,
+   "outputs": 1114,
+   "decode_tps": 22.089,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 135,
+     "thinking": 125,
+     "seconds": 7.256,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 69,
+     "thinking": 61,
+     "seconds": 4.007,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 131,
+     "thinking": 113,
+     "seconds": 7.217,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 306,
+     "thinking": 285,
+     "seconds": 15.053,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 119,
+     "thinking": 103,
+     "seconds": 6.6,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 182,
+     "thinking": 90,
+     "seconds": 13.964,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 172,
+     "thinking": 70,
+     "seconds": 13.602,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  }
+ },
+ "holdout-15": {
+  "f0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 62.083,
+   "outputs": 1032,
+   "decode_tps": 18.879,
+   "cases": {
+    "2k-logic-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 137,
+     "seconds": 8.849,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-06": {
+     "solved": true,
+     "output": 327,
+     "thinking": 301,
+     "seconds": 18.386,
+     "capped": false,
+     "calls": []
+    },
+    "billing-repair": {
+     "solved": true,
+     "output": 560,
+     "thinking": 316,
+     "seconds": 34.848,
+     "capped": false,
+     "calls": [
+      "billing.py",
+      "rates-v4",
+      "test_expression"
+     ]
+    }
+   }
+  },
+  "f2": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 90.952,
+   "outputs": 1578,
+   "decode_tps": 18.838,
+   "cases": {
+    "2k-logic-03": {
+     "solved": true,
+     "output": 206,
+     "thinking": 198,
+     "seconds": 12.113,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-06": {
+     "solved": true,
+     "output": 236,
+     "thinking": 210,
+     "seconds": 13.642,
+     "capped": false,
+     "calls": []
+    },
+    "billing-repair": {
+     "solved": false,
+     "output": 1136,
+     "thinking": 989,
+     "seconds": 65.198,
+     "capped": true,
+     "calls": [
+      "billing.py",
+      "rates-v4"
+     ]
+    }
+   }
+  }
+ }
+}

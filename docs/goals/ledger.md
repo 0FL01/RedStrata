@@ -795,3 +795,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** same short cold gfx1103 GSQ-RCO-IQ3_S suite, full-depth prefill, no wrap. Oldest-first LB3 with visit-specific conv and P1 readout.
 - **Result:** **E2E** with private K/V, all 576 emitted IDs matched dropping the two deferred passes. Sharing just V solved 1/3 vs stock 3/3; sharing just K or both solved 0/3 under the prompt contract and cap. **MICRO** real W2/W3 route/weight replay saved **19/20%** matrix time (grouped-policy vs independent, flat fallback included). That did not qualify the LB policy.
 - **Revisit:** exploit the strong historical **SWA V** signal without requiring a continuously accurate P1 coda; price grouped MoE separately from target quality. [Crossover and measured wavefront](2026-12-02-rdna3-loop-behind.md#p2p3--a-working-native-wavefront-and-the-history-it-needs).
+
+### H-phoenix-middle-block — a cold grade doesn't price historical publication
+
+- **Conditions:** one cold short-context series, Radeon 780M GSQ-RCO-IQ3_S, full native prefill, 42 executed visits on folded decode. Substitute P1's first block for P2's first half but compute P2's second half and all of P3. Greedy, fixed placement.
+- **E2E:** 7/7 natural tasks, **69.88→60.92 s**. A separate cache-correct eager replay on warm turns reversed to **64.01→66.33 s**; held-out billing went from solved to capped without testing. Reject production rollout on the 7/7 result. An exact W2 that reuses the anchor's 18 early visits kept all pilot IDs, but the benefit depended on acceptance (tool **2230→2025 ms**, Python **3259→3440**).
+- **Revisit:** charge the full replay or exact verifier, use an independent tool-repair trajectory, report time to correct graded output. [P4/P5 and native receipts](2026-12-02-rdna3-loop-behind.md#p5--which-part-of-the-middle-pass-earns-its-cost).

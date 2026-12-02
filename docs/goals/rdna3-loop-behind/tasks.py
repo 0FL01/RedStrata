@@ -15,6 +15,13 @@ assert tok.encode(q.INKLING_STOP, parse_special=True) == [200006]
 template = q.ChatTemplate(Path(cfg['tokenizer']) / 'chat_template.jinja')
 tasks = json.loads(q.MANIFEST.read_text())['tasks']
 cases = [next(c for c in tasks if c['id'] == k) for k in ('2k-logic-04', '2k-py-05')] + [q.DEBUG[0]]
+extended = os.getenv('LB_SUITE') == 'extended'
+if extended:
+    cases.extend(next(c for c in tasks if c['id'] == k) for k in ('2k-logic-02', '2k-rs-06', '2k-py-03'))
+    cases.append(q.DEBUG[1])
+holdout = os.getenv('LB_SUITE') == 'holdout'
+if holdout:
+    cases = [q.REPAIR, next(c for c in tasks if c['id'] == '2k-py-06'), next(c for c in tasks if c['id'] == '2k-logic-03')]
 effort = 'low'
 if mode == 'render':
     for i, c in enumerate(cases):
@@ -46,8 +53,8 @@ elif mode in ('grade', 'profile'):
             gen, meta = w.gen(prompt, 12, sampling=q.SAMPLING, seed=17)
             (out / 'trace.ids').write_text(' '.join(map(str,gen)))
         for c in cases if mode == 'grade' else []:
-            result = q.task(w, dict(c, max_new_tokens=192), tok, template, 17, effort)
-            if c is q.DEBUG[0] and result['success'] and result['dispatched'] != ['test.log', 'batch.cc']:
+            result = q.task(w, c if extended or holdout else dict(c, max_new_tokens=192), tok, template, 17, effort)
+            if c in q.DEBUG and result['success'] and result['dispatched'] != list(c['files']):
                 result.update(success=False, time_to_correct_s=None)
             (out / (c['id'] + '.json')).write_text(json.dumps(result) + '\n')
             print(depth, result['id'], result['success'], result['generated_tokens'], result['task_s'], flush=True)
