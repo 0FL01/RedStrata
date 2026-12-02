@@ -542,10 +542,10 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-inkling-prefix — pin multi-message system/tool prefixes
 
-- **Verdict:** native mark-selection cause proven on CPU; throughput/reuse effect pending A/B.
+- **Verdict:** graded reuse win on the adaptive 32K prototype; opt-in server patch only until fixed-share ID gate.
 - **Conditions:** release serving codec, Phoenix production Inkling tokenizer/template, same tools/system in A and B.
-- **Result:** **structural** A and B shared 2,589 actual IDs, but the tool/system/effort sequence opened roles at 0/51/2574. The inherited second-opener rule omitted `sys_at` at 51; the first real user starts at 2586. This is separate from loss of recent A checkpoints on a long return.
-- **Revisit:** use the unchanged renderer and same ELF, observe actual exact native LCP and a pinned candidate at the first user, compare B fresh rows and check A's existing returns. Do not keep more snapshots or change cache budgets in this A/B.
+- **Result:** **E2E** `sys_at=2292` gained 4,584 B reusable rows across two requests at 32K; B.open TTFT 16.32→7.34 s and both arms passed 11/11. A-return reused the same 32,747 with TTFT 9.28→9.76 s. First greedy difference index 6 (189951→162519) on the same cold A.open IDs.
+- **Revisit:** fixed prefill share with the config key off/on, same worker and unchanged renderer. If exactness fails, assess timing and request-shape effects separately from the native rollback correctness already proved. Do not use the first-user fix to hide the independent recent A-tail gap.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-scratch-alias — distinguish reclaimed bytes from additional slots
