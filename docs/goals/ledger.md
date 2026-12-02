@@ -502,6 +502,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-compact-swa — the same exact ring releases resident GTT
 
+See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.md#evidence): releasing 32 global KV planes on the 780M incurred 32 capped waits. Waiting once preserved refill count and warm-return SAVE bytes; the actual shrink turn's mean native TTFT fell **7.209 → 3.532 s**. This does not accelerate W1 token production. The same wait can land mid-response when a reasoning budget starts a second native GEN.
+
 - **Verdict:** accept on the measured Phoenix W1 settings as a capacity win, not a throughput win.
 - **Conditions:** Radeon 780M `gfx1103`, TheRock 7.13, GSQ-RCO-IQ3_S, dense Q8_0, batch 2048, no swaps, same `cf7071304157` ELF with packed signs and scoped H2.
 - **Result:** **E2E** resident GTT **−170.00 MiB** after 4K and 64K GEN and at the sampled 64K H2 peak, no increase in experts. Fresh 4K/8K and restored 64K greedy IDs matched; fixed CPU-share canonical state, rollback and cross-layout SAVE also matched. W8 partial-keep/cancel tapes matched. **TRACE** 40 gather + 40 commit cost 5.27 ms per long append; both arms ran all eight prestaged H2 visits. No clear prefill/decode change.
