@@ -47,6 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [2 Dec: RDNA3 native prefill acceleration](2026-12-02-rdna3-native-prefill.md) | Active on Phoenix, Radeon 780M. Starts from the routed MMQ traces and real-weight RECON. |
 | [1 Dec: RDNA3 native prefill and decode, phase 2](2026-12-01-rdna3-native-phase2.md) | Complete, deployed on Radeon 780M: 267–269 prefill and 17.71–17.73 W1 tok/s at 4K. |
 | [1 Dec: exact grouped DFlash2 on Radeon 780M](2026-12-01-gfx1103-dflash2-verifier.md) | Complete. Fixed W1 parity in the pilot; retained production W1 after the 8K and latency checks. |
 | [13 Nov: RDNA2 adopt boost](2026-11-13-rdna2-adopt-boost.md) | **Qwen history, outside current scope.** R1, B/C measurements, publication and bounded deployment verified; unfinished R2–R4 qualification waived, not passed. |

@@ -190,6 +190,15 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** for a new WMMA design, demonstrate better Q8 dequant/layout, FP16 error at a dominant key and long-context gain on both attention kinds. Do not copy the gfx12 FP16 cache layout unchanged.
 - **Evidence:** [Phase 2 attention experiments](rdna3-phase2/experiments.md).
 
+### H-gfx1103-iq4-lds-routing — fast narrow leaves do not dominate prompt time
+
+- **Verdict:** no production win from the tested shared K64 IQ4_NL tile.
+- **Conditions:** Phoenix Radeon 780M/12 CU, TheRock 7.13, GSQ-RCO-IQ3_S, production Q8_0 and batch 2048. Leaf replays used the installed GGUF bytes, seeded inputs and eight recorded routing distributions; E2E used the actual model and 2,670 resident plus 402 UMA experts.
+- **Result:** **MICRO** staged captures 39/65 **4.090→1.556 / 4.831→2.126 ms**, bitwise float outputs. Medium resident shapes flat, K128 often slower. **E2E** ABBA 4K **271.0→271.5**, 8K **257.45→258.05 tok/s**; 32 IDs matched at each length. **TRACE** total IQ4_NL **1.834→1.742 s**; the untouched larger cached paths still took ~1.42 s. This is not a repeatable prompt improvement.
+- **Why:** pinned MMQ already uses signed INT8 WMMA with K32 D4 scaling. Local staging changes weight/activation reuse, not matrix throughput per instruction; the largest leaf wins overstate savings on the actual staged launches. Tile-map time was only 1.4 ms, so optimizing it cannot recover the missing gain.
+- **Revisit:** select a different mechanism for the large resident groups, or establish a real end-to-end benefit under equally fixed placement before porting the narrow specialization. Do not widen with a 48-byte decoded weight bank (2.67× IQ4_NL storage; recoding did not pay in the measured leaf).
+- **Evidence:** [native prefill checkpoint](2026-12-02-rdna3-native-prefill.md#checkpoint-history).
+
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 
 - **Verdict:** partial; traced priority, no new kernel gain measured.
