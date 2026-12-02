@@ -88,9 +88,15 @@ With dense Q8_0 and the above switches, the measured short-session profile used 
 `--conversation-cache-min-free-mib 3584`, `--swa-delta-every 256` and `--prompt-cache 8`. The graded 4K
 HTTP fixture read about **9,000 fewer prompt IDs** than with parking off, and the parked return went from
 **20.7 to 5.0 s** to the first streamed output. Native full-tip and rollback checks matched saved bytes.
-A real two-session OpenCode probe also returned to its prior tool answer. This budget was qualified for
-the measured short workloads, not peak memory at the 200,000-token limit. See the
-[hot replay evidence](goals/rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
+
+The stabilized mixed-workload profile on the same host keeps 4096 MiB logical parking and D256, with
+`--conversation-cache-l2-mib 1536`, `--conversation-cache-slots 6` and `--conversation-cache-min-free-mib 6144`.
+That last setting is an admission threshold, not reserved RAM. At 32K with a 2 GiB background RAM proxy,
+1536 MiB L2 kept the same reuse and sampled writes as 2048 MiB; 1024 MiB L2 cut peak worker anonymous RSS by
+332 MiB but wrote 561.5 MB. Separately, `STRATA_INKLING_SCRATCH_ALIAS=1` with `--vram-reserve-mib 3474`
+freed **402 MiB resident GTT** without changing the 2,670 resident experts at startup on this model and host.
+The actual 128K OpenCode return used 130,983 cached and 22 new IDs, but deep spill and cold title prefill
+remain. See the [hot replay evidence](goals/rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### Wave32 routed slots and opt-in multi-token verification
 

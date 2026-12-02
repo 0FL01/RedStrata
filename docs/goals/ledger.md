@@ -526,12 +526,12 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-long-mark-reach — keep useful long-turn rollback boundaries
 
-- **Verdict:** causal pin and fixed-share bounded prototype win; new build and real config path still need qualification.
+- **Verdict:** causal pin and fixed-share bounded prototype win; left off in production when R&D stopped on request.
 - **Conditions:** hot D256, 4096 MiB total, 2048 MiB L2, four slots, eight coarse marks; tracked worker input/output IDs, real serving renderer and tool flow. No pressure proxy in this test.
 - **Result:** **E2E** A return restored 53,248 despite LCP 66,101 in the actual parked slot. Full-tip capture at 66,794 pruned the eligible public prompt mark at 66,099 (7.49 MB incremental), leaving the newest continuation mark 66,165 too late. No full eviction at first return. 128K had a similar time gap, near-198K did not.
 - **Single-pin result:** the same mark 66,099 restored; return went **13,497→721 fresh** and **87.7→9.39 s**; late edit saved another 12,851 reused IDs. Both 11/11, but adaptive greedy diverged at A.open output index 4 before the pin. Root rollback still missed.
 - **Bounded prototype:** same 18 native input tapes and 1,281 emitted IDs; fresh −37,981, A.return 88.38→7.62 s and root rollback fresh 12,280→1. Peak anon −738 MiB and sampled writes 120.5→37.5 MB at 64K with the 2 GiB proxy. Both 11/11.
-- **Revisit:** full clean HIP rebuild (disk sessions also include the cache header), native SAVE/RESTORE, actual server setting A/B, then verified source+ELF rollout if it passes. Keep quota and pressure trim unchanged; no larger logical budget needed for this miss.
+- **Release boundary:** the clean HIP build and host test passed; native SAVE/RESTORE and actual server setting A/B were stopped on request. No source/ELF replacement or config enablement. Keep quota and pressure trim unchanged; no larger logical budget needed for this miss.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-browser-pareto — budget live RAM without losing useful parked reuse
