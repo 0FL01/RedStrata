@@ -23,7 +23,7 @@ restore_service() {
     return "$status"
 }
 trap restore_service EXIT
-trap 'exit 143' HUP TERM INT
+trap 'exit 143' HUP TERM INT PIPE
 systemctl --user stop strata
 
 (( $# )) || set -- off hot legacy
@@ -44,11 +44,13 @@ for arm in "$@"; do
     esac
     extra=(); if [[ -n ${PHOENIX_ENGINE:-} ]]; then extra+=(--engine "$PHOENIX_ENGINE"); fi
     if [[ ${PHOENIX_TOKEN_TRACE:-0} == 1 ]]; then extra+=(--token-trace); fi
+    if [[ ${PHOENIX_INKLING_ANCHOR:-0} == 1 ]]; then extra+=(--inkling-user-anchor); fi
     printf '\n=== %s %s ===\n' "$size" "$arm"
     "$py" -B "$guard" --output "$out/$arm.guard" -- timeout --kill-after=20s "${PHOENIX_TIMEOUT:-900}s" \
         "$py" -B "$out/serve-workload.py" "$release/source/serve/server.py" "$cfg" "$out/$arm" \
         --mode "$mode" --pack "${PHOENIX_PACK:-1}" --l2 "$l2" --delta "$delta" \
         --floor "${PHOENIX_FLOOR:-3584}" --budget "${PHOENIX_BUDGET:-4096}" --slots "${PHOENIX_SLOTS:-4}" \
+        --checkpoints "${PHOENIX_CHECKPOINTS:-8}" \
         "${extra[@]}" --command "${workload[@]}"
     tail -1 "$out/$arm/workload.jsonl"
 done

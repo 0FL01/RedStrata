@@ -521,14 +521,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Verdict:** accept for the measured short Phoenix workload; interval and deep-memory sizing still open.
 - **Conditions:** gfx1103 same W1 200K-cap worker with P1/P2 flags; authenticated loopback 4K protocol pilot plus isolated actual OpenCode v2.2.5 (about 1K) and native exact replay. 4096 MiB parking, 2048 MiB L2, floor 3584 MiB, four slots, D256, eight checkpoints.
 - **Result:** **E2E** 4K pilot eliminated **8,490 fresh prefill rows**, A-return TTFT **18.688→1.154 s** vs parking off; hot matched legacy reuse but wrote 0.43 MB vs 1,135 MB. That pilot failed the answer grade. A second bounded-effort hot fixture solved the task; actual OpenCode two-session return solved with **1,079 reused + 22 fresh**. Native full-tip, pinned branch and same-slot delta rollback compared exact conv/SWA and global bytes.
-- **Revisit:** do not use visible reply lengths as exact native prefix lengths after tool JSON/hidden-reasoning canonicalization. Compare delta intervals and stress the UMA budget at depth before extending the short-context claim.
+- **Revisit:** do not use visible reply lengths as exact native prefix lengths after tool JSON/hidden-reasoning canonicalization. The guarded 128K and near-198K HTTP cases solved, but A returned from 112,640 at 128K (19,689 fresh) vs 198,578 near cap (576 fresh). Check per-slot exact LCP and retained mark semantics; neither long case is an actual OpenCode client or a parking-off speed comparison.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-scratch-alias — distinguish reclaimed bytes from additional slots
 
 - **Verdict:** fixed-placement memory and state gate passed; uncapped production tradeoff still open.
 - **Conditions:** same gfx1103 compact/packed worker, native 4K W1, diagnostic 7800 MiB expert+KV cap in both arms, 2614 resident + 458 UMA and `--cpu-share 0`.
-- **Result:** **E2E** scratch payload −397.43 MiB and physical worker GTT **−402.00 MiB**, both at READY and after GEN. All 64 greedy IDs and canonical SAVE matched. No supported timing gain in this pair.
+- **Result:** **E2E** scratch payload −397.43 MiB and physical worker GTT **−402.00 MiB**, both at READY and after GEN. Compact+alias together saved **572.00 MiB** at fixed placement. All 64 greedy IDs and canonical SAVE matched. The 64K trace kept exact 32 IDs, full SAVE and all eight H2 prep/consumer pairs with alias. No supported timing gain.
 - **Revisit:** `FUND_EXPERTS=0` does not retain scratch savings; compare same-production placement with protected headroom rather than assigning a guessed new expert budget. Require long H2 and post-trim parked-return parity before putting the larger reserve in service.
 - **Evidence:** [Phoenix P4](rdna3-swa-hot-replay/experiments.md#p4-holding-and-spending-uma-headroom).
 

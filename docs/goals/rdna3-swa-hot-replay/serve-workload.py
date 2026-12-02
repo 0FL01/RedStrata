@@ -17,7 +17,7 @@ import time
 from urllib.request import urlopen
 
 
-def trace_server(server, trace, argv):
+def trace_server(server, trace, inkling_anchor, argv):
     # This launcher is only for the private fixture. Production does not capture prompts or generated IDs.
     sys.argv = [str(server), *argv]
     spec = importlib.util.spec_from_file_location('phoenix_fixture_server', server)
@@ -25,6 +25,31 @@ def trace_server(server, trace, argv):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     original = module.StrataEngine.generate
+
+    if inkling_anchor:
+        read_tokenizer = module.Service._read_tokenizer
+        turn_key = module.StrataEngine.turn_key
+
+        @wraps(read_tokenizer)
+        def set_prefix_end(self, tokenizer):
+            read_tokenizer(self, tokenizer)
+            ids = tokenizer.encode('<|message_user|>', parse_special=True) if self.call_format == 'inkling' else []
+            self.engine.fixture_prefix_end_id = ids[0] if len(ids) == 1 else None
+
+        @wraps(turn_key)
+        def pin_first_user(self, ids):
+            keys = turn_key(self, ids)
+            opener = getattr(self, 'fixture_prefix_end_id', None)
+            if opener is None:
+                return keys
+            # The first few Inkling turns are tool declaration, optional system messages and effort.
+            # Pin the start of the first actual user segment, not the second system opener.
+            position = next((p for p, token in enumerate(ids) if token == opener), 0)
+            keys = ''.join(' ' + key for key in keys.split() if not key.startswith('sys_at='))
+            return keys + (f' sys_at={position}' if position >= module.WARM_MIN_TOKENS else '')
+
+        module.Service._read_tokenizer = set_prefix_end
+        module.StrataEngine.turn_key = pin_first_user
 
     with trace.open('x') as out:
         @wraps(original)
@@ -75,6 +100,7 @@ def main():
     parser.add_argument('--pack', type=int, choices=(0, 1), default=0)
     parser.add_argument('--engine', type=Path)
     parser.add_argument('--token-trace', action='store_true')
+    parser.add_argument('--inkling-user-anchor', action='store_true', help='private first-user anchor experiment')
     parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
     a = parser.parse_args()
     if not a.port:
@@ -122,7 +148,8 @@ def main():
     spec = importlib.util.spec_from_file_location('native_probe', Path(__file__).with_name('native-probe.py'))
     probe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(probe)
-    boot = [__file__, '--trace-server', str(a.server), str(a.out / 'native-ids.jsonl')] if a.token_trace else [str(a.server)]
+    boot = ([__file__, '--trace-server', str(a.server), str(a.out / 'native-ids.jsonl'), str(int(a.inkling_user_anchor))]
+            if a.token_trace or a.inkling_user_anchor else [str(a.server)])
     cmd = [sys.executable, '-B', *boot, '--engine', 'strata', '--config', str(path),
            '--host', '127.0.0.1', '--port', str(a.port)]
     with (a.out / 'server.log').open('w') as log, (a.out / 'samples.jsonl').open('w') as samples:
@@ -180,5 +207,5 @@ def main():
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--trace-server']:
-        sys.exit(trace_server(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:]))
+        sys.exit(trace_server(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4] == '1', sys.argv[5:]))
     main()

@@ -13,7 +13,7 @@ engine=$HOME/.local/libexec/strata/cf7071304157-gfx1103/strata-poly
 prompt=$r/redstrata-recon/prompt-4096.ids
 if [[ $mode == h2 || $mode == headroom-h2 ]]; then prompt=$r/rdna3-780m/prompt-65536.ids; fi
 mkdir -- "$out"
-cp -- "$0" "$here/native-probe.py" "$out/"
+cp -- "$0" "$here/"{native-probe.py,trace-p1.py} "$out/"
 sha256sum "$engine" "$prompt" > "$out/input-sha256"
 while IFS= read -r setting; do export "$setting"; done < "$r/rdna3-prefill-next/live.env"
 export STRATA_RDNA3_MMQ_IQ_SIGNS=1 STRATA_RDNA3_H2_PRESTAGE=1 POLYSTRATA_HIPCC="$rocm/bin/hipcc"
@@ -53,7 +53,7 @@ fixed|combined)
 headroom)
     unset STRATA_INKLING_EXPERT_KV_MIB
     leg A 0 0 --save --engine-extra --cpu-share 0
-    leg B 1 0 --save --engine-extra --cpu-share 0 --vram-reserve-mib 3474
+    leg B 1 0 --save --engine-extra --cpu-share 0 --vram-reserve-mib "${PHOENIX_ALIAS_RESERVE_MIB:-3474}"
     cmp "$out/A/gen.ids" "$out/B/gen.ids"
     cmp "$out/A/save.sve" "$out/B/save.sve" ;;
 fund)
@@ -78,7 +78,8 @@ h2|headroom-h2)
         opts+=(--park-cycle --engine-extra --cpu-share 0 --hot-cache --conversation-cache-mib 4096
                --conversation-cache-l2-mib 2048 --conversation-cache-slots 4 --conversation-cache-min-free-mib 3584
                --prompt-cache 8 --swa-delta-every 256)
-        extra+=(--vram-reserve-mib 3474)
+        # Alias reclaimed 378 MiB at 67,584 context, not 402 MiB as at the 200K context.
+        extra+=(--vram-reserve-mib "${PHOENIX_ALIAS_RESERVE_MIB:-3450}")
     fi
     leg A 0 0 "${opts[@]}"
     leg B 1 0 "${opts[@]}" "${extra[@]}"
@@ -90,6 +91,6 @@ h2|headroom-h2)
         cmp "$out/A/return.sve" "$out/B/return.sve"
         sha256sum "$out/"{A,B}/return.sve >> "$out/state-sha256"
     fi
-    "$py" -B "$here/trace-p1.py" "$out" --both-compact | tee "$out/trace-summary.json" ;;
+    "$py" -B "$out/trace-p1.py" "$out" --both-compact | tee "$out/trace-summary.json" ;;
 *) exit 2 ;;
 esac
