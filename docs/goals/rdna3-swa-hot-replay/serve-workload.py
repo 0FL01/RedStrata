@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Run one private Phoenix HTTP worker and a workload command, with residency receipts."""
+
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from urllib.request import urlopen
+
+
+def worker_pid(server, engine):
+    parents = list((Path('/proc') / str(server) / 'task').glob('*/children'))
+    for path in parents:
+        try:
+            for pid in path.read_text().split():
+                if (Path('/proc') / pid / 'exe').resolve() == engine:
+                    return int(pid)
+        except FileNotFoundError:
+            continue
+    raise RuntimeError('server did not start the expected ELF')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ('server', 'config', 'out'):
+        parser.add_argument(key, type=Path)
+    parser.add_argument('--port', type=int, default=0)
+    parser.add_argument('--mode', choices=('off', 'legacy', 'hot', 'auto'), required=True)
+    parser.add_argument('--budget', type=int, default=4096)
+    parser.add_argument('--slots', type=int, default=4)
+    parser.add_argument('--l2', type=int, default=2048)
+    parser.add_argument('--floor', type=int, default=3584)
+    parser.add_argument('--delta', type=int, default=256)
+    parser.add_argument('--checkpoints', type=int, default=8)
+    parser.add_argument('--pack', type=int, choices=(0, 1), default=0)
+    parser.add_argument('--engine', type=Path)
+    parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
+    a = parser.parse_args()
+    if not a.port:
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            a.port = listener.getsockname()[1]
+    os.umask(0o077)
+    a.out = a.out.resolve()
+    a.out.mkdir()
+    cfg = json.loads(a.config.read_bytes())
+    if a.engine:
+        cfg['exe'] = str(a.engine.resolve())
+    engine = Path(cfg['exe']).resolve()
+    # Keep model, tokenizer, GPU and reserve settings. Override only cache/transfer settings and test-server paths.
+    opt = {'--conversation-cache-mib': None if a.mode == 'auto' else 0 if a.mode == 'off' else a.budget,
+           '--conversation-cache-slots': a.slots, '--conversation-cache-l2-mib': a.l2,
+           '--conversation-cache-min-free-mib': a.floor, '--swa-delta-every': a.delta,
+           '--prompt-cache': a.checkpoints}
+    args = iter(cfg['args'])
+    keep = []
+    for x in args:
+        if x in opt:
+            next(args)
+        elif x not in ('--hot-cache', '--no-hot-cache'):
+            keep.append(x)
+    for key, value in opt.items():
+        if value is not None:
+            keep.extend((key, str(value)))
+    if a.mode in ('hot', 'legacy', 'off'):
+        keep.append('--hot-cache' if a.mode == 'hot' else '--no-hot-cache')
+    cfg['args'] = keep
+    cfg['env'].update(STRATA_INKLING_COMPACT_SWA='1', STRATA_INKLING_STATE_PACK=str(a.pack),
+                      STRATA_POLY_DIRECT_STAGE=str(a.pack))
+    cfg.update(host='127.0.0.1', port=a.port, open_browser=False, log=str(a.out / 'engine.log'))
+    cfg.pop('slot_save_path', None)
+    cfg.pop('vision', None)  # text workload; don't start a second model
+    path = a.out / 'worker.json'
+    path.write_text(json.dumps(cfg, indent=2) + '\n')
+    tmp = a.out / 'spill'
+    tmp.mkdir()
+    root = f'http://127.0.0.1:{a.port}'
+    env = {**os.environ, 'STRATA_API_KEY': secrets.token_urlsafe(24), 'STRATA_REQUEST_LINES': '1',
+           'TMPDIR': str(tmp), 'PHOENIX_URL': root, 'PHOENIX_DATA_PATH': str(a.out)}
+
+    spec = importlib.util.spec_from_file_location('native_probe', Path(__file__).with_name('native-probe.py'))
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    cmd = [sys.executable, '-B', str(a.server), '--engine', 'strata', '--config', str(path),
+           '--host', '127.0.0.1', '--port', str(a.port)]
+    with (a.out / 'server.log').open('w') as log, (a.out / 'samples.jsonl').open('w') as samples:
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
+        stop = threading.Event()
+        sampler = None
+        try:
+            until = time.monotonic() + 60
+            while time.monotonic() < until and proc.poll() is None:
+                try:
+                    with urlopen(root + '/health', timeout=2) as res:
+                        health = json.load(res)
+                    if health.get('loaded'):
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.25)
+            else:
+                raise RuntimeError('HTTP worker did not load')
+            assert health.get('api_key') and health['max_context'] == 200000, health
+            (a.out / 'health.json').write_text(json.dumps(health) + '\n')
+            pid = worker_pid(proc.pid, engine)
+
+            def sample():
+                while not stop.is_set():
+                    try:
+                        print(json.dumps(probe.metrics(pid)), file=samples, flush=True)
+                    except FileNotFoundError:
+                        break
+                    stop.wait(0.1)
+
+            sampler = threading.Thread(target=sample, daemon=True)
+            sampler.start()
+            with (a.out / 'workload.jsonl').open('w') as output:
+                subprocess.run(a.command, stdout=output, env=env, check=True)
+            assert worker_pid(proc.pid, engine) == pid, 'worker restarted during benchmark'
+        finally:
+            stop.set()
+            if sampler is not None:
+                sampler.join()
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+if __name__ == '__main__':
+    main()

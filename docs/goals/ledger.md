@@ -516,6 +516,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** ownership change only if it removes an existing allocation/copy and preserves L2/L3 reclaimability. Do not equate pageable `hipMemcpyAsync` with independent DMA overlap.
 - **Evidence:** [Phoenix P2](rdna3-swa-hot-replay/experiments.md#p2-save-and-restore-including-file-io).
 
+### H-phoenix-hot-swa — keep agent sessions alive across side requests
+
+- **Verdict:** accept for the measured short Phoenix workload; interval and deep-memory sizing still open.
+- **Conditions:** gfx1103 same W1 200K-cap worker with P1/P2 flags; authenticated loopback 4K protocol pilot plus isolated actual OpenCode v2.2.5 (about 1K) and native exact replay. 4096 MiB parking, 2048 MiB L2, floor 3584 MiB, four slots, D256, eight checkpoints.
+- **Result:** **E2E** 4K pilot eliminated **8,490 fresh prefill rows**, A-return TTFT **18.688→1.154 s** vs parking off; hot matched legacy reuse but wrote 0.43 MB vs 1,135 MB. That pilot failed the answer grade. A second bounded-effort hot fixture solved the task; actual OpenCode two-session return solved with **1,079 reused + 22 fresh**. Native full-tip, pinned branch and same-slot delta rollback compared exact conv/SWA and global bytes.
+- **Revisit:** do not use visible reply lengths as exact native prefix lengths after tool JSON/hidden-reasoning canonicalization. Compare delta intervals and stress the UMA budget at depth before extending the short-context claim.
+- **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
+
 ### H-recent-only-kv — fast fixed windows failed real tool trajectories
 
 - **Verdict:** rejected.

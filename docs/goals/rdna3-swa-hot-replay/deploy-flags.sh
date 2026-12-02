@@ -8,6 +8,7 @@ step=${2:-swa}
 case "$step" in
     swa) checkpoint=swa-compaction; switches=(STRATA_INKLING_COMPACT_SWA) ;;
     pack) checkpoint=packed-state; switches=(STRATA_INKLING_STATE_PACK STRATA_POLY_DIRECT_STAGE) ;;
+    hot) checkpoint=hot-cache; switches=() ;;
     *) exit 2 ;;
 esac
 cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
@@ -56,8 +57,21 @@ for key in sys.argv[4:]:
     assert env.get(key.encode(), b'0') == sys.argv[2].encode(), key
 for key in ('STRATA_INKLING_FLASH', 'STRATA_INKLING_FLASH_H2', 'STRATA_RDNA3_MMQ_IQ_SIGNS', 'STRATA_RDNA3_H2_PRESTAGE'):
     assert env[key.encode()] == b'1', key
-if sys.argv[3] == 'pack':
+if sys.argv[3] in ('pack', 'hot'):
     assert env[b'STRATA_INKLING_COMPACT_SWA'] == env[b'STRATA_RDNA3_UMA_EXPERTS'] == b'1'
+if sys.argv[3] == 'hot':
+    assert env[b'STRATA_INKLING_STATE_PACK'] == env[b'STRATA_POLY_DIRECT_STAGE'] == b'1'
+    args = (Path('/proc') / sys.argv[1] / 'cmdline').read_bytes().decode().rstrip('\0').split('\0')
+    want = sys.argv[2] == '1'
+    assert ('--hot-cache' in args) == want
+    policies = {'--conversation-cache-mib': '4096' if want else '0'}
+    if want:
+        policies.update({'--conversation-cache-slots': '4', '--conversation-cache-l2-mib': '2048',
+                         '--conversation-cache-min-free-mib': '3584', '--swa-delta-every': '256',
+                         '--prompt-cache': '8'})
+    for key, value in policies.items():
+        assert args.count(key) == 1 and args[args.index(key)+1] == value, key
+    print(f'worker={sys.argv[1]} hot={want} ' + str(policies))
 print(f'worker={sys.argv[1]} ' + ' '.join(f'{key}={sys.argv[2]}' for key in sys.argv[4:]))
 PY
     ss -H -ltn 'sport = :8080' | awk '$4 == "127.0.0.1:8080" {n++} END {exit (n != 1 || NR != 1)}'
@@ -98,8 +112,20 @@ p = Path(sys.argv[1])
 j = json.loads(p.read_bytes())
 assert j['exe'] == sys.argv[2] and j['host'] == '127.0.0.1'
 env = j['env']
-if sys.argv[3] == 'pack':
+if sys.argv[3] in ('pack', 'hot'):
     assert env['STRATA_INKLING_COMPACT_SWA'] == env['STRATA_RDNA3_UMA_EXPERTS'] == '1'
+if sys.argv[3] == 'hot':
+    assert env['STRATA_INKLING_STATE_PACK'] == env['STRATA_POLY_DIRECT_STAGE'] == '1'
+    args = j['args']
+    assert '--hot-cache' not in args and '--no-hot-cache' not in args
+    assert args.count('--conversation-cache-mib') == 1 and args[args.index('--conversation-cache-mib')+1] == '0'
+    args[args.index('--conversation-cache-mib')+1] = '4096'
+    for key, value in {'--conversation-cache-slots': '4', '--conversation-cache-l2-mib': '2048',
+                       '--conversation-cache-min-free-mib': '3584', '--swa-delta-every': '256',
+                       '--prompt-cache': '8'}.items():
+        assert key not in args, key
+        args += [key, value]
+    args.append('--hot-cache')
 for key in sys.argv[4:]:
     assert env.get(key, '0') == '0', key
     env[key] = '1'
@@ -116,6 +142,26 @@ activate
 restore_config
 verify 0
 activate
-"$py" -B "${PHOENIX_HTTP_CHECK:?set to rdna3-phase2/http-check.py}" "${PHOENIX_HTTP_DOC:?public prompt source}" 4096
+if [[ $step == hot ]]; then
+    receipt=${PHOENIX_HOT_RECEIPT:?receipt filename required}
+    [[ ! -e $receipt ]]
+    engine_log=$("$py" -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["log"])' "$cfg")
+    tail -n 150 "$engine_log" | grep -F 'hot session cache enabled (forced): parking 4096 MiB, L2 2048 MiB, decode delta every 256 tokens'
+    "$py" -B "${PHOENIX_HOT_CHECK:?set to http-workload.py}" --base-url http://127.0.0.1:8080 \
+        --sizes 4K --label production | tee "$receipt"
+    "$py" -B - "$receipt" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+rows = [json.loads(s) for s in Path(sys.argv[1]).read_text().splitlines()]
+latest = {r.get('step'): r for r in rows}
+assert latest[None]['task_passed'], latest[None]
+for step in ('A.return', 'A.rollback', 'B.return'):
+    assert latest[step]['reused_tokens'] >= 4000, latest[step]
+PY
+else
+    "$py" -B "${PHOENIX_HTTP_CHECK:?set to rdna3-phase2/http-check.py}" "${PHOENIX_HTTP_DOC:?public prompt source}" 4096
+fi
 trap - EXIT
 printf 'Rollback config: %s\n' "$backup"

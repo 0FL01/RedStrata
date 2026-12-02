@@ -20,15 +20,15 @@ Scope: `src/poly/`, direct serving/cache configuration and bench/goal docs; HIP 
 
 ## Current checkpoint
 
-- Roll out R2 on the same verified ELF, checking actual rollback and an HTTP prompt that passes a checkpoint. Only add the two transfer flags; keep conversation parking off for now.
-- R3: Start D=256 on a fixed HTTP fixture at 4K, compare parking off, legacy and hot; verify full-tip/replay before scaling and interval variation. Separately run the actual OpenCode client in an isolated database and compare its cache receipts.
+- R3: Verify byte-exact full-tip, branch and delta rollback on the real worker objects. The 4K D256 pilot measured recomputation and spill, but failed the agent grade. Run the fixed-effort task with an answer budget and a real late-tail edit, then compare 128/512 with the same prompts. Separately run the actual OpenCode client in an isolated database and compare its cache receipts.
 
 ## Current state
 
 - SSH confirms `phoenix-nxm`, Radeon 780M (`gfx1103`), 4 GiB VRAM aperture, about 13.6 GiB GTT limit, 27 GiB Linux-visible RAM. Production worker hash `287fd03b8c45781e71ee1b71195df7be507e48fde6eb200136f5f6a6012a31d9`; packed routed signs and scoped H2 enabled; no compaction and zero conversation-cache budget.
 - R&D donor reports: [exact SWA](2026-11-25-exact-swa-memory-compaction.md), [packed transfers and hot replay](2026-11-27-hot-session-cache-swa-replay.md), [arena/reinvestment](2026-11-28-unified-vram-arena.md), [Phoenix prefill baseline](2026-12-02-rdna3-native-prefill.md).
 - P1: **−170.00 MiB worker GTT** after inference and at the sampled H2 peak, unchanged expert placement and no clear throughput change. Fresh 4K/8K and restored 64K greedy IDs match; diagnostic A/B full SAVE, rollback, bidirectional re-SAVE, and W8 partial-keep FP32/state tapes match. Adaptive stock A/A differed too; the byte gate is fixed CPU share, not free-running prefill. No engine patch needed. `d83e5b7e` pushed; live config verified on→off→on, same ELF and retained optimization flags. [Full receipts](rdna3-swa-hot-replay/experiments.md#p1-existing-worker-compaction-only).
-- P2: **4.308→3.933 s** for 63,488-row disk RESTORE+SAVE; 64 greedy IDs and resulting complete canonical state match. Both flags are required for disk stage borrowing. Warm mapped ownership removes a hop in isolation, but pageable bounce and cold pinning lose. [Full P2 receipts](rdna3-swa-hot-replay/experiments.md#p2-save-and-restore-including-file-io).
+- P2: **4.308→3.933 s** for 63,488-row disk RESTORE+SAVE; 64 greedy IDs and resulting complete canonical state match. Both flags are required for disk stage borrowing. Warm mapped ownership removes a hop in isolation, but pageable bounce and cold pinning lose. `0eace435` pushed and the flags verified on→off→on, same ELF and compact SWA still on. [Full P2 receipts](rdna3-swa-hot-replay/experiments.md#p2-save-and-restore-including-file-io).
+- P3: 4K pilot eliminated **8,490** fresh reads and 1.13 GB of legacy spill writes with hot D256. It did not grade a correct model answer or distinguish delta intervals. Production parking remains off pending exact/native and HTTP release checks. [Pilot](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ## R&D handoff
 

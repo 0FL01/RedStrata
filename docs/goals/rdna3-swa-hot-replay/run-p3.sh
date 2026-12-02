@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Usage: bash run-p3.sh UNIQUE_DIR SIZE [off|legacy|hot|d128|d512|auto|spill|opencode ...]
+set -euo pipefail
+umask 077
+r=$HOME/.cache/opencode-tmp/opencode/polystrata-runs
+source "$r/rdna3-780m/paths.sh"
+here=$(cd "$(dirname "$0")" && pwd)
+out=$r/rdna3-swa-hot/${1:?unique output name required}
+size=${2:?context size required}; shift 2
+release=$r/rdna3-native-prefill/release-04
+guard=$release/source/rdna2-rnd/scripts/run_guarded.py
+cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
+mkdir -- "$out"
+cp -- "$0" "$here/"{serve-workload.py,native-probe.py,http-workload.py,opencode-probe.sh} "$out/"
+export POLYSTRATA_HIPCC="$rocm/bin/hipcc"
+exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8
+systemctl --user is-active --quiet strata
+restore_service() {
+    local status=$?
+    systemctl --user start strata || return 1
+    systemctl --user is-active strata > "$out/service-restored" || return 1
+    return "$status"
+}
+trap restore_service EXIT
+trap 'exit 143' HUP TERM INT
+systemctl --user stop strata
+
+(( $# )) || set -- off hot legacy
+for arm in "$@"; do
+    mode=$arm delta=256 l2=${PHOENIX_L2:-2048}
+    workload=("$py" -B "$out/http-workload.py" --sizes "$size" --label "$arm")
+    case "$arm" in
+        off|hot|legacy|auto) ;;
+        d128) mode=hot delta=128 ;;
+        d512) mode=hot delta=512 ;;
+        spill) mode=hot l2=128 ;;
+        opencode|opencode-off)
+            mode=hot; [[ $arm != opencode-off ]] || mode=off
+            workload=(bash "$out/opencode-probe.sh") ;;
+        *) exit 2 ;;
+    esac
+    extra=(); if [[ -n ${PHOENIX_ENGINE:-} ]]; then extra+=(--engine "$PHOENIX_ENGINE"); fi
+    printf '\n=== %s %s ===\n' "$size" "$arm"
+    "$py" -B "$guard" --output "$out/$arm.guard" -- timeout --kill-after=20s "${PHOENIX_TIMEOUT:-900}s" \
+        "$py" -B "$out/serve-workload.py" "$release/source/serve/server.py" "$cfg" "$out/$arm" \
+        --mode "$mode" --pack "${PHOENIX_PACK:-1}" --l2 "$l2" --delta "$delta" \
+        "${extra[@]}" --command "${workload[@]}"
+    tail -1 "$out/$arm/workload.jsonl"
+done
