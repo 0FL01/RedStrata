@@ -25,7 +25,8 @@ leg() {
     local env_args=()
     if [[ -n "$candidate_setting" && "$name" == candidate* ]]; then env_args+=("$candidate_setting"); fi
     if ! "$py" -B "$guard" --output "$out/$name.guard" -- timeout --kill-after=15s 150s \
-        env "${env_args[@]}" "$py" -B "$here/restore-profile.py" "$eng" "$model" "$prompt" "$out/prefix.sve" "$out/$name" "$@"; then
+        env "${env_args[@]}" "$py" -B "$here/restore-profile.py" "$eng" "$model" "$prompt" "$out/prefix.sve" "$out/$name" \
+        --outputs "${PREFILL_OUTPUTS:-32}" "$@"; then
         tail -40 "$out/$name.guard/command.log"; return 1
     fi
     cat "$out/$name/result.json"

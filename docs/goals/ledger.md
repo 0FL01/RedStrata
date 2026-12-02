@@ -217,6 +217,15 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** maintain contiguous activation feeds and test a different useful-compute mechanism; calibrate on warmed real-weight and routing captures, not first-call timing or pure matrix-issue throughput.
 - **Evidence:** [MMQ feeding measurements](rdna3-native-prefill/experiments.md#mmq-activation-feeding).
 
+### H-gfx1103-batched-iq-signs — remove sign expansion without changing the matrix math
+
+- **Verdict:** accept opt-in for the measured gfx1103 grouped gate/up geometry.
+- **Conditions:** Phoenix 780M, TheRock 7.13, GSQ-RCO-IQ3_S, Q8_0 KV, reserve 3072 MiB, batch 2048, same 2670 resident + 402 UMA experts, no draft or swaps.
+- **Result:** **E2E** clean A/B/B/A 4K **267.25→279.60**, 8K **256.40→265.85 tok/s**. All 128 IDs matched at each length, including flag-off witnesses. TTFT improved 0.68/1.13 s; decode is within run spread. **TRACE** five types **4.162→3.611 s** with 360 calls; all MMQ **8.422→7.913 s**.
+- **Why:** pinned IQ2/IQ3 grid bytes never equal zero, so adding a packed one after a selected complement cannot carry. Both integer WMMA and the per-K16/K32 FP32 scales retain the original recurrence. The alternate kernels do not touch W1 slots.
+- **Revisit:** largest remaining single family is IQ4_NL down (~1.87 s at 4K). Measure a narrower packed LDS weight layout against its identical padded control before assuming lower LDS gives more occupancy.
+- **Evidence:** [clean packed-sign qualification](rdna3-native-prefill/experiments.md#packed-signs-for-batched-iq2iq3).
+
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 
 - **Verdict:** partial; traced priority, no new kernel gain measured.

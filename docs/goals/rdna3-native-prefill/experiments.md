@@ -34,6 +34,31 @@ The first pass through a shape can be much slower than repeating the *same* J la
 
 `mmq-situ-screen-01/`: fuse SiTU with the IQ4_NL/Q2_0 D4 quantizer. Traced 4K changed 192 separate SiTU launches (272 ms) + all 767 MMQ quantizers (566 ms) into 192 fused launches (262 ms) + 575 remaining quantizers (436 ms). No permanent buffer sizes change. Untraced 4K **272.5 → 272.4**, 8K **258.2 → 259.5 tok/s**; 32 IDs match at each length. The 139 ms summed saving did not produce a repeatable prompt win. Artifacts `mmq-situ-01/`; flag `PILOT_MMQ_SITU=1`.
 
+`mmq-swizzle-screen-01/`: retain the RECON compact list and group four output tiles across adjacent token tiles of the same expert, to retain weight lines in L2. Same binaries and `RECON_COMPACT=1` on both arms; only `RECON_TILE_SWIZZLE=4` in the candidate. Fresh 4K **272.7 → 271.8**, 8K **258.5 → 259.4 tok/s**, all 32 IDs match. No supported cache-schedule win. `mmq-swizzle-01/` contains the exact compact schedule and build command.
+
+## Packed signs for batched IQ2/IQ3
+
+The stock HIP loader makes two masks and bytewise subtracts them from the XORed grid. For the five tested strictly positive codebooks, the mask selects the complemented byte; adding one to selected bytes can never carry into the next byte. The result is the same signed int8 fragment and then exactly the old WMMA/FP32 epilogue. `general` checked every grid and all 256 sign bytes. The separately generated instantiations need the pinned bit encoding and launcher ABI; custom header fingerprints that do not match skip this feature, not the normal build.
+
+Prototype `mmq-signs-screen-02/` changes only those five loader bodies. Fresh 4K **272.4 → 280.2** (~2.9%), 8K **257.4 → 266.8 tok/s** (~3.7%). All 32 greedy IDs match on each. Traced per-format sums on Phoenix:
+
+| Type | Calls | Stock ms | Packed ms |
+|---|---:|---:|---:|
+| IQ2_XXS | 64 | 710.39 | 594.73 |
+| IQ2_XS | 48 | 603.95 | 516.47 |
+| IQ3_XXS | 112 | 1194.52 | 1058.49 |
+| IQ3_S | 80 | 893.02 | 777.85 |
+| IQ2_S | 56 | 760.34 | 644.30 |
+
+Clean `release-ab-01/` versus the installed `4bdda283484c` ELF, one fresh process per leg, same placement and flags except the packed path:
+
+| Prompt | Prefill A1 / B1 / B2 / A2 (tok/s) | Mean TTFT A→B | Mean decode A→B | Greedy IDs |
+|---|---|---:|---:|---|
+| 4K | 266.4 / 280.4 / 278.8 / 268.1 | 15.327→14.649 s | 18.06→18.03 tok/s | 128/128 |
+| 8K | 257.2 / 265.9 / 265.8 / 255.6 | 31.952→30.817 s | 17.79→17.80 tok/s | 128/128 |
+
+The off witnesses are 267.5/255.7 tok/s and match the original IDs. Peak RSS ranges overlap at ~10.53 GiB at 4K and ~10.72 GiB at 8K when rounded to 0.01 GiB; minimum free DRM VRAM is 2,430–2,446 MiB. No new temporary activation or weight buffers. In the clean 4K trace total MMQ **8.422→7.913 s**, with **360** `poly_iq_packed_mul_mat_q` calls (3.611 s, vs 4.162 s for their stock types). The extra build guard changes no ELF bytes for the pinned input: SHA256 `d6e53b3420640352c06a53cc248b512ab0bbc8801d6792f56b03ab6b6640dd8a` after the reviewed recompilation. Both `poly_mmq_tiles_test` and `poly_inkling_attend_test` passed from that build. [`check-iq-signs.py`](check-iq-signs.py) checks 69,632 packed words against bytewise negation across the five real codebooks.
+
 ## Phoenix geometry and hardware ceilings
 
 `roofline-lowpower-02/`, same user profile on AC, [`run-roofline.sh`](run-roofline.sh): synthetic register-fed matrix instructions sustained **14.48 TOP/s signed INT8** and **13.01 TFLOP/s FP16** (both count multiply and add separately). Contiguous vector copy of 128 MiB read + 128 MiB written measured **65.45 GiB/s device-to-device**, **67.55 GiB/s pinned-mapped-to-device**. These are best-case issue/copy probes, not evidence that real routed UMA weights are faster than device weights. The 48-visit 4K MoE workload is nominally ~25 tera-operations before decode/scale overhead, so several-TOP/s real MMQ is well below isolated issue throughput. No separate power or clock changes were made.

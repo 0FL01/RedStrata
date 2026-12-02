@@ -48,6 +48,16 @@ slots, without changing their dot products. With the above prefill switches on, 
 **17.37–17.42** to **17.71–17.73 tok/s**; all 128 generated IDs and all floats in the real-weight slot check
 matched. It does not enable a drafter.
 
+`STRATA_RDNA3_MMQ_IQ_SIGNS=1` is the separate prompt switch. On gfx1103 it applies packed byte negation to
+the IQ2/IQ3 grids in the grouped `2304 × 2304` gate/up product. With the pinned ggml loader and codebooks it
+keeps the weight bytes, activation quantizer, tile shapes, scales and accumulation order. Unset the switch
+to run the original kernels. Down, ungrouped projections, serial slots and verification do not use it.
+Builds with unqualified ggml headers keep the original prompt path. See the
+[native prefill goal](goals/2026-12-02-rdna3-native-prefill.md) for the controls. On Phoenix's 780M with
+GSQ-RCO-IQ3_S, batch 2048 and Q8_0, clean-build A/B/B/A averaged **267.3 → 279.6 tok/s** at 4K and
+**256.4 → 265.9** at 8K. All 128 greedy IDs matched each control and the flag-off build; W1 decode did not change
+outside the run-to-run spread.
+
 ### Wave32 routed slots and opt-in multi-token verification
 
 `STRATA_RDNA3_Q2_SLOTS=1` keeps the Q2_0 down slot's original sum order while moving the partials

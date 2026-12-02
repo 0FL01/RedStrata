@@ -47,6 +47,18 @@ for tokens in "$@"; do
     case "$tokens" in
         4096) prompt=$r/redstrata-recon/prompt-4096.ids ;;
         8192) prompt=$r/rdna3-exact-engine/prompt-8192.ids ;;
+        32768)
+            prompt=$out/prompt-32768.ids
+            "$py" -B - "$r/rdna3-780m/prompt-65536.ids" "$prompt" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+tokens = re.findall(r'\d+', Path(sys.argv[1]).read_text())
+assert len(tokens) == 65536
+Path(sys.argv[2]).write_text(','.join(tokens[:32768]) + '\n')
+PY
+            ;;
         *) echo "Unsupported prompt length $tokens" >&2; exit 2 ;;
     esac
     sha256sum "$prompt" >> "$out/input-sha256"
@@ -55,6 +67,9 @@ for tokens in "$@"; do
     if [[ ${PREFILL_SCREEN_ONLY:-0} != 1 ]]; then
         leg "$tokens-B2" "$bin" env "$setting"
         leg "$tokens-A2" "$baseline"
+    fi
+    if [[ ${PREFILL_OFF_WITNESS:-0} == 1 ]]; then
+        leg "$tokens-off" "$bin" env -u "${setting%%=*}"
     fi
     if [[ $tokens == 4096 ]]; then
         leg "$tokens-B-profile" "$bin" env "$setting" "$rocm/bin/rocprofv3" --kernel-trace --memory-copy-trace \
@@ -73,7 +88,7 @@ for tokens in sys.argv[2:]:
         return (out / f'{tokens}-{name}.ids').read_text().strip().split(',')
 
     baseline = ids('A1')
-    for label in ('A2', 'B1', 'B2', 'B-profile'):
+    for label in ('A2', 'B1', 'B2', 'off', 'B-profile'):
         if not (out / f'{tokens}-{label}.ids').exists():
             continue
         bad = next(((i, x, y) for i, (x, y) in enumerate(zip_longest(baseline, ids(label)), 1) if x != y), None)

@@ -11,6 +11,11 @@
 #include <stdexcept>
 #include <string>
 
+#if defined(STRATA_POLY_MMQ_IQ_SIGNS)
+template<ggml_type Type>
+void poly_iq_packed_mul_mat_q_case(ggml_backend_cuda_context&, const mmq_args&, cudaStream_t);
+#endif
+
 namespace strata::poly {
 
 #if STRATA_POLY_NVFP4 || STRATA_POLY_HIP_NVFP4
@@ -216,6 +221,30 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
 
     auto& ctx = *(ggml_backend_cuda_context*) ctx_;
     const cudaStream_t s = (cudaStream_t) stream;
+#if defined(STRATA_POLY_MMQ_IQ_SIGNS)
+    if (bounds && ids && w_rows == 2304 && w_cols == 2304) {
+        static const bool enabled = [] {
+            const char* value = std::getenv("STRATA_RDNA3_MMQ_IQ_SIGNS");
+            return value && value[0] == '1' && value[1] == '\0';
+        }();
+        if (enabled && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_RDNA3 + 3) {
+            switch (t) {
+#define PACKED_IQ(T)                                                                                                   \
+                case GGML_TYPE_##T:                                                                                     \
+                    poly_iq_packed_mul_mat_q_case<GGML_TYPE_##T>(ctx, a, s);                                              \
+                    ck("packed-sign IQ MMQ");                                                                           \
+                    return
+                PACKED_IQ(IQ2_XXS);
+                PACKED_IQ(IQ2_XS);
+                PACKED_IQ(IQ2_S);
+                PACKED_IQ(IQ3_XXS);
+                PACKED_IQ(IQ3_S);
+#undef PACKED_IQ
+                default: break;
+            }
+        }
+    }
+#endif
     switch (t) {
 #define X(T) case GGML_TYPE_##T: mul_mat_q_case<GGML_TYPE_##T>(ctx, a, s); break;
         STRATA_POLY_MMQ_TYPES(X)
