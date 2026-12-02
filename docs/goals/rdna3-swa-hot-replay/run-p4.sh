@@ -14,16 +14,20 @@ prompt=$r/redstrata-recon/prompt-4096.ids
 if [[ $mode == h2 || $mode == headroom-h2 ]]; then prompt=$r/rdna3-780m/prompt-65536.ids; fi
 mkdir -- "$out"
 cp -- "$0" "$here/"{native-probe.py,trace-p1.py} "$out/"
-sha256sum "$engine" "$prompt" > "$out/input-sha256"
 while IFS= read -r setting; do export "$setting"; done < "$r/rdna3-prefill-next/live.env"
 export STRATA_RDNA3_MMQ_IQ_SIGNS=1 STRATA_RDNA3_H2_PRESTAGE=1 POLYSTRATA_HIPCC="$rocm/bin/hipcc"
 export STRATA_INKLING_COMPACT_SWA=1 STRATA_INKLING_STATE_PACK=1 STRATA_POLY_DIRECT_STAGE=1
 
 exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8
+sha256sum "$engine" "$prompt" > "$out/input-sha256"
 systemctl --user is-active --quiet strata
 restore_service() {
     local status=$?
-    systemctl --user start strata || return 1
+    if (( status == 0 )); then
+        systemctl --user start strata || return 1
+    else
+        "$py" -B "$guard" --output "$out/service-recovery.guard" -- systemctl --user start strata || return 1
+    fi
     systemctl --user is-active strata > "$out/service-restored" || return 1
     return "$status"
 }
@@ -55,7 +59,8 @@ headroom)
     leg A 0 0 --save --engine-extra --cpu-share 0
     leg B 1 0 --save --engine-extra --cpu-share 0 --vram-reserve-mib "${PHOENIX_ALIAS_RESERVE_MIB:-3474}"
     cmp "$out/A/gen.ids" "$out/B/gen.ids"
-    cmp "$out/A/save.sve" "$out/B/save.sve" ;;
+    cmp "$out/A/save.sve" "$out/B/save.sve"
+    printf 'headroom-v1\n' > "$out/qualified" ;;
 fund)
     unset STRATA_INKLING_EXPERT_KV_MIB
     leg A1 0 0; leg B1 1 0; leg C1 1 1
