@@ -1,0 +1,62 @@
+[
+  {
+    "label": "bare",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 22.875,
+    "p90_gap_ms": 54.46,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 0,
+    "rejected": 0,
+    "first_diff": null,
+    "first_ttft_ms": 6351.0
+  },
+  {
+    "label": "all",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 21.357,
+    "p90_gap_ms": 132.47,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 115,
+    "rejected": 27,
+    "first_diff": null,
+    "first_ttft_ms": 6351.64
+  }
+]

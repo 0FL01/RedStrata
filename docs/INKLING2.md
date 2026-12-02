@@ -10,6 +10,12 @@ describes work, not weights to allocate. Shapes below are from the released [mod
 execution details refer to one sequence on one card in `strata-poly`. Mini has a fixed pass count;
 the variable-loop research checkpoint is a different model.
 
+For measured changes to this schedule on Radeon 780M, see the
+[Phoenix loop-behind experiments](goals/2026-12-02-rdna3-loop-behind.md).
+The [separate 8K greedy worker](goals/rdna3-loop-behind/opt-in.md) uses
+pass 1 to **propose**, not commit, and verifies against all three passes.
+It is a native-stdio research profile, not a setting for the ordinary API server.
+
 ## Follow a token through the loop
 
 | Stage | Visits (zero-based, inclusive) | Physical layers | Input at the start of the stage |

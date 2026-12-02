@@ -36,6 +36,7 @@ cmd=[exe,'--serve','--model',os.environ['model'],'--window','1' if label=='bare'
      '--threads','8','--vram-reserve-mib','3474','--cpu-share','0','--eos-ids','200006','--hot-cache',
      '--conversation-cache-mib','4096','--conversation-cache-l2-mib','1536','--conversation-cache-slots','6',
      '--conversation-cache-min-free-mib','6144','--swa-delta-every','256','--prompt-cache','8']
+if os.getenv('LB_PINNED_LAUNCHER')=='1': cmd=[exe]
 (out/'argv.json').write_text(json.dumps(cmd))
 class Worker(q.Worker):
     def request(self,ids,cap,tag):
