@@ -58,6 +58,15 @@ GSQ-RCO-IQ3_S, batch 2048 and Q8_0, clean-build A/B/B/A averaged **267.3 → 279
 **256.4 → 265.9** at 8K. All 128 greedy IDs matched each control and the flag-off build; W1 decode did not change
 outside the run-to-run spread.
 
+`STRATA_RDNA3_H2_PRESTAGE=1` is an opt-in for long dense Q8_0 prompt batches on gfx1103. It needs flash,
+H2 and lane probabilities enabled. For a 2,047- or 2,048-row batch starting at or above 49,152 and ending
+at or below 67,584, it converts the far K/V tiles to the same half operands once per visit. It needs a
+264 MiB temporary device workspace, released after the batch. With insufficient headroom, with sparse or
+V4 KV, or outside this shape, the existing reader runs. It does not change decode. On Phoenix's 780M,
+with packed prompt signs on in both arms, restoring 63,488 tokens and appending 2,048 increased fresh
+prefill from **143.86 to 149.85 tok/s** in ABBA with 128 identical greedy IDs. See the
+[qualified release results](goals/rdna3-native-prefill/experiments.md#scoped-h2-release-qualification).
+
 ### Wave32 routed slots and opt-in multi-token verification
 
 `STRATA_RDNA3_Q2_SLOTS=1` keeps the Q2_0 down slot's original sum order while moving the partials

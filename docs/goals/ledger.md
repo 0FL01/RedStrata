@@ -237,12 +237,13 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-gfx1103-h2-half-workspace — do not repeat dense far-KV conversion for every query block
 
-- **Verdict:** two-plane pilot passes restore ABBA; production qualification separate. V-only is a smaller gain. Register-fed scores-only WMMA loses.
+- **Verdict:** accept batch-scoped two-plane staging as opt-in on the qualified dense 64K append; V-only is a smaller gain. Both fused scores-only WMMA layouts lose.
 - **Conditions:** Phoenix 780M, GSQ-RCO-IQ3_S, dense Q8_0 H2, 63,488 restored + 2,048 new rows, packed routed signs in both arms. Same expert placement in a given pair.
-- **Result:** **E2E** K+V staging **145.46→151.80 tok/s** (+4.36%, 264 MiB), V-only **147.61→150.16** (+1.73%, 132 MiB); 128 IDs match on each. **TRACE** whole global stage + consumer **7.095→6.246 s** and **6.833→6.593 s**, respectively. Scores-only WMMA **141.29→135.48 tok/s**, global **6.994→8.304 s**; 256 VGPRs and 140 B scratch/thread.
+- **Result:** **E2E** K+V staging **145.46→151.80 tok/s** (+4.36%, 264 MiB), V-only **147.61→150.16** (+1.73%, 132 MiB); 128 IDs match on each. **TRACE** whole global stage + consumer **7.095→6.246 s** and **6.833→6.593 s**, respectively. Scores-only WMMA **141.29→135.48 tok/s**, global **6.994→8.304 s** (256 VGPRs, 140 B scratch/thread). Moving Q into LDS removed private scratch but not the 256 VGPRs; global **6.881→9.899 s**, **141.46→118.01 tok/s**.
 - **Why:** the transient half workspace removes redundant code/scale conversion and transposes V once. It leaves the score, online softmax, and ordered `fdot2` numerator alone. The comparison does not isolate cache layout from instruction reduction, nor prove what dominates the remaining H2 time.
-- **Revisit:** require matching output bits, E2E and free-memory measurements from the scoped release before rollout. Avoid persistent allocation past the eligible batch or adding approximate scores to this exact switch.
-- **Evidence:** [far H2 workspace measurements](rdna3-native-prefill/experiments.md#far-h2-workspace).
+- **Release:** H2 off/on on the same clean ELF **143.86→149.85 tok/s**, global **6.911→6.238 s** including prep, 128 identical IDs. Two shapes have bitwise output parity; workspace is released at the batch boundary.
+- **Revisit:** global H2 still dominates restored append. Do not extrapolate this gain to short prompts, low free memory or other devices. Avoid persistent allocation past the eligible batch or approximate scores under this switch.
+- **Evidence:** [far H2 workspace measurements](rdna3-native-prefill/experiments.md#far-h2-workspace), [scoped release](rdna3-native-prefill/experiments.md#scoped-h2-release-qualification).
 
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 

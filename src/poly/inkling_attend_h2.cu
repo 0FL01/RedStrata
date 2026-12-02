@@ -75,11 +75,35 @@ __device__ float4 unpack_compact(const CompactRaw& raw, int i) {
     return make_float4(q.x * s, q.y * s, q.z * s, q.w * s);
 }
 
-template <bool Q8, bool Compact = false>
+// Store one head-major tile of half-rounded keys and ready-to-use (c, c+8) value pairs.
+__global__ void prestage_h2_kv(KvView k, KvView v, int tiles, uint2* hk, uint4* hv) {
+    constexpr int groups = kHead / 4;
+    const int c = threadIdx.x / groups, w = threadIdx.x % groups;
+    const size_t base = (size_t(blockIdx.y) * tiles + blockIdx.x) * kKeys * groups;
+    const size_t first = ((size_t(blockIdx.x) * kKeys + c) * kKv + blockIdx.y) * kHead + 4*w;
+    const auto decode = [](KvView p, size_t at) {
+        const char4 q = *reinterpret_cast<const char4*>(p.data + at);
+        const float s = __half2float(reinterpret_cast<const __half*>(p.scales)[at/32]);
+        return make_float4(float(q.x)*s, float(q.y)*s, float(q.z)*s, float(q.w)*s);
+    };
+#pragma unroll
+    for (int p = 0; p < kKeys/2; p += kFlashThreads / groups) {
+        const size_t lo = first + size_t(p) * kKv * kHead, hi = lo + size_t(kKeys/2) * kKv * kHead;
+        const int j = (p+c) * groups + w;
+        const auto k0 = decode(k, lo), k1 = decode(k, hi);
+        hk[base + j] = make_uint2(pack_h2(k0.x,k0.y), pack_h2(k0.z,k0.w));
+        hk[base + j + kKeys/2*groups] = make_uint2(pack_h2(k1.x,k1.y), pack_h2(k1.z,k1.w));
+        const auto v0 = decode(v, lo), v1 = decode(v, hi);
+        hv[base/2 + j] = make_uint4(pack_h2(v0.x,v1.x), pack_h2(v0.y,v1.y), pack_h2(v0.z,v1.z), pack_h2(v0.w,v1.w));
+    }
+}
+
+template <bool Q8, bool Compact = false, bool Prestage = false>
 __global__ void __launch_bounds__(kFlashThreads)
 flash_h2_kernel(const float* __restrict__ q, const float* __restrict__ rel, const float* __restrict__ table,
                 const float* __restrict__ sink, const float* __restrict__ gate, KvView k, KvView v, int64_t pos,
-                int n, int window, int ring, float* __restrict__ out, V4View v4, int chunks, int chunk) {
+                int n, int window, int ring, float* __restrict__ out, V4View v4, int chunks, int chunk,
+                const uint2* hk, const uint4* hv, int tiles) {
     __shared__ uint2 ksh[kKeys][kHead / 4];              // 4 halves a float4 group
     alignas(16) __shared__ _Float16 vsh[kKeys / 2][kHead / 4][4][2];  // [pair c % 8][float4 group][dim][c / 8]
     __shared__ float ts[kSlice * kRelative];
@@ -116,27 +140,50 @@ flash_h2_kernel(const float* __restrict__ q, const float* __restrict__ rel, cons
         if constexpr (Compact) fetch_compact(raw, k, v, kb, kmax, g, tid, v4);
         else fetch<Q8>(raw, k, v, kb, kmin, kmax, ring, g, tid);
     };
-    fetch_tile(kmin / kKeys * kKeys);
-    const auto tile = [&]<bool Near, bool Mask>(int64_t kb) __attribute__((always_inline)) {
-        __syncthreads();
+    uint2 packed_k[kLoads];
+    uint4 packed_v[kLoads/2];
+    const auto fetch_packed = [&](int64_t kb) __attribute__((always_inline)) {
+        const size_t base = (size_t(g) * tiles + kb/kKeys) * kKeys * (kHead/4);
 #pragma unroll
-        for (int i = 0; i < kLoads; ++i) {
-            const int at_i = tid + i * kFlashThreads, c = at_i / (kHead / 4), w = at_i % (kHead / 4);
-            float4 kx, vx;
-            if constexpr (Compact) {
-                kx = unpack_compact<false>(raw, i);
-                vx = unpack_compact<true>(raw, i);
-            } else {
-                kx = unpack<Q8>(raw, i, false);
-                vx = unpack<Q8>(raw, i, true);
+        for (int i = 0; i < kLoads; ++i) packed_k[i] = hk[base + tid + i*kFlashThreads];
+#pragma unroll
+        for (int i = 0; i < kLoads/2; ++i) packed_v[i] = hv[base/2 + tid + i*kFlashThreads];
+    };
+    if constexpr (!Prestage) fetch_tile(kmin / kKeys * kKeys);
+    const auto tile = [&]<bool Near, bool Mask, bool Packed = false>(int64_t kb, int64_t stop = 0) __attribute__((always_inline)) {
+        __syncthreads();
+        if constexpr (Packed) {
+#pragma unroll
+            for (int i = 0; i < kLoads; ++i) {
+                const int idx = tid + i*kFlashThreads;
+                ksh[idx/(kHead/4)][idx%(kHead/4)] = packed_k[i];
             }
-            ksh[c][w] = make_uint2(pack_h2(kx.x, kx.y), pack_h2(kx.z, kx.w));
-            vsh[c % 8][w][0][c / 8] = (_Float16) vx.x;
-            vsh[c % 8][w][1][c / 8] = (_Float16) vx.y;
-            vsh[c % 8][w][2][c / 8] = (_Float16) vx.z;
-            vsh[c % 8][w][3][c / 8] = (_Float16) vx.w;
+#pragma unroll
+            for (int i = 0; i < kLoads/2; ++i) {
+                const int idx = tid + i*kFlashThreads;
+                __builtin_memcpy(&vsh[idx/(kHead/4)][idx%(kHead/4)], &packed_v[i], sizeof(uint4));
+            }
+            if (kb + kKeys < stop) fetch_packed(kb + kKeys);
+        } else {
+#pragma unroll
+            for (int i = 0; i < kLoads; ++i) {
+                const int at_i = tid + i * kFlashThreads, c = at_i / (kHead / 4), w = at_i % (kHead / 4);
+                float4 kx, vx;
+                if constexpr (Compact) {
+                    kx = unpack_compact<false>(raw, i);
+                    vx = unpack_compact<true>(raw, i);
+                } else {
+                    kx = unpack<Q8>(raw, i, false);
+                    vx = unpack<Q8>(raw, i, true);
+                }
+                ksh[c][w] = make_uint2(pack_h2(kx.x, kx.y), pack_h2(kx.z, kx.w));
+                vsh[c % 8][w][0][c / 8] = (_Float16) vx.x;
+                vsh[c % 8][w][1][c / 8] = (_Float16) vx.y;
+                vsh[c % 8][w][2][c / 8] = (_Float16) vx.z;
+                vsh[c % 8][w][3][c / 8] = (_Float16) vx.w;
+            }
+            if (kb + kKeys <= kmax) fetch_tile(kb + kKeys);
         }
-        if (kb + kKeys <= kmax) fetch_tile(kb + kKeys);
         if constexpr (Near) {
             const int64_t dlo = pos + t0 - (kb + kKeys - 1);
             for (int i = tid; i < kSlice * kRelative; i += kFlashThreads) {
@@ -233,7 +280,13 @@ flash_h2_kernel(const float* __restrict__ q, const float* __restrict__ rel, cons
         for (int i = 0; i < kRelPart; ++i) finite = finite && isfinite(rr[r][i]);
     const bool far_ok = __syncthreads_and(finite) != 0 && (Compact || window == 0);
     const int64_t far_end = far_ok ? std::min<int64_t>(kmax + 1, pos + t0 - kExtent - kKeys + 2) : kb;
-    for (; kb < far_end; kb += kKeys) tile.template operator()<false, false>(kb);
+    if constexpr (Prestage) {
+        if (kb < far_end) fetch_packed(kb);
+        for (; kb < far_end; kb += kKeys) tile.template operator()<false, false, true>(kb, far_end);
+        if (kb <= kmax) fetch_tile(kb);
+    } else {
+        for (; kb < far_end; kb += kKeys) tile.template operator()<false, false>(kb);
+    }
     for (; kb <= kmax; kb += kKeys) tile.template operator()<true, true>(kb);
     if (!live) return;
     if constexpr (Compact) {
@@ -273,12 +326,24 @@ flash_h2_kernel(const float* __restrict__ q, const float* __restrict__ rel, cons
 
 }  // namespace
 
-void attend_flash_h2(const Attend& a, cudaStream_t st) {
+void attend_flash_h2(const Attend& a, cudaStream_t st, void* prestage) {
     if (a.n <= 0) return;
     if (!a.k.scales) throw std::runtime_error("Inkling half flash attention: needs the Q8_0 cache");
     const dim3 grid((a.n + kTokens - 1) / kTokens, kKv);
-    flash_h2_kernel<true><<<grid, kFlashThreads, 0, st>>>(a.q, a.rel, a.table, a.sink, a.gate, a.k, a.v, a.pos, a.n,
-                                                       a.window, a.ring, a.out, V4View{}, 0, 0);
+    if (prestage && !a.window && !a.ring && a.v.scales && h2_prestage_shape(a.pos, a.n)) {
+        static_assert(kH2PrestageBytes == size_t(kH2PrestageRows) * 2 * kKv * kHead * sizeof(_Float16));
+        auto* k = static_cast<uint2*>(prestage);
+        auto* v = reinterpret_cast<uint4*>(k + size_t(kH2PrestageRows) * kKv * (kHead/4));
+        const int tiles = (a.pos + a.n) / kKeys;
+        prestage_h2_kv<<<dim3(tiles, kKv), kFlashThreads, 0, st>>>(a.k, a.v, tiles, k, v);
+        const auto e = cudaGetLastError();
+        if (e != cudaSuccess) throw std::runtime_error(std::string("Inkling H2 KV preparation: ") + cudaGetErrorString(e));
+        flash_h2_kernel<true, false, true><<<grid, kFlashThreads, 0, st>>>(a.q, a.rel, a.table, a.sink, a.gate, a.k, a.v,
+            a.pos, a.n, a.window, a.ring, a.out, V4View{}, 0, 0, k, v, tiles);
+    } else {
+        flash_h2_kernel<true><<<grid, kFlashThreads, 0, st>>>(a.q, a.rel, a.table, a.sink, a.gate, a.k, a.v, a.pos, a.n,
+                                                            a.window, a.ring, a.out, V4View{}, 0, 0, nullptr, nullptr, 0);
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) throw std::runtime_error(std::string("Inkling half flash attention: ") + cudaGetErrorString(e));
 }
@@ -287,7 +352,7 @@ void launch_compact_suffix_h2(const Attend& tile, float* scratch, cudaStream_t s
                               int chunks, int chunk) {
     flash_h2_kernel<true, true><<<dim3(chunks, kKv), kFlashThreads, 0, st>>>(
         tile.q, tile.rel, tile.table, nullptr, nullptr, tile.k, tile.v, tile.pos, tile.n, 0, 0, scratch,
-        v4, chunks, chunk);
+        v4, chunks, chunk, nullptr, nullptr, 0);
 }
 
 }  // namespace strata::poly::inkling

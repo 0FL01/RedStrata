@@ -3,6 +3,7 @@
 #include "inkling2.hpp"
 
 #include "inkling_attend.hpp"
+#include "inkling_attend_lean.hpp"
 #include "inkling_dspark.hpp"
 #include "inkling_kv_policy.hpp"
 #include "inkling_v4_refit.hpp"
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace strata::poly {
 namespace {
@@ -541,6 +543,13 @@ void Inkling2::load_geometry() {
     const bool rdna3 = p.warpSize == 32 && kernels::gfx_arch_is_rdna3(p.gcnArchName);
     if (!rdna2 && !rdna3)
         throw std::runtime_error("Inkling-2-Mini requires a wave32 HIP RDNA2 or RDNA3 card");
+    const auto enabled = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value && std::strcmp(value, "1") == 0;
+    };
+    // The full-batch global H2 workspace tradeoff was measured only on the 12-CU Phoenix APU.
+    h2_prestage_ = kernels::gfx_arch_is(p.gcnArchName, "gfx1103") && enabled("STRATA_RDNA3_H2_PRESTAGE") &&
+                   enabled("STRATA_INKLING_FLASH_H2") && enabled("STRATA_INKLING_LANE_PROB");
     const char* exact = std::getenv("STRATA_RDNA3_EXACT_MULTI");
     const char* mmvq = std::getenv("STRATA_RDNA3_MMVQ");
     rdna3_exact_multi_ = rdna3 && exact && std::strcmp(exact, "1") == 0 && !(mmvq && std::strcmp(mmvq, "0") == 0);
@@ -2041,7 +2050,10 @@ void Inkling2::attention(const Block& b, int n) {
         return;
     }
     // Prompt batches only: a token's answer and short calls keep the plain kernels and their sums.
-    if (flash_ && n >= kStageRows) inkling::attend_flash(a, cs(st_));
+    if (flash_ && n >= kStageRows) {
+        void* prestage = !swa && !hybrid && !c.index && inkling::h2_prestage_shape(pos_, n) ? h2_prestage_scratch_ : nullptr;
+        inkling::attend_flash(a, cs(st_), prestage);
+    }
     else if (decode_ && n < kStageRows) {
         if (exact_window_ && n > 1)
             inkling::attend_verifier(a, chunks_, uses_exact_verifier() ? inkling::verifier_group4_floats()
@@ -2158,6 +2170,29 @@ bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const D
 }
 
 void Inkling2::run_visits(int n) {
+    struct H2Workspace {
+        void*& ptr;
+        cudaError_t release() { return ptr ? cudaFree(std::exchange(ptr, nullptr)) : cudaSuccess; }
+        ~H2Workspace() { release(); }
+    } scratch{h2_prestage_scratch_};
+    if (h2_prestage_ && flash_ && q8() && !v4_ && !k256_ && inkling::h2_prestage_shape(pos_, n)) {
+        // Leave headroom for KV growth and do not trade away experts when the workspace does not fit.
+        constexpr int64_t leave_mib = 2048;
+        constexpr int64_t scratch_mib = inkling::kH2PrestageBytes >> 20;
+        if (vram_free_mib() >= scratch_mib + leave_mib) {
+            void* p = nullptr;
+            const auto e = cudaMalloc(&p, inkling::kH2PrestageBytes);
+            if (e == cudaSuccess) {
+                h2_prestage_scratch_ = p;
+                std::fprintf(stderr, "strata-poly: STRATA_RDNA3_H2_PRESTAGE=1: %lld MiB global H2 workspace\n",
+                             static_cast<long long>(scratch_mib));
+            } else if (e == cudaErrorMemoryAllocation) {
+                (void) cudaGetLastError();   // the stock path needs no extra buffer
+            } else {
+                ck(e, "Inkling H2 workspace");
+            }
+        }
+    }
     // Engine::input already put the projected patches in r_. Only token embeddings take the learned norm.
     const auto norm_text = [&](int first, int count) {
         const size_t at = (size_t) first * kWidth;
@@ -2200,6 +2235,8 @@ void Inkling2::run_visits(int n) {
                        "Inkling draft taps");
         layer(physical(visit_), n);
     }
+    // Free after the last ordered reader, before the next batch can grow KV or reconsider expert placement.
+    ck(scratch.release(), "releasing Inkling H2 workspace");
     const int64_t new_hw = std::max(prev_hw, pos_ + n);
     const int64_t ring_min = swa_plan_.ring_rows > 0 ? std::max<int64_t>(0, new_hw - swa_plan_.ring_rows) : INT64_MAX;
     if (prev_lo != INT64_MAX && prev_lo <= pos_ && pos_ <= prev_hi && swa_plan_.ring_rows > 0) {

@@ -4,13 +4,17 @@ set -euo pipefail
 code=${1:?verified main commit required}
 sha=${2:?qualified binary SHA256 required}
 binary=${3:?qualified strata-poly path required}
+# Unset/0 only changes the packed signs setting; 1 also enables the qualified long-context H2 path.
+prestage=${PREFILL_DEPLOY_H2:-0}
 [[ $code =~ ^[0-9a-f]{40}$ && $sha =~ ^[0-9a-f]{64}$ ]]
+[[ $prestage == 0 || $prestage == 1 ]]
 r=$HOME/.cache/opencode-tmp/opencode/polystrata-runs
 source "$r/rdna3-780m/paths.sh"
 cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
 tag=${code:0:12}
 dst=$HOME/.local/libexec/strata/$tag-gfx1103/strata-poly
 backup=$cfg.before-prefill-iq-signs-$tag
+if [[ $prestage == 1 ]]; then backup=$cfg.before-prefill-h2-$tag; fi
 receipt=$r/rdna3-native-prefill/deploy-$tag
 mkdir -- "$receipt"
 exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8
@@ -78,7 +82,7 @@ rollback() {
 trap rollback EXIT
 trap 'exit 143' HUP TERM INT
 
-"$py" -B - "$cfg" "$prior_path" "$dst" <<'PY'
+"$py" -B - "$cfg" "$prior_path" "$dst" "$prestage" <<'PY'
 import json
 import os
 from pathlib import Path
@@ -88,10 +92,17 @@ import tempfile
 
 p = Path(sys.argv[1])
 j = json.loads(p.read_bytes())
-assert Path(j['exe']).resolve() == Path(sys.argv[2]).resolve()
-assert not any(s in j['args'] for s in ('--dflash2-model', '--draft-model', '--lookup-epoch'))
+if Path(j['exe']).resolve() != Path(sys.argv[2]).resolve():
+    raise SystemExit('service executable changed since rollout began')
+if any(s in j['args'] for s in ('--dflash2-model', '--draft-model', '--lookup-epoch')):
+    raise SystemExit('expected the W1 production config')
 j['exe'] = sys.argv[3]
-j.setdefault('env', {})['STRATA_RDNA3_MMQ_IQ_SIGNS'] = '1'
+env = j.setdefault('env', {})
+env['STRATA_RDNA3_MMQ_IQ_SIGNS'] = '1'
+if sys.argv[4] == '1':
+    if not all(env.get(s) == '1' for s in ('STRATA_INKLING_FLASH', 'STRATA_INKLING_FLASH_H2', 'STRATA_INKLING_LANE_PROB')):
+        raise SystemExit('the qualified H2 rollout requires flash, H2 and lane probabilities')
+    env['STRATA_RDNA3_H2_PRESTAGE'] = '1'
 with tempfile.NamedTemporaryFile(mode='w', dir=p.parent, prefix=p.name + '.', delete=False) as t:
     os.fchmod(t.fileno(), stat.S_IMODE(p.stat().st_mode))
     json.dump(j, t, ensure_ascii=False, indent=2)
@@ -106,6 +117,9 @@ printf '%s  %s\n' "$sha" "/proc/$pid/exe" | sha256sum -c -
 readlink "/proc/$pid/exe" | tee "$receipt/live-exe"
 sha256sum "/proc/$pid/exe" | tee "$receipt/live.sha256"
 tr '\0' '\n' < "/proc/$pid/environ" | grep -Fx 'STRATA_RDNA3_MMQ_IQ_SIGNS=1' > "$receipt/flag"
+if [[ $prestage == 1 ]]; then
+    tr '\0' '\n' < "/proc/$pid/environ" | grep -Fx 'STRATA_RDNA3_H2_PRESTAGE=1' >> "$receipt/flag"
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 check=${PREFILL_HTTP_CHECK:-$here/../rdna3-phase2/http-check.py}
 "$py" -B "$check" "$repo/docs/DETAILS.md" 4096 | tee "$receipt/http-4k.jsonl"

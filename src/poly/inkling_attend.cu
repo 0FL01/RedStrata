@@ -1273,7 +1273,7 @@ bool try_attend_compact_suffix_h2(const Attend& a, V4View v4, float* scratch, cu
     return true;
 }
 
-void attend_flash(const Attend& a, cudaStream_t st) {
+void attend_flash(const Attend& a, cudaStream_t st, void* h2_prestage) {
     if (a.n <= 0) return;
     const dim3 grid(div_up(a.n, kTokens), kKv);
     static const bool lane_prob = [] {
@@ -1312,7 +1312,7 @@ void attend_flash(const Attend& a, cudaStream_t st) {
         return true;
     }();
     if (half && a.k.scales) {
-        attend_flash_h2(a, st);
+        attend_flash_h2(a, st, h2_prestage);
         return;
     }
     if (lean) {

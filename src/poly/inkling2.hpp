@@ -115,6 +115,8 @@ private:
     int floor_ = 0, visit_ = 0, depth_n_ = 0, attend_tiles_ = 0;
     bool loop_layout_ = false;  // inkling2_loop stores physical-layer geometry and per-layer control queries
     bool flash_ = false;    // STRATA_INKLING_FLASH=1 (load_geometry())
+    bool h2_prestage_ = false;
+    void* h2_prestage_scratch_ = nullptr;
     bool decode_ = false;   // STRATA_INKLING_DECODE=1 (load_geometry())
     bool k256_ = false, v4_ = false, v4_scalar_ = false;
     bool suffix_h2_ = false;

@@ -83,6 +83,7 @@ void seal_v4(KvView hot, int ring, uint8_t* packed, uint16_t* scales, int64_t fi
 /// The same in one launch (STRATA_INKLING_FLASH=1, prompt batches): 16 tokens of one K/V group a block, keys 16 at
 /// a time with an online softmax in base 2, FP32 products of the same dequantized values; the order of the sums and
 /// the exponential's rounding differ.
-void attend_flash(const Attend& a, cudaStream_t st);
+// An optional engine-owned gfx1103 staging workspace is only used by eligible H2 calls.
+void attend_flash(const Attend& a, cudaStream_t st, void* h2_prestage = nullptr);
 
 }  // namespace strata::poly::inkling
