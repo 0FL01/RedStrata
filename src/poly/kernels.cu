@@ -1059,6 +1059,71 @@ __global__ void copy2_kernel(const uint32_t* __restrict__ x0, uint32_t* __restri
     else if (i < n0 + n1) y1[i - n0] = x1[i - n0];
 }
 
+#if defined(STRATA_USE_HIP)
+constexpr int kUmaPackThreads = 128;
+constexpr size_t kUmaPackTile = 16 * 1024;
+
+struct UmaPackLayout {
+    uint8_t* stage;
+    size_t gate, up, step, down_at, down, tail;
+    unsigned gate_tiles, up_tiles, down_tiles;
+};
+static_assert(sizeof(PhoenixUmaPack) + sizeof(UmaPackLayout) <= 3584);   // Leave room under 4 KiB of kernargs.
+
+template<class T> __device__ void uma_pack_copy(uint8_t* dst, const uint8_t* src, size_t bytes) {
+    const size_t whole = bytes / sizeof(T);
+    for (size_t i = threadIdx.x; i < whole; i += kUmaPackThreads)
+        reinterpret_cast<T*>(dst)[i] = reinterpret_cast<const T*>(src)[i];
+    for (size_t i = whole * sizeof(T) + threadIdx.x; i < bytes; i += kUmaPackThreads) dst[i] = src[i];
+}
+
+__device__ void uma_pack_clear(uint8_t* dst, size_t bytes) {
+    for (size_t i = threadIdx.x; i < bytes; i += kUmaPackThreads) dst[i] = 0;
+}
+
+__global__ void phoenix_uma_pack_kernel(const PhoenixUmaPack sources, UmaPackLayout layout) {
+    const unsigned e = blockIdx.y;
+    uint8_t* gu = layout.stage + size_t(e) * layout.step;
+    unsigned tile = blockIdx.x;
+    const uint8_t* src;
+    uint8_t* dst;
+    size_t bytes;
+    if (tile < layout.gate_tiles) {
+        src = sources.experts[e].gate;
+        dst = gu;
+        bytes = layout.gate;
+    } else if ((tile -= layout.gate_tiles) < layout.up_tiles) {
+        src = sources.experts[e].up;
+        dst = gu + layout.gate;
+        bytes = layout.up;
+    } else if ((tile -= layout.up_tiles) < layout.down_tiles) {
+        src = sources.experts[e].down;
+        dst = layout.stage + layout.down_at + size_t(e) * layout.down;
+        bytes = layout.down;
+    } else {
+        const size_t gu_bytes = layout.gate + layout.up;
+        uma_pack_clear(gu + gu_bytes, layout.step - gu_bytes);
+        if (e == 0) {
+            const size_t end_gu = size_t(gridDim.y) * layout.step;
+            uma_pack_clear(layout.stage + end_gu, layout.down_at - end_gu);
+            uma_pack_clear(layout.stage + layout.down_at + size_t(gridDim.y) * layout.down, layout.tail);
+        }
+        return;
+    }
+    const size_t offset = size_t(tile) * kUmaPackTile;
+    src += offset;
+    dst += offset;
+    bytes -= offset;
+    if (bytes > kUmaPackTile) bytes = kUmaPackTile;
+    const uintptr_t alignment = reinterpret_cast<uintptr_t>(dst) | reinterpret_cast<uintptr_t>(src);
+    if (alignment % 16 == 0) uma_pack_copy<uint4>(dst, src, bytes);
+    else if (alignment % 8 == 0) uma_pack_copy<uint2>(dst, src, bytes);
+    else if (alignment % 4 == 0) uma_pack_copy<uint32_t>(dst, src, bytes);
+    else if (alignment % 2 == 0) uma_pack_copy<uint16_t>(dst, src, bytes);
+    else uma_pack_copy<uint8_t>(dst, src, bytes);
+}
+#endif
+
 // The sums may be one and the same, so a thread adds its value of each vector in turn.
 __global__ void add_scaled_kernel(ScaledRows rows, int count, int n) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -3426,6 +3491,18 @@ void copy2(const void* x0, void* y0, int n0, const void* x1, void* y1, int n1, v
     if (const cudaError_t e = cudaGetLastError(); e != cudaSuccess)
         throw std::runtime_error(std::string("copy2: ") + cudaGetErrorString(e));
 }
+
+#if defined(STRATA_USE_HIP)
+void phoenix_uma_pack(const PhoenixUmaPack& sources, int count, uint8_t* stage, size_t gate, size_t up,
+                      size_t step, size_t down_at, size_t down, size_t tail, void* stream) {
+    const auto tiles = [](size_t bytes) { return unsigned((bytes + kUmaPackTile - 1) / kUmaPackTile); };
+    const UmaPackLayout layout{stage, gate, up, step, down_at, down, tail, tiles(gate), tiles(up), tiles(down)};
+    const dim3 blocks(layout.gate_tiles + layout.up_tiles + layout.down_tiles + 1, count);
+    phoenix_uma_pack_kernel<<<blocks, kUmaPackThreads, 0, cs(stream)>>>(sources, layout);
+    if (const cudaError_t e = cudaGetLastError(); e != cudaSuccess)
+        throw std::runtime_error(std::string("Phoenix UMA stage pack: ") + cudaGetErrorString(e));
+}
+#endif
 
 void add_scaled(const ScaledRows& rows, int count, int n, void* stream) {
     if (count < 1 || count > 32) throw std::invalid_argument("add_scaled: 1 to 32 vectors");

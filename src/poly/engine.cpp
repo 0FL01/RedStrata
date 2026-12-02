@@ -3338,6 +3338,15 @@ void Engine::load(const Options& o) {
     reset();
     if (const char* v = std::getenv("STRATA_RDNA3_UMA_LIFECYCLE"))
         uma_lifecycle_ = uma_experts_ && looped_ && !pool_ && opt_.expert_swaps == 0 && std::strcmp(v, "1") == 0;
+#if defined(STRATA_USE_HIP)
+    if (const char* v = std::getenv("STRATA_RDNA3_UMA_PACK"); v && std::strcmp(v, "1") == 0 &&
+        uma_experts_ && looped_ && !split_ && !pool_ && opt_.expert_swaps == 0) {
+        cudaDeviceProp prop{};
+        // Only Phoenix has the paired file-vs-resident staging and byte-identical SAVE measurement.
+        if (cudaGetDeviceProperties(&prop, device_) == cudaSuccess) uma_pack_ = kernels::gfx_arch_is(prop.gcnArchName, "gfx1103");
+        else cudaGetLastError();
+    }
+#endif
     std::vector<std::pair<int, int>> outside;
     if (opt_.lock_experts) {
         locked_.assign(layers_.size() * (size_t) n_expert_, 0);
@@ -5146,6 +5155,26 @@ bool Engine::moe_card(Layer& L, int il, int n) {
 void Engine::stage(const Layer& L, const int32_t* experts, int m, void* stream, bool alone) {
     staged_il_ = -1;   // whatever the buffer held
     const size_t step = L.gu_step, down_at = pad((size_t) m * step);
+#if defined(STRATA_USE_HIP)
+    if (uma_pack_ && m > 0 && m <= PhoenixUmaPack::kMost && !L.uma_gu.empty()) {
+        const bool split_gu = L.mixed();
+        const size_t gate = split_gu ? L.gu_bytes : L.gu2(), up = split_gu ? L.u_bytes : 0;
+        if (L.gu_stride == gate && step >= L.gu2() && down_at + (size_t) m * L.d_bytes <= stage_bytes_ + 256) {
+            PhoenixUmaPack sources;
+            int j = 0;
+            for (; j < m; ++j) {
+                const int e = experts[j];
+                if (e < 0 || e >= n_expert_ || L.slot[e] || !L.uma_gu[e] || !L.uma_down[e] ||
+                    (split_gu && !L.uma_up[e])) break;
+                sources.experts[j] = {L.uma_gu[e], split_gu ? L.uma_up[e] : nullptr, L.uma_down[e]};
+            }
+            if (j == m) {
+                phoenix_uma_pack(sources, m, stage_, gate, up, step, down_at, L.d_bytes, kTail, stream);
+                return;
+            }
+        }
+    }
+#endif
     // STRATA_POLY_DIRECT_STAGE: registered experts go from the mapping into the buffer, with no copy by the host; the
     // others (the cache gave them up after the load, or a span was refused) through the pinned buffers, each to its
     // place. The layout is the one below: gate|up of the j-th at j * step, its down at down_at + j * d_bytes.

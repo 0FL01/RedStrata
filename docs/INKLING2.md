@@ -16,6 +16,15 @@ The [separate 8K greedy worker](goals/rdna3-loop-behind/opt-in.md) uses
 pass 1 to **propose**, not commit, and verifies against all three passes.
 It is a native-stdio research profile, not a setting for the ordinary API server.
 
+On integrated RDNA3, `STRATA_RDNA3_UMA_EXPERTS=1` lets W1 read supported nonresident experts
+from registered GGUF pages. With `--expert-swaps 0`, `STRATA_RDNA3_UMA_LIFECYCLE=1` also maps
+experts evicted by KV growth and avoids copying already accessible experts back into slots.
+Moving an expert from CPU to GPU can change greedy output. Keep the prefill CPU-share setting
+with the result: [the Phoenix 198K tool grades](goals/2026-12-02-phoenix-native-uma.md) depended on it.
+`STRATA_RDNA3_UMA_PACK=1` is independent: on the 780M it can gather a whole mapped round into
+the existing prefill stage on the GPU. It does not choose experts, change MMQ layout or make
+an incompletely mapped round direct. Both additional switches are off unless requested.
+
 ## Follow a token through the loop
 
 | Stage | Visits (zero-based, inclusive) | Physical layers | Input at the start of the stage |

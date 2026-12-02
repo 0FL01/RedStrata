@@ -1216,6 +1216,7 @@ protected:
     std::atomic<bool> direct_ready_{false};        ///< direct_ and registered_ are complete
     std::vector<int> bounce_;                      ///< stage(): a call's experts that are not direct_
     bool uma_experts_ = false;                     ///< RDNA3 APU: zero-copy GPU execution of uncached mmap experts
+    bool uma_pack_ = false;                        ///< gather a complete mapped round into the existing MMQ stage
     bool uma_lifecycle_ = false;                   ///< maintain aliases after resident slots move (no follower)
     bool uma_dirty_ = false;                       ///< actual evictions since the last W1 reconciliation
     bool uma_refused_ = false;                     ///< retry incomplete registration after KV gives memory back

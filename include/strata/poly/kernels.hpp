@@ -13,6 +13,17 @@
 
 namespace strata::poly {
 
+#if defined(STRATA_USE_HIP)
+// By-value source table for one mapped-only staging round. A null up is valid only for a fused gate|up packet.
+struct PhoenixUmaPack {
+    static constexpr int kMost = 128;
+    struct Expert { const uint8_t* gate, *up, *down; };
+    Expert experts[kMost] = {};
+};
+void phoenix_uma_pack(const PhoenixUmaPack& sources, int count, uint8_t* stage, size_t gate, size_t up,
+                      size_t step, size_t down_at, size_t down, size_t tail, void* stream);
+#endif
+
 /// y[o] = sum_i w[o * n_in + i] * x[(o / rows_per_x) * n_in + i], o in [0, n_out).  With rows_per_x == n_out it is
 /// a plain matrix-vector product; a smaller value gives each group of rows its own input (the per-head MLA
 /// projections), so a token's x is n_in * n_out / rows_per_x long.
