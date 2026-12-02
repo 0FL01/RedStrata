@@ -35,6 +35,16 @@ def metrics(pid):
         clients[key] = {k: v.strip() for k, v in rows.items()
                         if k.startswith(('drm-memory-', 'drm-resident-', 'drm-shared-'))}
     result['drm'] = list(clients.values())
+    stats = {}
+    for pci in {p.strip() for p, _ in clients if p}:
+        device = Path('/sys/bus/pci/devices') / pci
+        stats[pci] = {k: int((device / f'mem_info_{k}').read_text())
+                      for k in ('vram_used', 'vram_total', 'gtt_used', 'gtt_total')
+                      if (device / f'mem_info_{k}').is_file()}
+    result['card_bytes'] = stats
+    system_pressure = Path('/proc/pressure/memory')
+    if system_pressure.is_file():
+        result['memory_psi'] = system_pressure.read_text().splitlines()
     return result
 
 
@@ -50,6 +60,7 @@ def main():
     p.add_argument('--resave', action='store_true')
     p.add_argument('--save', action='store_true')
     p.add_argument('--branch', action='store_true')
+    p.add_argument('--park-cycle', action='store_true', help='two short turns, then return to the committed tip')
     p.add_argument('--sample-ms', type=int, default=0)
     p.add_argument('--rocprof', type=Path)
     p.add_argument('--engine-extra', nargs=argparse.REMAINDER, default=[])
@@ -161,6 +172,20 @@ def main():
                     assert result['branch']['reused'] == turn, result['branch']
                     if a.save:
                         checkpoint('save_branch', 'SAVE', a.out / 'branch.sve', len(ids) + len(branched) - 1)
+                if a.park_cycle:
+                    # The unrelated 512/768-row prompts are below park_min, so only A needs a parked slot.
+                    assert len(ids) >= 4096
+                    for index, n in enumerate((512, 768), 1):
+                        short = ids[-2*n:-n]
+                        if short[0] == ids[0]:
+                            short[0] = next(x for x in short if x != ids[0])
+                        generate(f'short{index}', short, 1)
+                        assert result[f'short{index}']['reused'] == 0
+                    returned = ids + actual + ids[-16:]
+                    back = generate('return', returned, a.outputs)
+                    assert result['return']['reused'] == len(ids) + len(actual) - 1, result['return']
+                    if a.save:
+                        checkpoint('save_return', 'SAVE', a.out / 'return.sve', len(returned) + len(back) - 1)
             send('QUIT')
             proc.stdin.close()
             assert proc.wait(timeout=45) == 0

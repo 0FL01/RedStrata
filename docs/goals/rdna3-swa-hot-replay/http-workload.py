@@ -124,7 +124,7 @@ class Client:
         if openai:
             body["stream_options"] = {"include_usage": True}
 
-        text, calls = [], {}
+        text, reasoning, calls = [], [], {}
         ttft = first_event = usage = timings = finish = initial_tokens = response_id = None
         terminal = False
         start = time.monotonic()
@@ -143,6 +143,7 @@ class Client:
                             text.append(delta["content"])
                             visible = "text"
                         elif delta.get("reasoning_content"):
+                            reasoning.append(delta["reasoning_content"])
                             visible = "reasoning"
                         for item in delta.get("tool_calls", []):
                             call = calls.setdefault(item["index"], {"id": "", "name": "", "arguments": ""})
@@ -167,6 +168,7 @@ class Client:
                         text.append(delta["text"])
                         visible = "text"
                     elif delta.get("thinking"):
+                        reasoning.append(delta["thinking"])
                         visible = "reasoning"
                     elif delta.get("partial_json"):
                         calls[event["index"]]["arguments"] += delta["partial_json"]
@@ -196,6 +198,7 @@ class Client:
         if prompt <= 0 or not 0 <= reused <= prompt or output < 0:
             raise ValueError(f"invalid token usage: {usage}")
         return {"response_id": response_id, "reply": "".join(text), "calls": [calls[i] for i in sorted(calls)],
+                **({"reasoning": "".join(reasoning)} if self.args.keep_thinking else {}),
                 "finish": finish,
                 "ttft_ms": ttft, "first_event": first_event, "elapsed_ms": elapsed,
                 "prompt_tokens": prompt, "reused_tokens": reused, "fresh_tokens": prompt - reused,
@@ -251,7 +254,7 @@ def emit(record):
 
 
 def run_case(client, args, size):
-    fixture = f"{args.fixture_id}-{size}"
+    fixture = args.fixture_id if args.chain_depth else f"{args.fixture_id}-{size}"
     companion = min(args.companion_tokens, size)
 
     def prefix_probe(log):
@@ -280,6 +283,10 @@ def run_case(client, args, size):
     emit({"type": "case", **meta, "a_calibrated_tokens": a_count, "b_calibrated_tokens": b_count,
           "shared_prefix_floor": shared})
     receipts = []
+
+    def assistant(reply, text=None):
+        return {**turn('assistant', reply['reply'] if text is None else text),
+                **({'reasoning_content': reply['reasoning']} if args.keep_thinking and reply['reasoning'] else {})}
 
     def run(step, history, *, expected=None, floor=0, exact=False, title=False, tool_call=False,
             long_reply=False, counted=None):
@@ -321,7 +328,7 @@ def run_case(client, args, size):
 
     case_start = time.monotonic()
     a_open, _ = run("A.open", a, expected="READY-A", counted=a_count)
-    a_root = a + [turn("assistant", a_open["reply"])]
+    a_root = a + [assistant(a_open)]
     a_floor = max(0, a_count - PREFIX_MARGIN)
     task = a_root + [turn("user", 'Call read_record now with workspace "orchard" then record "release". '
                           "After the tool result, reply with only its verification_code.")]
@@ -332,11 +339,11 @@ def run_case(client, args, size):
         code = "ORCHID-" + str(int(hashlib.sha256(fixture.encode()).hexdigest()[:8], 16) % 9000 + 1000)
         notes = [row.strip() for _, row in zip(range(16), archive(fixture + "-result"))]
         result = json.dumps({"notes": notes, "verification_code": code}, sort_keys=True)
-        task += [{**turn("assistant", call["reply"]), "tool_calls": [canonical]},
+        task += [{**assistant(call), "tool_calls": [canonical]},
                  {**turn("tool", result), "tool_call_id": canonical["id"]}]
         answer, _ = run("A.result", task, expected=code, floor=max(a_floor, call["prompt_tokens"] - PREFIX_MARGIN))
         task_passed = answer["passed"]
-        a_tip = task + [turn("assistant", answer["reply"])]
+        a_tip = task + [assistant(answer)]
         tip_floor = max(a_floor, answer["prompt_tokens"] - PREFIX_MARGIN)
     task_elapsed = elapsed_ms(task_start)
 
@@ -344,7 +351,7 @@ def run_case(client, args, size):
         a_tip += [turn("user", "Write a numbered release-log review checklist of 30 items, at least twelve words "
                        "per item. On the first line give only the verification_code from the tool. Do not call tools.")]
         tail, _ = run("A.extend", a_tip, expected=code, floor=tip_floor, long_reply=True)
-        a_tip += [turn("assistant", tail["reply"])]
+        a_tip += [assistant(tail)]
         tip_floor = max(tip_floor, tail["prompt_tokens"] - PREFIX_MARGIN)
 
     b_open, _ = run("B.open", b, expected="READY-B", floor=shared, counted=b_count)
@@ -356,14 +363,15 @@ def run_case(client, args, size):
     if canonical and len(tail['reply'].split()) > 64:
         words = list(re.finditer(r'\S+', tail['reply']))
         edited = tail['reply'][:words[-40].start()] + ' End of revised checklist.'
-        changed = a_tip[:-1] + [turn('assistant', edited), turn('user', 'Now output only the verification_code.')]
-        revised_count = client.count(changed)
-        run('A.revise-tail', changed, expected=code, floor=max(tip_floor, revised_count - PREFIX_MARGIN - 16),
-            counted=revised_count)
+        changed = a_tip[:-1] + [assistant(tail, edited), turn('user', 'Now output only the verification_code.')]
+        # Anthropic count_tokens does not take synthetic OpenAI reasoning_content.
+        revised_count = client.count(changed) if not args.keep_thinking else None
+        run('A.revise-tail', changed, expected=code,
+            floor=max(tip_floor, (revised_count or 0) - PREFIX_MARGIN - 16), counted=revised_count)
     run("A.rollback", a, expected="READY-A", exact=True, counted=a_count)
     run("A.branch", a_root + [turn("user", "New plan: skip the lookup and reply exactly BRANCH-A.")],
         expected="BRANCH-A", floor=a_floor)
-    run("B.return", b + [turn("assistant", b_open["reply"]), turn("user", "Repeat your initial acknowledgement.")],
+    run("B.return", b + [assistant(b_open), turn("user", "Repeat your initial acknowledgement.")],
         expected="READY-B", floor=max(0, b_count - PREFIX_MARGIN))
 
     keys = ("prompt_tokens", "reused_tokens", "fresh_tokens", "wasted_prefill_floor", "output_tokens", "passed")
@@ -395,12 +403,16 @@ def main():
                         help="primary initial prompt targets (default: 4K 8K 32K 64K 128K 198000)")
     parser.add_argument("--companion-tokens", type=tokens, default=4096, help="B's cap, clamped to A's target")
     parser.add_argument("--fixture-id", default="r3", help="keep this fixed between cache-policy arms")
+    parser.add_argument("--chain-depth", action="store_true", help="let successive depths extend the same input archive")
     parser.add_argument("--effort", choices=("none", "low"), default="low")
     parser.add_argument("--reasoning-budget", type=int, default=48, help="cap thinking in all compared arms")
+    parser.add_argument("--keep-thinking", action="store_true", help="carry reasoning_content in OpenAI history")
     parser.add_argument("--label", default="unlabelled", help="record the server cache policy in JSONL")
     parser.add_argument("--timeout", type=float, default=1800, help="HTTP socket timeout in seconds")
     parser.add_argument("--require-success", action="store_true", help="exit 1 after all cases if any grade failed")
     args = parser.parse_args()
+    if args.keep_thinking and args.api != 'openai':
+        parser.error('--keep-thinking requires the OpenAI history format')
     client = Client(args)
     passed = True
     try:

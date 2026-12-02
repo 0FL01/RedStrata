@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash run-p3.sh UNIQUE_DIR SIZE [off|legacy|hot|d128|d512|auto|spill|opencode ...]
+# Usage: bash run-p3.sh UNIQUE_DIR SIZE[,SIZE...] [off|legacy|hot|d128|d512|auto|spill|opencode ...]
 set -euo pipefail
 umask 077
 r=$HOME/.cache/opencode-tmp/opencode/polystrata-runs
@@ -7,6 +7,7 @@ source "$r/rdna3-780m/paths.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 out=$r/rdna3-swa-hot/${1:?unique output name required}
 size=${2:?context size required}; shift 2
+IFS=, read -r -a sizes <<< "$size"
 release=$r/rdna3-native-prefill/release-04
 guard=$release/source/rdna2-rnd/scripts/run_guarded.py
 cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
@@ -28,7 +29,9 @@ systemctl --user stop strata
 (( $# )) || set -- off hot legacy
 for arm in "$@"; do
     mode=$arm delta=256 l2=${PHOENIX_L2:-2048}
-    workload=("$py" -B "$out/http-workload.py" --sizes "$size" --label "$arm")
+    workload=("$py" -B "$out/http-workload.py" --sizes "${sizes[@]}" --label "$arm")
+    if (( ${#sizes[@]} > 1 )); then workload+=(--chain-depth); fi
+    if [[ ${PHOENIX_KEEP_THINKING:-0} == 1 ]]; then workload+=(--keep-thinking); fi
     case "$arm" in
         off|hot|legacy|auto) ;;
         d128) mode=hot delta=128 ;;
@@ -44,6 +47,7 @@ for arm in "$@"; do
     "$py" -B "$guard" --output "$out/$arm.guard" -- timeout --kill-after=20s "${PHOENIX_TIMEOUT:-900}s" \
         "$py" -B "$out/serve-workload.py" "$release/source/serve/server.py" "$cfg" "$out/$arm" \
         --mode "$mode" --pack "${PHOENIX_PACK:-1}" --l2 "$l2" --delta "$delta" \
+        --floor "${PHOENIX_FLOOR:-3584}" --budget "${PHOENIX_BUDGET:-4096}" --slots "${PHOENIX_SLOTS:-4}" \
         "${extra[@]}" --command "${workload[@]}"
     tail -1 "$out/$arm/workload.jsonl"
 done

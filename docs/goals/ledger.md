@@ -524,6 +524,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** do not use visible reply lengths as exact native prefix lengths after tool JSON/hidden-reasoning canonicalization. Compare delta intervals and stress the UMA budget at depth before extending the short-context claim.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
+### H-phoenix-scratch-alias — distinguish reclaimed bytes from additional slots
+
+- **Verdict:** fixed-placement memory and state gate passed; uncapped production tradeoff still open.
+- **Conditions:** same gfx1103 compact/packed worker, native 4K W1, diagnostic 7800 MiB expert+KV cap in both arms, 2614 resident + 458 UMA and `--cpu-share 0`.
+- **Result:** **E2E** scratch payload −397.43 MiB and physical worker GTT **−402.00 MiB**, both at READY and after GEN. All 64 greedy IDs and canonical SAVE matched. No supported timing gain in this pair.
+- **Revisit:** `FUND_EXPERTS=0` does not retain scratch savings; compare same-production placement with protected headroom rather than assigning a guessed new expert budget. Require long H2 and post-trim parked-return parity before putting the larger reserve in service.
+- **Evidence:** [Phoenix P4](rdna3-swa-hot-replay/experiments.md#p4-holding-and-spending-uma-headroom).
+
 ### H-recent-only-kv — fast fixed windows failed real tool trajectories
 
 - **Verdict:** rejected.

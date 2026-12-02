@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
+both_compact = sys.argv[2:] == ['--both-compact']
 summary = {}
 for name in 'AB':
     directory = root / name
@@ -18,7 +19,7 @@ for name in 'AB':
             for key, pattern in patterns.items():
                 if pattern in row['Kernel_Name']:
                     times[key].append((int(row['End_Timestamp']) - int(row['Start_Timestamp'])) / 1e6)
-    wanted = 40 if name == 'B' else 0
+    wanted = 40 if both_compact or name == 'B' else 0
     observed = {k: len(v) for k, v in times.items()}
     assert observed == dict(gather=wanted, commit=wanted, h2_prep=8, h2_attention=8), observed
     result = json.loads((directory / 'result.json').read_text())

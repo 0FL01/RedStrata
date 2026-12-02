@@ -44,10 +44,25 @@ EOF
 cd "$work/project"
 printf 'Build report A\nCHECK = cobalt-73\n' > a.txt
 printf 'Build report B\nCHECK = violet-41\n' > b.txt
+if [[ ${PHOENIX_OC_ROWS:-0} != 0 ]]; then
+    python3 -B - "$PHOENIX_OC_ROWS" <<'PY'
+from pathlib import Path
+import random
+import sys
+
+for i, path in enumerate(map(Path, ('a.txt', 'b.txt'))):
+    rng = random.Random(9273 + i)
+    with path.open('a') as f:
+        for line in range(int(sys.argv[1])):
+            print(f'Build {line:05d}: scheduler verified source map, artifact {rng.randrange(10**8):08d}; '
+                  f'checks={rng.randrange(10**4):04d}, status=accepted.', file=f)
+PY
+fi
 oc=${PHOENIX_OPENCODE:-$HOME/.local/bin/opencode}
 run() {
     local name=$1; shift
-    timeout --kill-after=10s 210s "$oc" run --standalone -m phoenix/inkling-2-mini --format json "$@" \
+    /usr/bin/time -p -o "$work/$name.time" timeout --kill-after=10s 210s \
+        "$oc" run --standalone -m phoenix/inkling-2-mini --format json "$@" \
         > "$work/$name.jsonl" 2> "$work/$name.stderr"
 }
 judge() {
@@ -71,4 +86,17 @@ run B 'Use the read tool to open b.txt in the project. Then answer with the exac
 judge B violet-41 read >/dev/null
 run A-return --session "$sid" 'Return the CHECK value from earlier in this session again, without using any tool.'
 test "$(judge A-return cobalt-73 no-need)" = "$sid"
-printf '{"client":"OpenCode","passed":true,"sessions":2,"returned":true}\n'
+python3 -B - "$work" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+results = {}
+for label in ('A', 'B', 'A-return'):
+    rows = (path / f'{label}.jsonl').read_text().splitlines()
+    outputs = [json.loads(s) for s in rows if s.startswith('{')]
+    results[label] = {'seconds': float((path / f'{label}.time').read_text().splitlines()[0].split()[1]),
+                      'steps': [e['part']['tokens'] for e in outputs if e.get('type') == 'step_finish']}
+print(json.dumps(dict(client='OpenCode', passed=True, sessions=2, returned=True, results=results)))
+PY
