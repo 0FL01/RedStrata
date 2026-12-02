@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve.frontend import ChatTemplate, literal_tags, mark_think_literals, unmark_think_literals  # noqa: E402
 from serve.server import (CTX_SLACK, ByteTokenizer, EngineDied, EngineNonFinite, GpuBusy, MockEngine,  # noqa: E402
                           PP_DONE_TAIL, Service,
-                          StrataEngine, api_key_of, engine_args, key_matches, layer_split_value, prompt_progress,
+                          StrataEngine, api_key_of, engine_args, key_matches, layer_split_value, model_settings, prompt_progress,
                           prompt_tokens_seen,
                           request_stats, request_timings, serve, start_failure_hint)
 from types import SimpleNamespace  # noqa: E402
@@ -1806,6 +1806,27 @@ class LastTurn(unittest.TestCase):
         self.assertEqual(self.engine.turn_key(self.tok.encode("plain text")), "")
         ids = self.svc.encode_prompt(self.MSGS, None, {})
         self.assertEqual(StrataEngine("missing-executable", [], lazy=True).turn_key(ids), "")   # no Service's tokens
+
+    def test_inkling_anchor_follows_all_system_openers_only_when_requested(self):
+        class InklingTokens(ByteTokenizer):
+            pre = "inkling2"
+            roles = {"<|message_system|>": 300, "<|message_user|>": 301, "<|message_model|>": 302}
+
+            def encode(self, text, parse_special=False):
+                if parse_special and text in self.roles:
+                    return [self.roles[text]]
+                return super().encode(text, parse_special=parse_special)
+
+        engine = StrataEngine("strata-poly", [], lazy=True)
+        svc = Service(engine, InklingTokens(), ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        # tool declaration, user-supplied system, model effort, then user and assistant
+        ids = [300, *([1] * 50), 300, *([2] * 2200), 300, *([3] * 10), 301, 4, 302]
+        user, model = ids.index(301), ids.index(302)
+        self.assertEqual(engine.turn_key(ids), f" turn_at={model}")
+        svc.apply_settings(model_settings({"exe": "strata-poly", "inkling_first_user_anchor": True}))
+        self.assertEqual(engine.turn_key(ids), f" turn_at={model} sys_at={user}")
+        svc.apply_settings(model_settings({"exe": "strata-poly"}))
+        self.assertEqual(engine.turn_key(ids), f" turn_at={model}")
 
 
 class WarmStart(unittest.TestCase):

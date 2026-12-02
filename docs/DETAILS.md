@@ -935,8 +935,13 @@ print(r.choices[0].message.content)
   reads it when the server starts: 7.9 s for those 14,452 tokens. Claude Code's first request then had 12,288
   tokens in common with the kept start and read the other 4,363 in 3.5 s. A request that comes in during that read
   stops it and goes first (one sent 3 s after the start waited
-  0.5 s), and the part read stays cached. It is off by default because the read keeps the GPU busy at every start,
-  also when no agent comes.
+   0.5 s), and the part read stays cached. It is off by default because the read keeps the GPU busy at every start,
+   also when no agent comes.
+- **Keep Inkling's shared system and tool prefix (opt-in).** With `"inkling_first_user_anchor": true` in the
+  model config, the server can pin the prompt before its first user role, when that prefix is at least 2,048 tokens.
+  Inkling can put several system roles before the user, so the second role need not be the end of the shared prefix.
+  This applies to one unbatched `strata-poly` worker without an explicit draft, lookup-epoch, multi-token window or
+  layer split. It changes the cache mark, not prompt rendering or `warm_start`. The old rule remains the default.
 - **Streaming.** With `"stream": true` everything arrives as it is made: the thinking, the answer, and tool calls
   (the tool's name first, then its arguments piece by piece, like OpenAI and Anthropic do). While the model reads a
   long prompt the stream sends keep-alives, so agents do not time out; the server window prints progress every

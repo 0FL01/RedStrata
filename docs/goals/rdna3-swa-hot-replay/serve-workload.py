@@ -103,11 +103,13 @@ def main():
     parser.add_argument('--floor', type=int, default=3584)
     parser.add_argument('--delta', type=int, default=256)
     parser.add_argument('--checkpoints', type=int, default=8)
+    parser.add_argument('--cpu-share', type=float, help='fix the prefill CPU share for ID comparisons')
     parser.add_argument('--background-mib', type=int, default=0, help='bounded resident host-memory proxy, no browser')
     parser.add_argument('--pack', type=int, choices=(0, 1), default=0)
     parser.add_argument('--engine', type=Path)
     parser.add_argument('--token-trace', action='store_true')
     parser.add_argument('--inkling-user-anchor', action='store_true', help='private first-user anchor experiment')
+    parser.add_argument('--native-user-anchor', type=int, choices=(0, 1), help='set the candidate server config key')
     parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
     a = parser.parse_args()
     if not 0 <= a.background_mib <= 3072:
@@ -128,6 +130,8 @@ def main():
            '--conversation-cache-slots': a.slots, '--conversation-cache-l2-mib': a.l2,
            '--conversation-cache-min-free-mib': a.floor, '--swa-delta-every': a.delta,
            '--prompt-cache': a.checkpoints}
+    if a.cpu_share is not None:
+        opt['--cpu-share'] = a.cpu_share
     args = iter(cfg['args'])
     keep = []
     for x in args:
@@ -141,6 +145,8 @@ def main():
     if a.mode in ('hot', 'legacy', 'off'):
         keep.append('--hot-cache' if a.mode == 'hot' else '--no-hot-cache')
     cfg['args'] = keep
+    if a.native_user_anchor is not None:
+        cfg['inkling_first_user_anchor'] = bool(a.native_user_anchor)
     cfg['env'].update(STRATA_INKLING_COMPACT_SWA='1', STRATA_INKLING_STATE_PACK=str(a.pack),
                       STRATA_POLY_DIRECT_STAGE=str(a.pack))
     cfg.update(host='127.0.0.1', port=a.port, open_browser=False, log=str(a.out / 'engine.log'))

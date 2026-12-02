@@ -809,6 +809,7 @@ class StrataEngine:
     last_err = None                      # #997: an ERR that was its last stdout line (death_note says it)
     batch = 0                            # --batch: the engine's batch slots (0: one request at a time)
     turn_ids = frozenset()               # Service: the tokens that open a chat turn (turn_key()); survives restart()
+    inkling_prefix_end_token: int | None = None  # opt-in: the first user opener follows all system/tool blocks
     # Service: the tokens the engine itself ends a reply on (its default --eos-ids); survives restart().  A slot request
     # whose last token is one of them has its BDONE right behind it.  EOS_IDS is ChatML's: a Gemma reply ending at
     # <turn|> was taken for a consumer that left early, and the slot went down the BSTOP path (#1994, #1603).
@@ -1308,9 +1309,13 @@ class StrataEngine:
         """`turn_at=POS`: where the prompt's last turn begins (its last token of turn_ids), and `sys_at=POS`:
         where the first turn (system prompt + tools) ends when >= 2048 tokens so hot session cache can pin it."""
         at = next((i for i in range(len(ids) - 1, 0, -1) if ids[i] in self.turn_ids), None)
-        opens = (i for i, t in enumerate(ids) if t in self.turn_ids)
-        next(opens, None)
-        sys_end = next(opens, None)
+        prefix_end = self.inkling_prefix_end_token
+        if prefix_end is not None and not getattr(self, "batch", 0):
+            sys_end = next((i for i, t in enumerate(ids) if t == prefix_end), None)
+        else:
+            opens = (i for i, t in enumerate(ids) if t in self.turn_ids)
+            next(opens, None)
+            sys_end = next(opens, None)
         out = f" turn_at={at}" if at is not None else ""
         if sys_end is not None and sys_end >= WARM_MIN_TOKENS:
             out += f" sys_at={sys_end}"
@@ -3770,6 +3775,16 @@ class Service:
         for key, value in settings.items():
             if key == "aliases":
                 self.set_aliases(value)
+            elif key == "inkling_first_user_anchor":
+                if isinstance(self.engine, StrataEngine):
+                    args = self.engine.spawn[1]
+                    excluded = {"--draft-model", "--dflash2-model", "--lookup-epoch", "--layer-split"}
+                    window = next((value for key, value in zip(reversed(args[:-1]), reversed(args[1:]))
+                                   if key == "--window"), "1")
+                    ids = (self.tok.encode("<|message_user|>", parse_special=True)
+                           if value and self.call_format == "inkling" and window == "1" and not excluded.intersection(args)
+                           else [])
+                    self.engine.inkling_prefix_end_token = ids[0] if len(ids) == 1 else None
             else:
                 setattr(self, key, value)
 
@@ -7495,6 +7510,7 @@ def model_settings(cfg: dict, overrides: dict | None = None) -> dict:
         "anthropic_think_unasked": mode == "model",
         "tool_call_recovery": flag("tool_call_recovery"),                    # opt-in: see OutputParser's recover
         "warm_start": flag("warm_start"),                                    # opt-in: see Service.start_warm
+        "inkling_first_user_anchor": flag("inkling_first_user_anchor") and poly_engine(cfg),
         "repeat_stop_tokens": rs,
         "reasoning_budget_tokens": budget if budget is not None else 0,
         "reasoning_loop_recovery": loops,
