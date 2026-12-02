@@ -81,6 +81,17 @@ disk RESTORE followed by SAVE took **4.308 → 3.933 s**, including file I/O, wi
 A pinned copy through a separate CPU buffer was slower on Phoenix. See the
 [Phoenix SWA and state-transfer runs](goals/rdna3-swa-hot-replay/experiments.md) for conditions and rollback.
 
+### Hot session replay on Phoenix
+
+With dense Q8_0 and the above switches, the measured short-session profile used `--hot-cache`,
+`--conversation-cache-mib 4096`, `--conversation-cache-slots 4`, `--conversation-cache-l2-mib 2048`,
+`--conversation-cache-min-free-mib 3584`, `--swa-delta-every 256` and `--prompt-cache 8`. The graded 4K
+HTTP fixture read about **9,000 fewer prompt IDs** than with parking off, and the parked return went from
+**20.7 to 5.0 s** to the first streamed output. Native full-tip and rollback checks matched saved bytes.
+A real two-session OpenCode probe also returned to its prior tool answer. This budget was qualified for
+the measured short workloads, not peak memory at the 200,000-token limit. See the
+[hot replay evidence](goals/rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
+
 ### Wave32 routed slots and opt-in multi-token verification
 
 `STRATA_RDNA3_Q2_SLOTS=1` keeps the Q2_0 down slot's original sum order while moving the partials
