@@ -856,7 +856,7 @@ slots already on, RX 6700 XT, Bartowski Q4_0 and Q8_0 KV, median decode rose fro
 2K, 47.64 to 48.52 at 4K, and 46.04 to 47.10 at 16K (320 forced tokens per run, eight adjacent pairs in all).
 On a restored 64K prefix, the two 96-token greedy pairs had gains of 3.55% and 1.60%; all token IDs matched.
 
-`STRATA_INKLING_BATCH_KV_RELEASE=1` (opt-in, RDNA2, VRAM pool off) waits for free-memory accounting once
+`STRATA_INKLING_BATCH_KV_RELEASE=1` (opt-in, RDNA2 or gfx1103, VRAM pool off) waits for free-memory accounting once
 after a KV trim, instead of once per KV region. The device barrier, release/remap operations, retained
 addresses, KV policy and subsequent expert-cache refill stay on their existing paths. The wait allows at
 most 100 one-millisecond sleeps; scheduler and API time can make it longer than 100 ms. Other releases keep
@@ -871,6 +871,12 @@ positive. Clocks were not locked and expert placement was adaptive. The first 32
 on average, within its 0.11% A/A drift. This is a context-shrink improvement, not a steady 8K speed claim.
 No GPU kernel or format changes: the complete HIP fatbin matches `914336f6`. Checkpoint rewind/full-read
 checks used fixed placement separately; unfrozen placement is not a bitwise numerical control.
+
+On the Radeon 780M, GSQ-RCO-IQ3_S, after a 63,488-token restore and two unrelated short requests,
+the 768-token request released 1,020 MiB. Its mean native time to first token fell from **7.209 to
+3.532 s**, installed W1 vs the port in mirrored order. All 24 output IDs and expert refill counts
+matched; returning to the parked long dialog also preserved the SAVE bytes. No steady decode
+speedup is implied. [Phoenix qualification](goals/2026-12-02-rdna2-ports-phoenix.md).
 
 `STRATA_HIP_SMALL_GEMM_2X2=1` (opt-in, RDNA2) runs the small FP32 projections with four outputs per thread
 and the existing K64 prefetch order. It applies only to single-group products with at least 512 rows and

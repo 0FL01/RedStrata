@@ -1416,8 +1416,10 @@ size_t Engine::trim_card_kv(int64_t end) {
         const char* asked = std::getenv("STRATA_INKLING_BATCH_KV_RELEASE");
         if (asked && asked[0] == '1' && asked[1] == '\0') {
             cudaDeviceProp prop = {};
+            // On the 780M each Q8 global plane reached the 100-poll limit after a 64K turn.
+            // Other RDNA3 devices have not been qualified for this accounting/placement trade.
             if (cudaGetDeviceProperties(&prop, device_) == cudaSuccess &&
-                kernels::gfx_arch_is_rdna2(prop.gcnArchName))
+                (kernels::gfx_arch_is_rdna2(prop.gcnArchName) || kernels::gfx_arch_is(prop.gcnArchName, "gfx1103")))
                 batch = cudaMemGetInfo(&free_before, &total_b) == cudaSuccess;
         }
     }
@@ -1438,7 +1440,7 @@ size_t Engine::trim_card_kv(int64_t end) {
             (void) cudaMemGetInfo(&free_after, &total_b);
         }
         static const int logged = std::fputs(
-            "strata-poly: STRATA_INKLING_BATCH_KV_RELEASE=1: batch KV release polling on RDNA2; "
+            "strata-poly: STRATA_INKLING_BATCH_KV_RELEASE=1: batch KV release polling; "
             "at most 100 one-millisecond sleeps\n", stderr);
         (void) logged;
     }
