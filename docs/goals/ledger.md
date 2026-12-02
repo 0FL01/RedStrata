@@ -539,6 +539,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** rebuilt gfx1103 production ELF, host-only 2 GiB proxy, six slots, 6144 MiB admission floor, D256; four guarded single-pass 8K arms, all 11 grades passed.
 - **Result:** **E2E** 1536/1024 and 4096/2048 both reused 64,328 IDs and wrote essentially nothing, with the same ~1209 MiB peak anon RSS. 4096/768 saved only ~22 MiB RSS at 8K but wrote 47 MB; 1024/768 dropped 1,804 B reuse and B TTFT rose 1.18→7.96 s. The floor did not bind. No claim about actual browser interactivity.
 - **Follow-up:** 1280/1024 also matched 64,328 at 8K without spill. At 32K, 4096/1024 and 4096/2048 reused the same 229,785; 1024 cut peak worker anon by 332 MiB and had essentially equal TTFT but wrote 561.5 MB per 11-request fixture versus ~0 MB.
+- **64K actual client:** 4096/1024 with the proxy reused 65,437 +22 fresh on A return, 6.70 s client wall, but wrote 2.53 GB for the task/title/return sequence. A lower L2 quota is not a hard cap on working set or total RSS.
 - **Revisit:** measure L2=1536 at 32K, same 4096 logical. 1–1.5 GiB total cannot cover the proved deep-session footprint. Retain scratch-alias headroom rather than spending it on experts; a pressure floor is not an allocation reservation.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
