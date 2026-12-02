@@ -103,6 +103,62 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** fresh same-day A/A and untraced mirrored pairs on the actual workload. The observed 1.62% is not a universal noise ceiling or a controlled cold/warm causal result.
 - **Evidence:** [baseline review](arch-decode-recon/review-baseline.md), [trace review](arch-decode-recon/review-architecture.md).
 
+### H-zen4-dflash-attention — CPU GQA tiling helps, but GPU BF16 WMMA is faster
+
+- **Verdict:** partial; measured 8K option, not a serving rollout.
+- **Conditions:** Ryzen 7 7840HS/Radeon 780M `gfx1103`, real GSQ-RCO-IQ3_S target with Q4_K-mixed draft, fixed 2,468 resident experts, greedy 128 IDs, packed head held constant.
+- **Result:** **E2E** FP32 GPU **18.04–18.15 tok/s**, six CPU GQA groups and two GPU groups **18.46**, split-key GPU BF16 WMMA **18.77**. Proposal medians **21.80–22.07 → 18.69 / 16.63 ms**. All IDs and **78/144** acceptance match. CPU-only attention reaches **18.37**, not the best cooperative result. Real single-layer attention oracle relative L2 at most **0.00236** for the measured BF16 variants.
+- **Why:** Widening the CPU query tile shares the transposed K/V loads and shrinks CPU work+join **1.04→0.71 ms/layer**; it still has a host/GPU join. WMMA keeps all groups on device and only merges split-key softmax state. Proof is conditional on the tested proposal/window/placement.
+- **Revisit:** use compact committed BF16 rings, compare same placement and same physical reserve separately, and reprofile the now smaller proposer. Do not infer a production win from an 8K throughput result with >2× W1's p90 gap.
+- **Evidence:** [Phoenix P1](zen4-rdna3-cooperative/experiments.md#p1-cpugpu-attention-versus-gpu-bf16-wmma).
+
+### H-dflash-wmma-compact-ring — round committed draft KV once, not per proposal
+
+- **Verdict:** accepted opt-in draft mechanism; not a W1 or production policy claim.
+- **Conditions:** same Phoenix exact W4 mechanism, 4K/8K, 128 IDs, packed Q5_K draft head, 2,468 resident experts at fixed placement.
+- **Result:** **E2E** 8K FP32 → WMMA/FP32 ring → WMMA/BF16 ring proposal **21.74 → 16.58 → 16.04 ms**, decode **18.14 → 18.80 → 18.83 tok/s**. Compact ring saves **40 MiB**, restores **14** experts at fixed reserve and gives **18.87 tok/s**. All 128 IDs and 78/144 accepts match at 8K. At 4K WMMA changes proposals/acceptance while emitted IDs match. **TRACE** compact WMMA attention **1.62 ms** vs FP32 **7.64–7.98 ms** per actual K3 round.
+- **Why:** reuse matrix-core GQA tiles and avoid reading FP32/rounding each committed K/V value again. It does not reduce dominant target verifier work or guarantee lower wire p90 than W1.
+- **Evidence:** [Phoenix compact ring](zen4-rdna3-cooperative/experiments.md#p1-compact-gpu-bf16-ring).
+
+### H-dflash-packed-q5-head — a small exact full-head win at K3
+
+- **Verdict:** accepted opt-in; scope is the draft projection, not the full decoder cadence.
+- **Conditions:** same Phoenix real Q5_K, mixed Q4_K drafter, fixed K3, Q8_1 bytes unchanged.
+- **Result:** **TRACE** 4K head **5.913 → 4.986 ms** median plus **0.002 ms** pack. Actual hidden inputs match all **600,174** FP32 output bits. **E2E** 8K with compact WMMA and equal placement: proposal **16.97 → 16.04 ms**, throughput **18.72 → 18.87**, same 128 IDs and 78/144 acceptance. The initial standalone ABBA had weaker E2E signal.
+- **Evidence:** [Phoenix P2](zen4-rdna3-cooperative/experiments.md#p2-packed-q5_k-head).
+
+### H-zen4-q5-split — exact small vocabulary partition can overlap the GPU head
+
+- **Verdict:** partial; native leaf positive, live proposal pending.
+- **Conditions:** Phoenix AVX-512 VNNI + gfx1103, actual draft Q8_1 activation bytes (K3), raw real Q5_K head, physical-core workers, pinned handoff and partition-local top-16 merge included.
+- **Result:** **MICRO** eight-core all GPU **5.984 → 4.847 ms** at 8% CPU; four-core **6.667 → 5.317 ms** at 16% CPU. Full CPU matches all 600,174 GPU FP32 output bits; every split matches all 48 ordered candidate ID/score pairs. Effective joined throughput at eight cores **53.0 → 65.4 GB/s**; 12% CPU reduces the same-size GPU suffix rate **13.7%** and is slower than 8% CPU.
+- **Revisit:** actual inference with per-round ranks, affinity/energy costs and verifier timing. Resident CPU prefix can benefit from repeated weights; flush/warm evidence must be distinguished from rotating real rounds.
+- **Evidence:** [Phoenix P2](zen4-rdna3-cooperative/experiments.md#p2-packed-q5_k-head).
+
+### H-dflash-committed-top-shortlist — committed target candidates restore paid rounds in replay
+
+- **Verdict:** partial; quality replay, no live sparse head timing yet.
+- **Conditions:** same Phoenix exact W1 history, 126 real proposal anchors at each of 4K/8K, Q5_K head and original sequential top-16 correction. Target top-k comes from rows committed before the proposed tokens.
+- **Result:** **SIM** static prompt 1,316 at 8K is **74/156** accepted/offered vs dense **78/144**. Cap 1,316 with the last eight committed top-128 lists plus context restores **78/144** at 8K and dense **87/120** at 4K. Full proposal sequences still change on some anchors. 938 with the same dynamic policy pays two extra rounds at 8K.
+- **Revisit:** actual measured top-k collection and indexed Q5_K path, accounting for shared memory, cycling candidate admission, producer/consumer overlap, and held-out workload acceptance.
+- **Evidence:** [Phoenix P4](zen4-rdna3-cooperative/experiments.md#p4-dynamic-vocabulary-admission-on-real-proposal-tapes).
+
+### H-zen4-draft-vnni-small-m — decode-once wins CPU leaves before the GPU handoff
+
+- **Verdict:** partial; CPU leaves qualify against CPU ggml, not a split projection yet.
+- **Conditions:** Ryzen 7 7840HS, Q4_K-mixed draft, captured real M8 activations, CPU Q8_K, physical cores.
+- **Result:** **MICRO** 8-core Q4_K gate **0.461 → 0.311 ms** with ZMM; Q6_K down **0.457 → 0.331 ms** with YMM. All 73,728 FP32 outputs bitwise equal to native CPU ggml for the tested matrices. Input conversion and handoff are additional costs.
+- **Revisit:** time Q GPU / K+V CPU and gate CPU / up GPU from ready input to joined output; CPU Q8_K is not the GPU Q8_1 tree. Check accepts and output IDs on real trajectories.
+- **Evidence:** [Phoenix P3](zen4-rdna3-cooperative/experiments.md#p3-native-cpu-small-m-projections-on-captured-input).
+
+### H-zen4-cpu-draft-control — full FP32-attention CPU proposal does not compete
+
+- **Verdict:** rejected as a latency replacement for the tested draft; not a finding on BF16 CPU attention or sparse heads.
+- **Conditions:** Ryzen 7 7840HS, pinned physical cores, 2,048 real DFT1 rows at 8K, raw GGUF with native ggml CPU dot, FP32 attention and Q8_K head activations.
+- **Result:** **MICRO** full proposal **85.54/45.52 ms** at 4/8 cores vs **16.04 ms** for the separate GPU E2E proposal. The 8-core CPU attention/head cost **21.59/8.10 ms**. It uses no GPU allocations; actual target expert slots recovered by a live CPU draft were not measured.
+- **Revisit:** contention and actual overlap, or a separately qualified BF16/sparse CPU proposer with measured target residency improvement. An append speedup by itself has less than one millisecond to win on the current GPU path.
+- **Evidence:** [Phoenix P5](zen4-rdna3-cooperative/experiments.md#p5-full-cpu-only-draft-control).
+
 ## Prefill and serial compute
 
 ### H-gfx1103-q2-mmq — one missing down type disabled the whole batched expert layer

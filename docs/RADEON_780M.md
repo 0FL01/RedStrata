@@ -66,6 +66,15 @@ IQ2/IQ3/IQ1_S gate/up and IQ4_NL down matrices; `STRATA_RDNA3_MULTI_QUERY=1` sha
 within a verifier cohort. The [gfx1103 study](goals/2026-12-01-rdna3-exact-multitoken.md) records
 the measured W1 parity, accepted output rates and latency. These are not default serving switches.
 
+`STRATA_DFLASH2_WMMA_BF16=1` enables Wave32 BF16 draft attention and stores the five committed draft
+K/V rings in BF16 rather than FP32. It saves 40 MiB of draft KV. QK and PV use BF16 inputs, while
+the softmax state and matrix accumulators are FP32. This changes proposal arithmetic; the target
+verifier is unchanged. `STRATA_DFLASH2_Q5_HEAD=1` also lets the drafter use the existing packed
+Q5_K head at widths 2–7. It packs the same quantized activation bytes and leaves width one alone.
+Both flags require the opt-in RDNA3 DFlash2 path; they do not enable speculation by themselves.
+See the [Phoenix cooperative draft study](goals/2026-12-02-zen4-rdna3-cooperative.md) for measured
+rates, acceptance and token gaps.
+
 ### Inkling serial decode trace and drafter pilot
 
 Same 7840HS, Fedora and ROCm as above, RedStrata `326e648f`, GSQ-RCO IQ3_S target with its raw Q5_K head.

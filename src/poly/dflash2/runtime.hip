@@ -3,7 +3,7 @@
 #include "runtime.hpp"
 #include "device.hpp"
 #include "kernels.cuh"
-#include "attention_exact.cuh"
+#include "attention_wmma_bf16.cuh"
 #include "q40.cuh"
 #include "native_books.cuh"
 
@@ -137,6 +137,7 @@ struct Matrix {
 struct Layer {
     Matrix q, k, v, o, gate, up, down, d_attn, d_ffn;
     DeviceBuffer<float> attn_norm, ffn_norm, q_norm, k_norm, attn_base, ffn_base, k_ring, v_ring;
+    DeviceBuffer<uint16_t> bf16_k, bf16_v;
 };
 
 void load_f32(DeviceBuffer<float>& to, Tensor from, hipStream_t stream) {
@@ -156,6 +157,7 @@ struct Runtime::Impl {
     DeviceBuffer<float> fusion_norm, out_norm, embd_norm;
     DeviceBuffer<double> freqs;
     DeviceBuffer<uint8_t> quant;
+    DeviceBuffer<uint8_t> q5_head_x;
     DeviceBuffer<float> exact_scores;
     DeviceBuffer<float> concat, fused, x, h, conv_in, delta, q, q_rot, k, k_rot, v, attended, gate, up,
                         logits, gates;
@@ -165,10 +167,14 @@ struct Runtime::Impl {
     int warmup_rows = window;
     int proposal_floor = window;
     bool poisoned = false;
+    bool wmma_attention = false;
 
     Impl(const char* draft_path, const char* target_path, const void* shared_head, bool rdna3)
         : draft(need_path(draft_path)), target(need_path(target_path)) {
         check_model(draft, target);
+        const char* wmma = std::getenv("STRATA_DFLASH2_WMMA_BF16");
+        wmma_attention = rdna3 && wmma && std::strcmp(wmma, "1") == 0;
+        if (wmma_attention) std::fputs("strata-poly: DFlash2 BF16 WMMA attention with compact KV\n", stderr);
         const char* partial = std::getenv("STRATA_DFLASH2_PARTIAL");
         if (partial && std::strcmp(partial, "1") == 0) {
             proposal_floor = 32;
@@ -214,8 +220,13 @@ struct Runtime::Impl {
             f32(l.k_norm, "attn_k_norm.weight", {head_dim});
             f32(l.attn_base, "attn_conv_base", {hidden, 2, 2});
             f32(l.ffn_base, "ffn_conv_base", {hidden, 2, 2});
-            l.k_ring.allocate(window * kv_width);
-            l.v_ring.allocate(window * kv_width);
+            if (wmma_attention) {
+                l.bf16_k.allocate(window * kv_width);
+                l.bf16_v.allocate(window * kv_width);
+            } else {
+                l.k_ring.allocate(window * kv_width);
+                l.v_ring.allocate(window * kv_width);
+            }
         }
 
         double frequencies[head_dim / 2];
@@ -224,6 +235,10 @@ struct Runtime::Impl {
         stream.wait();
 
         quant.allocate(sk::native_q8_1_bytes(4 * hidden, block));
+        const char* packed_head = std::getenv("STRATA_DFLASH2_Q5_HEAD");
+        if (rdna3 && head.type == GGML_TYPE_Q5_K && packed_head && std::strcmp(packed_head, "1") == 0)
+            // The head packs each eight Q8_1 codes into 16 bytes; keep the selector's Q8_1 intact.
+            q5_head_x.allocate(2 * hidden * proposals);
         concat.allocate(block * 4 * hidden);
         for (auto* b : {&fused, &x, &h, &conv_in}) b->allocate(block * hidden);
         for (auto* b : {&q, &q_rot, &attended}) b->allocate(block * q_width);
@@ -296,9 +311,16 @@ struct Runtime::Impl {
                 for (auto& l : layer) {
                     project(l.k, h.get(), k.get(), n);
                     project(l.v, h.get(), v.get(), n);
-                    norm_rope<<<n * kv_heads, head_dim, 0, stream>>>(k.get(), l.k_norm.get(), freqs.get(),
-                                                                   l.k_ring.get(), kv_heads, start, true);
-                    copy_v_ring<<<grid(n * kv_width), threads, 0, stream>>>(v.get(), l.v_ring.get(), n, start);
+                    if (wmma_attention) {
+                        norm_rope<<<n * kv_heads, head_dim, 0, stream>>>(k.get(), l.k_norm.get(), freqs.get(),
+                                                                       k_rot.get(), kv_heads, start, false);
+                        wmma_bf16::store_committed<<<grid(n * kv_width), threads, 0, stream>>>(
+                            k_rot.get(), v.get(), l.bf16_k.get(), l.bf16_v.get(), n, start);
+                    } else {
+                        norm_rope<<<n * kv_heads, head_dim, 0, stream>>>(k.get(), l.k_norm.get(), freqs.get(),
+                                                                       l.k_ring.get(), kv_heads, start, true);
+                        copy_v_ring<<<grid(n * kv_width), threads, 0, stream>>>(v.get(), l.v_ring.get(), n, start);
+                    }
                 }
             }
             barrier(); // The producer can reuse its tap buffers only after this completes.
@@ -342,7 +364,11 @@ struct Runtime::Impl {
                                                                    q_rot.get(), q_heads, int(pos), false);
                 norm_rope<<<block * kv_heads, head_dim, 0, stream>>>(k.get(), l.k_norm.get(), freqs.get(),
                                                                     k_rot.get(), kv_heads, int(pos), false);
-                if (warmup_rows < window) {
+                if (wmma_attention) {
+                    const int first_valid = warmup_rows < window ? int(pos) - warmup_rows : 0;
+                    wmma_bf16::attend(q_rot.get(), l.bf16_k.get(), l.bf16_v.get(), k_rot.get(), v.get(),
+                                     exact_scores.get(), attended.get(), int(pos), first_valid, stream);
+                } else if (warmup_rows < window) {
                     // Earlier circular slots still belong to the previous sequence. Clamp K and V together;
                     // position, RoPE and the eight ephemeral keys keep their absolute coordinates.
                     attend<true><<<block * q_heads, head_dim, 0, stream>>>(q_rot.get(), l.k_ring.get(),
@@ -369,7 +395,11 @@ struct Runtime::Impl {
             }
             rms_norm<<<n, threads, 0, stream>>>(x.get() + hidden, out_norm.get(), h.get(), hidden);
             prepare(h.get(), n, head, selector.quantized());
-            project(head, h.get(), logits.get(), n);
+            if (!q5_head_x.get() ||
+                !sk::native_rdna3_q5_head(head.data, quant.get(), q5_head_x.get(), logits.get(),
+                                         head.in, head.out, n, stream)) {
+                project(head, h.get(), logits.get(), n);
+            }
             project(selector, h.get(), gates.get(), n);
             topk_tiles<<<dim3(tiles, n), threads, 0, stream>>>(logits.get(), tile_top.get());
             topk_merge<<<n, threads, 0, stream>>>(tile_top.get(), top.get());
