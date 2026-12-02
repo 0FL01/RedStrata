@@ -141,7 +141,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** same Phoenix exact W1 history, 126 real proposal anchors at each of 4K/8K, Q5_K head and original sequential top-16 correction. Target top-k comes from rows committed before the proposed tokens.
 - **Result:** **SIM** static prompt 1,316 at 8K is **74/156** accepted/offered vs dense **78/144**. Cap 1,316 with the last eight committed top-128 lists plus context restores **78/144** at 8K and dense **87/120** at 4K. Full proposal sequences still change on some anchors. 938 with the same dynamic policy pays two extra rounds at 8K.
 - **Follow-up:** **E2E** with compact WMMA and the packed head, 8K dense **18.66–18.88 → 19.55–19.59 tok/s**, independent 8K code review **22.86 → 23.72**. Exact target IDs and acceptance at each 8K input; 4K **24.25 → 24.51** with one extra paid round. Original 8K proposal **16.01–16.04 → 11.28 ms** (four CPU jobs). This saves head compute, not weight residency.
-- **Revisit:** same-setting release ABBA, 64K resume, and new distributions before using sparse mode as a default. Admission must draw only from committed target rows.
+- **Release:** **E2E** compact dense **18.84–18.88 → 19.54–19.55 tok/s** with 78/144 and exact 8K IDs. At 64K dense → shortlist **12.12 → 12.35** despite 68/177 → 67/180, with equal IDs; bare W1 is still **14.37 / 71.26 ms p90** vs sparse W4 **175.51 ms p90**. Do not turn it on by default for interactive service.
+- **Revisit:** new distributions and a cheaper target verifier or fewer paid/rejected rows. Admission must draw only from committed target rows.
 - **Evidence:** [Phoenix P4](zen4-rdna3-cooperative/experiments.md#p4-dynamic-vocabulary-admission-on-real-proposal-tapes).
 
 ### H-zen4-draft-vnni-small-m — decode-once wins CPU leaves before the GPU handoff

@@ -1,6 +1,6 @@
 # Goal: Zen4 + RDNA3 cooperative draft execution
 
-Status: active
+Status: complete
 Source: [user request](zen4-rdna3-cooperative/user-request.md) and [initial plan](zen4-rdna3-cooperative/request.md)
 Last updated: 2026-12-02
 
@@ -14,8 +14,8 @@ Make DFlash2 and multi-token Inkling faster on Ryzen 7 7840HS plus Radeon 780M `
 | --- | --- | --- | --- |
 | R1: test cooperative BF16 attention and the specialized head first | P1, P2 | Guarded leaf and E2E comparisons on Phoenix, with real weights and proposal activations; same greedy IDs and placed target between before/after arms. Compare CPU/GPU attention with GPU-only, and GPU head with the current head before considering a CPU partition. | verified, [reports](zen4-rdna3-cooperative/experiments.md) |
 | R2: follow remaining performance evidence | P3–P5 and execution instructions | Use working hypotheses from CPU small-M, dynamic shortlist, CPU draft/overlap and APU contention; record perf and acceptance decisions, and reprofile after material improvements. Keep this plan and the hypothesis ledger current. | verified, [reports](zen4-rdna3-cooperative/experiments.md) |
-| R3: integrate and qualify winners | Final delivery instructions | `origin/main` contains qualified changes; report throughput, acceptance, proposal and verification latency, prefill, long context and memory footprint against relevant controls. | in_progress |
-| R4: production on Phoenix | Final delivery instructions | Build and deploy the qualified binary/configuration, check the actual worker executable and complete HTTP inference. Report remaining bottlenecks and production state; do not activate a losing path merely because a leaf kernel wins. | pending |
+| R3: integrate and qualify winners | Final delivery instructions | `origin/main` contains qualified changes; report throughput, acceptance, proposal and verification latency, prefill, long context and memory footprint against relevant controls. | verified, `62fe1629`, `4bdda283` and [release evidence](zen4-rdna3-cooperative/experiments.md#release-qualification-and-reprofile) |
+| R4: production on Phoenix | Final delivery instructions | Build and deploy the qualified binary/configuration, check the actual worker executable and complete HTTP inference. Report remaining bottlenecks and production state; do not activate a losing path merely because a leaf kernel wins. | verified, [deployment receipt](#completion) |
 
 Constraints: AMD RDNA2/RDNA3 HIP and Inkling only. Guard all measurements; compare token IDs on the same GPU, model, input and greedy settings. Keep the existing default path unless a default change is qualified. At most three subagents concurrently; use `general` for review. Keep raw experiments in the run cache and record reusable evidence in the ledger.
 
@@ -27,13 +27,12 @@ Constraints: AMD RDNA2/RDNA3 HIP and Inkling only. Guard all measurements; compa
 
 ## Current checkpoint
 
-- Closes: R3 publication and R4 verified binary deployment.
-- Next: publish the reviewed request-owned shortlist and verify the bounded opt-in HTTP canary and primary W1 worker. The cleaned release and restored 64K are qualified; W4 still loses to bare W1 at 64K so do not enable speculation by default.
-- Use separate same-placement and same-reserve arms. Check ID parity, proposal offers and accepted rounds separately. Bare W1 is a service speed and token-gap reference, not fixed-placement parity.
+- Closed. The released binary with all three opt-ins passed bounded localhost HTTP inference. The primary Phoenix worker runs the same ELF in the unchanged W1 policy. W4 did not qualify for the primary service.
+- A new cycle needs a different verifier or placement mechanism, or a signal that reduces paid/rejected rows. The already measured CPU splits, no-limit overlap and append-only savings will not close the long-context gap.
 
 ## Current state
 
-- Phoenix has 8 physical cores (SMT pairs `0/1`, `2/3`, …), 1 MiB L2/core and 16 MiB shared L3. CPUID reports AVX-512 BF16, VNNI, VBMI and VBMI2. Production is initially on the `92da40f54f5c-gfx1103` W1 binary.
+- Phoenix has 8 physical cores (SMT pairs `0/1`, `2/3`, …), 1 MiB L2/core and 16 MiB shared L3. CPUID reports AVX-512 BF16, VNNI, VBMI and VBMI2. Production started on the `92da40f54f5c-gfx1103` W1 binary and now runs `4bdda283484c-gfx1103`.
 - Control source starts at `64b1863b`. Both ordinary checkouts are dirty/diverged; use an isolated checkout and isolated run on Phoenix.
 - Prior measured [exact-window results](rdna3-exact-engine/experiments.md): 8K K3 **17.87 tok/s / 148.63 ms p90**, 78/144 accepted, vs bare W1 **17.98 / 56.43 ms**. At 64K the exact K3 path was **11.65 / 188.62 ms** vs W1 **14.45 / 70.62 ms**. ID parity alone did not qualify rollout.
 - First P2 A/B: [receipts and interpretation](zen4-rdna3-cooperative/experiments.md#p2-packed-q5_k-head). Identical IDs and acceptance at equal placement; small proposal reduction at 8K, no established throughput win.
@@ -45,7 +44,7 @@ Constraints: AMD RDNA2/RDNA3 HIP and Inkling only. Guard all measurements; compa
 ## R&D handoff
 
 - Confirmed by previous work: verifier and residency dominate total cost; compare deployment against bare W1 as well as proposer alternatives against loaded W1. Static prompt shortlist lost useful acceptance. The user's cooperative and specialized-head pilot numbers are reported inputs, not reruns from this checkpoint.
-- Check next evidence in Phoenix run `zen4-cooperative/`, using the prior guarded workload and live environment in `rdna3-exact-engine/qualify-whole.sh` and `baseline/live.env`.
+- Evidence is in Phoenix run `zen4-cooperative/`, using the prior guarded workload and live environment in `rdna3-exact-engine/qualify-whole.sh` and `baseline/live.env`. The post-shortlist trace points to target gate/up, IQ4_NL down and long-KV verification, not the remaining proposer head.
 
 ## Checkpoint history
 
@@ -58,7 +57,16 @@ Constraints: AMD RDNA2/RDNA3 HIP and Inkling only. Guard all measurements; compa
 - 2026-12-02: Q/K/V and gate/up independent splits all lose at 8K; CPU branch time alone exceeds the GPU groups. On the full CPU control, 16 SMT threads give **40.05 ms** versus **43.60–44.48 ms** at eight physical threads, still slower than GPU.
 - 2026-12-02: reviewed the tracked shortlist port. Generic gfx11 uses a different FP32 reduction than the concrete gfx1103 VNNI match, so admission now requires a concrete gfx1103 code image and rejects generic/mixed generic images. Offline compile verifies the platform fallback.
 - 2026-12-02: CPU shortlist release exact same-row top-16 check passed (48/48 GPU pairs at both job counts). Final hardware build SHA-256 `8752a2cd808e3a9243faa6bb561cf9bf79da49a584762d632033d3746e58e25a`; the tested and final gfx1103 binaries are byte-identical. Retained the 64K no-rollout decision after reprofile and same-binary requalification.
+- 2026-12-02: published CPU shortlist `4bdda283`; verified bounded opt-in HTTP and replaced only the primary worker executable. Primary W1 mode and config limits remained unchanged.
 
 ## Execution and completion
 
 Profile → hypothesize → temporary experiment → measure → analyze → implement → E2E → commit and push → reset baseline. Keep the plan editable when observations change the next experiment. Stop when no promising falsifiable experiment remains in scope, with all outcomes accounted for and a production receipt in this goal.
+
+## Completion
+
+- Code on `origin/main`: `62fe1629` (compact BF16 WMMA and exact packed Q5_K draft head), `4bdda283` (AVX-512 VNNI CPU shortlist at K3). The opt-ins leave the existing default path unchanged. The source remains in scope for the RDNA3 Inkling proposer; neither the target verifier's arithmetic nor other model paths were changed.
+- Bounded HTTP canary on `127.0.0.1:18081`, 12,288 context, actual opt-ins: `/health` loaded, greedy math returned `4`, and **4,128 prompt IDs / 128 generated IDs** completed. Its worker reported **48 CPU shortlist calls** for the long smoke and was stopped. Receipt `shortlist-http-checked/`.
+- Primary `phoenix-nxm` user `strata.service` is active. Worker PID **591607** at check: `/proc/591607/exe` resolves to `~/.local/libexec/strata/4bdda283484c-gfx1103/strata-poly` and matches SHA-256 **`8752a2cd808e3a9243faa6bb561cf9bf79da49a584762d632033d3746e58e25a`**. On `127.0.0.1:8080`, `/health` reports loaded Inkling at 200,000 configured context, math returned `4`, and HTTP completed **4,128 prompt IDs / 128 output IDs**. The production config keeps the old W1 flags and loads no drafter. Receipt `deploy-4bdda283484c/`.
+- Rollback: `~/.config/strata/inkling2-mini/strata-inkling-2-mini.json.before-zen4-draft-4bdda283484c`; prior ELF `~/.local/libexec/strata/92da40f54f5c-gfx1103/strata-poly`. Only the executable path changed in the primary config.
+- Final guard and diff-scope check: Radeon 780M `gfx1103`, TheRock 7.13, real model/prompt captures, focused tests and same-hardware greedy parity across all qualified comparisons. Exact CPU shortlist row scoring does not imply identical full-head offers; at 4K and 64K acceptance changed. No claim of production DFlash2 speedup under W1, live 200K throughput, sampled-token equivalence, or RDNA2 hardware performance.
