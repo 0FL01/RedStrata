@@ -273,20 +273,26 @@ bool use(int n_in, int n_out, int rows) {
     if (rows < 512 || !((n_in == 2304 && (n_out == 24 || n_out == 32 || n_out == 64)) ||
                         (n_in == 4608 && n_out == 64)))
         return false;
-    static const bool enabled = [] {
+    enum class Target { off, rdna2, phoenix };
+    static const Target target = [] {
         const char* value = std::getenv("STRATA_HIP_SMALL_GEMM_2X2");
-        if (!value || value[0] != '1' || value[1] != '\0') return false;
+        if (!value || value[0] != '1' || value[1] != '\0') return Target::off;
         int device = 0;
         cudaDeviceProp prop{};
         cudaError_t error = cudaGetDevice(&device);
         if (error == cudaSuccess) error = cudaGetDeviceProperties(&prop, device);
         if (error != cudaSuccess)
             throw std::runtime_error(std::string("small GEMM 2x2 device: ") + cudaGetErrorString(error));
-        if (!kernels::gfx_arch_is_rdna2(prop.gcnArchName)) return false;
-        std::fputs("strata-poly: STRATA_HIP_SMALL_GEMM_2X2=1: K64-prefetch 2x2 F32 GEMM on RDNA2 (rows>=512, qualified shapes)\n", stderr);
-        return true;
+        if (kernels::gfx_arch_is_rdna2(prop.gcnArchName)) {
+            std::fputs("strata-poly: STRATA_HIP_SMALL_GEMM_2X2=1: K64-prefetch 2x2 F32 GEMM on RDNA2 (rows>=512, qualified shapes)\n", stderr);
+            return Target::rdna2;
+        }
+        // Only Phoenix has matched-ID measurements on the 2048-row batch and its final 2047-row tail.
+        if (kernels::gfx_arch_is(prop.gcnArchName, "gfx1103")) return Target::phoenix;
+        return Target::off;
     }();
-    return enabled;
+    return target == Target::rdna2 || (target == Target::phoenix && (rows == 2047 || rows == 2048) &&
+                                      !(n_in == 2304 && n_out == 64));
 }
 
 void launch(const float* w, const float* x, float* y, int n_in, int n_out, int rows, cudaStream_t stream) {

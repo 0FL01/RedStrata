@@ -1,0 +1,78 @@
+{
+  "final-ab-4k": {
+    "arms": {
+      "A1": {
+        "prefill_tps": 283.9,
+        "ttft_ms": 14428.065,
+        "decode_tps": 18.41
+      },
+      "B1": {
+        "prefill_tps": 286.3,
+        "ttft_ms": 14306.618,
+        "decode_tps": 18.4
+      },
+      "B2": {
+        "prefill_tps": 285.8,
+        "ttft_ms": 14330.921,
+        "decode_tps": 18.35
+      },
+      "A2": {
+        "prefill_tps": 280.3,
+        "ttft_ms": 14610.499,
+        "decode_tps": 18.39
+      },
+      "stock": {
+        "prefill_tps": 279.9,
+        "ttft_ms": 14632.092,
+        "decode_tps": 18.38
+      }
+    },
+    "ids_sha256": "52d037f857365fe089968c0e09e42a36f25972005d1c95d7b8d3b4736c25c702"
+  },
+  "final-ab-8k": {
+    "arms": {
+      "A1": {
+        "prefill_tps": 264.9,
+        "ttft_ms": 30921.215,
+        "decode_tps": 18.04
+      },
+      "B1": {
+        "prefill_tps": 275.2,
+        "ttft_ms": 29772.192,
+        "decode_tps": 18.03
+      },
+      "B2": {
+        "prefill_tps": 274.6,
+        "ttft_ms": 29837.962,
+        "decode_tps": 18.04
+      },
+      "A2": {
+        "prefill_tps": 269.7,
+        "ttft_ms": 30375.816,
+        "decode_tps": 18.02
+      },
+      "stock": {
+        "prefill_tps": 269.1,
+        "ttft_ms": 30442.561,
+        "decode_tps": 17.99
+      }
+    },
+    "ids_sha256": "ba75340b17616bbd9b4d0b1ad5a6ed2ed297b36e9f914c3ddafdf158addba39a"
+  },
+  "production": {
+    "sha256": "93825a2d7811f29a26cd73c8c39cf61e75f2d1b331db3e2515bd1fad03aac425",
+    "flags": [
+      "STRATA_INKLING_BATCH_KV_RELEASE",
+      "STRATA_HIP_SMALL_GEMM_2X2"
+    ],
+    "model": "inkling-2-mini",
+    "loaded": true,
+    "context": 200000,
+    "path": ".local/libexec/strata/gemm-93825a2d7811-gfx1103/strata-poly",
+    "smoke_answers": [
+      "Paris",
+      "Rome",
+      "Lima"
+    ]
+  }
+}

@@ -164,6 +164,10 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ## Prefill and serial compute
 
+### H-phoenix-small-f32 — restrict the RDNA2 microtile to measured Phoenix batches
+
+- **Accepted, 780M:** `2304→24/32`, `4608→64`, rows 2047/2048, same FP32 FMA order. At 4K, 320 dispatches fell from 622 to 354 ms summed GPU time; 31,973,760 output words matched. Real-model [fresh and live HTTP qualification](2026-12-02-rdna2-ports-phoenix.md#completion): +1.40%/+2.84% prefill at 4K/8K, −1.05% HTTP TTFT at 7750 input IDs. No evidence for shorter batches, other gfx11 devices or serial decode.
+
 ### H-gfx1103-q2-mmq — one missing down type disabled the whole batched expert layer
 
 - **Verdict:** accepted opt-in, not exact to slot prefill.

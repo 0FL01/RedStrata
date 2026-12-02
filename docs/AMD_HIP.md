@@ -878,8 +878,8 @@ the 768-token request released 1,020 MiB. Its mean native time to first token fe
 matched; returning to the parked long dialog also preserved the SAVE bytes. No steady decode
 speedup is implied. [Phoenix qualification](goals/2026-12-02-rdna2-ports-phoenix.md).
 
-`STRATA_HIP_SMALL_GEMM_2X2=1` (opt-in, RDNA2) runs the small FP32 projections with four outputs per thread
-and the existing K64 prefetch order. It applies only to single-group products with at least 512 rows and
+`STRATA_HIP_SMALL_GEMM_2X2=1` (opt-in) runs the small FP32 projections with four outputs per thread
+and the existing K64 prefetch order. On RDNA2 it applies only to single-group products with at least 512 rows and
 shapes 2304 -> {24,32,64} or 4608 -> 64. Other calls, including short rows, keep the old selector. Each
 output keeps the same FP32 FMA order; no new buffers or precision changes. All 141 existing GPU kernels
 retain their machine bytes and resources when this option is off.
@@ -893,6 +893,12 @@ expert placement were not fixed. The separate 8229-token HTTP screen was inconcl
 TTFT, mixed pairs), not a repeatable 8K API speed claim. Kernel tests are bitwise against the old implementation;
 fixed-placement 8K plus eight forced steps match the old printed top-10 traces. The 32/77-row kernel
 experiments were slower and are deliberately excluded by the 512-row gate.
+
+On gfx1103 the same switch admits only single-group `2304→24/32` and `4608→64` at **2047 or
+2048 rows**. On the 780M with GSQ-RCO-IQ3_S, fresh 4K/8K means were **282.10→286.05** and
+**267.30→274.90 prefill tok/s**; all 32 greedy IDs matched per prompt. HTTP TTFT at 7750 prompt
+tokens was **29.526→29.217 s**. It is not a W1 decode kernel or a general RDNA3 default.
+[Phoenix release and limits](goals/2026-12-02-rdna2-ports-phoenix.md).
 
 `STRATA_INKLING_LANE_PROB=1` (opt-in, RDNA2, requires `STRATA_INKLING_FLASH=1`) gives each lane two
 FP32 probabilities and broadcasts them for PV, instead of computing all 16 in every lane. The 16-query,

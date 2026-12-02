@@ -1,16 +1,16 @@
 # RDNA2 transfers to the Phoenix Inkling worker
 
-Status: active. Start: `df5fb6db`, 2026-12-02. Source: “Приступай к итеративной реализации и в случае успеха интеграции и деплой и коммит пуш … в цель вноси, помни план это GPS, а не рельсы”.
+Status: complete. Start: `df5fb6db`, 2026-12-02. Source: “Приступай к итеративной реализации и в случае успеха интеграции и деплой и коммит пуш … в цель вноси, помни план это GPS, а не рельсы”.
 
 ## Contract
 
-- R1 (in progress): implement and measure applicable RDNA2 mechanisms on the Radeon 780M, GSQ-RCO-IQ3_S. Use the actual path and same-day guarded controls; compare time and greedy IDs at the same placement. Keep negative results. Replan from measurements, not from the candidate order.
-- R2 (pending, conditional): integrate and deploy a repeatable end-to-end win on `phoenix-nxm`, preserve rollback and existing defaults elsewhere; verify the installed executable, flags and a loopback request. Push task commits and record the disposition here. No deployment for an isolated kernel win, a changed trajectory or a zero-hit path.
+- R1 (verified): implement and measure applicable RDNA2 mechanisms on the Radeon 780M, GSQ-RCO-IQ3_S. Use the actual path and same-day guarded controls; compare time and greedy IDs at the same placement. Keep negative results. Replan from measurements, not from the candidate order.
+- R2 (verified): integrate and deploy a repeatable end-to-end win on `phoenix-nxm`, preserve rollback and existing defaults elsewhere; verify the installed executable, flags and a loopback request. Push task commits and record the disposition here. No deployment for an isolated kernel win, a changed trajectory or a zero-hit path.
 - Envelope: Inkling HIP host dispatch and kernels, private run tooling, goal/ledger and qualified Phoenix release. No model changes, lifting verifier safety checks or unrelated service changes.
 
-## Current checkpoint
+## Deployment decision
 
-The KV port is deployed. Qualify the small-GEMM release on top against the trim-only worker: 4K/8K untraced, actual kernel substitution, a restored append and the live-placement HTTP workload. Do not mix its prefill delta with KV shrink latency. Previous evidence: [donor conditions](../AMD_HIP.md), [Phoenix prefill](2026-12-02-rdna3-native-prefill.md), [long verifier refusals](rdna3-loop-behind/disk-43.json).
+Ship both opt-ins in the existing Phoenix W1 service. The second release adds the qualified small GEMM path on top of batched KV release. Their savings apply to different work; do not sum them. Keep CPU-dependent verification out. Previous evidence: [donor conditions](../AMD_HIP.md), [Phoenix prefill](2026-12-02-rdna3-native-prefill.md), [long verifier refusals](rdna3-loop-behind/disk-43.json).
 
 ## Evidence
 
@@ -21,3 +21,9 @@ The KV port is deployed. Qualify the small-GEMM release on top against the trim-
 - [200K-configured HTTP pair](phoenix-ports/trim-http.json), fresh prompts 7750 → 430 → 630, live adaptive split, bounded reasoning. All three answers and **66/66 native IDs** matched. The 430-token request trimmed **during the second native GEN** (reasoning-budget continuation), *after* its first streamed text. Thus TTFT moved only **3.787 → 3.742 s**; time to its completed answer moved **9.269 → 5.770 s**. The next no-trim request was slower (**6.321 → 6.483 s**). Both refilled 2621 → 2666 experts. No universal HTTP TTFT claim.
 - **Trim deployment:** `phoenix-ports/trim/deploy-08/deploy.guard` passed, actual worker SHA `894e35a3…` at `~/.local/libexec/strata/trim-894e35a383c0-gfx1103/strata-poly`, `STRATA_INKLING_BATCH_KV_RELEASE=1` in `/proc`, 200K loopback API answered **Lima**. Backup `deploy-08/original.json` in the private run tree; old ELF untouched. To roll back under the common GPU lock, restore the backup to the original config path and restart the user unit `strata`, then check `/health` and the actual worker. No changes to model, reserve, ports or clients.
 - **Small FP32 projections:** [source/build and pilot](phoenix-ports/gemm.md). Actual 4K read: 320 eligible calls, **31,973,760** output words identical. Integrated release uses only `2304→24/32` and `4608→64` at 2047/2048 rows on gfx1103; neither a new quantization nor a new model. A separate 4K rocprof A/B replaced all 320 dispatches, summed GPU time **621.627 → 354.085 ms**. Restored 63,488 + 2,048 new rows, single native comparison **13.225 → 13.023 s TTFT** (not a repeatability claim); 32/32 IDs matched and the resulting **1,234,535,332-byte** SAVE was byte-identical (`98993710abdb2a9240857980c9b233d9de6832801bba201aa0d1c30ec5e66334`).
+- [GEMM HTTP ABBA](phoenix-ports/gemm-http.json): 200K service profile, trim on in **both** arms. At 7750 prompt IDs, TTFT **29.490 / 29.210 / 29.225 / 29.563 s** (means 29.526 → 29.217 s, **−1.05%**); all 66 generated IDs and replies matched in all four tests. The 430/630-prompt requests do not invoke the port: for example mean 630-token TTFT **4.473 → 4.502 s**. Do not count repeat-run fluctuations on those requests as GEMM acceleration.
+
+## Completion
+
+- [Final GEMM ABBA and live identity](phoenix-ports/gemm-final.json): 4K **282.10 → 286.05 tok/s** (+1.40%), 8K **267.30 → 274.90** (+2.84%); 32 identical IDs at each size including comparison to the separate trim-only ELF. Both pairs improved at both sizes; smaller 4K pair (+0.85%) was below A/A spread (1.28%). Decode did not benefit. Guarded `poly_gemm_small_test` passed 22 controls; real-weight parity and the substitution trace exercised the qualified shapes.
+- Production `~/.local/libexec/strata/gemm-93825a2d7811-gfx1103/strata-poly` uses **both** switches. Verified the `/proc` ELF SHA and environment, 200K model readiness and three actual service requests on `127.0.0.1:8080` (7750, 430 and 630 input IDs in the private fixture). The matching prior configuration is backed up as `phoenix-ports/gemm/deploy-09/original.json`, under the Phoenix run root. Revert to it for the trim-only release, or use `trim/deploy-08/original.json` for the pre-port release. Both old binaries retained. No raw prompts, sessions or service credentials in the repository.
