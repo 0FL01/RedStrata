@@ -15,8 +15,10 @@ restore(){ rc=$?; trap - EXIT; systemctl --user start strata; "$py" -B "$D/ready
 systemctl --user stop strata
 for leg do
     bin=$candidate; export STRATA_RDNA3_UMA_LIFECYCLE=0 PHOENIX_UMA_PREFILL=0
-    case $leg in A*) bin=$stock;; O*) :;; D*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; *) exit 2;; esac
+    case $leg in A*) bin=$stock;; O*) :;; D*|M*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; *) exit 2;; esac
     extra=(--vram-reserve-mib 3474 --cpu-share 0); probe=("$py" -B "$D/native-probe.py" "$bin" "$model" "$p" "$out/$leg" --sample-ms 200)
+    # Negative control: no resident slots, W1 can use the entire registered file but MMQ still stages.
+    if [[ $leg == M* ]]; then extra=(--vram-reserve-mib 16384 --cpu-share 0 --ram-experts-mib -1); fi
     seconds=360
     case $kind in
         deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600

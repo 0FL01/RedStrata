@@ -33,6 +33,10 @@ D2 is the incremental baseline. Test the cost of file-backed reads vs device all
 
 ## Rebuild and replay
 
+**Single backing screen:** `backing-01/guard`, [HIP source](phoenix-uma/backing-probe.cu), original GGUF at offset 3,195,926,656, `blk.6.ffn_down_exps.weight` IQ4_NL (128 experts × 1,492,992 bytes), 8 rotations, same checksums both backings. Linear Wave32 device / registered file **78.41 / 75.13 logical GB/s**; indirect M=4 **77.86 / 76.11**. After page touch (22.28 ms), device allocation + H2D took **7.82 + 63.70 ms** vs registration + device alias lookup **11.73 + 0.02 ms**. Not MMQ, DDR counters or an inference win. File access is slightly slower here but close enough to test eliminating physical copies. First isolate the negative control: no resident slots, W1 mapped, MMQ *still staged*, before assigning a gain to a batched reader.
+
+**Deep fixture receipt:** `deep-128-receipt/A/128k` using the original production ELF: restored the 32,159-row valid chat, actually evaluated 98,913 more rows, then saved **131,072 committed rows, 2,375,114,920 bytes**. No guard stop or process swap; prefix ID file SHA `c133402c3b9fb93cd34f2ed6aca41f21dee2fd0024ecbd158b5c1fde3d641952`. This prepares the fixed input, not a deep speed comparison.
+
 On Phoenix source `polystrata-runs/rdna3-780m/paths.sh`. The deployed D2 built **all** `strata-poly` objects from tracked code at `7253b4db` (starting source archive `8e387bd2` plus its engine diff), not by replacing a single object against an old `Engine` layout. Private `phoenix-uma-native/{source,build,d2,configure.log,build-d2.log}`. Build command:
 
 ```bash
