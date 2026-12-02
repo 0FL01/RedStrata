@@ -45,6 +45,8 @@ def metrics(pid):
     system_pressure = Path('/proc/pressure/memory')
     if system_pressure.is_file():
         result['memory_psi'] = system_pressure.read_text().splitlines()
+    result['swap_pages'] = {key: int(value) for key, value in map(str.split, Path('/proc/vmstat').read_text().splitlines())
+                            if key in ('pswpin', 'pswpout')}
     group = next((line[3:] for line in (root / 'cgroup').read_text().splitlines() if line.startswith('0::')), None)
     if group is not None:
         path = Path('/sys/fs/cgroup') / group.lstrip('/')

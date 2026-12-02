@@ -127,3 +127,9 @@ Production можно временно остановить для аппара�
 Приступай.
 
 Hardware host: `phoenix-nxm` (`gfx1103`).
+
+## Follow-up: browser RAM headroom
+
+> учти что там RAM особо много нет и по мимо инференса, будет ещё браузер с фоном работать
+
+The follow-up cited the 8K result where 4352 MiB auto parking did not improve on the fixed 4096 MiB budget, because the B miss was at four slots, and concluded: «так что надо паррето объём».

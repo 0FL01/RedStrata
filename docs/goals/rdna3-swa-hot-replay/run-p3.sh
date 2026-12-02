@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash run-p3.sh UNIQUE_DIR SIZE[,SIZE...] [off|legacy|hot|d128|d512|auto|spill|opencode ...]
+# Usage: bash run-p3.sh UNIQUE_DIR SIZE[,SIZE...] [off|legacy|hot|d128|d512|auto|spill|ram-4g|ram-l2|ram-1.5g|ram-1g|opencode ...]
 set -euo pipefail
 umask 077
 r=$HOME/.cache/opencode-tmp/opencode/polystrata-runs
@@ -28,7 +28,7 @@ systemctl --user stop strata
 
 (( $# )) || set -- off hot legacy
 for arm in "$@"; do
-    mode=$arm delta=256 l2=${PHOENIX_L2:-2048}
+    mode=$arm delta=256 l2=${PHOENIX_L2:-2048} budget=${PHOENIX_BUDGET:-4096}
     workload=("$py" -B "$out/http-workload.py" --sizes "${sizes[@]}" --label "$arm")
     if (( ${#sizes[@]} > 1 )); then workload+=(--chain-depth); fi
     if [[ ${PHOENIX_KEEP_THINKING:-0} == 1 ]]; then workload+=(--keep-thinking); fi
@@ -37,6 +37,15 @@ for arm in "$@"; do
         d128) mode=hot delta=128 ;;
         d512) mode=hot delta=512 ;;
         spill) mode=hot l2=128 ;;
+        ram-4g|ram-l2|ram-1.5g|ram-1g)
+            mode=hot
+            case "$arm" in
+                ram-4g) budget=4096 l2=2048 ;;
+                ram-l2) budget=4096 l2=768 ;;
+                ram-1.5g) budget=1536 l2=1024 ;;
+                ram-1g) budget=1024 l2=768 ;;
+            esac
+            workload+=(--require-success) ;;
         opencode|opencode-off)
             mode=hot; [[ $arm != opencode-off ]] || mode=off
             workload=(bash "$out/opencode-probe.sh") ;;
@@ -49,8 +58,8 @@ for arm in "$@"; do
     "$py" -B "$guard" --output "$out/$arm.guard" -- timeout --kill-after=20s "${PHOENIX_TIMEOUT:-900}s" \
         "$py" -B "$out/serve-workload.py" "$release/source/serve/server.py" "$cfg" "$out/$arm" \
         --mode "$mode" --pack "${PHOENIX_PACK:-1}" --l2 "$l2" --delta "$delta" \
-        --floor "${PHOENIX_FLOOR:-3584}" --budget "${PHOENIX_BUDGET:-4096}" --slots "${PHOENIX_SLOTS:-4}" \
-        --checkpoints "${PHOENIX_CHECKPOINTS:-8}" \
+        --floor "${PHOENIX_FLOOR:-3584}" --budget "$budget" --slots "${PHOENIX_SLOTS:-4}" \
+        --checkpoints "${PHOENIX_CHECKPOINTS:-8}" --background-mib "${PHOENIX_BACKGROUND_MIB:-0}" \
         "${extra[@]}" --command "${workload[@]}"
     tail -1 "$out/$arm/workload.jsonl"
 done

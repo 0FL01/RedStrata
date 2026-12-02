@@ -5,6 +5,7 @@ import argparse
 from functools import wraps
 import importlib.util
 import json
+import mmap
 import os
 from pathlib import Path
 import secrets
@@ -85,6 +86,11 @@ def worker_pid(server, engine):
     raise RuntimeError('server did not start the expected ELF')
 
 
+def touch_pages(buf):
+    for offset in range(0, len(buf), mmap.PAGESIZE):
+        buf[offset] = 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('server', 'config', 'out'):
@@ -97,12 +103,15 @@ def main():
     parser.add_argument('--floor', type=int, default=3584)
     parser.add_argument('--delta', type=int, default=256)
     parser.add_argument('--checkpoints', type=int, default=8)
+    parser.add_argument('--background-mib', type=int, default=0, help='bounded resident host-memory proxy, no browser')
     parser.add_argument('--pack', type=int, choices=(0, 1), default=0)
     parser.add_argument('--engine', type=Path)
     parser.add_argument('--token-trace', action='store_true')
     parser.add_argument('--inkling-user-anchor', action='store_true', help='private first-user anchor experiment')
     parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
     a = parser.parse_args()
+    if not 0 <= a.background_mib <= 3072:
+        parser.error('--background-mib must be between 0 and 3072')
     if not a.port:
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
@@ -148,6 +157,19 @@ def main():
     spec = importlib.util.spec_from_file_location('native_probe', Path(__file__).with_name('native-probe.py'))
     probe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(probe)
+    background = None
+    if a.background_mib:
+        before = probe.metrics(os.getpid())['MemAvailable']
+        # Refuse a new pressure run if even the stopped-service host has too little room to reload the model.
+        if before < (a.background_mib + a.floor + 12 * 1024) * 1024:
+            raise RuntimeError('not enough host headroom for the requested background proxy')
+        background = mmap.mmap(-1, a.background_mib << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+        touch_pages(background)
+        preload = probe.metrics(os.getpid())
+        (a.out / 'background.json').write_text(json.dumps({'requested_mib': a.background_mib,
+                                                          'available_before_kib': before,
+                                                          'available_after_kib': preload['MemAvailable'],
+                                                          'proxy_anon_rss_kib': preload['RssAnon']}) + '\n')
     boot = ([__file__, '--trace-server', str(a.server), str(a.out / 'native-ids.jsonl'), str(int(a.inkling_user_anchor))]
             if a.token_trace or a.inkling_user_anchor else [str(a.server)])
     cmd = [sys.executable, '-B', *boot, '--engine', 'strata', '--config', str(path),
@@ -156,6 +178,13 @@ def main():
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
         stop = threading.Event()
         sampler = None
+        if background is not None:
+            def maintain_background():
+                while not stop.wait(10):
+                    touch_pages(background)
+
+            touch = threading.Thread(target=maintain_background, daemon=True)
+            touch.start()
         try:
             until = time.monotonic() + 60
             while time.monotonic() < until and proc.poll() is None:
@@ -196,6 +225,9 @@ def main():
             stop.set()
             if sampler is not None:
                 sampler.join()
+            if background is not None:
+                touch.join()
+                background.close()
             if proc.poll() is None:
                 proc.send_signal(signal.SIGINT)
                 try:
