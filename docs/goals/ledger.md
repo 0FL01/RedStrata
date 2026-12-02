@@ -782,3 +782,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Why:** low-yield rounds still pay both GPU passes; cadence is worse even when accepted rows/s roughly tie. A cheap pre-proposal gate needs a held-out signal, not confidence computed by the very draft it might skip.
 - **Revisit:** a predictor that actually skips expensive low-yield calls, or a drafter/target change with matched-placement E2E gains on longer contexts. Not another fixed K sweep.
 - **Evidence:** [compact draft and acceptance](rdna3-exact-engine/experiments.md#p4p5-cost-to-the-speculative-consumer).
+### H-phoenix-early-coda — stock-history agreement is not a shallow model grade
+
+- **Conditions:** gfx1103 780M, GSQ-RCO-IQ3_S, dense Q8 KV, W1, greedy, low effort, bounded 2K fixture. Existing six coda layers and full output head; no contrastive guidance.
+- **TRACE:** on 140 aligned rows (logic, Python, first tool call), pass 1/2 predicted the full-depth top ID on **117/140 and 109/140** with canonical KV/conv history. On their own histories, forced to the very same inputs, **104/140 and 98/140**. All canonical logits and final state bytes matched uninterrupted stock at the three checkpoints.
+- **E2E:** truncating both prompt and generation to 1/2 passes solved **0/3** at 192 IDs/turn (all capped), vs **3/3** at depth 3. Not a statement about unlimited-budget quality or about deferred depth. A higher depth did not monotonically improve this quant's canonical-history agreement. Test full-prefill and age-specific K/V publication before inferring the value of deferred work.
+- **Evidence:** [native pilot and scope](2026-12-02-rdna3-loop-behind.md#p1--what-the-next-token-actually-used).

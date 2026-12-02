@@ -1,0 +1,50 @@
+"""Phoenix pilot: shared rendered fixtures and existing safe graders, no model-generated code execution."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tools.inkling_weights import tideglass_quality as q
+
+mode, directory, *args = sys.argv[1:]
+out = Path(directory)
+out.mkdir()
+cfg = json.loads(q.CONFIG.read_text())
+tok = q.Tokenizer.from_dir(Path(cfg['tokenizer']))
+assert tok.encode(q.INKLING_STOP, parse_special=True) == [200006]
+template = q.ChatTemplate(Path(cfg['tokenizer']) / 'chat_template.jinja')
+tasks = json.loads(q.MANIFEST.read_text())['tasks']
+cases = [next(c for c in tasks if c['id'] == k) for k in ('2k-logic-04', '2k-py-05')] + [q.DEBUG[0]]
+effort = 'low'
+if mode == 'render':
+    for i, c in enumerate(cases):
+        norm, tools, kw = q.openai_to_messages(dict(messages=[dict(role='user', content=c['prompt'])],
+            tools=[q.TOOL] if c.get('files') else [], reasoning_effort=effort))
+        ids = tok.encode(template.render(norm, tools=tools, **kw), parse_special=True)
+        (out / f'{i}.ids').write_text(' '.join(map(str, ids)) + '\n')
+elif mode == 'grade':
+    exe, model, depth = args
+    # Do not import RDNA2 launch settings, or share prompt/disk cache between policies.
+    w = q.Worker.__new__(q.Worker)
+    w.home = out
+    w.err = (out / 'stderr').open('w'); w.log = (out / 'wire.jsonl').open('w')
+    cmd = [exe, '--model', model, '--kv', 'q8_0', '--serve', '--window', '1', '--lookup', '0', '--no-draft',
+           '--temperature', '0', '--eos-ids', '200006', '--max-context', '2048', '--prompt-batch', '256',
+           '--vram-reserve-mib', '3474', '--expert-swaps', '0', '--cpu-share', '0', '--threads', '8', '--kv-whole']
+    w.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=w.err, text=True,
+                           env={**os.environ, 'LB_PROBE_DEPTH': depth})
+    try:
+        while not w._line().startswith('READY'):
+            pass
+        q.SAMPLING = 'temperature=0 top_p=1 top_k=0 min_p=0'
+        for c in cases:
+            result = q.task(w, dict(c, max_new_tokens=192), tok, template, 17, effort)
+            if c is q.DEBUG[0] and result['success'] and result['dispatched'] != ['test.log', 'batch.cc']:
+                result.update(success=False, time_to_correct_s=None)
+            (out / (c['id'] + '.json')).write_text(json.dumps(result) + '\n')
+            print(depth, result['id'], result['success'], result['generated_tokens'], result['task_s'], flush=True)
+    finally:
+        if w.close() != 0:
+            raise RuntimeError('worker exited nonzero')
+else:
+    raise ValueError(mode)
