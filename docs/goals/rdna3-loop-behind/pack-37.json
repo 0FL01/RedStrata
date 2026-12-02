@@ -1,0 +1,84 @@
+{
+ "pack-37": {
+  "d0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 28.513,
+   "outputs": 477,
+   "decode_tps": 24.321,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.382,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 9.262,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 13.869,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
+    }
+   }
+  },
+  "d1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 28.325,
+   "outputs": 477,
+   "decode_tps": 24.576,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.337,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 9.167,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 13.821,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
+    }
+   }
+  }
+ }
+}

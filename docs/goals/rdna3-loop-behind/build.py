@@ -120,17 +120,32 @@ def overlay(src):
         after_qkv = '    lin(b.sink, xq, sink_, n);' + text.split('    lin(b.sink, xq, sink_, n);',1)[1].split(split,1)[0]
         diagonal_code = (here / 'diagonal.inc').read_text().replace('/* LB_FINISH_HEAD */', finish).replace('/* LB_ATTENTION */', after_qkv)
         text = text.replace(split, '    if (lb_pause) return;\n' + split)
-        text = text.replace('void Inkling2::run_visits(int n) {', 'static thread_local bool lb_pause;\nstatic thread_local int lb_pack_row=-1;\nvoid Inkling2::run_visits(int n) {')
+        text = text.replace('void Inkling2::run_visits(int n) {', '''static thread_local bool lb_pause;
+static thread_local int lb_pack_row=-1;
+struct LBPackRows { const unsigned* src[6]; unsigned* dst[6]; };
+static __global__ void lb_pack_kernel(LBPackRows p, int dense, int quant) {
+    int j=blockIdx.x*blockDim.x+threadIdx.x, i=blockIdx.y;
+    if(j<(i<3?dense:quant)) p.dst[i][j]=p.src[i][j];
+}
+void Inkling2::run_visits(int n) {''')
         start = '    if (fused(n) && (n == 1 || (exact_window_ && rdna3_exact_multi_)))'
         assert text.count(start)==1
         text = text.replace(start, '''    if (lb_pack_row>=0) {
         const void* src[]={shared,streams==1?shared:kq,streams==1?shared:vq};
         const float* raw[]={xq,xk,xv}; size_t bytes=kernels::native_q8_1_bytes(kWidth);
+        static const bool pack_together=std::atoi(std::getenv("LB_PACK_TOGETHER") ?: "0");
+        LBPackRows p{};
         for(int i=0;i<3;++i) {
             if(!src[i]) throw std::logic_error("packed QKV requires fused Q8 inputs");
-            ck(cudaMemcpyAsync(input_[i]+(4+lb_pack_row)*kWidth,raw[i],kWidth*sizeof(float),cudaMemcpyDeviceToDevice,cs(st_)),"LB dense rows");
-            ck(cudaMemcpyAsync((uint8_t*)s3q8_+(4+i*4+lb_pack_row)*bytes,src[i],bytes,cudaMemcpyDeviceToDevice,cs(st_)),"LB quant rows");
+            p.src[i]=reinterpret_cast<const unsigned*>(raw[i]); p.src[i+3]=static_cast<const unsigned*>(src[i]);
+            p.dst[i]=reinterpret_cast<unsigned*>(input_[i]+(4+lb_pack_row)*kWidth);
+            p.dst[i+3]=reinterpret_cast<unsigned*>((uint8_t*)s3q8_+(4+i*4+lb_pack_row)*bytes);
+            if(!pack_together) {
+                ck(cudaMemcpyAsync(p.dst[i],p.src[i],kWidth*sizeof(float),cudaMemcpyDeviceToDevice,cs(st_)),"LB dense rows");
+                ck(cudaMemcpyAsync(p.dst[i+3],p.src[i+3],bytes,cudaMemcpyDeviceToDevice,cs(st_)),"LB quant rows");
+            }
         }
+        if(pack_together) lb_pack_kernel<<<dim3((kWidth+127)/128,6),128,0,cs(st_)>>>(p,kWidth,bytes/4);
         return;
     }
 ''' + start)
