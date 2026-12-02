@@ -47,6 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [2 Dec: RDNA2 transfers on Phoenix](2026-12-02-rdna2-ports-phoenix.md) | KV release waiting after a context shrink, small FP32 prefill projections and long-context expert placement on the 780M. |
 | [2 Dec: native loop-behind decode on RDNA3](2026-12-02-rdna3-loop-behind.md) | Phoenix: exact recycled P1 + compact proposals installed as a separate 8K greedy worker. Warm repair 22.88 → 21.09 s, same IDs, higher p90. The 200K API stays on W1; the 64K continuation offered zero guesses. |
 | [2 Dec: RDNA3 native SWA compaction and hot replay](2026-12-02-rdna3-swa-hot-replay.md) | Production stabilized on Phoenix; protected headroom and the 4096/1536 MiB hot profile deployed. Further R&D stopped on request. |
 | [2 Dec: RDNA3 native prefill acceleration](2026-12-02-rdna3-native-prefill.md) | Active on Phoenix, Radeon 780M. Starts from the routed MMQ traces and real-weight RECON. |

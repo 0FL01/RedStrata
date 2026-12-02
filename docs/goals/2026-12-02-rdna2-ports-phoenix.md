@@ -1,0 +1,18 @@
+# RDNA2 transfers to the Phoenix Inkling worker
+
+Status: active. Start: `df5fb6db`, 2026-12-02. Source: “Приступай к итеративной реализации и в случае успеха интеграции и деплой и коммит пуш … в цель вноси, помни план это GPS, а не рельсы”.
+
+## Contract
+
+- R1 (in progress): implement and measure applicable RDNA2 mechanisms on the Radeon 780M, GSQ-RCO-IQ3_S. Use the actual path and same-day guarded controls; compare time and greedy IDs at the same placement. Keep negative results. Replan from measurements, not from the candidate order.
+- R2 (pending, conditional): integrate and deploy a repeatable end-to-end win on `phoenix-nxm`, preserve rollback and existing defaults elsewhere; verify the installed executable, flags and a loopback request. Push task commits and record the disposition here. No deployment for an isolated kernel win, a changed trajectory or a zero-hit path.
+- Envelope: Inkling HIP host dispatch and kernels, private run tooling, goal/ledger and qualified Phoenix release. No model changes, lifting verifier safety checks or unrelated service changes.
+
+## Current checkpoint
+
+Qualify the untraced KV port against the installed ELF in mirrored order; include adaptive placement and a 200K-configured fresh-request shrink before deployment. Small GEMM and actual routed expert availability are being checked independently. Previous evidence: [donor conditions](../AMD_HIP.md), [Phoenix prefill](2026-12-02-rdna3-native-prefill.md), [long verifier refusals](rdna3-loop-behind/disk-43.json).
+
+## Evidence
+
+- `ports-trim-02` under Phoenix `polystrata-runs/rdna3-loop-behind/`: same private traced ELF, restored 63,488 rows, generated on 63,489 → 512 → 768 prompt IDs. On the final turn **32** Q8 planes released **1,069,547,520 bytes**; each exhausted 100 sleeps in the legacy loop. With the opt-in port the trim itself fell **3474.84 → 32.02 ms**, final TTFT **7112.78 → 3779.17 ms**, cache refill **2355 → 2691** experts both ways. All 24 greedy IDs and resume lengths matched. This is a traced pair, not deployment qualification. `ports-trim-01` exposed a harness shutdown timeout (stdin must close after QUIT); service restored, timing excluded.
+- [Untraced pilot](phoenix-ports/trim-native.json), `ports-trim-03`: final-turn TTFT ABBA **7014 / 3518 / 3531 / 7022 ms**, 24/24 IDs and refill count equal in all legs. **Not the release artifact**: the inherited private loop-behind build has an older `main.cpp`/`conversations.hpp` than the installed ELF. The final relink must start from `rdna3-swa-hot/final-build-48b48d298a16/build` after comparing its executable byte-for-byte to the service. In the first HTTP fixture the base worker exhausted a 32-token budget in reasoning, so no shrink comparison was made; use bounded reasoning and a larger output budget in both arms.
