@@ -11,6 +11,7 @@ case "$step" in
     hot) checkpoint=hot-cache; switches=() ;;
     elf) checkpoint=final-elf; switches=() ;;
     alias) checkpoint=scratch-headroom; switches=(STRATA_INKLING_SCRATCH_ALIAS) ;;
+    browser) checkpoint=browser-cache; switches=() ;;
     *) exit 2 ;;
 esac
 cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
@@ -132,6 +133,13 @@ assert gtt(a) - gtt(b) == 402 * 1024
 PY
     fi
 fi
+if [[ $step == browser ]]; then
+    engine=$(realpath "${PHOENIX_FINAL_ELF:?installed final ELF required}")
+    sha=${PHOENIX_FINAL_SHA:?qualified SHA required}
+    [[ $sha =~ ^[0-9a-f]{64}$ ]]
+    candidate=$engine candidate_sha=$sha
+    backup=$cfg.before-$checkpoint-${sha:0:12}
+fi
 if [[ $mode == rollout ]]; then systemctl --user is-active --quiet strata; fi
 printf '%s  %s\n' "$sha" "$engine" | sha256sum -c -
 
@@ -178,7 +186,7 @@ PY
 verify() {
     local setting=$1 cg pid expected=$engine hash=$sha
     if [[ $step == elf && $setting == 1 ]]; then expected=$candidate hash=$candidate_sha; fi
-    systemctl --user restart strata || return 1
+    if [[ ${2:-restart} == restart ]]; then systemctl --user restart strata || return 1; fi
     wait_ready || return 1
     cg=$(systemctl --user show strata -p ControlGroup --value) || return 1
     [[ $cg == /* && $cg != / ]] || return 1
@@ -196,12 +204,12 @@ for key in sys.argv[4:]:
     assert env.get(key.encode(), b'0') == sys.argv[2].encode(), key
 for key in ('STRATA_INKLING_FLASH', 'STRATA_INKLING_FLASH_H2', 'STRATA_RDNA3_MMQ_IQ_SIGNS', 'STRATA_RDNA3_H2_PRESTAGE'):
     assert env[key.encode()] == b'1', key
-if sys.argv[3] in ('pack', 'hot', 'elf', 'alias'):
+if sys.argv[3] in ('pack', 'hot', 'elf', 'alias', 'browser'):
     assert env[b'STRATA_INKLING_COMPACT_SWA'] == env[b'STRATA_RDNA3_UMA_EXPERTS'] == b'1'
-if sys.argv[3] in ('hot', 'elf', 'alias'):
+if sys.argv[3] in ('hot', 'elf', 'alias', 'browser'):
     assert env[b'STRATA_INKLING_STATE_PACK'] == env[b'STRATA_POLY_DIRECT_STAGE'] == b'1'
     args = (Path('/proc') / sys.argv[1] / 'cmdline').read_bytes().decode().rstrip('\0').split('\0')
-    want = sys.argv[3] in ('elf', 'alias') or sys.argv[2] == '1'
+    want = sys.argv[3] in ('elf', 'alias', 'browser') or sys.argv[2] == '1'
     assert ('--hot-cache' in args) == want
     policies = {'--conversation-cache-mib': '4096' if want else '0'}
     if want:
@@ -212,6 +220,12 @@ if sys.argv[3] in ('hot', 'elf', 'alias'):
         assert env.get(b'STRATA_INKLING_FUND_EXPERTS', b'0') == b'0'
         policies.update({'--vram-reserve-mib': '3474' if sys.argv[2] == '1' else '3072',
                          '--max-context': '200000', '--prompt-batch': '2048'})
+    if sys.argv[3] == 'browser':
+        assert env[b'STRATA_INKLING_SCRATCH_ALIAS'] == b'1' and env.get(b'STRATA_INKLING_FUND_EXPERTS', b'0') == b'0'
+        policies.update({'--vram-reserve-mib': '3474', '--max-context': '200000', '--prompt-batch': '2048'})
+        if sys.argv[2] == '1':
+            policies.update({'--conversation-cache-slots': '6', '--conversation-cache-l2-mib': '1536',
+                             '--conversation-cache-min-free-mib': '6144'})
     for key, value in policies.items():
         assert args.count(key) == 1 and args[args.index(key)+1] == value, key
     print(f'worker={sys.argv[1]} hot={want} ' + str(policies))
@@ -234,12 +248,13 @@ if [[ $mode == rollback || $mode == restore-config ]]; then
     exit 0
 fi
 
+if [[ $step == browser ]]; then verify 0 current; fi
 test ! -e "$backup"
 cp --reflink=always -a -- "$cfg" "$backup"
 on_failure() {
     local status=$?
     if (( status != 0 )); then
-        if [[ $step == elf || $step == alias ]]; then
+        if [[ $step == elf || $step == alias || $step == browser ]]; then
             systemctl --user stop strata || echo 'Failed to stop candidate service' >&2
             restore_config || echo 'Rollback config restore failed' >&2
         else
@@ -264,9 +279,9 @@ p = Path(sys.argv[1])
 j = json.loads(p.read_bytes())
 assert j['exe'] == sys.argv[2] and j['host'] == '127.0.0.1'
 env = j['env']
-if sys.argv[4] in ('pack', 'hot', 'elf', 'alias'):
+if sys.argv[4] in ('pack', 'hot', 'elf', 'alias', 'browser'):
     assert env['STRATA_INKLING_COMPACT_SWA'] == env['STRATA_RDNA3_UMA_EXPERTS'] == '1'
-if sys.argv[4] in ('hot', 'elf', 'alias'):
+if sys.argv[4] in ('hot', 'elf', 'alias', 'browser'):
     assert env['STRATA_INKLING_STATE_PACK'] == env['STRATA_POLY_DIRECT_STAGE'] == '1'
 if sys.argv[4] == 'elf':
     assert '--hot-cache' in j['args']
@@ -277,6 +292,16 @@ if sys.argv[4] == 'alias':
     i = args.index('--vram-reserve-mib')
     assert args.count('--vram-reserve-mib') == 1 and args[i+1] == '3072'
     args[i+1] = '3474'
+if sys.argv[4] == 'browser':
+    args = j['args']
+    assert '--hot-cache' in args and '--no-hot-cache' not in args
+    assert env['STRATA_INKLING_SCRATCH_ALIAS'] == '1' and env.get('STRATA_INKLING_FUND_EXPERTS', '0') == '0'
+    for key, old, new in (('--conversation-cache-slots', '4', '6'),
+                          ('--conversation-cache-l2-mib', '2048', '1536'),
+                          ('--conversation-cache-min-free-mib', '3584', '6144')):
+        i = args.index(key)
+        assert args.count(key) == 1 and args[i+1] == old, key
+        args[i+1] = new
 if sys.argv[4] == 'hot':
     args = j['args']
     assert '--hot-cache' not in args and '--no-hot-cache' not in args
@@ -301,13 +326,14 @@ PY
 }
 
 check_hot() {
-    local out=$1 engine_log
+    local out=$1 engine_log l2=2048 size=4K
+    if [[ $step == browser ]]; then l2=1536 size=8K; fi
     [[ ! -e $out ]]
     engine_log=$("$py" -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["log"])' "$cfg")
-    tail -n 150 "$engine_log" | grep -F 'hot session cache enabled (forced): parking 4096 MiB, L2 2048 MiB, decode delta every 256 tokens'
+    tail -n 150 "$engine_log" | grep -F "hot session cache enabled (forced): parking 4096 MiB, L2 $l2 MiB, decode delta every 256 tokens"
     "$py" -B "${PHOENIX_HOT_CHECK:?set to http-workload.py}" --base-url http://127.0.0.1:8080 \
-        --sizes 4K --label production --require-success | tee "$out"
-    "$py" -B - "$out" <<'PY'
+        --sizes "$size" --label production --require-success > "$out"
+    "$py" -B - "$out" "$step" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -317,6 +343,9 @@ latest = {r.get('step'): r for r in rows}
 assert latest[None]['task_passed'], latest[None]
 for step in ('A.return', 'A.rollback', 'B.return'):
     assert latest[step]['reused_tokens'] >= 4000, latest[step]
+if sys.argv[2] == 'browser':
+    assert latest['B.return']['fresh_tokens'] <= 64, latest['B.return']
+print(json.dumps(latest[None]))
 PY
 }
 
@@ -329,7 +358,7 @@ if [[ $step == alias ]]; then
     alias_sample 0 after "$(cat "$receipt.0.pid")"
 fi
 activate
-if [[ $step == hot || $step == elf || $step == alias ]]; then
+if [[ $step == hot || $step == elf || $step == alias || $step == browser ]]; then
     receipt=${PHOENIX_HOT_RECEIPT:?receipt filename required}
     check_hot "$receipt"
     if [[ $step == alias ]]; then
