@@ -542,10 +542,11 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-inkling-prefix — pin multi-message system/tool prefixes
 
-- **Verdict:** graded reuse win on the adaptive 32K prototype; opt-in server patch only until fixed-share ID gate.
+- **Verdict:** graded reuse win in both 32K pairs; exact gate not passed, opt-in and off in production.
 - **Conditions:** release serving codec, Phoenix production Inkling tokenizer/template, same tools/system in A and B.
 - **Result:** **E2E** `sys_at=2292` gained 4,584 B reusable rows across two requests at 32K; B.open TTFT 16.32→7.34 s and both arms passed 11/11. A-return reused the same 32,747 with TTFT 9.28→9.76 s. First greedy difference index 6 (189951→162519) on the same cold A.open IDs.
-- **Revisit:** fixed prefill share with the config key off/on, same worker and unchanged renderer. If exactness fails, assess timing and request-shape effects separately from the native rollback correctness already proved. Do not use the first-user fix to hide the independent recent A-tail gap.
+- **Fixed-share confirmation:** identical 17 native input tapes, same extra 4,584 reused rows, all grades pass. Cold A.open and the first ten native segments have exact emissions; first divergence at segment 10, output index 28 (150166→170289) on the same 33,990 input IDs.
+- **Revisit:** isolate the first differing equal-input segment with saved-state and a baseline A/A before selecting a production change. Do not use the first-user fix to hide the independent recent A-tail gap or change the RAM policy on this evidence.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-scratch-alias — distinguish reclaimed bytes from additional slots
