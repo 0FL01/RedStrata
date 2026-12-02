@@ -29,3 +29,10 @@ before copying them into a new, owner-only versioned directory. The private
 rebuild procedure is in [weak-head-guide.md](weak-head-guide.md): use the
 `--warm` form of the relinker for this profile. A new build requires new ID,
 warm-state and timing checks; do not substitute a different ELF under this hash.
+
+**What is pinned:** the installer checks the ELF and ranked vocabulary. The
+launcher checks the model filename, not its contents, and reads the current
+service environment and runtime paths. The qualified GGUF SHA-256 is
+`8a3515374c3cd9b65a1677b17e805bb1e32df8e98756e5f0d2fe1837d62aa4cb`.
+If the model, TheRock libraries or service settings change, check the hash
+and re-run the comparison before relying on these results.

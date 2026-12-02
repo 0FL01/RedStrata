@@ -1,0 +1,429 @@
+[
+  {
+    "arm": "bare",
+    "task_passed": true,
+    "time_to_success_ms": 12014.344,
+    "elapsed_ms": 125718.724,
+    "rows": [
+      {
+        "step": "A.open",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 0,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.call",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 75,
+        "finish": "tool_calls",
+        "reused": 4074,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.result",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 44,
+        "finish": "stop",
+        "reused": 4113,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.extend",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 751,
+        "finish": "length",
+        "reused": 4598,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "B.open",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 2279,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "title",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 0,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.return",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 47,
+        "finish": "stop",
+        "reused": 4651,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.revise-tail",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 49,
+        "finish": "stop",
+        "reused": 4651,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.rollback",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 4074,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.branch",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 57,
+        "finish": "stop",
+        "reused": 4074,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "B.return",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 51,
+        "finish": "stop",
+        "reused": 4092,
+        "accepted": 0,
+        "offered": 0
+      }
+    ]
+  },
+  {
+    "arm": "matched",
+    "task_passed": true,
+    "time_to_success_ms": 13817.708,
+    "elapsed_ms": 118660.29,
+    "rows": [
+      {
+        "step": "A.open",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          33,
+          149922,
+          157329
+        ],
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 0,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.call",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 75,
+        "finish": "tool_calls",
+        "reused": 4074,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.result",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          4,
+          159306,
+          171960
+        ],
+        "emitted": 59,
+        "finish": "stop",
+        "reused": 4113,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.extend",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": [
+          65,
+          165766,
+          171098
+        ],
+        "emitted": 705,
+        "finish": "stop",
+        "reused": 4598,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "B.open",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 2279,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "title",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 0,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.return",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          28,
+          170289,
+          150166
+        ],
+        "emitted": 43,
+        "finish": "stop",
+        "reused": 4651,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.revise-tail",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": null,
+        "emitted": 49,
+        "finish": "stop",
+        "reused": 4651,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.rollback",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 4074,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "A.branch",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 57,
+        "finish": "stop",
+        "reused": 4074,
+        "accepted": 0,
+        "offered": 0
+      },
+      {
+        "step": "B.return",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 51,
+        "finish": "stop",
+        "reused": 4092,
+        "accepted": 0,
+        "offered": 0
+      }
+    ]
+  },
+  {
+    "arm": "all",
+    "task_passed": true,
+    "time_to_success_ms": 11646.899,
+    "elapsed_ms": 117737.832,
+    "rows": [
+      {
+        "step": "A.open",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          33,
+          149922,
+          196980
+        ],
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 0,
+        "accepted": 19,
+        "offered": 20
+      },
+      {
+        "step": "A.call",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 75,
+        "finish": "tool_calls",
+        "reused": 4074,
+        "accepted": 38,
+        "offered": 46
+      },
+      {
+        "step": "A.result",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 44,
+        "finish": "stop",
+        "reused": 4113,
+        "accepted": 18,
+        "offered": 24
+      },
+      {
+        "step": "A.extend",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": [
+          72,
+          189017,
+          153183
+        ],
+        "emitted": 728,
+        "finish": "stop",
+        "reused": 4598,
+        "accepted": 189,
+        "offered": 239
+      },
+      {
+        "step": "B.open",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          46,
+          151481,
+          155911
+        ],
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 2279,
+        "accepted": 21,
+        "offered": 22
+      },
+      {
+        "step": "title",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 0,
+        "accepted": 24,
+        "offered": 26
+      },
+      {
+        "step": "A.return",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          28,
+          170289,
+          150166
+        ],
+        "emitted": 43,
+        "finish": "stop",
+        "reused": 4651,
+        "accepted": 19,
+        "offered": 22
+      },
+      {
+        "step": "A.revise-tail",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          13,
+          151955,
+          149921
+        ],
+        "emitted": 47,
+        "finish": "stop",
+        "reused": 4651,
+        "accepted": 17,
+        "offered": 18
+      },
+      {
+        "step": "A.rollback",
+        "passed": true,
+        "prompt_equal": false,
+        "first_diff": [
+          33,
+          157329,
+          196980
+        ],
+        "emitted": 56,
+        "finish": "stop",
+        "reused": 4074,
+        "accepted": 19,
+        "offered": 20
+      },
+      {
+        "step": "A.branch",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 57,
+        "finish": "stop",
+        "reused": 4074,
+        "accepted": 12,
+        "offered": 17
+      },
+      {
+        "step": "B.return",
+        "passed": true,
+        "prompt_equal": true,
+        "first_diff": null,
+        "emitted": 51,
+        "finish": "stop",
+        "reused": 4092,
+        "accepted": 19,
+        "offered": 24
+      }
+    ]
+  }
+]

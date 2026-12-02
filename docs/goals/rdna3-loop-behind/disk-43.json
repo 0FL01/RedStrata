@@ -1,0 +1,48 @@
+[
+  {
+    "arm": "bare",
+    "restored": 63488,
+    "resaved_bytes": 1198335496,
+    "restore_ms": 2369.6,
+    "ids_sha256": "1a53e6b316e1ce78386d0cc9e53f86f9adbce878820f7ba58499e8f9c4b67486",
+    "generated": 32,
+    "accepted": 0,
+    "offered": 0,
+    "wire_tps": 12.66245856726224,
+    "decode_ms": 2448.3,
+    "reused": 63488,
+    "width_checks": []
+  },
+  {
+    "arm": "matched",
+    "restored": 63488,
+    "resaved_bytes": 1198335496,
+    "restore_ms": 2471.4,
+    "ids_sha256": "1a53e6b316e1ce78386d0cc9e53f86f9adbce878820f7ba58499e8f9c4b67486",
+    "generated": 32,
+    "accepted": 0,
+    "offered": 0,
+    "wire_tps": 12.687261223364464,
+    "decode_ms": 2443.6,
+    "reused": 63488,
+    "width_checks": [
+      "PROFILE_QUAL turn greedy=1 geometry=0 backing_or_context=0 expert_access=0"
+    ]
+  },
+  {
+    "arm": "all",
+    "restored": 63488,
+    "resaved_bytes": 1198335496,
+    "restore_ms": 2507.0,
+    "ids_sha256": "1a53e6b316e1ce78386d0cc9e53f86f9adbce878820f7ba58499e8f9c4b67486",
+    "generated": 32,
+    "accepted": 0,
+    "offered": 0,
+    "wire_tps": 12.759162246309653,
+    "decode_ms": 2429.7,
+    "reused": 63488,
+    "width_checks": [
+      "PROFILE_QUAL turn greedy=1 geometry=0 backing_or_context=2 expert_access=29"
+    ]
+  }
+]

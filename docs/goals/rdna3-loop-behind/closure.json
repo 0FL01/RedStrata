@@ -1,0 +1,87 @@
+{
+  "sha256": {
+    "production": "f8dcfebc36a0888375d76f40a00a35ab92b2c543fedf7db5f1911cc8eb013cbf",
+    "opt_in": "f5312f5fa2d37679d78f609944f062a830088bb0b70547dff62bc011d899b3d1",
+    "ranked_vocab": "1637ae1e2d1bfc6890071f408ebc3b81383c3104b6c48c9d3547e8ca0069cef6",
+    "opt_in_launcher": "25261ed50c9b234be0dead13a3fac91e6e329fe23ec5dbe0d664bcda97d9d63e",
+    "profile_qual": "808e9cc80192b1f446ade0091c8d7dd853dd184e0f141831d3bdf68805b56afb"
+  },
+  "production": {
+    "context": 200000,
+    "loaded": true,
+    "model": "inkling-2-mini",
+    "host": "127.0.0.1",
+    "port": 8080,
+    "native_worker_running": true
+  },
+  "guards": {
+    "warm-30": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "weak-31": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "joint-32": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "reprofile-33": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "prod-check-34": {
+      "stop_reasons": []
+    },
+    "packed-grade-35": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "http-bare-36": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "pack-37": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "profile-38": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "http-live-39": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "opt-in-40": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "explicit-41": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "http-explicit-42": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    },
+    "disk-43": {
+      "stop_reasons": [],
+      "recovery": [],
+      "service_restored": "active"
+    }
+  }
+}

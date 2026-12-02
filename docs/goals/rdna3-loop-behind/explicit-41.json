@@ -1,0 +1,157 @@
+[
+  {
+    "directory": "bare-0",
+    "label": "bare",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 23.048,
+    "p90_gap_ms": 54.486,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 0,
+    "rejected": 0,
+    "first_diff": null,
+    "first_ttft_ms": 6388.76
+  },
+  {
+    "directory": "matched-0",
+    "label": "matched",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 23.088,
+    "p90_gap_ms": 54.678,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 0,
+    "rejected": 0,
+    "first_diff": null,
+    "first_ttft_ms": 6406.87
+  },
+  {
+    "directory": "all-0",
+    "label": "all",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 22.033,
+    "p90_gap_ms": 146.047,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 115,
+    "rejected": 27,
+    "first_diff": null,
+    "first_ttft_ms": 6390.21
+  },
+  {
+    "directory": "matched-8192",
+    "label": "matched",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 23.042,
+    "p90_gap_ms": 54.588,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 0,
+    "rejected": 0,
+    "first_diff": null,
+    "first_ttft_ms": 6354.81
+  },
+  {
+    "directory": "all-8192",
+    "label": "all",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 22.051,
+    "p90_gap_ms": 145.922,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 115,
+    "rejected": 27,
+    "first_diff": null,
+    "first_ttft_ms": 6369.81
+  }
+]
