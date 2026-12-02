@@ -1,0 +1,294 @@
+--- a/poly/engine.cpp
++++ b/poly/engine.cpp
+@@ -622,12 +622,15 @@
+ #endif
+ }
+ 
+-enum class UmaPrefill { off, staged, direct };
++extern "C" void phoenix_uma_require_bounded_mmq();
++
++enum class UmaPrefill { off, staged, prefix, direct };
+ 
+ UmaPrefill uma_prefill_mode() {
+     static const auto mode = [] {
+         const char* value = std::getenv("PHOENIX_UMA_PREFILL");
+         if (value && std::strcmp(value, "1") == 0) return UmaPrefill::direct;
++        if (value && std::strcmp(value, "prefix") == 0) return UmaPrefill::prefix;
+         if (value && std::strcmp(value, "staged") == 0) return UmaPrefill::staged;
+         return UmaPrefill::off;
+     }();
+@@ -647,8 +650,9 @@
+     return reinterpret_cast<const uint8_t*>(s.d + (a - s.a));
+ }
+ 
+-bool uma_gate_type(int type) {
++bool uma_gate_type(int type, bool whole) {
+     switch (type) {
++        case GGML_TYPE_IQ1_S: return whole;
+         case GGML_TYPE_IQ2_XXS: case GGML_TYPE_IQ2_XS: case GGML_TYPE_IQ2_S:
+         case GGML_TYPE_IQ3_XXS: case GGML_TYPE_IQ3_S: case GGML_TYPE_IQ4_NL: return true;
+         default: return false;
+@@ -656,8 +660,8 @@
+ }
+ 
+ template <typename Spans>
+-int uma_mmq_prefix(const Layer& L, const Spans& spans, int experts) {
+-    if (experts < 2 || !uma_gate_type(L.gu_type) || !uma_gate_type(L.u_type) ||
++int uma_mmq_channels(const Layer& L, const Spans& spans, int experts, bool whole) {
++    if (experts < 2 || !uma_gate_type(L.gu_type, whole) || !uma_gate_type(L.u_type, whole) ||
+         (L.d_type != GGML_TYPE_IQ4_NL && L.d_type != GGML_TYPE_Q2_0)) return 0;
+     constexpr int embd = 2304, ff = 1152, iter_k = 256;
+     const bool mixed = L.mixed();
+@@ -673,14 +677,12 @@
+     if (!Mmq::split_exact(gt, gu_rows) || !Mmq::split_exact(dt, embd) ||
+         (mixed && !Mmq::split_exact(ut, ff))) return 0;
+ 
+-    // The audited RDNA3 loaders have 256-K steps. GU/U (K=2304) have no tail. Down (K=1152) reads
+-    // 128 extra values even for the last matrix row: 4 IQ4_NL or 2 Q2_0 blocks. Use only following
+-    // blocks in the SAME down tensor, never the gap or next GGUF tensor, including at a mapped page end.
+-    // The activation pad is zero, but NaN/Inf scales still contaminate zero products. The final file
+-    // expert has no proven guard; it keeps the stock staging/CPU path when actually routed.
++    // At K=2304 the IQ1_S loader reads 9 blocks per row with 2-byte reads; neither gate nor up has a K tail.
++    // Whole mode requires the rebuilt gfx1103 loader, which zeroes down's final 128 lanes before any load.
++    // Prefix keeps the previous eligibility and final-expert fallback for a matched same-binary control.
+     constexpr int tail_values = iter_k - ff % iter_k;
+-    const size_t unit = ggml_type_size(dt), tail = ggml_row_size(dt, tail_values);
+-    const int m = experts - 1;
++    const size_t unit = ggml_type_size(dt), tail = whole ? 0 : ggml_row_size(dt, tail_values);
++    const int m = whole ? experts : experts - 1;
+     const auto fits = [&](const uint8_t* host, size_t stride, size_t extent,
+                           const std::vector<const uint8_t*>& aliases) {
+         const uint8_t* device = uma_alias(spans, host, (size_t) (m - 1) * stride + extent);
+@@ -693,7 +695,7 @@
+     if (!fits(L.exp_gate, L.gu_stride, g_bytes, L.uma_gu) ||
+         (mixed && !fits(L.exp_up, L.u_stride, u_bytes, L.uma_up)) ||
+         !fits(L.exp_down, L.d_bytes, d_bytes + tail, L.uma_down)) return 0;
+-    for (int next = 1; next <= m; ++next) {
++    for (int next = 1; tail && next <= m; ++next) {
+         const uint8_t* guard = L.exp_down + (size_t) next * d_bytes;
+         for (size_t at = 0; at < tail; at += unit) {
+             uint16_t scale;
+@@ -3252,6 +3254,7 @@
+     if (block_guess_) std::fprintf(stderr, "strata-poly: STRATA_BLOCK_GUESS: the model guesses its own blocks\n");
+     const UmaPrefill p2 = uma_prefill_mode();
+     if (p2 != UmaPrefill::off) {
++        phoenix_uma_require_bounded_mmq();
+         bool phoenix = false;
+ #if defined(STRATA_USE_HIP) && defined(__linux__)
+         cudaDeviceProp prop{};
+@@ -3506,10 +3509,11 @@
+                 int aliased = 0, direct_layers = 0;
+                 for (const Layer& L : layers_) {
+                     aliased += (int) std::count_if(L.uma_gu.begin(), L.uma_gu.end(), [](const auto* p) { return p; });
+-                    if (p2 == UmaPrefill::direct && L.mmq && uma_mmq_prefix(L, uma_spans_, n_expert_) > 0) ++direct_layers;
++                    direct_layers += L.uma_mmq_channels > 0;
+                 }
+                 std::fprintf(stderr, "strata-poly: PHOENIX_UMA_PREFILL=%s: %d resident slots, %d/%d W1 aliases, "
+-                                     "%d/%d direct MMQ layers at load\n", p2 == UmaPrefill::direct ? "1" : "staged",
++                                     "%d/%d direct MMQ layers at load\n",
++                             p2 == UmaPrefill::direct ? "1" : p2 == UmaPrefill::prefix ? "prefix" : "staged",
+                              cached_, aliased, n_moe_ * n_expert_, direct_layers, n_moe_);
+             }
+         }
+@@ -4088,6 +4092,14 @@
+             L.uma_down[(size_t) e] = dn;
+             ++mapped_experts;
+         }
++    }
++    const auto p2_mode = uma_prefill_mode();
++    if (p2_mode == UmaPrefill::direct || p2_mode == UmaPrefill::prefix) {
++        // P1 never unregisters an accepted alias before teardown. With no arena or follower, a
++        // previously admitted run cannot move. Retry only an incomplete run after registration.
++        for (Layer& L : layers_)
++            if (L.mmq && !L.uma_mmq_channels)
++                L.uma_mmq_channels = uma_mmq_channels(L, uma_spans_, n_expert_, p2_mode == UmaPrefill::direct);
+     }
+     std::fprintf(stderr, "strata-poly: STRATA_RDNA3_UMA_EXPERTS=1: %zu/%zu uncached experts (%.2f GiB) mapped zero-copy for GPU%s\n",
+                  mapped_experts, outside.size(), bytes / double(1ull << 30), refused ? " (some refused)" : "");
+@@ -5364,8 +5376,7 @@
+     const int rr = n * n_used_;
+     const size_t cap = (size_t) rows_ * n_used_;
+     const auto p2 = uma_prefill_mode();
+-    const int mapped = p2 == UmaPrefill::direct && uma_lifecycle_ && !exp_ ?
+-                           uma_mmq_prefix(L, uma_spans_, n_expert_) : 0;
++    const int mapped = L.uma_mmq_channels;
+     const bool ahead = !mapped && opt_.stage_ahead > 0 && (n >= opt_.stage_ahead || shared_ahead_);
+     const bool spare = !ahead && opt_.cpu_share != 0 && !all_cached();   // the CPU may take some (below)
+     // The layer's tables.  tok and place: a row's token, and its place among that token's experts.  bounds: each
+@@ -5632,8 +5643,9 @@
+             const char* value = std::getenv("PHOENIX_UMA_PREFILL_TRACE");
+             return value && std::strcmp(value, "1") == 0;
+         }();
+-        if (trace) std::fprintf(stderr, "phoenix-uma-mmq visit=%d layer=%d tokens=%d file=%d stage=%d cpu=%d\n",
+-                                moe_visit(), il, n, mapped ? rc : 0, rg - rc, rr - rg);
++        if (trace) std::fprintf(stderr, "phoenix-uma-mmq visit=%d layer=%d tokens=%d file=%d stage=%d cpu=%d last_file=%d\n",
++                                moe_visit(), il, n, mapped ? rc : 0, rg - rc, rr - rg,
++                                mapped == n_expert_ ? count_.back() : 0);
+     }
+ 
+     const float limit = clamp_exp_[(size_t) il];
+--- a/poly/engine.hpp
++++ b/poly/engine.hpp
+@@ -183,6 +183,7 @@
+     std::vector<const uint8_t*> uma_gu;   ///< RDNA3 UMA zero-copy device ptrs for uncached experts
+     std::vector<const uint8_t*> uma_up;
+     std::vector<const uint8_t*> uma_down;
++    int uma_mmq_channels = 0;          ///< private Phoenix: validated immutable affine run, independent of slots
+     size_t slot_bytes = 0;             ///< from a slot of the layer to the one behind it: whole blocks of both types
+     std::vector<int32_t> ahead;        ///< experts a full prompt batch stages before it routes
+     int trade = -1;                    ///< layers with the same number can take each other's slots: same size
+--- a/poly/mmq.cu
++++ b/poly/mmq.cu
+@@ -17,6 +17,12 @@
+ #endif
+ 
+ namespace strata::poly {
++
++#ifndef PHOENIX_UMA_MMQ_BOUNDED_K
++#error "This Phoenix engine requires the companion bounded-K ggml headers"
++#endif
++// An engine-only relink must fail rather than launching whole-file MMQ with the old kernel archive.
++extern "C" void phoenix_uma_require_bounded_mmq() {}
+ 
+ #if STRATA_POLY_NVFP4 || STRATA_POLY_HIP_NVFP4
+ // mmq_nvfp4.cu
+--- a/ggml-cuda/mmq.cuh
++++ b/ggml-cuda/mmq.cuh
+@@ -8,6 +8,7 @@
+ #define MMQ_DP4A_MAX_BATCH_SIZE 64 // Max. batch size to use for dp4a MMQ kernels when FP16 tensor cores are available.
+ #define MMQ_ITER_K             256
+ #define MMQ_ITER_K_FP4         512
++#define PHOENIX_UMA_MMQ_BOUNDED_K 1
+ #define MMQ_NWARPS               8
+ 
+ typedef void (*ggml_cuda_mmq_load_tiles_t)(const char * __restrict__ x, int * x_tile, const int kbx0, const int i_max, const int stride);
+@@ -906,6 +907,23 @@
+     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
+ 
+     for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
++        // Phoenix Inkling down: a dense K=1152 row has only 128 values in its final 256-value tile.
++        // Select the bounded loader before forming a weight address. Preserve both dot steps and the
++        // normal output bounds. Independent of whether the source is file-backed or staged.
++#if defined(__gfx1103__)
++        if constexpr ((type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_Q2_0) && ITER_K == 256) {
++            if (stride_row_x == 1152 / qk && kb0_stop == stride_row_x && kb0 == 1024 / qk) {
++                if constexpr (type == GGML_TYPE_IQ4_NL)
++                    ggml_cuda_mmq_load_tiles_iq4_nl<type, J, fallback, 128 / qk>(
++                        x, tile_x, offset_x + kb0, tile_x_max_i, stride_row_x);
++                else
++                    ggml_cuda_mmq_load_tiles_q2_0<type, J, fallback, 128 / qk>(
++                        x, tile_x, offset_x + kb0, tile_x_max_i, stride_row_x);
++            } else {
++                load_tiles(x, tile_x, offset_x + kb0, tile_x_max_i, stride_row_x);
++            }
++        } else
++#endif
+         load_tiles(x, tile_x, offset_x + kb0, tile_x_max_i, stride_row_x);
+         {
+             const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
+--- a/ggml-cuda/mmq-load-tiles.cuh
++++ b/ggml-cuda/mmq-load-tiles.cuh
+@@ -95,7 +95,8 @@
+     }
+ }
+ 
+-template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q2_0(
++template <ggml_type type, int J, bool fallback, int valid_blocks = MMQ_ITER_K / QK2_0>
++static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q2_0(
+         const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
+     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
+     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback) / warp_size;
+@@ -129,14 +130,17 @@
+             i = min(i, i_max);
+         }
+ 
+-        const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i*stride + kbx;
+-        const int16_t    * qxi = (const int16_t *) bxi->qs + kqsx * 4;
++        const int16_t * qxi = nullptr;
++        if (kbx < valid_blocks) {
++            const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i*stride + kbx;
++            qxi = (const int16_t *) bxi->qs + kqsx * 4;
++        }
+ 
+         const int dst_offset = kbx*(scale_entries_per_block*QI8_0) + kqsx*QI8_0;
+ 
+ #pragma unroll
+         for (int j = 0; j < 4; ++j) {
+-            const int q  = qxi[j];
++            const int q = qxi ? qxi[j] : 0;
+ 
+ #if defined(GGML_USE_HIP)
+             const uint32_t qx_indices = (q & 0x03) | ((q & 0x0C) << 6) | ((q & 0x30) << 12) | ((q & 0xC0) << 18);
+@@ -174,12 +178,16 @@
+             i = min(i, i_max);
+         }
+ 
+-        const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i*stride + scale_block;
+-
+-#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+-        x_df[i*sram_stride                           + ksx] = bxi->d;
+-#else
+-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
++        float d = 0.0f;
++        if (scale_block < valid_blocks) {
++            const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i*stride + scale_block;
++            d = bxi->d;
++        }
++
++#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++        x_df[i*sram_stride                           + ksx] = d;
++#else
++        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = d;
+ #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+     }
+ }
+@@ -1492,7 +1500,8 @@
+     }
+ }
+ 
+-template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_nl(
++template <ggml_type type, int J, bool fallback, int valid_blocks = MMQ_ITER_K / QK4_NL>
++static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_nl(
+         const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
+     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
+     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback) / warp_size;
+@@ -1522,10 +1531,12 @@
+             i = min(i, i_max);
+         }
+ 
+-        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbx;
+-
+-        const int aux_q4 = get_int_b2(bxi->qs, kqsx);
+-        const int2 v = get_int_from_table_16(aux_q4, kvalues_iq4nl);
++        int2 v = make_int2(0, 0);
++        if (kbx < valid_blocks) {
++            const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbx;
++            const int aux_q4 = get_int_b2(bxi->qs, kqsx);
++            v = get_int_from_table_16(aux_q4, kvalues_iq4nl);
++        }
+         const int k0 = kbx * (2 * QI4_NL) + kqsx;
+ 
+ #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+@@ -1549,12 +1560,16 @@
+             i = min(i, i_max);
+         }
+ 
+-        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbxd;
+-
+-#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+-        x_df[i*sram_stride                       + kbxd] = __half2float(bxi->d);
+-#else
+-        x_df[i*(MMQ_TILE_NE_K/QI4_NL) + i/QI4_NL + kbxd] = __half2float(bxi->d);
++        float d = 0.0f;
++        if (kbxd < valid_blocks) {
++            const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbxd;
++            d = __half2float(bxi->d);
++        }
++
++#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++        x_df[i*sram_stride                       + kbxd] = d;
++#else
++        x_df[i*(MMQ_TILE_NE_K/QI4_NL) + i/QI4_NL + kbxd] = d;
+ #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+     }
+ }

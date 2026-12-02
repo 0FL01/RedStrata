@@ -16,13 +16,28 @@ systemctl --user stop strata
 for leg do
     bin=$candidate; export STRATA_RDNA3_UMA_LIFECYCLE=0 PHOENIX_UMA_PREFILL=0 PHOENIX_UMA_PREFILL_TRACE=0 PHOENIX_UMA_PACK=0
     case $leg in A*) bin=$stock;; O*) :;; B*) export PHOENIX_UMA_PACK=1;; D*|M*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*|T*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; S*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=staged;; K*|H*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PACK=1;; *) exit 2;; esac
+    export STRATA_RDNA3_UMA_PACK=$PHOENIX_UMA_PACK
+    export STRATA_INKLING_UMA_ELASTIC_L2=0
+    if [[ $leg == *elastic* ]]; then export STRATA_INKLING_UMA_ELASTIC_L2=1; fi
     if [[ $leg == T* ]]; then export PHOENIX_UMA_PREFILL_TRACE=1; fi
     extra=(--vram-reserve-mib 3474 --cpu-share 0); probe=("$py" -B "$D/native-probe.py" "$bin" "$model" "$p" "$out/$leg" --sample-ms 200)
     # Negative control: no resident slots, W1 can use the entire registered file but MMQ still stages.
     if [[ $leg == M* || $leg == K* ]]; then extra=(--vram-reserve-mib 16384 --cpu-share 0 --ram-experts-mib -1); fi
     if [[ ${PHOENIX_W1:-0} == 1 ]]; then extra+=(--window 1); fi
+    export PHOENIX_W1_HOT_MIB=0
+    case $leg in P1024*|P2048*)
+        export PHOENIX_W1_HOT_MIB=${leg:1:4}
+        cp --reflink=always "$G/hot-train-01/counts" "$out/$leg.counts"; extra+=(--expert-profile "$out/$leg.counts");;
+    esac
     seconds=360
     case $kind in
+        train)
+            "$py" - "$R/rdna3-swa-hot/p3-opencode-32k-01/opencode/native-ids.jsonl" "$out/train.ids" <<'PY'
+import json,sys
+from pathlib import Path
+rows=[json.loads(s) for s in Path(sys.argv[1]).read_text().splitlines()]; p,=[x['prompt'] for x in rows if len(x['prompt'])==957]; Path(sys.argv[2]).write_text(','.join(map(str,p)))
+PY
+            cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$out/train.ids" "$out/$leg" --context 200000 --outputs 32 --engine-extra "${extra[@]}" --expert-profile "$out/counts");;
         deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600
             cmd=("$py" -B "$G/deep.py" "$G" "$bin" "$model" "$out/$leg" "$depth");;
         chat128|chat198|live198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
@@ -44,11 +59,23 @@ for leg do
             fi
             cmd=("$py" -B "$agent" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
         switch) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
+        park198)
+            prep=$G/deep-198-receipt/A; budget=4096; l2=1536
+            if [[ $leg == *big* ]]; then budget=6144; l2=4096; fi
+            mkdir "$out/spill-$leg"; export TMPDIR="$out/spill-$leg"
+            "$py" - "$prep/near198k.ids" "$out/tip.ids" <<'PY'
+from pathlib import Path
+import sys
+t=Path(sys.argv[1]).read_text().strip().split(','); assert len(t)==198000; Path(sys.argv[2]).write_text(','.join(t+t[-1024:-1007]))
+PY
+            cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$out/tip.ids" "$out/$leg" --sample-ms 200 --context 200000 --restore "$prep/near198k/save.sve" --prefix 198000 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib "$budget" --conversation-cache-slots 6 --conversation-cache-l2-mib "$l2" --conversation-cache-min-free-mib "${PHOENIX_PARK_FLOOR:-6144}" --prompt-cache 8 --swa-delta-every 256);;
         append|profile) opt=(); [[ $kind != profile ]] || opt+=(--rocprof "$rocm/bin/rocprofv3"); cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 65536 --outputs 32 "${opt[@]}" --engine-extra "${extra[@]}");;
         fresh) cmd=("${probe[@]}" --context 200000 --limit 4096 --outputs 32 --engine-extra "${extra[@]}");;
+        warm96) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 96 --engine-extra "${extra[@]}");;
         save-fresh) cmd=("${probe[@]}" --context 200000 --limit 4096 --outputs 32 --save --engine-extra "${extra[@]}");;
         save-append) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 65536 --outputs 32 --save --engine-extra "${extra[@]}");;
         *) exit 2;;
     esac
+    if [[ ${PHOENIX_PRESSURE_MIB:-0} != 0 ]]; then cmd=("$py" -B "$G/ram-proxy.py" "$PHOENIX_PRESSURE_MIB" "$out/$leg.proxy" "${cmd[@]}"); fi
     "$py" -B "$guard" --output "$out/$leg.guard" -- timeout --kill-after=15s "${seconds}s" "${cmd[@]}"
 done

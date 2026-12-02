@@ -1,0 +1,335 @@
+--- a/src/poly/engine.cpp
++++ b/src/poly/engine.cpp
+@@ -622,6 +622,88 @@
+ #endif
+ }
+ 
++enum class UmaPrefill { off, staged, direct };
++
++UmaPrefill uma_prefill_mode() {
++    static const auto mode = [] {
++        const char* value = std::getenv("PHOENIX_UMA_PREFILL");
++        if (value && std::strcmp(value, "1") == 0) return UmaPrefill::direct;
++        if (value && std::strcmp(value, "staged") == 0) return UmaPrefill::staged;
++        return UmaPrefill::off;
++    }();
++    return mode;
++}
++
++// Reuse the P1 registry's proof that both address spaces are contiguous across the entire requested extent.
++template <typename Spans>
++const uint8_t* uma_alias(const Spans& spans, const uint8_t* host, size_t bytes) {
++    if (!host || !bytes) return nullptr;
++    const uintptr_t a = reinterpret_cast<uintptr_t>(host);
++    auto it = std::upper_bound(spans.begin(), spans.end(), a,
++                               [](uintptr_t p, const auto& s) { return p < s.a; });
++    if (it == spans.begin()) return nullptr;
++    const auto& s = *std::prev(it);
++    if (a >= s.b || bytes > s.b - a) return nullptr;
++    return reinterpret_cast<const uint8_t*>(s.d + (a - s.a));
++}
++
++bool uma_gate_type(int type) {
++    switch (type) {
++        case GGML_TYPE_IQ2_XXS: case GGML_TYPE_IQ2_XS: case GGML_TYPE_IQ2_S:
++        case GGML_TYPE_IQ3_XXS: case GGML_TYPE_IQ3_S: case GGML_TYPE_IQ4_NL: return true;
++        default: return false;
++    }
++}
++
++template <typename Spans>
++int uma_mmq_prefix(const Layer& L, const Spans& spans, int experts) {
++    if (experts < 2 || !uma_gate_type(L.gu_type) || !uma_gate_type(L.u_type) ||
++        (L.d_type != GGML_TYPE_IQ4_NL && L.d_type != GGML_TYPE_Q2_0)) return 0;
++    constexpr int embd = 2304, ff = 1152, iter_k = 256;
++    const bool mixed = L.mixed();
++    const auto gt = (ggml_type) L.gu_type, ut = (ggml_type) L.u_type, dt = (ggml_type) L.d_type;
++    const int gu_rows = mixed ? ff : 2 * ff;
++    const size_t g_bytes = gu_rows * ggml_row_size(gt, embd);
++    const size_t u_bytes = ff * ggml_row_size(ut, embd);
++    const size_t d_bytes = embd * ggml_row_size(dt, ff);
++    if (L.gu_bytes != ff * ggml_row_size(gt, embd) || L.u_bytes != u_bytes || L.d_bytes != d_bytes ||
++        L.gu_stride < g_bytes || L.gu_stride % ggml_type_size(gt) ||
++        (mixed && (L.u_stride < u_bytes || L.u_stride % ggml_type_size(ut))) ||
++        (!mixed && (L.gu_stride != g_bytes || L.exp_up != L.exp_gate + L.gu_bytes))) return 0;
++    if (!Mmq::split_exact(gt, gu_rows) || !Mmq::split_exact(dt, embd) ||
++        (mixed && !Mmq::split_exact(ut, ff))) return 0;
++
++    // The audited RDNA3 loaders have 256-K steps. GU/U (K=2304) have no tail. Down (K=1152) reads
++    // 128 extra values even for the last matrix row: 4 IQ4_NL or 2 Q2_0 blocks. Use only following
++    // blocks in the SAME down tensor, never the gap or next GGUF tensor, including at a mapped page end.
++    // The activation pad is zero, but NaN/Inf scales still contaminate zero products. The final file
++    // expert has no proven guard; it keeps the stock staging/CPU path when actually routed.
++    constexpr int tail_values = iter_k - ff % iter_k;
++    const size_t unit = ggml_type_size(dt), tail = ggml_row_size(dt, tail_values);
++    const int m = experts - 1;
++    const auto fits = [&](const uint8_t* host, size_t stride, size_t extent,
++                          const std::vector<const uint8_t*>& aliases) {
++        const uint8_t* device = uma_alias(spans, host, (size_t) (m - 1) * stride + extent);
++        const uintptr_t base = reinterpret_cast<uintptr_t>(device);
++        if (!base || (base | stride) % 8 != 0 || aliases.size() != (size_t) experts) return false;
++        for (int e = 0; e < m; ++e)
++            if (reinterpret_cast<uintptr_t>(aliases[e]) != base + (size_t) e * stride) return false;
++        return true;
++    };
++    if (!fits(L.exp_gate, L.gu_stride, g_bytes, L.uma_gu) ||
++        (mixed && !fits(L.exp_up, L.u_stride, u_bytes, L.uma_up)) ||
++        !fits(L.exp_down, L.d_bytes, d_bytes + tail, L.uma_down)) return 0;
++    for (int next = 1; next <= m; ++next) {
++        const uint8_t* guard = L.exp_down + (size_t) next * d_bytes;
++        for (size_t at = 0; at < tail; at += unit) {
++            uint16_t scale;
++            std::memcpy(&scale, guard + at, sizeof(scale));
++            if ((scale & 0x7c00u) == 0x7c00u) return 0;
++        }
++    }
++    return m;
++}
++
+ }  // namespace
+ 
+ // One expert on its way into the cache.  The engine's thread asks, the follower copies and sends, and the engine's
+@@ -1978,6 +2060,8 @@
+                    opt_.metal_balanced ? 256 :
+ #endif
+                    default_reserve_mib(total_b, ram_tight_);
++    // The private staged control uses the same file-backed W1 as direct MMQ. Neither has a slot arena.
++    if (uma_prefill_mode() != UmaPrefill::off) return;
+     size_t reserve = size_t(reserve_mib_) << 20;
+     // The first time the pool claims what the card has but the margin (the reserve), for the whole run, and no more
+     // than the model can use (below, where the experts' bytes are known): from then on the cache and the rows share it.
+@@ -3166,7 +3250,24 @@
+     block_guess_ = bg && std::atoi(bg) == 1 && !draft_ && opt_.draft && opt_.window > 1 && block_mask() >= 0 &&
+                    !split_;
+     if (block_guess_) std::fprintf(stderr, "strata-poly: STRATA_BLOCK_GUESS: the model guesses its own blocks\n");
++    const UmaPrefill p2 = uma_prefill_mode();
++    if (p2 != UmaPrefill::off) {
++        bool phoenix = false;
++#if defined(STRATA_USE_HIP) && defined(__linux__)
++        cudaDeviceProp prop{};
++        phoenix = cudaGetDeviceProperties(&prop, device_) == cudaSuccess && prop.integrated &&
++                  kernels::gfx_arch_is(prop.gcnArchName, "gfx1103") && sysconf(_SC_PAGESIZE) == 4096;
++#endif
++        const char* lifecycle = std::getenv("STRATA_RDNA3_UMA_LIFECYCLE");
++        if (!phoenix || !uma_experts_ || !lifecycle || std::strcmp(lifecycle, "1") != 0 || !looped_ ||
++            n_embd_ != 2304 || n_ff_exp_ != 1152 || split_ || !opt_.gpu_experts || opt_.vram_pool ||
++            opt_.ram_experts_mib >= 0 || opt_.lock_experts || opt_.expert_swaps != 0 || opt_.batch != 0 ||
++            opt_.window != 1 || draft_ || block_guess_ || uses_exact_verifier())
++            throw std::runtime_error("PHOENIX_UMA_PREFILL needs gfx1103 with UMA lifecycle, 4 KiB pages, Inkling W1, "
++                                     "GPU experts, no draft/verifier, no split, no pools, no locks and no swaps");
++    }
+     alloc();
++    if (p2 != UmaPrefill::off && !mmq_) throw std::runtime_error("PHOENIX_UMA_PREFILL needs existing batched MMQ");
+     if (!opt_.profile.empty()) read_profile(opt_.profile, (int) layers_.size(), n_expert_, prior_);
+     fill_expert_cache();
+     ensure_stage();
+@@ -3242,6 +3343,8 @@
+         std::fputs("strata-poly: STRATA_EXPERT_LAYER_JOIN=1: join epoch expert uploads at each layer's first route\n",
+                    stderr);
+     }
++    if (p2 != UmaPrefill::off && opt_.ram_experts_mib >= 0)
++        throw std::runtime_error("PHOENIX_UMA_PREFILL: not enough available RAM for the no-pool pilot");
+     if (opt_.ram_experts_mib >= 0) {
+         // each size of slot takes the share of the budget its experts outside VRAM have of all of those
+         pool_size_of_.assign(layers_.size(), 0);
+@@ -3399,6 +3502,16 @@
+         // RDNA3 APU: register uncached mmap experts (GPU-supported types) read-only+mapped for zero-copy GPU execution
+         if (uma_experts_ && !pool_) {
+             refresh_uma(false);
++            if (p2 != UmaPrefill::off) {
++                int aliased = 0, direct_layers = 0;
++                for (const Layer& L : layers_) {
++                    aliased += (int) std::count_if(L.uma_gu.begin(), L.uma_gu.end(), [](const auto* p) { return p; });
++                    if (p2 == UmaPrefill::direct && L.mmq && uma_mmq_prefix(L, uma_spans_, n_expert_) > 0) ++direct_layers;
++                }
++                std::fprintf(stderr, "strata-poly: PHOENIX_UMA_PREFILL=%s: %d resident slots, %d/%d W1 aliases, "
++                                     "%d/%d direct MMQ layers at load\n", p2 == UmaPrefill::direct ? "1" : "staged",
++                             cached_, aliased, n_moe_ * n_expert_, direct_layers, n_moe_);
++            }
+         }
+         // the experts outside VRAM as the load left them, for STRATA_POLY_DIRECT_STAGE
+         std::vector<std::pair<int, int>> direct;
+@@ -3910,9 +4023,19 @@
+     // A pressure-driven eviction is not permission to consume the host reserve in registered pages.
+     // Charge every newly covered page even if it is already in the file cache; unknown room fails closed.
+     size_t room = SIZE_MAX;
+-    if (growing) {
+-        const size_t available = ram_available(), floor = std::max(size_t(4) << 30, size_t(reserve_mib_) << 20);
++    const bool p2 = uma_prefill_mode() != UmaPrefill::off;
++    if (growing || p2) {
++        const size_t available = ram_available();
++        size_t floor = std::max(size_t(4) << 30, size_t(reserve_mib_) << 20);
++        if (p2) for (const Kv& k : kv_) floor += k.reserved - k.mapped;
+         room = available > floor ? available - floor : 0;
++        if (p2 && !growing) {
++            size_t needed = 0;
++            for (const auto& [a, b] : gaps) needed += b - a;
++            if (needed > room)
++                throw std::runtime_error("PHOENIX_UMA_PREFILL: registration needs " + std::to_string(needed >> 20) +
++                                         " MiB; only " + std::to_string(room >> 20) + " MiB after reserve and future KV");
++        }
+     }
+     size_t bytes = 0;
+     bool refused = false;
+@@ -3948,16 +4071,6 @@
+         else uma_spans_[kept++] = s;
+     }
+     uma_spans_.resize(kept);
+-    auto map_ptr = [&](const uint8_t* p, size_t n) -> const uint8_t* {
+-        if (!p || !n) return nullptr;
+-        const uintptr_t addr = (uintptr_t) p;
+-        auto it = std::upper_bound(uma_spans_.begin(), uma_spans_.end(), addr,
+-                                   [](uintptr_t v, const UmaSpan& s) { return v < s.a; });
+-        if (it == uma_spans_.begin()) return nullptr;
+-        const UmaSpan& s = *std::prev(it);
+-        if (addr + n > s.b) return nullptr;
+-        return reinterpret_cast<const uint8_t*>(s.d + (addr - s.a));
+-    };
+     size_t mapped_experts = 0;
+     for (const auto& [il, e] : outside) {
+         Layer& L = layers_[(size_t) il];
+@@ -3966,9 +4079,9 @@
+             L.uma_up.assign((size_t) n_expert_, nullptr);
+             L.uma_down.assign((size_t) n_expert_, nullptr);
+         }
+-        const uint8_t* gu = map_ptr(L.exp_gate + (size_t) e * L.gu_stride, L.mixed() ? L.gu_bytes : L.gu2());
+-        const uint8_t* up = L.mixed() ? map_ptr(L.exp_up + (size_t) e * L.u_stride, L.u_bytes) : nullptr;
+-        const uint8_t* dn = map_ptr(L.exp_down + (size_t) e * L.d_bytes, L.d_bytes);
++        const uint8_t* gu = uma_alias(uma_spans_, L.exp_gate + (size_t) e * L.gu_stride, L.mixed() ? L.gu_bytes : L.gu2());
++        const uint8_t* up = L.mixed() ? uma_alias(uma_spans_, L.exp_up + (size_t) e * L.u_stride, L.u_bytes) : nullptr;
++        const uint8_t* dn = uma_alias(uma_spans_, L.exp_down + (size_t) e * L.d_bytes, L.d_bytes);
+         if (gu && dn && (!L.mixed() || up)) {
+             L.uma_gu[(size_t) e] = gu;
+             L.uma_up[(size_t) e] = up;
+@@ -5250,7 +5363,10 @@
+ void Engine::moe_rows(Layer& L, int il, int n) {
+     const int rr = n * n_used_;
+     const size_t cap = (size_t) rows_ * n_used_;
+-    const bool ahead = opt_.stage_ahead > 0 && (n >= opt_.stage_ahead || shared_ahead_);
++    const auto p2 = uma_prefill_mode();
++    const int mapped = p2 == UmaPrefill::direct && uma_lifecycle_ && !exp_ ?
++                           uma_mmq_prefix(L, uma_spans_, n_expert_) : 0;
++    const bool ahead = !mapped && opt_.stage_ahead > 0 && (n >= opt_.stage_ahead || shared_ahead_);
+     const bool spare = !ahead && opt_.cpu_share != 0 && !all_cached();   // the CPU may take some (below)
+     // The layer's tables.  tok and place: a row's token, and its place among that token's experts.  bounds: each
+     // expert's first row.  rel: the same for the experts of a staging round, counted from the round's first row.
+@@ -5368,7 +5484,7 @@
+         spare_.clear();
+         // under the RAM budget, the ones in kept_ or pool_ only: the card gets the others through the staging buffer
+         const uint8_t* kept = kept_.empty() ? nullptr : kept_.data() + (size_t) il * n_expert_;
+-        for (int e = 0; e < n_expert_; ++e)
++        for (int e = mapped; e < n_expert_; ++e)
+             if (count_[(size_t) e] > 0 && !L.slot[(size_t) e] && (!pool_ || kept[e] || pool_has(il, e)))
+                 spare_.push_back(e);
+         std::stable_sort(spare_.begin(), spare_.end(),
+@@ -5381,10 +5497,16 @@
+     // The cached experts that have rows, class after class and a class's in the order of the slots (chan_ has
+     // every cached expert in that order); the experts already on their way; then the others that have rows.
+     chan_.clear();
+-    for (int e = 0; e < n_expert_; ++e)
+-        if (L.slot[(size_t) e]) chan_.push_back(e);
+-    std::sort(chan_.begin(), chan_.end(),
+-              [&](int32_t a, int32_t b) { return L.slot[(size_t) a] < L.slot[(size_t) b]; });
++    if (mapped) {
++        // The channel/bounds order is file expert ID, including empty channels. No Layer::slot is published.
++        chan_.resize((size_t) mapped);
++        std::iota(chan_.begin(), chan_.end(), 0);
++    } else {
++        for (int e = 0; e < n_expert_; ++e)
++            if (L.slot[(size_t) e]) chan_.push_back(e);
++        std::sort(chan_.begin(), chan_.end(),
++                  [&](int32_t a, int32_t b) { return L.slot[(size_t) a] < L.slot[(size_t) b]; });
++    }
+     const int n_chan = (int) chan_.size();
+     group_.clear();
+     for (int c = 0; c < kClasses; ++c)
+@@ -5394,7 +5516,7 @@
+     group_.insert(group_.end(), L.ahead.begin(), L.ahead.begin() + n_ahead);
+     sent_.assign((size_t) n_expert_, 0);
+     for (int j = 0; j < n_ahead; ++j) sent_[(size_t) L.ahead[(size_t) j]] = 1;
+-    for (int e = 0; e < n_expert_; ++e)
++    for (int e = mapped; e < n_expert_; ++e)
+         if (count_[(size_t) e] > 0 && !L.slot[(size_t) e] && !sent_[(size_t) e] && !on_cpu_[(size_t) e])
+             group_.push_back(e);
+     const int n_group = (int) group_.size();
+@@ -5502,9 +5624,17 @@
+                "expert rows");
+     }
+ 
+-    const int rc = bounds[n_cached];   // the rows of the cached experts
+-    stats_.batch_cached += rc;
++    const int rc = bounds[n_cached];   // the rows of the resident or directly mapped experts
++    stats_.batch_cached += mapped ? 0 : rc;
+     stats_.batch_staged += rg - rc;
++    if (p2 != UmaPrefill::off) {
++        static const bool trace = [] {
++            const char* value = std::getenv("PHOENIX_UMA_PREFILL_TRACE");
++            return value && std::strcmp(value, "1") == 0;
++        }();
++        if (trace) std::fprintf(stderr, "phoenix-uma-mmq visit=%d layer=%d tokens=%d file=%d stage=%d cpu=%d\n",
++                                moe_visit(), il, n, mapped ? rc : 0, rg - rc, rr - rg);
++    }
+ 
+     const float limit = clamp_exp_[(size_t) il];
+     const int gt = (int) L.gu_type, ut = (int) L.u_type, dt = (int) L.d_type;
+@@ -5529,7 +5659,7 @@
+     };
+     const auto up_mul = [&](const uint8_t* w, size_t stride, int m, const int32_t* bounds, int64_t most, int j) {
+         if (L.mixed())
+-            mmq_->mul(w + L.gu_bytes, ut, ff, n_embd_, stride, m, mqu_, bounds, iota_, rg, most, gu_ + ff, ff2, st_, j);
++            mmq_->mul(w, ut, ff, n_embd_, stride, m, mqu_, bounds, iota_, rg, most, gu_ + ff, ff2, st_, j);
+     };
+     int holds = -1;   // the round in the buffer when this call is done
+     // The card's part.  With the CPU's beside it, the rows of its experts' places are left at nothing.
+@@ -5547,7 +5677,8 @@
+         for (int j = 0; j < n_chan;) {
+             int m = 1, most[kClasses] = {}, first_c[kClasses], last_c[kClasses];
+             for (int c = 0; c < kClasses; ++c) { first_c[c] = j + n_chan; last_c[c] = -1; }
+-            while (j + m < n_chan && slot_of(j + m) == slot_of(j + m - 1) + L.slot_bytes) ++m;
++            if (mapped) m = n_chan;   // already proven as a single affine run for each projection
++            else while (j + m < n_chan && slot_of(j + m) == slot_of(j + m - 1) + L.slot_bytes) ++m;
+             for (int i = j; i < j + m; ++i) {
+                 const int rows = count_[(size_t) chan_[(size_t) i]];
+                 if (rows > 0) {
+@@ -5577,18 +5708,26 @@
+         };
+         for (const Run& r : runs_) {
+             const int j = cached_j(r);
+-            mmq_->mul(slot_of(r.j), gt, gu_rows, n_embd_, L.slot_bytes, r.m, mq_, d_cb + (size_t) r.c * cb_row + r.j,
+-                      iota_, rg, r.most, gu_, ff2, st_, j);
+-            up_mul(slot_of(r.j), L.slot_bytes, r.m, d_cb + (size_t) r.c * cb_row + r.j, r.most, j);
++            const int32_t* b = d_cb + (size_t) r.c * cb_row + r.j;
++            const int e = chan_[(size_t) r.j];
++            const uint8_t* gate = mapped ? L.uma_gu[e] : slot_of(r.j);
++            mmq_->mul(gate, gt, gu_rows, n_embd_, mapped ? L.gu_stride : L.slot_bytes,
++                      r.m, mq_, b, iota_, rg, r.most, gu_, ff2, st_, j);
++            if (L.mixed()) {
++                const uint8_t* up = mapped ? L.uma_up[e] : gate + L.gu_bytes;
++                up_mul(up, mapped ? L.u_stride : L.slot_bytes, r.m, b, r.most, j);
++            }
+         }
+         if (rc > 0) {
+             expert_activation(gu_, hx_, rc, limit, es);
+             if (guard) guard_half_sums(hx_, ff, n_ff_exp_, rc, hf_, st_);
+             Mmq::quantize(hx_, nullptr, mq2_, dt, ff, ff, rc, st_);
+         }
+-        for (const Run& r : runs_)
+-            mmq_->mul(slot_of(r.j) + gu2, dt, n_embd_, ff, L.slot_bytes, r.m, mq2_, d_cb + (size_t) r.c * cb_row + r.j,
+-                      d_place, rc, r.most, dx_, n_embd_, st_, cached_j(r));
++        for (const Run& r : runs_) {
++            const uint8_t* down = mapped ? L.uma_down[chan_[(size_t) r.j]] : slot_of(r.j) + gu2;
++            mmq_->mul(down, dt, n_embd_, ff, mapped ? L.d_bytes : L.slot_bytes, r.m, mq2_,
++                      d_cb + (size_t) r.c * cb_row + r.j, d_place, rc, r.most, dx_, n_embd_, st_, cached_j(r));
++        }
+         if (guard && rc > 0) scale_rows(dx_, n_embd_, n_embd_, rc, d_place, hf_, false, st_);
+ 
+         // The round the buffer holds goes first and is not copied.  If it holds none of this call's, the experts
+@@ -5636,7 +5775,7 @@
+                 const int j = staged_j(k, top);
+                 const int32_t* b = n_tile == 1 ? d_bounds + g0 : d_tb + (size_t) k * tile_row + (size_t) (g0 - n_cached + r);
+                 mmq_->mul(stage_, gt, gu_rows, n_embd_, step, m, mq_, b, iota_, rg, top, gu_, ff2, st_, j);
+-                up_mul(stage_, step, m, b, top, j);
++                up_mul(stage_ + L.gu_bytes, step, m, b, top, j);
+             });
+             ExpertScales er = es;
+             if (er.ids) er.ids += r0;
