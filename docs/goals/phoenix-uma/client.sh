@@ -26,5 +26,12 @@ print(p.parent.name, c['exe'],sys.argv[2],c['env'].get('STRATA_RDNA3_UMA_LIFECYC
 PY
 }
 worker > "$out/live-before"
-"$py" "$g/source/rdna2-rnd/scripts/run_guarded.py" --output "$out/client.guard" -- bash "$r/rdna3-swa-hot/p3-opencode-32k-01/opencode-probe.sh"
+probe=$r/rdna3-swa-hot/p3-opencode-32k-01/opencode-probe.sh
+if [[ -n ${4:-} ]]; then
+    plugin=$(realpath "$4"); [[ -f $plugin/index.js ]]
+    sed '/^  "update": "disable",/a\  "plugins": ["'"$plugin"'"],' "$probe" > "$out/client.sh"
+    cp --reflink=always "$(dirname "$probe")/http-workload.py" "$out/http-workload.py"
+    probe=$out/client.sh
+fi
+"$py" "$g/source/rdna2-rnd/scripts/run_guarded.py" --output "$out/client.guard" -- bash "$probe"
 worker > "$out/live-after"; cmp "$out/live-before" "$out/live-after"

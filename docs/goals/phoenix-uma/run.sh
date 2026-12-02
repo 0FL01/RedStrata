@@ -25,9 +25,11 @@ for leg do
     if [[ $leg == M* || $leg == K* ]]; then extra=(--vram-reserve-mib 16384 --cpu-share 0 --ram-experts-mib -1); fi
     if [[ ${PHOENIX_W1:-0} == 1 ]]; then extra+=(--window 1); fi
     export PHOENIX_W1_HOT_MIB=0
+    unset PHOENIX_GOAL_PROFILE_PATH
     case $leg in P1024*|P2048*)
         export PHOENIX_W1_HOT_MIB=${leg:1:4}
-        cp --reflink=always "$G/hot-train-01/counts" "$out/$leg.counts"; extra+=(--expert-profile "$out/$leg.counts");;
+        export PHOENIX_GOAL_PROFILE_PATH="$out/$leg.counts"
+        cp --reflink=always "$G/hot-train-01/counts" "$PHOENIX_GOAL_PROFILE_PATH"; extra+=(--expert-profile "$PHOENIX_GOAL_PROFILE_PATH");;
     esac
     seconds=360
     case $kind in
@@ -44,6 +46,8 @@ PY
             if [[ $kind != chat128 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
             cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/31000 < len(prefix) < 34000/len(prefix) == $size/" "$D/agent-chat.py" > "$out/deep-chat.py"
             if [[ $kind == live198 ]]; then sed -i "s/,'--cpu-share','0'//" "$out/deep-chat.py"; fi
+            if [[ ${PHOENIX_W1:-0} == 1 ]]; then sed -i "s/'--serve','--disk-sessions'/'--serve','--window','1','--disk-sessions'/" "$out/deep-chat.py"; fi
+            if [[ -v PHOENIX_GOAL_PROFILE_PATH ]]; then sed -i '/^(out.*argv.json/i\cmd.extend(["--expert-profile",os.environ["PHOENIX_GOAL_PROFILE_PATH"]])' "$out/deep-chat.py"; fi
             cmd=("$py" -B "$out/deep-chat.py" "$bin" "$model" "$prep/$depth/save.sve" "$prep/$depth.ids" "$out/$leg");;
         verifier)
             # Only the placement changes versus the previous whole-KV experiment. Never bypass verified_width().
@@ -56,6 +60,7 @@ PY
         chat) agent=$D/agent-chat.py
             if [[ ${PHOENIX_W1:-0} == 1 ]]; then
                 cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/'--serve','--disk-sessions'/'--serve','--window','1','--disk-sessions'/" "$agent" > "$out/w1-chat.py"; agent=$out/w1-chat.py
+                if [[ -v PHOENIX_GOAL_PROFILE_PATH ]]; then sed -i '/^(out.*argv.json/i\cmd.extend(["--expert-profile",os.environ["PHOENIX_GOAL_PROFILE_PATH"]])' "$agent"; fi
             fi
             cmd=("$py" -B "$agent" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
         switch) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
