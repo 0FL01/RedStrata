@@ -14,11 +14,13 @@ exec 8>"$R/rdna3-prefill-next/gpu.lock"; flock -x 8; systemctl --user is-active 
 restore(){ rc=$?; trap - EXIT; systemctl --user start strata; "$py" -B "$D/ready.py"; systemctl --user is-active strata > "$out/service-restored"; exit "$rc"; }; trap restore EXIT; trap 'exit 143' HUP TERM INT
 systemctl --user stop strata
 for leg do
-    bin=$candidate; export STRATA_RDNA3_UMA_LIFECYCLE=0 PHOENIX_UMA_PREFILL=0
-    case $leg in A*) bin=$stock;; O*) :;; D*|M*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; *) exit 2;; esac
+    bin=$candidate; export STRATA_RDNA3_UMA_LIFECYCLE=0 PHOENIX_UMA_PREFILL=0 PHOENIX_UMA_PREFILL_TRACE=0 PHOENIX_UMA_PACK=0
+    case $leg in A*) bin=$stock;; O*) :;; D*|M*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*|T*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; S*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=staged;; K*|H*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PACK=1;; *) exit 2;; esac
+    if [[ $leg == T* ]]; then export PHOENIX_UMA_PREFILL_TRACE=1; fi
     extra=(--vram-reserve-mib 3474 --cpu-share 0); probe=("$py" -B "$D/native-probe.py" "$bin" "$model" "$p" "$out/$leg" --sample-ms 200)
     # Negative control: no resident slots, W1 can use the entire registered file but MMQ still stages.
-    if [[ $leg == M* ]]; then extra=(--vram-reserve-mib 16384 --cpu-share 0 --ram-experts-mib -1); fi
+    if [[ $leg == M* || $leg == K* ]]; then extra=(--vram-reserve-mib 16384 --cpu-share 0 --ram-experts-mib -1); fi
+    if [[ ${PHOENIX_W1:-0} == 1 ]]; then extra+=(--window 1); fi
     seconds=360
     case $kind in
         deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600
@@ -34,10 +36,17 @@ for leg do
             export STRATA_RDNA3_EXACT_MULTI=1 STRATA_RDNA3_RAGGED_MOE=1 STRATA_RDNA3_MULTI_QUERY=1 STRATA_IQ4_GROUP_ROWS=4 STRATA_RDNA3_IQ_GATE_PAIR=1 STRATA_RDNA3_Q5_HEAD=1 STRATA_RDNA3_Q6_WAVE4=1
             cmd=("$py" -B "$out/growing-verifier.py" "$bin" "$model" "$model_dir/DFlash2/Inkling-2-Mini-DFlash2-Q4_K-mixed.gguf" "$p" "$out/$leg" --snapshot "$sve");;
         refusal) cmd=("$py" -B "$G/refusal.py" "$bin" "$model" "$out/$leg");;
-        chat) cmd=("$py" -B "$D/agent-chat.py" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
+        full-refusal) cmd=("$py" -B "$G/refusal.py" "$bin" "$model" "$out/$leg" 1600);;
+        chat) agent=$D/agent-chat.py
+            if [[ ${PHOENIX_W1:-0} == 1 ]]; then
+                cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/'--serve','--disk-sessions'/'--serve','--window','1','--disk-sessions'/" "$agent" > "$out/w1-chat.py"; agent=$out/w1-chat.py
+            fi
+            cmd=("$py" -B "$agent" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
         switch) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
         append|profile) opt=(); [[ $kind != profile ]] || opt+=(--rocprof "$rocm/bin/rocprofv3"); cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 65536 --outputs 32 "${opt[@]}" --engine-extra "${extra[@]}");;
         fresh) cmd=("${probe[@]}" --context 200000 --limit 4096 --outputs 32 --engine-extra "${extra[@]}");;
+        save-fresh) cmd=("${probe[@]}" --context 200000 --limit 4096 --outputs 32 --save --engine-extra "${extra[@]}");;
+        save-append) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 65536 --outputs 32 --save --engine-extra "${extra[@]}");;
         *) exit 2;;
     esac
     "$py" -B "$guard" --output "$out/$leg.guard" -- timeout --kill-after=15s "${seconds}s" "${cmd[@]}"
