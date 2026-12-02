@@ -12,7 +12,8 @@
      "thinking": 190,
      "seconds": 5.568,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "7f7247c9c150e96201095884369152fdee7273372ed7d992f282fb43c3506b13"
     },
     "2k-py-05": {
      "solved": false,
@@ -20,7 +21,8 @@
      "thinking": 190,
      "seconds": 5.844,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "237152f18020498bc3628119bde408e4232db2218d0b8c44f37bca40c7a19849"
     },
     "cpp-debug": {
      "solved": false,
@@ -28,7 +30,8 @@
      "thinking": 101,
      "seconds": 6.046,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "7b466544aec43fe789c8fc5c6eb8bb508e7e7497e5fbc499dce3f69dfccdc58d"
     }
    }
   },
@@ -44,7 +47,8 @@
      "thinking": 0,
      "seconds": 8.211,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "4706e794b03532adef2f73053d2a9229a0abe335dcdf0326ce806f7d52246e57"
     },
     "2k-py-05": {
      "solved": false,
@@ -52,7 +56,8 @@
      "thinking": 0,
      "seconds": 8.584,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "cbce259d490277d037895966e19b239082f3f03e38933cf80e9ef1fbd760e113"
     },
     "cpp-debug": {
      "solved": false,
@@ -60,7 +65,8 @@
      "thinking": 101,
      "seconds": 8.857,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "c709e89777b0052696ad96408d30265ddd76f6deef6074c9619466b8b99c5eb2"
     }
    }
   },
@@ -76,7 +82,8 @@
      "thinking": 60,
      "seconds": 4.616,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-05": {
      "solved": true,
@@ -84,7 +91,8 @@
      "thinking": 171,
      "seconds": 11.252,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "cpp-debug": {
      "solved": true,
@@ -95,7 +103,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "ebb6cd7df038652ed4c9d71f66592b1867ce9008db6a18e7b55daa20f47e4fe9"
     }
    }
   }
@@ -113,7 +122,8 @@
      "thinking": 60,
      "seconds": 5.102,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-05": {
      "solved": true,
@@ -121,7 +131,8 @@
      "thinking": 171,
      "seconds": 11.169,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "cpp-debug": {
      "solved": true,
@@ -132,7 +143,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
     }
    }
   },
@@ -148,7 +160,8 @@
      "thinking": 190,
      "seconds": 6.045,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bcfc7ab20b7868b9b8559712c8d39667af7cb50fe93186fde7a1b1aa4bcb23a2"
     },
     "2k-py-05": {
      "solved": false,
@@ -156,7 +169,8 @@
      "thinking": 190,
      "seconds": 6.353,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "8978ba950ae691868e9ef2801fb2aa2bb84b1d7cecf597c84a06cb85d1a706d5"
     },
     "cpp-debug": {
      "solved": false,
@@ -164,7 +178,8 @@
      "thinking": 130,
      "seconds": 6.718,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "05d9b02d99551ec087af643ec8a230e87d0ab8501c743dc71ee73f754b2bd1c3"
     }
    }
   },
@@ -180,7 +195,8 @@
      "thinking": 190,
      "seconds": 8.39,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a1d107ea985b84b4180306caf26e7669d342dc202c162b7bfb3b2c5633000b8c"
     },
     "2k-py-05": {
      "solved": false,
@@ -188,7 +204,8 @@
      "thinking": 190,
      "seconds": 8.779,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "9a5bda055ed19c1581269813eb0f91490c83786d27752485710eb2fe863155f3"
     },
     "cpp-debug": {
      "solved": false,
@@ -199,7 +216,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "2d3daaabd5fc07ccac655fb0ce5e0e7ad39a47341c1f523ab8fef3f5a7dbe0eb"
     }
    }
   },
@@ -215,7 +233,8 @@
      "thinking": 190,
      "seconds": 10.836,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bcfc7ab20b7868b9b8559712c8d39667af7cb50fe93186fde7a1b1aa4bcb23a2"
     },
     "2k-py-05": {
      "solved": false,
@@ -223,7 +242,8 @@
      "thinking": 190,
      "seconds": 11.21,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "8978ba950ae691868e9ef2801fb2aa2bb84b1d7cecf597c84a06cb85d1a706d5"
     },
     "cpp-debug": {
      "solved": false,
@@ -231,7 +251,8 @@
      "thinking": 130,
      "seconds": 11.604,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "05d9b02d99551ec087af643ec8a230e87d0ab8501c743dc71ee73f754b2bd1c3"
     }
    }
   },
@@ -247,7 +268,8 @@
      "thinking": 190,
      "seconds": 10.816,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "ef5235a51be9a7fb1434bd23c750152109782a0972e80172f099b7e0ec8ba3d8"
     },
     "2k-py-05": {
      "solved": false,
@@ -255,7 +277,8 @@
      "thinking": 190,
      "seconds": 11.142,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b28622409944e2167271d71f93a3ff205958c532015fe0514e28c93a0b1be22a"
     },
     "cpp-debug": {
      "solved": false,
@@ -263,7 +286,8 @@
      "thinking": 165,
      "seconds": 11.587,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "2bb4a84e64ca442236c522bee7952d6fc476d54296afd81510fd001536f218d0"
     }
    }
   },
@@ -279,7 +303,8 @@
      "thinking": 99,
      "seconds": 6.393,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -287,7 +312,8 @@
      "thinking": 190,
      "seconds": 11.15,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -298,7 +324,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   },
@@ -314,7 +341,8 @@
      "thinking": 190,
      "seconds": 10.879,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "2d72e3a3a20480dd1bed67a8c5c323b14bf23302deaac8e44f9a779815372196"
     },
     "2k-py-05": {
      "solved": false,
@@ -322,7 +350,8 @@
      "thinking": 190,
      "seconds": 11.244,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "eceefb29958ba1191ed2f162b50385fbaf836f401deb945d66d64f07f94f3419"
     },
     "cpp-debug": {
      "solved": false,
@@ -333,7 +362,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "6f22d660d6a522c724a20fc061a33155b056a899826646db41f219a27d071527"
     }
    }
   },
@@ -349,7 +379,8 @@
      "thinking": 190,
      "seconds": 10.737,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "2d72e3a3a20480dd1bed67a8c5c323b14bf23302deaac8e44f9a779815372196"
     },
     "2k-py-05": {
      "solved": false,
@@ -357,7 +388,8 @@
      "thinking": 190,
      "seconds": 11.112,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "eceefb29958ba1191ed2f162b50385fbaf836f401deb945d66d64f07f94f3419"
     },
     "cpp-debug": {
      "solved": false,
@@ -368,7 +400,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "6f22d660d6a522c724a20fc061a33155b056a899826646db41f219a27d071527"
     }
    }
   }
@@ -388,7 +421,8 @@
      "thinking": 60,
      "seconds": 4.563,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-05": {
      "solved": true,
@@ -396,7 +430,8 @@
      "thinking": 171,
      "seconds": 11.199,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "cpp-debug": {
      "solved": true,
@@ -407,7 +442,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
     }
    }
   },
@@ -425,7 +461,8 @@
      "thinking": 90,
      "seconds": 4.876,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d61e885d900b17daa5035c6d2ac4d897344bec35c7d8033aab82d376cdc4b244"
     },
     "2k-py-05": {
      "solved": false,
@@ -433,7 +470,8 @@
      "thinking": 190,
      "seconds": 8.717,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "f039c6b8a605e3780c1d5c553f310b9b9b5e9472ea5c12805761c2fc93092d39"
     },
     "cpp-debug": {
      "solved": false,
@@ -444,7 +482,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "7cc75788b630c631ed1a4f3f012cd0fc04539d4ef240854da55476f0cc832335"
     }
    }
   },
@@ -462,7 +501,8 @@
      "thinking": 63,
      "seconds": 4.23,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d30c94aa22c660e036ff157a63f7bdfdaa4315578d11077e68056bc6aaa121f8"
     },
     "2k-py-05": {
      "solved": false,
@@ -470,7 +510,8 @@
      "thinking": 175,
      "seconds": 9.978,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "c3bf73bf4fb9115dd8f0d070a63a576dbaedb002b95f06045f806069b7b83e84"
     },
     "cpp-debug": {
      "solved": true,
@@ -481,7 +522,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "2cd1cf8f71c9adce78ee09f2a7422497e388d26ede7f3f6a4d273544ef75c7ff"
     }
    }
   },
@@ -499,7 +541,8 @@
      "thinking": 104,
      "seconds": 6.094,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d14ae8013ac4b4a783b7afd9c231c777d327c0b2bd29e8684ab0a9cb6edf550e"
     },
     "2k-py-05": {
      "solved": false,
@@ -507,7 +550,8 @@
      "thinking": 177,
      "seconds": 9.973,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "f2947327f9ff13fe5f0cd67e26d26929dff5f506bfd496e160439d01ccd8d43d"
     },
     "cpp-debug": {
      "solved": false,
@@ -518,7 +562,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "bb20f632a6cdc342737732dac0882b64a529bc839422173e6b351bddd561a291"
     }
    }
   },
@@ -536,7 +581,8 @@
      "thinking": 190,
      "seconds": 8.435,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "361bdb6a606951c077b528f9377a93bece49c3662ab514d23f2f8a2449c15f11"
     },
     "2k-py-05": {
      "solved": false,
@@ -544,7 +590,8 @@
      "thinking": 170,
      "seconds": 8.818,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b9d45714bd8a3e1ab537fc7ebc4bf39ddd6dbfb9f4655f9fe6e931fdc0655270"
     },
     "cpp-debug": {
      "solved": false,
@@ -552,7 +599,8 @@
      "thinking": 22,
      "seconds": 9.227,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "fd955ee0d90e1b40078aa50e1144e2809dc5442e09bb6187e292902c80144c30"
     }
    }
   }
@@ -572,7 +620,8 @@
      "thinking": 99,
      "seconds": 6.37,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -580,7 +629,8 @@
      "thinking": 190,
      "seconds": 11.029,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -591,7 +641,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   },
@@ -609,7 +660,8 @@
      "thinking": 99,
      "seconds": 5.987,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -617,7 +669,8 @@
      "thinking": 190,
      "seconds": 10.404,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -628,7 +681,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   }
@@ -648,7 +702,8 @@
      "thinking": 139,
      "seconds": 5.148,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a1b4a9fce07c4fe99fe51bda6f76ce2f257757d9508d041e0327be476f8453e1"
     },
     "2k-py-05": {
      "solved": false,
@@ -656,7 +711,8 @@
      "thinking": 140,
      "seconds": 6.666,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "e8d564b6d8822d40f42342de89f0ec931a6524e934c6a6c17a5d5b0b2673c2ff"
     },
     "cpp-debug": {
      "solved": false,
@@ -667,7 +723,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "59d7994f187d86128ab60d8a55dc6b73a0b8d5fdc069d25b87e83f80cd04b225"
     }
    }
   },
@@ -685,7 +742,8 @@
      "thinking": 190,
      "seconds": 5.992,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a94bd1355a00f30d5787f27ffa60152f7e526956d8e1ed25f263d83f90a41b84"
     },
     "2k-py-05": {
      "solved": false,
@@ -693,7 +751,8 @@
      "thinking": 190,
      "seconds": 6.274,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "0e63c215e9aeda39bcad352efa5c2d56796919e81ff7784956fe9197b17a6939"
     },
     "cpp-debug": {
      "solved": false,
@@ -701,7 +760,8 @@
      "thinking": 9,
      "seconds": 3.697,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "ec3f1a420e1e2078184810778f78a3d907b2d7b61254bec3dc23983e2bfb7adb"
     }
    }
   },
@@ -719,7 +779,8 @@
      "thinking": 190,
      "seconds": 6.376,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "869cd69b6ce14b4feb85681e52a3ea4c368522d22b26df2e97444867e6db2743"
     },
     "2k-py-05": {
      "solved": false,
@@ -727,7 +788,8 @@
      "thinking": 190,
      "seconds": 6.687,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "70156fa24052c7fb231a3fbfe6d4be2fe022c99f19a18ea49e21841904d4b271"
     },
     "cpp-debug": {
      "solved": false,
@@ -735,7 +797,8 @@
      "thinking": 24,
      "seconds": 7.086,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "37283865f62f1bd4df510abe75df67daedcaadaf09ce1d424324887f1e4de688"
     }
    }
   }
@@ -755,7 +818,8 @@
      "thinking": 118,
      "seconds": 7.858,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "57b9c2bb5f2058e3222f62cb4e25606d3d1d2a5153605e18368ab5445f9965e5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -763,7 +827,8 @@
      "thinking": 60,
      "seconds": 4.499,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-03": {
      "solved": true,
@@ -771,7 +836,8 @@
      "thinking": 127,
      "seconds": 8.907,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "3bb1990b583bf11647e4e48188bbf8c33112e8eb288a7817c9b690b7b1db10db"
     },
     "2k-py-05": {
      "solved": true,
@@ -779,7 +845,8 @@
      "thinking": 171,
      "seconds": 11.182,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "2k-rs-06": {
      "solved": true,
@@ -787,7 +854,8 @@
      "thinking": 97,
      "seconds": 7.137,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5d751613368586d92f920ab839c8564bdcb846cd9d43af53d60a8adc6392bcf7"
     },
     "cpp-debug": {
      "solved": true,
@@ -798,7 +866,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
     },
     "devops-debug": {
      "solved": true,
@@ -809,7 +878,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "90b5654f6e85807b04909ec5fe28cbf4d21746ebdbcdd1f861b7d336d16374f1"
     }
    }
   },
@@ -827,7 +897,8 @@
      "thinking": 129,
      "seconds": 7.514,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "e160ba8e192cae1f756359391cc54302dfbe4b4c253b62e404703b017a9f3df5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -835,7 +906,8 @@
      "thinking": 63,
      "seconds": 4.244,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d30c94aa22c660e036ff157a63f7bdfdaa4315578d11077e68056bc6aaa121f8"
     },
     "2k-py-03": {
      "solved": true,
@@ -843,7 +915,8 @@
      "thinking": 99,
      "seconds": 6.722,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5fd3cecb42e87c69544a4f8748f76a91dc1bc1529d8bf08905052eba64758d3d"
     },
     "2k-py-05": {
      "solved": true,
@@ -851,7 +924,8 @@
      "thinking": 175,
      "seconds": 10.285,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "36e4012cfe875465382d31a4351e18afb9087989a817ef54326976de7fc234f4"
     },
     "2k-rs-06": {
      "solved": true,
@@ -859,7 +933,8 @@
      "thinking": 72,
      "seconds": 5.282,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a6f13360b11b6335e0643dafd82f5ed521445d9cb67931867cff84b490442a4e"
     },
     "cpp-debug": {
      "solved": true,
@@ -870,7 +945,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "2cd1cf8f71c9adce78ee09f2a7422497e388d26ede7f3f6a4d273544ef75c7ff"
     },
     "devops-debug": {
      "solved": true,
@@ -881,7 +957,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "7447a7f66815a76f18e00b8e88785ce5e57897924e3b5d7c58412488fab96278"
     }
    }
   },
@@ -899,7 +976,8 @@
      "thinking": 510,
      "seconds": 15.688,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5b4f2884b02b8738c4b33d3abeec4638cf867043fbf9b13d3af5063a3126b10b"
     },
     "2k-logic-04": {
      "solved": true,
@@ -907,7 +985,8 @@
      "thinking": 139,
      "seconds": 5.13,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a1b4a9fce07c4fe99fe51bda6f76ce2f257757d9508d041e0327be476f8453e1"
     },
     "2k-py-03": {
      "solved": false,
@@ -915,7 +994,8 @@
      "thinking": 131,
      "seconds": 6.061,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "57c69d9fbc8f19e22188e7fb1fa6c6955bd6162d8451afed70b966ccff6f5509"
     },
     "2k-py-05": {
      "solved": false,
@@ -923,7 +1003,8 @@
      "thinking": 140,
      "seconds": 6.942,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d756c110befdb4d8c1a0ef6ab51de35e38f9b4d62c790a428feb02be876651b2"
     },
     "2k-rs-06": {
      "solved": false,
@@ -931,7 +1012,8 @@
      "thinking": 70,
      "seconds": 4.137,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "0e9e7bb68176f173bff0da6c3290b0827ca0d5319822550bce5a4a4d2dc63d69"
     },
     "cpp-debug": {
      "solved": false,
@@ -942,7 +1024,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "864f06a56c1da79505579007629ff920d6c65d907a5687cd372e5c2a16b6118d"
     },
     "devops-debug": {
      "solved": false,
@@ -950,7 +1033,8 @@
      "thinking": 510,
      "seconds": 16.248,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "60e20b1b4320eb0f0b8c0e809088aaaf05c0e3f56c7245d7238c6edee47d5e14"
     }
    }
   }
@@ -970,7 +1054,8 @@
      "thinking": 60,
      "seconds": 4.474,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-05": {
      "solved": false,
@@ -978,7 +1063,8 @@
      "thinking": 171,
      "seconds": 10.872,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "6e46374a01960ac7ded077082d184c03e1b7b6d6319cabc05ab46ac1f058e149"
     },
     "cpp-debug": {
      "solved": false,
@@ -989,7 +1075,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "a1bb8858ce0a24fe7c02bcbe53484d51ecd77376c4614cdec37460b353f7a828"
     }
    }
   },
@@ -1007,7 +1094,8 @@
      "thinking": 60,
      "seconds": 4.249,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "689a31ea9040a48ceeaac353c169a85d8d8b6da5f1290330693cd0edd85c2977"
     },
     "2k-py-05": {
      "solved": false,
@@ -1015,7 +1103,8 @@
      "thinking": 190,
      "seconds": 10.373,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17757259331c4634a4f5fce7ef289863b4065058bd1c88e22d65b31087a19613"
     },
     "cpp-debug": {
      "solved": true,
@@ -1026,7 +1115,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "5c5e88c138fee52c62951b520982c3a10c5f7357ca34a14b2ec71a195a9b8250"
     }
    }
   },
@@ -1044,7 +1134,8 @@
      "thinking": 58,
      "seconds": 3.642,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "77b076edbbbdb2ca4b6ea50fa419545b4311cbf4973cc42c1df9e06c1714053a"
     },
     "2k-py-05": {
      "solved": false,
@@ -1052,7 +1143,8 @@
      "thinking": 190,
      "seconds": 8.661,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "c2ffd67780c87f74929afef5a741c4492cfe3ef9e6c1c0959ac3e0351c7919d2"
     },
     "cpp-debug": {
      "solved": false,
@@ -1060,7 +1152,8 @@
      "thinking": 6,
      "seconds": 7.376,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "1358d7824025dc0a5a548be2ab1917e02bdb1a7dc3aace5c956c801847f1952e"
     }
    }
   },
@@ -1078,7 +1171,8 @@
      "thinking": 60,
      "seconds": 3.757,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "8a15edc9ef56d4c0068ede407e80b86461af95f347d5c0b52a78da6a922f7389"
     },
     "2k-py-05": {
      "solved": false,
@@ -1086,7 +1180,8 @@
      "thinking": 190,
      "seconds": 8.951,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "87d74c34ed906b666e5543ab45964dce84a2e826ab78aa3716a747cb326cdb8c"
     },
     "cpp-debug": {
      "solved": true,
@@ -1097,7 +1192,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "a3a2080296d2df427e8fcba527e28a21f79f42dba23d3f06b805cee89d4d4c07"
     }
    }
   }
@@ -1117,7 +1213,8 @@
      "thinking": 118,
      "seconds": 7.941,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "57b9c2bb5f2058e3222f62cb4e25606d3d1d2a5153605e18368ab5445f9965e5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -1125,7 +1222,8 @@
      "thinking": 60,
      "seconds": 4.551,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-03": {
      "solved": true,
@@ -1133,7 +1231,8 @@
      "thinking": 127,
      "seconds": 8.927,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "3bb1990b583bf11647e4e48188bbf8c33112e8eb288a7817c9b690b7b1db10db"
     },
     "2k-py-05": {
      "solved": true,
@@ -1141,7 +1240,8 @@
      "thinking": 171,
      "seconds": 11.163,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1149,7 +1249,8 @@
      "thinking": 97,
      "seconds": 7.165,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5d751613368586d92f920ab839c8564bdcb846cd9d43af53d60a8adc6392bcf7"
     },
     "cpp-debug": {
      "solved": true,
@@ -1160,7 +1261,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "ebb6cd7df038652ed4c9d71f66592b1867ce9008db6a18e7b55daa20f47e4fe9"
     },
     "devops-debug": {
      "solved": true,
@@ -1171,7 +1273,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "f2c45cd9ff5f4bade422a422532a869695dafcb080afc46bb3266c41f37d6e9a"
     }
    }
   },
@@ -1189,7 +1292,8 @@
      "thinking": 129,
      "seconds": 8.775,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "e160ba8e192cae1f756359391cc54302dfbe4b4c253b62e404703b017a9f3df5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -1197,7 +1301,8 @@
      "thinking": 63,
      "seconds": 5.199,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d30c94aa22c660e036ff157a63f7bdfdaa4315578d11077e68056bc6aaa121f8"
     },
     "2k-py-03": {
      "solved": true,
@@ -1205,7 +1310,8 @@
      "thinking": 99,
      "seconds": 7.775,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5fd3cecb42e87c69544a4f8748f76a91dc1bc1529d8bf08905052eba64758d3d"
     },
     "2k-py-05": {
      "solved": true,
@@ -1213,7 +1319,8 @@
      "thinking": 175,
      "seconds": 11.648,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "36e4012cfe875465382d31a4351e18afb9087989a817ef54326976de7fc234f4"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1221,7 +1328,8 @@
      "thinking": 72,
      "seconds": 6.384,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a6f13360b11b6335e0643dafd82f5ed521445d9cb67931867cff84b490442a4e"
     },
     "cpp-debug": {
      "solved": true,
@@ -1232,7 +1340,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "6bfe22b983e1226195ccd4d161b9d76234b7870827f4b1a1650e057bafaa30a4"
     },
     "devops-debug": {
      "solved": true,
@@ -1243,7 +1352,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "9435877ee782275b9465cfb7a92bda72af9026e5edaf764936eb512ccc6864c1"
     }
    }
   }
@@ -1263,7 +1373,8 @@
      "thinking": 99,
      "seconds": 5.961,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -1271,7 +1382,8 @@
      "thinking": 190,
      "seconds": 10.48,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -1282,7 +1394,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   },
@@ -1300,7 +1413,8 @@
      "thinking": 99,
      "seconds": 5.791,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -1308,7 +1422,8 @@
      "thinking": 190,
      "seconds": 10.016,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -1319,7 +1434,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   }
@@ -1339,7 +1455,8 @@
      "thinking": 190,
      "seconds": 6.39,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "fc3e80071035b3ad90b69e6614344a7d9a8400d90ef351a33ee68f849f2a00f6"
     },
     "2k-py-05": {
      "solved": false,
@@ -1347,7 +1464,8 @@
      "thinking": 190,
      "seconds": 6.693,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "2c252f1dee5a61d3ea43af0f27a03c0d0ebf946e17c57d17e9638c759dfba10f"
     },
     "cpp-debug": {
      "solved": false,
@@ -1355,7 +1473,8 @@
      "thinking": 163,
      "seconds": 7.08,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a1da19f5d57f8486e3cc0c868e139aa767f9c8c23b783b872a7af2b2f61b737a"
     }
    }
   },
@@ -1373,7 +1492,8 @@
      "thinking": 190,
      "seconds": 6.414,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "c55c809510b77becb0bec1071391ee21af997c28b95323298f9a230d94302b2a"
     },
     "2k-py-05": {
      "solved": false,
@@ -1381,7 +1501,8 @@
      "thinking": 190,
      "seconds": 6.735,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "341c658f3aae4fb09709eef00a9ef5675450b5bc035bc1ec0a4fa650c3938803"
     },
     "cpp-debug": {
      "solved": false,
@@ -1389,7 +1510,8 @@
      "thinking": 12,
      "seconds": 4.114,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "231ef8dfe1feefd8ef90459e1cd4658f0d2962e058855d003555da5fc6c7ce41"
     }
    }
   },
@@ -1407,7 +1529,8 @@
      "thinking": 125,
      "seconds": 7.256,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "835a89314c1cec3d987d70ae9e1988d63c76a34233092facb9f77bff0ac5ebcd"
     },
     "2k-logic-04": {
      "solved": true,
@@ -1415,7 +1538,8 @@
      "thinking": 61,
      "seconds": 4.007,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "54b32b5ac9e52f1335b937663862684eacf55e6d5bf145ecf9960267a35aca94"
     },
     "2k-py-03": {
      "solved": true,
@@ -1423,7 +1547,8 @@
      "thinking": 113,
      "seconds": 7.217,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "ae088a8b597351da14abc1a80b21eb814cca6f1782a23f3e5fdbe2ebe6b2c9c7"
     },
     "2k-py-05": {
      "solved": true,
@@ -1431,7 +1556,8 @@
      "thinking": 285,
      "seconds": 15.053,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "4aba0d7b600842f69bf3a2ce559afaedd2b9604dcc1f2c13936c4a2a8a7d47f1"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1439,7 +1565,8 @@
      "thinking": 103,
      "seconds": 6.6,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "8ad615d9cd6947e73ee1f92dfb97bb771f5cd4e9940feb6ff179471b104e4ce7"
     },
     "cpp-debug": {
      "solved": true,
@@ -1450,7 +1577,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "abf2925d1b8b6ff4697f39da1de044e6dfbbad282ea8619b7e60200627e4ca96"
     },
     "devops-debug": {
      "solved": true,
@@ -1461,7 +1589,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "1164423978339f2493d3747f2c8ff19f9baecb6b5e42ee897a6060216da5894f"
     }
    }
   }
@@ -1481,7 +1610,8 @@
      "thinking": 137,
      "seconds": 8.849,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "f7a73a0dae1d51ca4f3521fa9c929d8e41a99fc8eb90faac276c1ac76710ff02"
     },
     "2k-py-06": {
      "solved": true,
@@ -1489,7 +1619,8 @@
      "thinking": 301,
      "seconds": 18.386,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "ab2df42a41d1cf145f3378a5a2f2d68571727a2ba1f928dc1458b6428a7fe84b"
     },
     "billing-repair": {
      "solved": true,
@@ -1501,7 +1632,8 @@
       "billing.py",
       "rates-v4",
       "test_expression"
-     ]
+     ],
+     "trajectory_sha256": "e7790535dbb856117465e5e217536839412f788ac9da8e2e30bfdde46f5b77e3"
     }
    }
   },
@@ -1519,7 +1651,8 @@
      "thinking": 198,
      "seconds": 12.113,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd044759f954f630adb5dcec3c855434df2dc6cff31ae1af87d863480f9bcf88"
     },
     "2k-py-06": {
      "solved": true,
@@ -1527,7 +1660,8 @@
      "thinking": 210,
      "seconds": 13.642,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "fded82292b73d6fd18771bb1e0d5a578e0f165238d1f62f20a19ba690e25348d"
     },
     "billing-repair": {
      "solved": false,
@@ -1538,7 +1672,8 @@
      "calls": [
       "billing.py",
       "rates-v4"
-     ]
+     ],
+     "trajectory_sha256": "3efeaf9fff6b2941fef4f2c2320ce346fcade9dc2d116a73c616477f8728251a"
     }
    }
   }
@@ -1558,7 +1693,8 @@
      "thinking": 190,
      "seconds": 10.527,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "361bdb6a606951c077b528f9377a93bece49c3662ab514d23f2f8a2449c15f11"
     },
     "2k-py-05": {
      "solved": false,
@@ -1566,7 +1702,8 @@
      "thinking": 170,
      "seconds": 10.779,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b9d45714bd8a3e1ab537fc7ebc4bf39ddd6dbfb9f4655f9fe6e931fdc0655270"
     },
     "cpp-debug": {
      "solved": false,
@@ -1574,7 +1711,8 @@
      "thinking": 22,
      "seconds": 11.22,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "fd955ee0d90e1b40078aa50e1144e2809dc5442e09bb6187e292902c80144c30"
     }
    }
   },
@@ -1592,7 +1730,8 @@
      "thinking": 190,
      "seconds": 10.436,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "63f8410a9ec4b9f6f94224d85c9ad50914a4d9768c3e1e97ed25f4698d84c73c"
     },
     "2k-py-05": {
      "solved": false,
@@ -1600,7 +1739,8 @@
      "thinking": 190,
      "seconds": 10.749,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d2e1aa6b7173362f8acbce0a119324f4b47b7ea2c135d5cb8c2a2b294c56148a"
     },
     "cpp-debug": {
      "solved": false,
@@ -1611,7 +1751,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "7b8d8bcaadf74aa4d68ba876544cbe57391cc2342c1b26f978febcd25c7e49e8"
     }
    }
   },
@@ -1629,7 +1770,8 @@
      "thinking": 68,
      "seconds": 4.745,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a8a5bfda474a4cd8a2de1eed0817fb558a9dfbacfd392d340ce91d2215796ae9"
     },
     "2k-py-05": {
      "solved": false,
@@ -1637,7 +1779,8 @@
      "thinking": 190,
      "seconds": 10.822,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b76d66eeb5a489e51b02658ecaa3188c8491fe98c7845c82840f7bd24a9eaeea"
     },
     "cpp-debug": {
      "solved": true,
@@ -1648,7 +1791,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "b7b78e494cfd9cb0c334ad431850ad5eee6fe816eadec8ee90bfdf0f65d154b4"
     }
    }
   }
@@ -1668,7 +1812,8 @@
      "thinking": 197,
      "seconds": 8.39,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "9fa8f4f3f11905e2f56d1ce16706ae5fbe5af5258e4e4d82f7e57c6bda1ed600"
     },
     "2k-logic-04": {
      "solved": true,
@@ -1676,7 +1821,8 @@
      "thinking": 56,
      "seconds": 3.258,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "13dfbd9c49cc08a4829685dfa0ea0781e5afc744661c065f3467f87fa7e021d7"
     },
     "2k-py-03": {
      "solved": true,
@@ -1684,7 +1830,8 @@
      "thinking": 346,
      "seconds": 14.031,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "1ebf603c748f97453c13be0a3e853ea096701403857c04f83900741a194149c4"
     },
     "2k-py-05": {
      "solved": true,
@@ -1692,7 +1839,8 @@
      "thinking": 171,
      "seconds": 7.831,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "85a17ff5ae5d670b59d3e064f1d0e0a4d09f6f603bfb4607d18f047b7d451db3"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1700,7 +1848,8 @@
      "thinking": 84,
      "seconds": 4.769,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "973802c423dea42815ac160b124257bf9c9070b9bb88ced1086f104fe6187a8b"
     },
     "cpp-debug": {
      "solved": false,
@@ -1711,7 +1860,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "18bbe57a884e73833d8231a3c4f95094f8c41e4f38c502f4d46c0eb4973be49d"
     },
     "devops-debug": {
      "solved": true,
@@ -1722,7 +1872,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "1cea213714043eeba0ebec660c21b13f189c40a0b0604b4822117c65e8ebae4f"
     }
    }
   },
@@ -1740,7 +1891,8 @@
      "thinking": 91,
      "seconds": 4.71,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "1494cf1c81bb55ddaf2f83b031791217a081ae871362bfc74c4093803fa3e602"
     },
     "2k-logic-04": {
      "solved": false,
@@ -1748,7 +1900,8 @@
      "thinking": 78,
      "seconds": 4.023,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "c379905591567ef1bda42356bc68a74f178f7d7f9cdec27eb682881980985290"
     },
     "2k-py-03": {
      "solved": true,
@@ -1756,7 +1909,8 @@
      "thinking": 154,
      "seconds": 7.384,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "535feb42217b1c3e3248e1ec88bd98d7ee7a964f6c6f3314e067e944a9756e95"
     },
     "2k-py-05": {
      "solved": true,
@@ -1764,7 +1918,8 @@
      "thinking": 170,
      "seconds": 7.872,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "3378494f150b558046ed60218ba1ac983b32abaddace2d94e903472af026eabc"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1772,7 +1927,8 @@
      "thinking": 64,
      "seconds": 4.193,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "25c3c4888be846aa0d4e46441edb0aec04bba58b34f4b6a9384d6b55d16a218d"
     },
     "cpp-debug": {
      "solved": false,
@@ -1783,7 +1939,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "5bb1965007359476cdfec81e38a1acb622d707055b6fdd2d0eaf10223831992f"
     },
     "devops-debug": {
      "solved": true,
@@ -1794,7 +1951,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "6dd71734dff261724dc9c2472802dc2ff2f502fe6f20da2af9d7c2d5cb29d8e2"
     }
    }
   }
@@ -1814,7 +1972,8 @@
      "thinking": 129,
      "seconds": 8.804,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "e160ba8e192cae1f756359391cc54302dfbe4b4c253b62e404703b017a9f3df5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -1822,7 +1981,8 @@
      "thinking": 63,
      "seconds": 5.188,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d30c94aa22c660e036ff157a63f7bdfdaa4315578d11077e68056bc6aaa121f8"
     },
     "2k-py-03": {
      "solved": true,
@@ -1830,7 +1990,8 @@
      "thinking": 99,
      "seconds": 7.924,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5fd3cecb42e87c69544a4f8748f76a91dc1bc1529d8bf08905052eba64758d3d"
     },
     "2k-py-05": {
      "solved": true,
@@ -1838,7 +1999,8 @@
      "thinking": 175,
      "seconds": 11.662,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "36e4012cfe875465382d31a4351e18afb9087989a817ef54326976de7fc234f4"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1846,7 +2008,8 @@
      "thinking": 72,
      "seconds": 6.352,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a6f13360b11b6335e0643dafd82f5ed521445d9cb67931867cff84b490442a4e"
     },
     "cpp-debug": {
      "solved": true,
@@ -1857,7 +2020,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "6bfe22b983e1226195ccd4d161b9d76234b7870827f4b1a1650e057bafaa30a4"
     },
     "devops-debug": {
      "solved": true,
@@ -1868,7 +2032,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "9435877ee782275b9465cfb7a92bda72af9026e5edaf764936eb512ccc6864c1"
     }
    }
   },
@@ -1886,7 +2051,8 @@
      "thinking": 129,
      "seconds": 8.289,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "e160ba8e192cae1f756359391cc54302dfbe4b4c253b62e404703b017a9f3df5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -1894,7 +2060,8 @@
      "thinking": 63,
      "seconds": 4.88,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d30c94aa22c660e036ff157a63f7bdfdaa4315578d11077e68056bc6aaa121f8"
     },
     "2k-py-03": {
      "solved": true,
@@ -1902,7 +2069,8 @@
      "thinking": 99,
      "seconds": 7.451,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5fd3cecb42e87c69544a4f8748f76a91dc1bc1529d8bf08905052eba64758d3d"
     },
     "2k-py-05": {
      "solved": true,
@@ -1910,7 +2078,8 @@
      "thinking": 175,
      "seconds": 11.193,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "36e4012cfe875465382d31a4351e18afb9087989a817ef54326976de7fc234f4"
     },
     "2k-rs-06": {
      "solved": true,
@@ -1918,7 +2087,8 @@
      "thinking": 72,
      "seconds": 5.965,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a6f13360b11b6335e0643dafd82f5ed521445d9cb67931867cff84b490442a4e"
     },
     "cpp-debug": {
      "solved": true,
@@ -1929,7 +2099,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "7b1748977c9f88742649ed7fb188de6e82f4cf1cbbe6302292c3f362dbdf06bf"
     },
     "devops-debug": {
      "solved": true,
@@ -1940,7 +2111,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "270628b234102af7d2e67ce4c33f6dcffc316f7a84e0c1ffadad4ad2fc368d89"
     }
    }
   }
@@ -1960,7 +2132,8 @@
      "thinking": 137,
      "seconds": 8.791,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "f7a73a0dae1d51ca4f3521fa9c929d8e41a99fc8eb90faac276c1ac76710ff02"
     },
     "2k-py-06": {
      "solved": true,
@@ -1968,7 +2141,8 @@
      "thinking": 301,
      "seconds": 18.503,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "ab2df42a41d1cf145f3378a5a2f2d68571727a2ba1f928dc1458b6428a7fe84b"
     },
     "billing-repair": {
      "solved": true,
@@ -1980,7 +2154,8 @@
       "billing.py",
       "rates-v4",
       "test_expression"
-     ]
+     ],
+     "trajectory_sha256": "788ca0bee33a8342e38fa921a273fb18240c0c24322d89359237abe90f4ba02b"
     }
    }
   },
@@ -1998,7 +2173,8 @@
      "thinking": 166,
      "seconds": 9.142,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "f463a886de237fc60b832a0c8f0d6d0f9d0a19738590eb328e7c6e1a50833c32"
     },
     "2k-py-06": {
      "solved": true,
@@ -2006,7 +2182,8 @@
      "thinking": 320,
      "seconds": 17.044,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d6ab06fd0a1d9e90bd7e17f94ff33f7196b5ef9c356f9ccd334423a68120d898"
     },
     "billing-repair": {
      "solved": false,
@@ -2017,7 +2194,8 @@
      "calls": [
       "billing.py",
       "rates-v4"
-     ]
+     ],
+     "trajectory_sha256": "7405791f705c009be1a9e95b84fc0a06c05dc4b7785bbf54b0c00ca3cdf0a658"
     }
    }
   }
@@ -2037,7 +2215,8 @@
      "thinking": 190,
      "seconds": 6.004,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bcfc7ab20b7868b9b8559712c8d39667af7cb50fe93186fde7a1b1aa4bcb23a2"
     },
     "2k-py-05": {
      "solved": false,
@@ -2045,7 +2224,8 @@
      "thinking": 190,
      "seconds": 6.303,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "8978ba950ae691868e9ef2801fb2aa2bb84b1d7cecf597c84a06cb85d1a706d5"
     },
     "cpp-debug": {
      "solved": false,
@@ -2053,7 +2233,8 @@
      "thinking": 130,
      "seconds": 6.725,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "05d9b02d99551ec087af643ec8a230e87d0ab8501c743dc71ee73f754b2bd1c3"
     }
    }
   },
@@ -2071,7 +2252,8 @@
      "thinking": 190,
      "seconds": 5.992,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "9dcfd0518b852c6914de55681604b1c78c11f8e6a1f16094d37c8239cb6dc61a"
     },
     "2k-py-05": {
      "solved": false,
@@ -2079,7 +2261,8 @@
      "thinking": 190,
      "seconds": 6.326,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "7162fe0a549e1f0bf77abcecae7bf39ab182642a5f88dbd2a6e01cf7554f0a49"
     },
     "cpp-debug": {
      "solved": false,
@@ -2087,7 +2270,8 @@
      "thinking": 58,
      "seconds": 6.718,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "e67c114432f2ea261ab07b1d7a662afcf04407bc2870571746210c545ae1b0ea"
     }
    }
   },
@@ -2105,7 +2289,8 @@
      "thinking": 190,
      "seconds": 6.007,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "2bdfca242aa664b747bc391d9b7ce74185642a75dca1d36cfbe0ab2a3162993f"
     },
     "2k-py-05": {
      "solved": false,
@@ -2113,7 +2298,8 @@
      "thinking": 190,
      "seconds": 6.32,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b35850b5571552e31017627e485cdcce2d29bff2f996b121643e2eb54a8e22cc"
     },
     "cpp-debug": {
      "solved": false,
@@ -2121,7 +2307,8 @@
      "thinking": 190,
      "seconds": 6.751,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "f374c60dd9361d678ca58abd50c73eab3de786533e4e297204c60832ed0c71a1"
     }
    }
   }
@@ -2141,7 +2328,8 @@
      "thinking": 118,
      "seconds": 7.681,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "57b9c2bb5f2058e3222f62cb4e25606d3d1d2a5153605e18368ab5445f9965e5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -2149,7 +2337,8 @@
      "thinking": 60,
      "seconds": 4.577,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-03": {
      "solved": true,
@@ -2157,7 +2346,8 @@
      "thinking": 127,
      "seconds": 8.763,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "3bb1990b583bf11647e4e48188bbf8c33112e8eb288a7817c9b690b7b1db10db"
     },
     "2k-py-05": {
      "solved": true,
@@ -2165,7 +2355,8 @@
      "thinking": 171,
      "seconds": 11.298,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "2k-rs-06": {
      "solved": true,
@@ -2173,7 +2364,8 @@
      "thinking": 97,
      "seconds": 7.07,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5d751613368586d92f920ab839c8564bdcb846cd9d43af53d60a8adc6392bcf7"
     },
     "cpp-debug": {
      "solved": true,
@@ -2184,7 +2376,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
     },
     "devops-debug": {
      "solved": true,
@@ -2195,7 +2388,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "90b5654f6e85807b04909ec5fe28cbf4d21746ebdbcdd1f861b7d336d16374f1"
     }
    }
   },
@@ -2213,7 +2407,8 @@
      "thinking": 118,
      "seconds": 7.893,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "57b9c2bb5f2058e3222f62cb4e25606d3d1d2a5153605e18368ab5445f9965e5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -2221,7 +2416,8 @@
      "thinking": 60,
      "seconds": 4.529,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-03": {
      "solved": true,
@@ -2229,7 +2425,8 @@
      "thinking": 127,
      "seconds": 8.915,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "3bb1990b583bf11647e4e48188bbf8c33112e8eb288a7817c9b690b7b1db10db"
     },
     "2k-py-05": {
      "solved": true,
@@ -2237,7 +2434,8 @@
      "thinking": 171,
      "seconds": 11.176,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "2k-rs-06": {
      "solved": true,
@@ -2245,7 +2443,8 @@
      "thinking": 97,
      "seconds": 7.139,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5d751613368586d92f920ab839c8564bdcb846cd9d43af53d60a8adc6392bcf7"
     },
     "cpp-debug": {
      "solved": true,
@@ -2256,7 +2455,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
     },
     "devops-debug": {
      "solved": true,
@@ -2267,7 +2467,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "90b5654f6e85807b04909ec5fe28cbf4d21746ebdbcdd1f861b7d336d16374f1"
     }
    }
   },
@@ -2285,7 +2486,8 @@
      "thinking": 118,
      "seconds": 7.854,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "57b9c2bb5f2058e3222f62cb4e25606d3d1d2a5153605e18368ab5445f9965e5"
     },
     "2k-logic-04": {
      "solved": true,
@@ -2293,7 +2495,8 @@
      "thinking": 60,
      "seconds": 4.554,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
     },
     "2k-py-03": {
      "solved": true,
@@ -2301,7 +2504,8 @@
      "thinking": 127,
      "seconds": 8.933,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "3bb1990b583bf11647e4e48188bbf8c33112e8eb288a7817c9b690b7b1db10db"
     },
     "2k-py-05": {
      "solved": true,
@@ -2309,7 +2513,8 @@
      "thinking": 171,
      "seconds": 11.241,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
     },
     "2k-rs-06": {
      "solved": true,
@@ -2317,7 +2522,8 @@
      "thinking": 97,
      "seconds": 7.181,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5d751613368586d92f920ab839c8564bdcb846cd9d43af53d60a8adc6392bcf7"
     },
     "cpp-debug": {
      "solved": true,
@@ -2328,7 +2534,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
     },
     "devops-debug": {
      "solved": true,
@@ -2339,7 +2546,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "90b5654f6e85807b04909ec5fe28cbf4d21746ebdbcdd1f861b7d336d16374f1"
     }
    }
   }
@@ -2359,7 +2567,8 @@
      "thinking": 99,
      "seconds": 5.787,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -2367,7 +2576,8 @@
      "thinking": 190,
      "seconds": 10.111,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -2378,7 +2588,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   },
@@ -2396,7 +2607,8 @@
      "thinking": 99,
      "seconds": 5.369,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "17690654f29e23c3f7af101d6e1fd4a5f582068339ab03714dd20cd8302a40d1"
     },
     "2k-py-05": {
      "solved": false,
@@ -2404,7 +2616,8 @@
      "thinking": 190,
      "seconds": 9.22,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "bd6c7e9b9954d4ae5a0309b81532848b0717ec52d5c2900a25c9253caa865081"
     },
     "cpp-debug": {
      "solved": false,
@@ -2415,7 +2628,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "156afdab0a851898dbcf63098f6b69029abab60a2d0613a5b3aa2e14ed15dc34"
     }
    }
   }
@@ -2435,7 +2649,8 @@
      "thinking": 115,
      "seconds": 8.03,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "7156ad64122b9a2295a5c2c2158dbb465951b9f12e4487171cde36b3f7b16162"
     },
     "2k-logic-04": {
      "solved": true,
@@ -2443,7 +2658,8 @@
      "thinking": 60,
      "seconds": 4.64,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "5e1ec3382655a1d9583d2a2befa247b1297538b932e38248467da592cccf9e8c"
     },
     "2k-py-03": {
      "solved": true,
@@ -2451,7 +2667,8 @@
      "thinking": 84,
      "seconds": 6.9,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "6e71761490f3aef4297141f306c41fa3c79c8ad41319b1a6f401317388af5253"
     },
     "2k-py-05": {
      "solved": true,
@@ -2459,7 +2676,8 @@
      "thinking": 227,
      "seconds": 14.615,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "22a333908e7bd2dc95f03384e66509ca7270534abdc34214283983f476e5e380"
     },
     "2k-rs-06": {
      "solved": true,
@@ -2467,7 +2685,8 @@
      "thinking": 96,
      "seconds": 7.353,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "d27ad41e99819ac62341e856b0b0125c6205cf3b78fc5a5b835b6370b8797576"
     },
     "cpp-debug": {
      "solved": true,
@@ -2478,7 +2697,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "9d144b985761a106aba2dfc4a22dde5ecb3ee037b09e59700c973d24d342fa0b"
     },
     "devops-debug": {
      "solved": true,
@@ -2489,7 +2709,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "bc74d67949b2e860b4fc733fe52ff6935680cefb3bfd4e05808cd92fb6d7e776"
     }
    }
   },
@@ -2507,7 +2728,8 @@
      "thinking": 263,
      "seconds": 11.424,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "16dc204462f1132d9578b81421ee41e8fbd37614cc592da57de1446dd760186f"
     },
     "2k-logic-04": {
      "solved": true,
@@ -2515,7 +2737,8 @@
      "thinking": 78,
      "seconds": 4.136,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "4f256c002169972fd75fd01ac1d616f183fe9491ad573f6d45f19a759e895a52"
     },
     "2k-py-03": {
      "solved": false,
@@ -2523,7 +2746,8 @@
      "thinking": 510,
      "seconds": 20.528,
      "capped": true,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "b0f604a29cdf02a48e6666f070d3b8e934822985818f7ef79a33ed422d095a2d"
     },
     "2k-py-05": {
      "solved": true,
@@ -2531,7 +2755,8 @@
      "thinking": 427,
      "seconds": 17.91,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "a521fd67094450b33a4d6ab3470b292ffdd921cffc3374dc1336dd7cc9fe4b01"
     },
     "2k-rs-06": {
      "solved": true,
@@ -2539,7 +2764,8 @@
      "thinking": 207,
      "seconds": 9.567,
      "capped": false,
-     "calls": []
+     "calls": [],
+     "trajectory_sha256": "fd033255e6777033023daa0ba14d30e4b00241356e5dbc5d36863d9993a23f43"
     },
     "cpp-debug": {
      "solved": false,
@@ -2550,7 +2776,8 @@
      "calls": [
       "test.log",
       "batch.cc"
-     ]
+     ],
+     "trajectory_sha256": "6440438d73c4902175647c7c22bd3e3ee8fae41b2c2c5c7cff6afb121a78c146"
     },
     "devops-debug": {
      "solved": true,
@@ -2561,7 +2788,8 @@
      "calls": [
       "status.log",
       "/etc/atlas.conf"
-     ]
+     ],
+     "trajectory_sha256": "82bb02983003a7c1a6d1425d1527274a490379f99b34becd626e74ddf2327160"
     }
    }
   }

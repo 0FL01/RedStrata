@@ -16,6 +16,7 @@ struct Anchor {
     int32_t token = -1;
     bool saved = false;
     bool finished = false;
+    int rows = 2;
 };
 inline thread_local Anchor anchor;
 

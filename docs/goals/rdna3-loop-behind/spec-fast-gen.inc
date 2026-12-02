@@ -27,27 +27,40 @@
                     }
                     w[0] = t;
                     w[1] = proposal.token;
+                    int rows=2;
+                    if (std::getenv("LB_FREE_EXTEND")) {
+                        const int limit=engine.verified_width(int(std::min<int64_t>(4,max_new-r.produced)));
+                        const int end=int(history.size()); history.push_back(w[1]);
+                        for(int len=std::min(16,end);len>=3 && rows==2 && limit>2;--len) {
+                            for(int i=end-len-1;i>=std::max(0,end-8192);--i) {
+                                if(!std::equal(history.begin()+i,history.begin()+i+len,history.end()-len)) continue;
+                                for(int j=i+len;j<end && rows<limit;++j) w[rows++]=history[j];
+                                break;
+                            }
+                        }
+                        history.pop_back();
+                    }
+                    sf::anchor.rows=rows;
                     paid.resume_or_verify(sf::Phase::Verify);
-                    engine.verified_window(w, 2);
+                    engine.verified_window(w, rows);
                     t = pick(engine.logits_of(0));
                     int fed = 1;
                     bool more = true;
-                    const bool match = t == w[1];
-                    if (match) {
-                        if (!engine.verify_next(1)) throw std::logic_error("spec-fast placement changed during W2");
+                    int right=0;
+                    while(fed<rows && t==w[fed]) {
+                        if (!engine.verify_next(fed)) throw std::logic_error("spec-fast placement changed during window");
+                        ++right;
                         more = show(t);
-                        if (more) {
-                            fed = 2;
-                            t = pick(engine.logits_of(1));
-                        }
+                        if(!more) break;
+                        t=pick(engine.logits_of(fed++));
                     }
                     engine.keep(fed);
                     if (engine.pos() != at + fed) throw std::logic_error("spec-fast W2 committed the wrong frontier");
                     paid.committed();
                     kept.read(w, fed);
                     kept.on_decode_commit();
-                    ++r.guessed;
-                    r.guessed_right += match;
+                    r.guessed+=rows-1;
+                    r.guessed_right += right;
                     ++sf_w2;
                     sf_w2_ms += ms_since(done_at);
                     if (!more) break;

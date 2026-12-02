@@ -63,6 +63,26 @@ acceptances, and plain W1. The suite requires actual fallback work in `resume`
 and an actual W2 attempt in `all0` if selected. Timing is diagnostic; repeat
 with fresh run names for performance comparisons.
 
+Later private qualifiers use `spec-fast-build.py --warm` (or its compact-head
+wrapper `weak-head-build.py --warm`). This leaves prompt reuse enabled and
+uses the native verifier's **1023 + 4** SWA history margin instead of
+refusing all wrapped positions. It does not enable these features on the
+installed server. With `LB_FREE_EXTEND=1`, after a paid proposal an existing
+3–16 ID suffix match in the last 8192 inputs can offer one or two more IDs,
+up to the current native verified width. The candidate prefix uses the right
+convolution snapshot slot for each row and commits only through the last
+verified match. Without the variable it still runs one W2. The original
+`spec-fast-suite.py` counters assume W2; use `warm-qual.py`/`warm-scores.py`
+for the wider policy, not the W2-only counter checker.
+
+To check the low-level widened join separately, `build.py RELEASE/build B
+recycle`, then run `LB_RECYCLE=1 LB_CHECK_STATE=1 LB_FREE_EXTEND=1 B/spec
+"$model" inputs "$out"` under `run.sh` with `STRATA_RDNA3_RAGGED_MOE=1
+STRATA_RDNA3_EXACT_MULTI=1`. This compares **every FP32 vocabulary logit**
+on the selected greedy prefix and the final full convolution/SWA/global
+checkpoint against uninterrupted W1 on the same allocation. Do not mix its
+diagnostic timing with a run without `LB_CHECK_STATE`.
+
 ## Optional complete tool round trips
 
 `tasks.py grade` already launches these arms with the required greedy flags.

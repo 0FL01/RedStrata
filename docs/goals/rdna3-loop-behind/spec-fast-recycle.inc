@@ -29,18 +29,18 @@ if (sf.phase != spec_fast::Phase::Idle) {
         depth_n_ = 3;
         sf.finished = true;
     } else if (sf.phase == spec_fast::Phase::Verify && visit_ == 0) {
-        if (!exact_window_ || n != 2 || !sf.saved || sf.finished || snap_at_ != snap_ || snap_bits_ != 1)
+        if (!exact_window_ || n != sf.rows || !sf.saved || sf.finished || snap_at_ != snap_ || snap_bits_ != ((1u<<(n-1))-1))
             throw std::logic_error("bad spec-fast W2 entry");
         // The paid prefix already left post-anchor conv in state_[0,18).
         copy(state_ + coda_conv, snap_ + coda_conv, rec_n_ - coda_conv);
-        ++pos_; ++tok_; n = 1;
+        ++pos_; ++tok_; --n; snap_at_+=rec_n_; snap_bits_>>=1;
         r_ += kWidth; prelude_ += kWidth;
         for (auto& d : depth_) d += kWidth;
     } else if (sf.phase == spec_fast::Phase::Verify && visit_ == 18) {
-        if (n != 1 || pos_ != sf.pos + 1 || depth_n_ != 3 || !verify_routes_[1].empty())
+        if (n+1 != sf.rows || pos_ != sf.pos + 1 || depth_n_ != 3 || !verify_routes_[n].empty())
             throw std::logic_error("bad spec-fast W2 join");
-        verify_routes_[1].swap(verify_routes_[0]); // this W1 prefix belongs to the candidate
-        --pos_; --tok_; n = 2;
+        for(int j=n;j>0;--j) verify_routes_[j].swap(verify_routes_[j-1]);
+        --pos_; --tok_; ++n; snap_at_=snap_; snap_bits_=(1u<<(n-1))-1;
         r_ -= kWidth; prelude_ -= kWidth;
         for (auto& d : depth_) d -= kWidth;
         copy(r_, r_ + saved, kWidth);

@@ -1,5 +1,6 @@
 """Summarize completed guarded GEN suites, not partial jobs or benchmark predictions."""
 import json
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -21,7 +22,10 @@ for path in map(Path, sys.argv[1:]):
         arms[a.name] = dict(layout=layout, elapsed_s=round(sum(t['task_s'] for t in tasks),3), outputs=tokens,
             decode_tps=round(1000*sum(r['produced']-1 for r in rows)/sum(r['decode_ms'] for r in rows),3),
             cases={t['id']: dict(solved=t['success'], output=t['generated_tokens'], thinking=t['reasoning_tokens'],
-                seconds=round(t['task_s'],3), capped=t['exhausted'], calls=t['dispatched']) for t in tasks})
+                seconds=round(t['task_s'],3), capped=t['exhausted'], calls=t['dispatched'],
+                # Bind native prompt IDs, every emitted greedy ID, stop and turn order.
+                trajectory_sha256=hashlib.sha256(json.dumps([[x['prompt_ids_sha256'], x['generated_ids'], x['finish']]
+                    for x in t['turns']],separators=(',',':')).encode()).hexdigest()) for t in tasks})
     assert arms
     result[path.name] = arms
 print(json.dumps(result, indent=1))

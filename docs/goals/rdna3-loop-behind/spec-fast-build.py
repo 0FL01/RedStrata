@@ -46,7 +46,7 @@ def inkling_overlay(text):
         (!uses_lookup_epoch() || !freeze_experts_ || n_swap_ || !snap_ || rows_ <= 5 || !fused(n) ||
          rec_n_ != size_t(kVisits) * kConvFloats || !tok_ || sf.token != *tok_ || pos_ != sf.pos ||
          pos_ + 2 > swa_plan_.ring_rows || prefetch_k_ ||
-         (sf.phase == spec_fast::Phase::Verify ? (!exact_window_ || n != 2) : (!serial_decode_ || n != 1))))
+         (sf.phase == spec_fast::Phase::Verify ? (!exact_window_ || n != sf.rows) : (!serial_decode_ || n != 1))))
         throw std::logic_error("invalid spec-fast anchor geometry or phase");
 ''')
     first = text.index('    const auto norm_text =', text.index(at))
@@ -60,7 +60,7 @@ def inkling_overlay(text):
               (HERE / 'spec-fast-recycle.inc').read_text().splitlines(keepends=True)))
     marker = '    const int64_t new_hw = std::max(prev_hw, pos_ + n);'
     text = replace(text, marker, '''    if (sf.phase != spec_fast::Phase::Idle &&
-        (n != (sf.phase == spec_fast::Phase::Verify ? 2 : 1) || pos_ != sf.pos || *tok_ != sf.token))
+        (n != (sf.phase == spec_fast::Phase::Verify ? sf.rows : 1) || pos_ != sf.pos || *tok_ != sf.token))
         throw std::logic_error("spec-fast failed to restore the anchor views");
     if (sf.phase == spec_fast::Phase::Proposal) {
         // A provisional Coda must not expand the published SWA frontier.
