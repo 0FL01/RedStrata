@@ -4,7 +4,10 @@ set -euo pipefail; umask 077
 r=$HOME/.cache/opencode-tmp/opencode/polystrata-runs; g=$r/phoenix-uma-native
 source "$r/rdna3-780m/paths.sh"
 out=$g/${1:?unique directory}; sha=${2:?expected SHA256}; depth=${3:-0}
-mkdir "$out"; exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8
+mkdir "$out"; lock=$r/rdna3-prefill-next/gpu.lock
+# deploy.sh can run this as its last rollback-protected check while holding the same open lock.
+if [[ $(readlink /proc/$$/fd/8 || :) != "$lock" ]]; then exec 8>"$lock"; fi
+flock -x 8
 cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
 export PHOENIX_URL=http://127.0.0.1:8080 PHOENIX_DATA_PATH="$out" PHOENIX_OC_ARCHIVE_TOKENS="$depth" PHOENIX_OC_TIMEOUT=${PHOENIX_OC_TIMEOUT:-900}
 export POLYSTRATA_HIPCC="$rocm/bin/hipcc"

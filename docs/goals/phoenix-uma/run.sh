@@ -42,10 +42,10 @@ PY
             cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$out/train.ids" "$out/$leg" --context 200000 --outputs 32 --engine-extra "${extra[@]}" --expert-profile "$out/counts");;
         deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600
             cmd=("$py" -B "$G/deep.py" "$G" "$bin" "$model" "$out/$leg" "$depth");;
-        chat128|chat198|live198|split198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
-            if [[ $kind != chat128 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
+        chat128|live128|chat198|live198|split198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
+            if [[ $kind != *128 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
             cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/31000 < len(prefix) < 34000/len(prefix) == $size/" "$D/agent-chat.py" > "$out/deep-chat.py"
-            if [[ $kind == live198 ]]; then sed -i "s/,'--cpu-share','0'//" "$out/deep-chat.py"; fi
+            if [[ $kind == live* ]]; then sed -i "s/,'--cpu-share','0'//" "$out/deep-chat.py"; fi
             if [[ $kind == split198 ]]; then
                 # The adaptive controller starts at 1/4 of eligible nonresident experts, not 1/4 of all rows.
                 # Hold that share for a fixed-placement control; only the timing update is removed.
@@ -68,7 +68,16 @@ PY
                 if [[ -v PHOENIX_GOAL_PROFILE_PATH ]]; then sed -i '/^(out.*argv.json/i\cmd.extend(["--expert-profile",os.environ["PHOENIX_GOAL_PROFILE_PATH"]])' "$agent"; fi
             fi
             cmd=("$py" -B "$agent" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
-        switch) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
+        switch|switch-stats)
+            if [[ $kind == switch-stats ]]; then
+                # Same token timestamps as the original wire probe. Nearest-rank p90; one token has no gap.
+                sed '/wire_decode_tps=(len(actual)/i\                                decode_p90_ms=sorted(gaps)[(9*len(gaps)-1)//10] if gaps else None,' "$D/native-probe.py" > "$out/gaps.py"
+                probe[2]=$out/gaps.py
+            fi
+            cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
+        b4-state|b4-state-quarter) # SAVE contains the prompt, not the sampled first output.
+            split=(); if [[ $kind == b4-state-quarter ]]; then split=(--cpu-share 0.25); fi
+            cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$G/b4-inputs-01/cpp.ids" "$out/$leg" --context 200000 --restore "$G/deep-198-receipt/A/near198k/save.sve" --prefix 198000 --outputs 1 --save --engine-extra "${split[@]}" --vram-reserve-mib 3474 --eos-ids 200006 --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
         park198|live-park198)
             prep=$G/deep-198-receipt/A; budget=4096; l2=1536
             if [[ $leg == *big* ]]; then budget=6144; l2=4096; fi
