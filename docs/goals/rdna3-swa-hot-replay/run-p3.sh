@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash run-p3.sh UNIQUE_DIR SIZE[,SIZE...] [off|legacy|hot|d128|d512|auto|spill|ram-4g|ram-l2|ram-1.5g|ram-1g|opencode ...]
+# Usage: bash run-p3.sh UNIQUE_DIR SIZE[,SIZE...] [off|legacy|hot|d128|d512|auto|spill|ram-*|opencode ...]
 set -euo pipefail
 umask 077
 r=$HOME/.cache/opencode-tmp/opencode/polystrata-runs
@@ -37,12 +37,14 @@ for arm in "$@"; do
         d128) mode=hot delta=128 ;;
         d512) mode=hot delta=512 ;;
         spill) mode=hot l2=128 ;;
-        ram-4g|ram-l2|ram-1.5g|ram-1g)
+        ram-4g|ram-4g-l2-1g|ram-l2|ram-1.5g|ram-1.25g|ram-1g)
             mode=hot
             case "$arm" in
                 ram-4g) budget=4096 l2=2048 ;;
+                ram-4g-l2-1g) budget=4096 l2=1024 ;;
                 ram-l2) budget=4096 l2=768 ;;
                 ram-1.5g) budget=1536 l2=1024 ;;
+                ram-1.25g) budget=1280 l2=1024 ;;
                 ram-1g) budget=1024 l2=768 ;;
             esac
             workload+=(--require-success) ;;

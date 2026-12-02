@@ -532,6 +532,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** use per-slot LCP, mark positions, coverage and capture/prune receipts from the same trajectory. Test retaining one eligible mark with existing native pin before changing production policy. Do not spend more RAM or shorten D to solve a miss on a missing prompt-boundary mark.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
+### H-phoenix-browser-pareto — budget live RAM without losing useful parked reuse
+
+- **Verdict:** smallest acceptable measured 8K logical cap is 1536 MiB with 1024 MiB L2; production deep/general point still open.
+- **Conditions:** rebuilt gfx1103 production ELF, host-only 2 GiB proxy, six slots, 6144 MiB admission floor, D256; four guarded single-pass 8K arms, all 11 grades passed.
+- **Result:** **E2E** 1536/1024 and 4096/2048 both reused 64,328 IDs and wrote essentially nothing, with the same ~1209 MiB peak anon RSS. 4096/768 saved only ~22 MiB RSS at 8K but wrote 47 MB; 1024/768 dropped 1,804 B reuse and B TTFT rose 1.18→7.96 s. The floor did not bind. No claim about actual browser interactivity.
+- **Revisit:** refine the short knee at 1280/1024 and compare 4096/2048 versus 4096/1024 at 32K. 1–1.5 GiB total cannot cover the proved deep-session footprint; separate physical L2 from logical disk-backed parking. Retain scratch-alias headroom rather than spending it on experts.
+- **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
+
 ### H-phoenix-inkling-prefix — pin multi-message system/tool prefixes
 
 - **Verdict:** native mark-selection cause proven on CPU; throughput/reuse effect pending A/B.
