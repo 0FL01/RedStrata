@@ -526,10 +526,11 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-long-mark-reach — keep useful long-turn rollback boundaries
 
-- **Verdict:** large gap is coarse pruning on the measured 64K path; bounded retention prototype pending.
+- **Verdict:** large gap is coarse pruning; one private pin recovered the predicted mark. Bounded policy not yet qualified.
 - **Conditions:** hot D256, 4096 MiB total, 2048 MiB L2, four slots, eight coarse marks; tracked worker input/output IDs, real serving renderer and tool flow. No pressure proxy in this test.
 - **Result:** **E2E** A return restored 53,248 despite LCP 66,101 in the actual parked slot. Full-tip capture at 66,794 pruned the eligible public prompt mark at 66,099 (7.49 MB incremental), leaving the newest continuation mark 66,165 too late. No full eviction at first return. 128K had a similar time gap, near-198K did not.
-- **Revisit:** test retaining the single eligible mark with existing native pin before changing production policy, then reserve a place in the existing coarse quota rather than pinning every prompt. Do not spend more RAM or shorten D to solve a miss on a pruned prompt-boundary mark.
+- **Single-pin result:** the same mark 66,099 restored; return went **13,497→721 fresh** and **87.7→9.39 s**; late edit saved another 12,851 reused IDs. Both 11/11, but adaptive greedy diverged at A.open output index 4 before the pin. Root rollback still missed.
+- **Revisit:** reserve one place in the existing coarse quota, separate from the static anchor, and run fixed-share exact checks before changing production. Do not spend more RAM or shorten D to solve a miss on a pruned prompt-boundary mark.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-browser-pareto — budget live RAM without losing useful parked reuse
