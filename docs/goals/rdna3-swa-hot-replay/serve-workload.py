@@ -27,9 +27,11 @@ def trace_server(server, trace, inkling_anchor, argv):
     spec.loader.exec_module(module)
     original = module.StrataEngine.generate
 
-    if os.environ.get('PHOENIX_TRACE_TAIL_PIN') == '1':
+    tail_pin = os.environ.get('PHOENIX_TRACE_TAIL_PIN') == '1'
+    if tail_pin:
         run = module.Service._run
         original_turn_key = module.StrataEngine.turn_key
+        context = threading.local()
 
         @wraps(run)
         def find_edit_boundary(self, ids, *args, **kwargs):
@@ -37,19 +39,19 @@ def trace_server(server, trace, inkling_anchor, argv):
             last_user = next((p for p in range(len(ids) - 1, -1, -1)
                               if len(user) == 1 and ids[p] == user[0]), len(ids))
             text = self.tok.decode(ids[last_user:last_user + 128])
-            # Only the public checklist fixture may drive this diagnostic. Do not retain an internal
-            # reasoning-budget continuation's end in place of the original public request's end.
-            self.engine.fixture_pin_query = ids if 'Write a numbered release-log review checklist' in text else None
+            context.query = ids if 'Write a numbered release-log review checklist' in text else None
             try:
                 yield from run(self, ids, *args, **kwargs)
             finally:
-                self.engine.fixture_pin_query = None
+                context.query = None
 
         @wraps(original_turn_key)
         def pin_checklist_end(self, ids):
             keys = original_turn_key(self, ids)
-            return keys + (f' pin={len(ids) - 1}' if len(ids) > 1 and ids == getattr(self, 'fixture_pin_query', None)
-                           else '')
+            query = getattr(context, 'query', None)
+            if len(ids) > 1 and ids == query:
+                return keys + f' pin={len(ids) - 1}'
+            return keys
 
         module.Service._run = find_edit_boundary
         module.StrataEngine.turn_key = pin_checklist_end
@@ -94,7 +96,8 @@ def trace_server(server, trace, inkling_anchor, argv):
             finally:
                 native.close()  # including STOP and drain to this generation's DONE
                 done = self.last if self.last is not before else None
-                print(json.dumps({'prompt': ids, 'emitted': emitted, 'marks': self.turn_key(ids), 'done': done}),
+                marks = self.turn_key(ids) + (' public_end=1' if kwargs.get('public_end') else '')
+                print(json.dumps({'prompt': ids, 'emitted': emitted, 'marks': marks, 'done': done}),
                       file=out, flush=True)
 
         module.StrataEngine.generate = generate
@@ -138,11 +141,12 @@ def main():
     parser.add_argument('--inkling-user-anchor', action='store_true', help='private first-user anchor experiment')
     parser.add_argument('--native-user-anchor', type=int, choices=(0, 1), help='set the candidate server config key')
     parser.add_argument('--pin-checklist-prompt', action='store_true', help='private diagnostic: pin A.extend input end')
+    parser.add_argument('--public-end', type=int, choices=(0, 1), help='set keep_public_prompt_end in the private config')
     parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
     a = parser.parse_args()
     if not 0 <= a.background_mib <= 3072:
         parser.error('--background-mib must be between 0 and 3072')
-    if a.pin_checklist_prompt and (a.inkling_user_anchor or a.native_user_anchor):
+    if a.pin_checklist_prompt and (a.inkling_user_anchor or a.native_user_anchor or a.public_end):
         parser.error('test the checklist pin separately from the first-user anchor')
     if not a.port:
         with socket.socket() as listener:
@@ -177,6 +181,8 @@ def main():
     cfg['args'] = keep
     if a.native_user_anchor is not None:
         cfg['inkling_first_user_anchor'] = bool(a.native_user_anchor)
+    if a.public_end is not None:
+        cfg['keep_public_prompt_end'] = bool(a.public_end)
     cfg['env'].update(STRATA_INKLING_COMPACT_SWA='1', STRATA_INKLING_STATE_PACK=str(a.pack),
                       STRATA_POLY_DIRECT_STAGE=str(a.pack))
     cfg.update(host='127.0.0.1', port=a.port, open_browser=False, log=str(a.out / 'engine.log'))

@@ -19,7 +19,11 @@ exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8
 systemctl --user is-active --quiet strata
 restore_service() {
     local status=$?
-    systemctl --user start strata || return 1
+    if (( status == 0 )); then
+        systemctl --user start strata || return 1
+    else
+        "$py" -B "$guard" --output "$out/service-recovery.guard" -- systemctl --user start strata || return 1
+    fi
     systemctl --user is-active strata > "$out/service-restored" || return 1
     return "$status"
 }
@@ -35,16 +39,17 @@ for arm in "$@"; do
     if [[ ${PHOENIX_KEEP_THINKING:-0} == 1 ]]; then workload+=(--keep-thinking); fi
     case "$arm" in
         off|hot|legacy|auto) ;;
-        anchor-off|anchor-on)
+        anchor-off|anchor-on|public-end-off|public-end-on)
             mode=hot
             workload+=(--require-success) ;;
         d128) mode=hot delta=128 ;;
         d512) mode=hot delta=512 ;;
         spill) mode=hot l2=128 ;;
-        ram-4g|ram-4g-l2-1g|ram-l2|ram-1.5g|ram-1.25g|ram-1g)
+        ram-4g|ram-4g-l2-1.5g|ram-4g-l2-1g|ram-l2|ram-1.5g|ram-1.25g|ram-1g)
             mode=hot
             case "$arm" in
                 ram-4g) budget=4096 l2=2048 ;;
+                ram-4g-l2-1.5g) budget=4096 l2=1536 ;;
                 ram-4g-l2-1g) budget=4096 l2=1024 ;;
                 ram-l2) budget=4096 l2=768 ;;
                 ram-1.5g) budget=1536 l2=1024 ;;
@@ -64,6 +69,8 @@ for arm in "$@"; do
     if [[ -n ${PHOENIX_CPU_SHARE:-} ]]; then extra+=(--cpu-share "$PHOENIX_CPU_SHARE"); fi
     if [[ $arm == anchor-on ]]; then extra+=(--native-user-anchor 1); fi
     if [[ $arm == anchor-off ]]; then extra+=(--native-user-anchor 0); fi
+    if [[ $arm == public-end-off ]]; then extra+=(--public-end 0 --token-trace); fi
+    if [[ $arm == public-end-on ]]; then extra+=(--public-end 1 --token-trace); fi
     printf '\n=== %s %s ===\n' "$size" "$arm"
     "$py" -B "$guard" --output "$out/$arm.guard" -- timeout --kill-after=20s "${PHOENIX_TIMEOUT:-900}s" \
         "$py" -B "$out/serve-workload.py" "$server" "$cfg" "$out/$arm" \

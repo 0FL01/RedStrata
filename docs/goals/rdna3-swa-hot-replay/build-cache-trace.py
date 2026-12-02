@@ -34,8 +34,9 @@ insert('            if (r > at || (r == at && i == cur_)) best = i, at = r, same
         ++clock_;
         if (at == 0) {
             if (!cur().seq.empty() && !cur().has_vision && park_hot''')
-insert('            const int64_t victim = coarse[drop_of_hot(coarse, pinned_at)];', '''            const int64_t victim = coarse[drop_of_hot(coarse, pinned_at)];
-            if (o_.log) std::fprintf(o_.log, "hot-probe: coarse-prune pos=%lld tip=%lld\\n", (long long)victim, (long long)tip);''')
+victim = next(line for line in header.splitlines() if 'const int64_t victim = coarse[drop_of_hot(' in line)
+insert(victim, victim + '''
+             if (o_.log) std::fprintf(o_.log, "hot-probe: coarse-prune pos=%lld tip=%lld\\n", (long long)victim, (long long)tip);''')
 insert('            if (o_.admit && !o_.admit(swa_bytes + conv_bytes)) return false;', '''            if (o_.admit && !o_.admit(swa_bytes + conv_bytes)) {
                 if (o_.log) std::fprintf(o_.log, "hot-probe: denied host pos=%lld bytes=%zu\\n", (long long)pos, swa_bytes + conv_bytes);
                 return false;

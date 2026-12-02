@@ -191,13 +191,17 @@ public:
         if (uses_swa_delta()) {
             // Compute which non-pinned coarse checkpoints survive drop_of_hot(); pinned anchors always stay.
             std::vector<int64_t> coarse;
+            int64_t recent = -1;
             for (const ConvSnap& m : cur().snaps)
-                if (!m.pinned && !m.is_delta) coarse.push_back(m.pos);
+                if (!m.pinned && !m.is_delta) {
+                    coarse.push_back(m.pos);
+                    if (m.public_end) recent = m.pos;
+                }
             for (const int64_t p : due) {
                 if (p == pin_) continue;
                 coarse.push_back(p);
                 while (coarse.size() > (size_t) o_.checkpoints)
-                    coarse.erase(coarse.begin() + (std::ptrdiff_t) drop_of_hot(coarse, pin_));
+                    coarse.erase(coarse.begin() + (std::ptrdiff_t) drop_of_hot(coarse, pin_, recent));
             }
             for (const int64_t p : due) {
                 const bool stays = p == pin_ || std::find(coarse.begin(), coarse.end(), p) != coarse.end();
@@ -301,6 +305,17 @@ public:
     /// The first n tokens of the conversation are the prompt the client sent.
     void prompt_was(int64_t n) { cur().prompt = std::min(n, len(cur())); }
 
+    /// Prefer the last public prompt-end snapshot within the existing coarse quota. A synthetic decode
+    /// continuation does not replace it; refusing this capture leaves the previously tagged snapshot alone.
+    void prefer_public_end(int64_t at) {
+        if (!uses_swa_delta() || o_.checkpoints < 3 || cur().has_vision) return;
+        auto& snaps = cur().snaps;
+        if (!snap_at(cur(), at)) return;
+        for (ConvSnap& m : snaps) m.public_end = m.pos == at;
+        // An untagged parked tip may have been promoted from a delta before this request.
+        prune_active_snaps_hot(cur());
+    }
+
     /// After an engine error: the conversation being read is lost.  The caller resets the engine.
     void drop() {
         slots_[cur_] = Slot{};
@@ -397,6 +412,7 @@ private:
         int64_t pos = 0;
         bool pinned = false;
         bool is_delta = false;
+        bool public_end = false;      // at most one per slot; still subject to pressure trimming
         BlobPtr conv;
         std::vector<SwaSlice> swa;     // sorted, gap-free coverage of [max(0, pos - hist), pos)
     };
@@ -486,10 +502,11 @@ private:
 
     // Of more checkpoints than are kept, the one that goes: the one whose neighbours are closest together.  The
     // last two stay, the end of this prompt and of the one before being where a client most often comes back to.
-    static size_t drop_of(const std::vector<int64_t>& pos) {
+    static size_t drop_of(const std::vector<int64_t>& pos, int64_t avoid = -1) {
         size_t drop = 0;
         int64_t gap = INT64_MAX;
         for (size_t k = 0; k + 2 < pos.size(); ++k) {
+            if (pos[k] == avoid) continue;
             const int64_t g = pos[k + 1] - (k ? pos[k - 1] : 0);
             if (g < gap) gap = g, drop = k;
         }
@@ -498,18 +515,21 @@ private:
 
     // Hot-cache variant: once a semantic prefix anchor `pin` (e.g. sys_at) is pinned, shed interior checkpoints
     // strictly inside the static [0, pin) prefix before sacrificing fresher post-pin checkpoints near the live tip.
-    static size_t drop_of_hot(const std::vector<int64_t>& pos, int64_t pin) {
+    static size_t drop_of_hot(const std::vector<int64_t>& pos, int64_t pin, int64_t recent) {
+        // Do not displace either of the newest two marks to reserve a seat in a smaller quota.
+        if (pos.size() <= 3) recent = -1;
         if (pin > 0) {
             size_t drop = pos.size();
             int64_t gap = INT64_MAX;
             for (size_t k = 0; k + 2 < pos.size(); ++k) {
                 if (pos[k] >= pin) break;
+                if (pos[k] == recent) continue;
                 const int64_t g = pos[k + 1] - (k ? pos[k - 1] : 0);
                 if (g < gap) gap = g, drop = k;
             }
             if (drop < pos.size()) return drop;
         }
-        return drop_of(pos);
+        return drop_of(pos, recent);
     }
 
     static void cut(Slot& s, int64_t at) {
@@ -692,8 +712,11 @@ private:
             if (pos < 1 || e_.pos() != pos) return false;
             for (ConvSnap& ex : target) {
                 if (ex.pos == pos) {
+                    const bool promotes = ex.is_delta && !is_delta && &target == &cur().snaps;
                     ex.pinned = ex.pinned || pinned;
                     ex.is_delta = ex.is_delta && is_delta;
+                    if (promotes && std::any_of(target.begin(), target.end(), [](const ConvSnap& m) { return m.public_end; }))
+                        prune_active_snaps_hot(cur());
                     return true;
                 }
             }
@@ -749,7 +772,7 @@ private:
             const BlobPtr conv_b = blob(conv_bytes);
             if (!conv_b) return false;
             e_.save_conv_state(conv_b->data());
-            ConvSnap sn{pos, pinned, is_delta, conv_b, std::move(slices)};
+            ConvSnap sn{pos, pinned, is_delta, false, conv_b, std::move(slices)};
             if (!swa_covers(sn, hist)) return false;
             insert_snap_hot(target, std::move(sn));
             if (&target == &cur().snaps) prune_active_snaps_hot(cur());
@@ -771,12 +794,16 @@ private:
         for (;;) {
             std::vector<int64_t> coarse;
             int64_t pinned_at = pin_;
+            int64_t recent = -1;
             for (const ConvSnap& m : s.snaps) {
                 if (m.pinned && m.pos > pinned_at) pinned_at = m.pos;
-                if (!m.pinned && !m.is_delta) coarse.push_back(m.pos);
+                if (!m.pinned && !m.is_delta) {
+                    coarse.push_back(m.pos);
+                    if (m.public_end) recent = m.pos;
+                }
             }
             if (coarse.size() <= (size_t) std::max(o_.checkpoints, 2)) break;
-            const int64_t victim = coarse[drop_of_hot(coarse, pinned_at)];
+            const int64_t victim = coarse[drop_of_hot(coarse, pinned_at, recent)];
             s.snaps.erase(std::remove_if(s.snaps.begin(), s.snaps.end(),
                                          [&](const ConvSnap& m) { return !m.pinned && !m.is_delta && m.pos == victim; }),
                           s.snaps.end());

@@ -7,7 +7,7 @@ source "$r/rdna3-780m/paths.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 out=$r/rdna3-swa-hot/${1:?unique output name required}
 release=$(realpath "${2:?clean build directory required}")
-old=$HOME/.local/libexec/strata/cf7071304157-gfx1103/strata-poly
+old=${PHOENIX_BASELINE_ENGINE:-$HOME/.local/libexec/strata/cf7071304157-gfx1103/strata-poly}
 new=$release/build/strata-poly
 guard=$release/source/rdna2-rnd/scripts/run_guarded.py
 mkdir -- "$out"
@@ -21,7 +21,11 @@ exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8
 systemctl --user is-active --quiet strata
 restore_service() {
     local status=$?
-    systemctl --user start strata || return 1
+    if (( status == 0 )); then
+        systemctl --user start strata || return 1
+    else
+        "$py" -B "$guard" --output "$out/service-recovery.guard" -- systemctl --user start strata || return 1
+    fi
     systemctl --user is-active strata > "$out/service-restored" || return 1
     return "$status"
 }

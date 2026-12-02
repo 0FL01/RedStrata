@@ -239,7 +239,7 @@ struct HotChat {
     explicit HotChat(const CacheOptions& o) : kept(e, o) {}
 
     int64_t ask(std::vector<int32_t>& ids, int reply = 10, int64_t turn = -1, int64_t pin = -1,
-                bool has_vision = false, bool use_spec = false) {
+                bool has_vision = false, bool use_spec = false, bool public_end = false) {
         const int64_t n = (int64_t) ids.size();
         const int64_t from = kept.resume(ids, has_vision);
         kept.turn_at(turn);
@@ -268,6 +268,7 @@ struct HotChat {
             i += m;
         }
         kept.prompt_was(n);
+        if (public_end) kept.prefer_public_end(n - 1);
         for (int k = 0; k < reply;) {
             if (use_spec && reply - k >= 2 && e.ring_rows >= FakeDelta::kHist + 4) {
                 int32_t w[4];
@@ -329,6 +330,36 @@ void test_full_tip_and_decode_deltas() {
     // In-VRAM fast rollback: rolling back <= 16 rows on the active slot skips most of the 63-row SWA H2D!
     check(c.kept.swa_fast_rollbacks() >= 1, "in-VRAM fast rollback engaged");
     check(c.e.swa_h2d_rows - swa_before < FakeDelta::kHist, "in-VRAM fast rollback skipped live ring rows");
+}
+
+void test_public_end_survives_continuation_and_parking() {
+    for (const bool prefer : {false, true}) {
+        HotChat c(hot_opts(16, 4, 0));
+        auto prompt = text(1, 1000);
+        const auto client = prompt;
+        c.ask(prompt, 2, -1, 128, false, false, prefer);
+        auto continuation = prompt + text(2, 8);
+        c.ask(continuation, 48);
+        auto other = text(3, 300);
+        c.ask(other, 5);
+        auto edited = client + text(4, 12);
+        const auto reused = c.ask(edited, 5);
+        check(prefer ? reused == 999 : reused < 999, "only the tagged public end survives recent coarse pruning");
+    }
+}
+
+void test_public_end_prunes_preexisting_promoted_tip() {
+    for (const bool prefer : {false, true}) {
+        HotChat c(hot_opts(16, 4, 16));
+        auto prompt = text(5, 513);
+        c.ask(prompt, 15);  // the parked tip 528 is already a delta; promotion can leave five untagged coarse marks
+        auto other = text(6, 300);
+        c.ask(other, 5);
+        auto extension = prompt + text(7, 1);
+        check(c.ask(extension, 1, -1, -1, false, false, prefer) == 528, "extends the promoted parked tip");
+        auto edited = std::vector<int32_t>(prompt.begin(), prompt.begin() + 200) + text(8, 12);
+        check(c.ask(edited, 1) == (prefer ? 0 : 128), "tagging the promoted tip enforces the coarse quota immediately");
+    }
 }
 
 void test_pinned_prefix_and_shared_sessions() {
@@ -451,6 +482,8 @@ void test_snapshot_memory_pressure() {
 
 int main() {
     test_full_tip_and_decode_deltas();
+    test_public_end_survives_continuation_and_parking();
+    test_public_end_prunes_preexisting_promoted_tip();
     test_pinned_prefix_and_shared_sessions();
     test_spec_verifier_overwrite_and_rollback();
     test_live_vision_resume();

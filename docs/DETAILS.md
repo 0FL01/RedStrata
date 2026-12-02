@@ -942,6 +942,10 @@ print(r.choices[0].message.content)
   Inkling can put several system roles before the user, so the second role need not be the end of the shared prefix.
   This applies to one unbatched `strata-poly` worker without an explicit draft, lookup-epoch, multi-token window or
   layer split. It changes the cache mark, not prompt rendering or `warm_start`. The old rule remains the default.
+- **Retain a recent Inkling prompt end across internal continuations (opt-in).** With
+  `"keep_public_prompt_end": true`, a direct `strata-poly` worker using the hot cache can keep the last original
+  text prompt's end checkpoint in its existing coarse quota. An internal reasoning continuation does not replace
+  it. This is separate from the static prefix anchor, and the checkpoint remains subject to memory-pressure trims.
 - **Streaming.** With `"stream": true` everything arrives as it is made: the thinking, the answer, and tool calls
   (the tool's name first, then its arguments piece by piece, like OpenAI and Anthropic do). While the model reads a
   long prompt the stream sends keep-alives, so agents do not time out; the server window prints progress every

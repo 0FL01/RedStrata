@@ -2019,7 +2019,7 @@ class StrataEngine:
                          "tok_s": round(r["generated"] / max(1e-6, now - ft), 1) if ft else None})
         return view
 
-    def generate(self, ids, max_new, sampling, cancel, embeddings=None):
+    def generate(self, ids, max_new, sampling, cancel, embeddings=None, *, public_end=False):
         """Yields token ids, and None as a heartbeat every 10 s while the engine is quiet (reading a long prompt):
         the HTTP layer turns it into an SSE comment, which keeps clients' watchdogs calm and notices a client that
         has gone.  A consumer that stops early (or `cancel`) makes the engine STOP, so it does not run to max_new."""
@@ -2033,6 +2033,8 @@ class StrataEngine:
         self.prefill_tok_s_mean = None
         # an image request takes the same sampling keys as text (#75: it used to decode greedily whatever was asked)
         keys = self.sampling_keys(sampling or {}, self.whole_vocab) + self.turn_key(ids)
+        if public_end and not embeddings:
+            keys += " public_end=1"
         head = f"GENI {int(max_new)}{keys} {embeddings}" if embeddings else f"GEN {int(max_new)}{keys}"
         try:
             self.proc.stdin.write(f"{head} {','.join(str(int(t)) for t in ids)}\n")
@@ -3247,6 +3249,7 @@ class Service:
         self.drop_oldest = False                      # #17 (opt-in): a conversation too long loses its oldest turns
         self.truncate_middle = False                  # opt-in: keep a prompt's beginning and ending when it will not fit
         self.preserve_thinking = False                # #25 (opt-in): earlier turns keep their thinking in the prompt
+        self.keep_public_prompt_end = False           # retain one existing coarse mark across native continuations
         self.reasoning_memory: collections.OrderedDict[str, str] = collections.OrderedDict()   # remember_reasoning()
         self.aliases: list[str] = []                  # #297: other names of the model (the config's `aliases`)
         self.answer_room = True                       # 0.1.45: see ANSWER_ROOM_MIN_CAP (the config's "answer_room": false turns it off)
@@ -4997,8 +5000,14 @@ class Service:
                     while True:
                         segment_before = getattr(self.engine, "last", None)
                         segments_before = len(segments)     # (#879: a pass sent again leaves no segment)
-                        gen = self.engine.generate(prompt, max_new - n, sampling, cancel, embeddings=emb) if emb \
-                            else self.engine.generate(prompt, max_new - n, sampling, cancel)
+                        if emb:
+                            gen = self.engine.generate(prompt, max_new - n, sampling, cancel, embeddings=emb)
+                        elif (self.keep_public_prompt_end and prompt is ids and self.call_format == "inkling"
+                              and isinstance(self.engine, StrataEngine)):
+                            # Synthesized continuations must not replace the original client prompt's mark.
+                            gen = self.engine.generate(prompt, max_new - n, sampling, cancel, public_end=True)
+                        else:
+                            gen = self.engine.generate(prompt, max_new - n, sampling, cancel)
                         recover_prompt = None
                         seg, wrap, leaving = [], False, False   # this pass's tokens; the budget is reached; closed
                         nonfinite = False               # #879: the engine ended this pass on non-finite logits
@@ -7511,6 +7520,7 @@ def model_settings(cfg: dict, overrides: dict | None = None) -> dict:
         "tool_call_recovery": flag("tool_call_recovery"),                    # opt-in: see OutputParser's recover
         "warm_start": flag("warm_start"),                                    # opt-in: see Service.start_warm
         "inkling_first_user_anchor": flag("inkling_first_user_anchor") and poly_engine(cfg),
+        "keep_public_prompt_end": flag("keep_public_prompt_end") and poly_engine(cfg),
         "repeat_stop_tokens": rs,
         "reasoning_budget_tokens": budget if budget is not None else 0,
         "reasoning_loop_recovery": loops,

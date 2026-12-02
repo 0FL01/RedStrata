@@ -559,7 +559,7 @@ struct Session {
     Result generate(const std::vector<int32_t>& ids, const Pictures& pictures, int32_t pad, int64_t turn_at,
                     int64_t max_new, const Sampling& s, const std::atomic<bool>& stop, OnToken on_token,
                     OnProgress on_progress, const std::function<bool(int64_t)>* between = nullptr,
-                    int64_t pin_at = -1) {
+                    int64_t pin_at = -1, bool public_end = false) {
         Result r;
         const int64_t n = (int64_t) ids.size();
         Clock::time_point t0 = Clock::now(), shown = t0;   // bringing a parked conversation back is prompt time
@@ -662,6 +662,7 @@ struct Session {
         kept.prompt_was(n);
         r.prompt_ms = ms_since(t0);
         if (std::strcmp(r.finish, "cancel") == 0) return r;
+        if (public_end) kept.prefer_public_end(n - 1);
 
         t0 = Clock::now();
         std::vector<int32_t> history = kept.seq();
@@ -874,7 +875,7 @@ struct Session {
 // the key image_pad, the token whose runs in the ids are the pictures' places.  turn_at is the place in the ids
 // where the prompt's last turn begins (the server knows the template's turn tokens): a checkpoint goes there.
 bool parse_gen(const std::string& line, long long& max_new, Sampling& s, int32_t& pad, int64_t& turn_at,
-               int64_t& pin_at, std::string& pictures, std::vector<int32_t>& ids) {
+               int64_t& pin_at, bool& public_end, std::string& pictures, std::vector<int32_t>& ids) {
     const bool geni = line.rfind("GENI ", 0) == 0;
     char* p = nullptr;
     max_new = std::strtoll(line.c_str() + (geni ? 5 : 4), &p, 10);
@@ -882,6 +883,7 @@ bool parse_gen(const std::string& line, long long& max_new, Sampling& s, int32_t
     pad = -1;
     turn_at = -1;
     pin_at = -1;
+    public_end = false;
     int64_t sys_at = -1;
     for (;;) {   // key=value tokens, then the file and the ids
         while (*p == ' ') ++p;
@@ -908,6 +910,7 @@ bool parse_gen(const std::string& line, long long& max_new, Sampling& s, int32_t
         else if (key == "turn_at") turn_at = std::strtoll(v, nullptr, 10);
         else if (key == "pin") pin_at = std::strtoll(v, nullptr, 10);
         else if (key == "sys_at") sys_at = std::strtoll(v, nullptr, 10);
+        else if (key == "public_end") public_end = tok == "public_end=1";
         // other keys belong to the other engine and are skipped
     }
     if (pin_at < 1 && sys_at > 0) pin_at = sys_at;
@@ -1126,6 +1129,7 @@ int serve(Session& ss, bool want_disk_sessions) {
         std::vector<int32_t> ids;
         int32_t pad = -1;
         int64_t turn_at = -1, pin_at = -1;
+        bool public_end = false;
         std::string file;
         // VRAM [reserve_mib], the server's POST /v1/vram: the expert cache sized again between requests, to leave
         // that much VRAM to other programs; alone, back to what the engine started with
@@ -1177,7 +1181,7 @@ int serve(Session& ss, bool want_disk_sessions) {
             std::fflush(stdout);
             continue;
         }
-        if (!parse_gen(line, max_new, s, pad, turn_at, pin_at, file, ids)) {
+        if (!parse_gen(line, max_new, s, pad, turn_at, pin_at, public_end, file, ids)) {
             std::printf("ERR bad request\n");
             std::fflush(stdout);
             continue;
@@ -1237,7 +1241,7 @@ int serve(Session& ss, bool want_disk_sessions) {
                     }
                     std::fflush(stdout);
                 },
-                slots.empty() ? nullptr : &between, pin_at);
+                slots.empty() ? nullptr : &between, pin_at, slots.empty() && public_end);
             if (r.gave_way >= 0) {
                 engine.copy_seq(0, gives_to + 1);
                 slots[(size_t) gives_to] = Slot{};
