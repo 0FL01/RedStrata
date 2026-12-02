@@ -221,10 +221,19 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Verdict:** accept opt-in for the measured gfx1103 grouped gate/up geometry.
 - **Conditions:** Phoenix 780M, TheRock 7.13, GSQ-RCO-IQ3_S, Q8_0 KV, reserve 3072 MiB, batch 2048, same 2670 resident + 402 UMA experts, no draft or swaps.
-- **Result:** **E2E** clean A/B/B/A 4K **267.25→279.60**, 8K **256.40→265.85 tok/s**. All 128 IDs matched at each length, including flag-off witnesses. TTFT improved 0.68/1.13 s; decode is within run spread. **TRACE** five types **4.162→3.611 s** with 360 calls; all MMQ **8.422→7.913 s**.
+- **Result:** **E2E** clean A/B/B/A 4K **267.25→279.60**, 8K **256.40→265.85 tok/s**. Fresh 32K **221.5→227.0** (single pair), restored 63,488 + 2,048 **142.06→144.47** (ABBA). Exact IDs on all four workloads (32 at 32K, 128 elsewhere); decode and memory stayed within run spread. **TRACE** at 4K five types **4.162→3.611 s** with 360 calls; all MMQ **8.422→7.913 s**. Eight global H2 visits still cost **6.962 s** on restore.
 - **Why:** pinned IQ2/IQ3 grid bytes never equal zero, so adding a packed one after a selected complement cannot carry. Both integer WMMA and the per-K16/K32 FP32 scales retain the original recurrence. The alternate kernels do not touch W1 slots.
-- **Revisit:** largest remaining single family is IQ4_NL down (~1.87 s at 4K). Measure a narrower packed LDS weight layout against its identical padded control before assuming lower LDS gives more occupancy.
-- **Evidence:** [clean packed-sign qualification](rdna3-native-prefill/experiments.md#packed-signs-for-batched-iq2iq3).
+- **Revisit:** largest remaining single MMQ family is IQ4_NL down (~1.87 s at 4K); see the separate packed-staging rejection. Only test another way to keep the WMMA fed if it removes work rather than deferring it.
+- **Evidence:** [clean packed-sign qualification](rdna3-native-prefill/experiments.md#packed-signs-for-batched-iq2iq3), [production rollout](rdna3-native-prefill/experiments.md#production-qualification-and-rollout).
+
+### H-gfx1103-iq4-packed-lds — delayed decode does not repay smaller LDS
+
+- **Verdict:** reject this staging change on the tested routed shapes.
+- **Conditions:** gfx1103, actual `blk.2.ffn_down_exps.weight` bytes, seeded D4 data, 20 captured shapes, nonidentity scatter; stock vs raw nibble staging vs same kernel with unused padding.
+- **Result:** **MICRO** all float outputs bitwise equal. Three high-volume cached J64 samples slowed to **0.64–0.74×** stock; select larger-J shapes reached **1.06–1.09×**. Padding back to stock did not recover the J64 loss. Staged controls had warm-up drift; no engine rollout.
+- **Why:** smaller LDS alone is insufficient; the replay does not isolate delayed nibble decode from compiler scheduling or residency.
+- **Revisit:** require a cost deletion, not just moving unpack to the consuming wave; don't propagate this change to IQ3 based on the footprint alone.
+- **Evidence:** [packed-IQ4_NL replay](rdna3-native-prefill/experiments.md#packed-iq4_nl-lds-staging).
 
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 

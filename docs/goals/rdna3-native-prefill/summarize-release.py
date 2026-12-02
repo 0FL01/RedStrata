@@ -43,7 +43,8 @@ def main():
     arms = ('control', 'control2', 'candidate', 'candidate2')
     rows = [json.loads((restored / n / 'result.json').read_text()) | {
         'min_vram_mib': vram_floor(restored / f'{n}.guard')} for n in arms]
-    print(f'Restored tokens {rows[0]["reused"]}, fresh {rows[0]["fresh"]}, outputs {[r["emitted"] for r in rows]}')
+    outputs = [len((restored / n / 'ids').read_text().split(',')) for n in arms]
+    print(f'Restored tokens {rows[0]["reused"]}, fresh {rows[0]["fresh"]}, outputs {outputs}')
     compare('Restore append', rows[:2], rows[2:])
 
 
