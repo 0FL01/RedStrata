@@ -42,10 +42,15 @@ PY
             cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$out/train.ids" "$out/$leg" --context 200000 --outputs 32 --engine-extra "${extra[@]}" --expert-profile "$out/counts");;
         deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600
             cmd=("$py" -B "$G/deep.py" "$G" "$bin" "$model" "$out/$leg" "$depth");;
-        chat128|chat198|live198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
+        chat128|chat198|live198|split198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
             if [[ $kind != chat128 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
             cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/31000 < len(prefix) < 34000/len(prefix) == $size/" "$D/agent-chat.py" > "$out/deep-chat.py"
             if [[ $kind == live198 ]]; then sed -i "s/,'--cpu-share','0'//" "$out/deep-chat.py"; fi
+            if [[ $kind == split198 ]]; then
+                # The adaptive controller starts at 1/4 of eligible nonresident experts, not 1/4 of all rows.
+                # Hold that share for a fixed-placement control; only the timing update is removed.
+                sed -i "s/'--cpu-share','0'/'--cpu-share','0.25'/" "$out/deep-chat.py"
+            fi
             if [[ ${PHOENIX_W1:-0} == 1 ]]; then sed -i "s/'--serve','--disk-sessions'/'--serve','--window','1','--disk-sessions'/" "$out/deep-chat.py"; fi
             if [[ -v PHOENIX_GOAL_PROFILE_PATH ]]; then sed -i '/^(out.*argv.json/i\cmd.extend(["--expert-profile",os.environ["PHOENIX_GOAL_PROFILE_PATH"]])' "$out/deep-chat.py"; fi
             cmd=("$py" -B "$out/deep-chat.py" "$bin" "$model" "$prep/$depth/save.sve" "$prep/$depth.ids" "$out/$leg");;

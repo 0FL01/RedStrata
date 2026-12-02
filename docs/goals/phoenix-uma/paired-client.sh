@@ -17,16 +17,17 @@ exec 8>"$r/rdna3-prefill-next/gpu.lock"; flock -x 8; systemctl --user is-active 
 restore(){ rc=$?; trap - EXIT; systemctl --user start strata; "$py" -B "$r/rdna3-uma-recon/ready.py"; systemctl --user is-active strata > "$out/service-restored"; exit "$rc"; }; trap restore EXIT; trap 'exit 143' HUP TERM INT
 systemctl --user stop strata
 for leg do
-    client=$out/client.sh; if [[ $leg == C* || $leg == E* ]]; then test -f "$plugin/index.js"; client=$out/client-title.sh; fi
+    client=$out/client.sh; if [[ $leg == C* || $leg == E* || $leg == Q* ]]; then test -f "$plugin/index.js"; client=$out/client-title.sh; fi
     "$py" - "$before" "$out/$leg.cfg" "$leg" "$candidate" <<'PY'
 import json,sys,os
 from pathlib import Path
 c=json.loads(Path(sys.argv[1]).read_bytes()); arm=sys.argv[3][0]
-assert arm in ('A','C','D','E','P'); c['env']['STRATA_RDNA3_UMA_LIFECYCLE']='0' if arm in ('A','C') else '1'
+assert arm in ('A','C','D','E','P','Q'); c['env']['STRATA_RDNA3_UMA_LIFECYCLE']='0' if arm in ('A','C') else '1'
 if arm not in ('A','C'): c['exe']=sys.argv[4]
 if arm=='E' and os.environ.get('PHOENIX_USE_INSTALLED')=='1':
     c=json.loads((Path.home()/'.config/strata/inkling2-mini/strata-inkling-2-mini.json').read_bytes()); assert c['exe']==sys.argv[4]
 if arm=='P': c['env']['PHOENIX_UMA_PREFILL']='1'; c['args']+=['--window','1']
+if arm=='Q': c['env'].update(STRATA_RDNA3_UMA_PACK='1', STRATA_INKLING_UMA_ELASTIC_L2='1')
 Path(sys.argv[2]).write_text(json.dumps(c))
 PY
     "$py" -B "$g/source/rdna2-rnd/scripts/run_guarded.py" --output "$out/$leg.guard" -- \
