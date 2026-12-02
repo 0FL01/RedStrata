@@ -1,0 +1,30 @@
+{
+  "emitted": 32,
+  "ids_sha256": "1a53e6b316e1ce78386d0cc9e53f86f9adbce878820f7ba58499e8f9c4b67486",
+  "w1_positions": 31,
+  "visits": 1488,
+  "routes": 11904,
+  "resident_routes": 9081,
+  "umamap_routes": 2257,
+  "cpu_only_routes": 566,
+  "positions_with_cpu": 31,
+  "cpu_routes_per_visit_histogram": {
+    "0": 1395,
+    "1": 1,
+    "2": 2,
+    "3": 5,
+    "4": 13,
+    "5": 8,
+    "6": 20,
+    "7": 18,
+    "8": 26
+  },
+  "width_declines": {
+    "experts": 29,
+    "backing": 2,
+    "geometry": 0
+  },
+  "expert_declined_positions": 29,
+  "expert_declined_positions_with_cpu": 29,
+  "expert_declined_positions_without_cpu": 0
+}
