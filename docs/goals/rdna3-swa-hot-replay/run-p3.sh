@@ -11,7 +11,7 @@ IFS=, read -r -a sizes <<< "$size"
 release=$r/rdna3-native-prefill/release-04
 guard=$release/source/rdna2-rnd/scripts/run_guarded.py
 server=${PHOENIX_SERVER:-$release/source/serve/server.py}
-cfg=$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json
+cfg=${PHOENIX_CONFIG:-$HOME/.config/strata/inkling2-mini/strata-inkling-2-mini.json}
 mkdir -- "$out"
 cp -- "$0" "$here/"{serve-workload.py,native-probe.py,http-workload.py,opencode-probe.sh} "$out/"
 export POLYSTRATA_HIPCC="$rocm/bin/hipcc"
@@ -60,6 +60,7 @@ for arm in "$@"; do
     extra=(); if [[ -n ${PHOENIX_ENGINE:-} ]]; then extra+=(--engine "$PHOENIX_ENGINE"); fi
     if [[ ${PHOENIX_TOKEN_TRACE:-0} == 1 ]]; then extra+=(--token-trace); fi
     if [[ ${PHOENIX_INKLING_ANCHOR:-0} == 1 ]]; then extra+=(--inkling-user-anchor); fi
+    if [[ ${PHOENIX_TAIL_PIN:-0} == 1 ]]; then extra+=(--pin-checklist-prompt); fi
     if [[ -n ${PHOENIX_CPU_SHARE:-} ]]; then extra+=(--cpu-share "$PHOENIX_CPU_SHARE"); fi
     if [[ $arm == anchor-on ]]; then extra+=(--native-user-anchor 1); fi
     if [[ $arm == anchor-off ]]; then extra+=(--native-user-anchor 0); fi

@@ -27,6 +27,33 @@ def trace_server(server, trace, inkling_anchor, argv):
     spec.loader.exec_module(module)
     original = module.StrataEngine.generate
 
+    if os.environ.get('PHOENIX_TRACE_TAIL_PIN') == '1':
+        run = module.Service._run
+        original_turn_key = module.StrataEngine.turn_key
+
+        @wraps(run)
+        def find_edit_boundary(self, ids, *args, **kwargs):
+            user = self.tok.encode('<|message_user|>', parse_special=True)
+            last_user = next((p for p in range(len(ids) - 1, -1, -1)
+                              if len(user) == 1 and ids[p] == user[0]), len(ids))
+            text = self.tok.decode(ids[last_user:last_user + 128])
+            # Only the public checklist fixture may drive this diagnostic. Do not retain an internal
+            # reasoning-budget continuation's end in place of the original public request's end.
+            self.engine.fixture_pin_query = ids if 'Write a numbered release-log review checklist' in text else None
+            try:
+                yield from run(self, ids, *args, **kwargs)
+            finally:
+                self.engine.fixture_pin_query = None
+
+        @wraps(original_turn_key)
+        def pin_checklist_end(self, ids):
+            keys = original_turn_key(self, ids)
+            return keys + (f' pin={len(ids) - 1}' if len(ids) > 1 and ids == getattr(self, 'fixture_pin_query', None)
+                           else '')
+
+        module.Service._run = find_edit_boundary
+        module.StrataEngine.turn_key = pin_checklist_end
+
     if inkling_anchor:
         read_tokenizer = module.Service._read_tokenizer
         turn_key = module.StrataEngine.turn_key
@@ -110,10 +137,13 @@ def main():
     parser.add_argument('--token-trace', action='store_true')
     parser.add_argument('--inkling-user-anchor', action='store_true', help='private first-user anchor experiment')
     parser.add_argument('--native-user-anchor', type=int, choices=(0, 1), help='set the candidate server config key')
+    parser.add_argument('--pin-checklist-prompt', action='store_true', help='private diagnostic: pin A.extend input end')
     parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
     a = parser.parse_args()
     if not 0 <= a.background_mib <= 3072:
         parser.error('--background-mib must be between 0 and 3072')
+    if a.pin_checklist_prompt and (a.inkling_user_anchor or a.native_user_anchor):
+        parser.error('test the checklist pin separately from the first-user anchor')
     if not a.port:
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
@@ -158,7 +188,8 @@ def main():
     tmp.mkdir()
     root = f'http://127.0.0.1:{a.port}'
     env = {**os.environ, 'STRATA_API_KEY': secrets.token_urlsafe(24), 'STRATA_REQUEST_LINES': '1',
-           'TMPDIR': str(tmp), 'PHOENIX_URL': root, 'PHOENIX_DATA_PATH': str(a.out)}
+           'TMPDIR': str(tmp), 'PHOENIX_URL': root, 'PHOENIX_DATA_PATH': str(a.out),
+           'PHOENIX_TRACE_TAIL_PIN': str(int(a.pin_checklist_prompt))}
 
     spec = importlib.util.spec_from_file_location('native_probe', Path(__file__).with_name('native-probe.py'))
     probe = importlib.util.module_from_spec(spec)
@@ -177,7 +208,7 @@ def main():
                                                           'available_after_kib': preload['MemAvailable'],
                                                           'proxy_anon_rss_kib': preload['RssAnon']}) + '\n')
     boot = ([__file__, '--trace-server', str(a.server), str(a.out / 'native-ids.jsonl'), str(int(a.inkling_user_anchor))]
-            if a.token_trace or a.inkling_user_anchor else [str(a.server)])
+            if a.token_trace or a.inkling_user_anchor or a.pin_checklist_prompt else [str(a.server)])
     cmd = [sys.executable, '-B', *boot, '--engine', 'strata', '--config', str(path),
            '--host', '127.0.0.1', '--port', str(a.port)]
     with (a.out / 'server.log').open('w') as log, (a.out / 'samples.jsonl').open('w') as samples:
