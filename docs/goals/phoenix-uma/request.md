@@ -1,18 +1,185 @@
-# Operator brief — Native Phoenix UMA Execution & Agentic Throughput
+# GOAL: Native Phoenix UMA Execution & Agentic Throughput
 
-Copy of the research directions and workflow (host login details omitted). The goal document is the evolving plan; the private RECON is the source for prototype code and measurements.
+Копия исходной подсказки оператора. Команда входа на частный хост опущена. Изменяемый план и результаты — [в цели](../2026-12-02-phoenix-native-uma.md).
 
-> Изучи последние коммиты, предыдущие GOAL, Hypothesis Ledger и мой аппаратный RECON. Цель — существенно ускорить решение агентских задач на AMD Phoenix / Radeon 780M, используя особенности UMA, RDNA3 и архитектуры Inkling.
+Изучи последние коммиты, предыдущие GOAL, Hypothesis Ledger и мой аппаратный RECON.
 
-Working host: phoenix-nxm, Ryzen 7840HS, gfx1103, ROCm 7.13, production, model and artifacts all on this machine. Production may be stopped. Start with `~/.cache/opencode-tmp/opencode/polystrata-runs/rdna3-uma-recon/REPORT.md`: two experimental ELFs, patches, scripts, rocprofv3 traces, ABBA, agent tasks and negative controls. **Use the prototypes; do not start from scratch.** At load nonresident experts have GPU aliases; KV growth evicts others to CPU, KV shrink copies already accessible weights back. RECON: 13.83→14.79 tok/s, 94.69→100% GPU experts, 96 matching greedy IDs; two 32K tasks 56.41→51.05 s. Deferred + no redundant refill: return TTFT 2.583→1.428 s, cycle 17.157→16.048 s, 1029 MiB less resident GTT after KV shrink. Start with D, not the end of research.
+Цель — существенно ускорить решение агентских задач на AMD Phoenix / Radeon 780M, используя особенности UMA, RDNA3 и архитектуры Inkling.
 
-1. **P1 Native UMA Expert Residency Lifecycle.** Port prototypes. Separate GPU accessibility from physical slot residency. Follow KV growth/shrink and actual residency events, GGUF page ownership, existing registered ranges and device addresses. Explore deferred/lazy/batched registration and avoid redundant copies. Profile D before redesign.
-2. **P2 Native UMA Prefill.** W1 consumes file aliases; `moe_rows` stages, copies or uses CPU. Try direct UMA MMQ, indexed pointers, contiguous GGUF runs, grouped execution, matrix cores, adaptive resident/mapped weights, one backing across prefill and decode. Measure packing, copies, sync and mapped reads; zero-copy need not win.
-3. **P3 Unified UMA Expert Store.** Study `stew675/llama-cpp-rdna-boosts`, its GTT store, mmap, bounded arena, registration and LFRU, alongside previous Strata/PolyStrata and current RDNA3 donors. Try file-backed versus owned GTT/VMM allocations, page sizes, GPU cacheability, TLB locality, huge pages and dynamic backing. Count CPU, RAM, GTT and shared DDR5 costs.
-4. **P4 UMA-aware KV & Conversation Lifecycle.** SWA Compaction/Replay, Hot Session Cache, Packed State Transfer, Scratch Alias, public prompt-end retention. Avoid allocations, copies, registration, refills and recomputation across transitions. Study common physical admission for expert weights, global KV, SWA, scratch, parked sessions and temporary compute buffers; persistent GPU-readable parked backing and direct restore.
-5. **P5 Architecture-aware Execution.** Reprofile; investigate W1, native small-M, grouped MoE, attention, scheduling, projections and host dispatch on Wave32/12 CU/WMMA/Zen4/shared DDR5. Revisit DFlash2 and exact multi-token only if the previous CPU-placement mechanism changed. Don't replay dead ends mechanically (KV quantization, fixed sparse attention, Loop-Behind, early readout, recurrent depth).
-6. **P6 Agentic Time-to-Correct.** Optimize real OpenCode tool calls, long coding sessions, switches, titles, tool returns and restore. Measure cold/hot TTFT, prefill/decode, p50/p90, reuse, restore latency, reasoning tokens, time to correct answer and pressure at 32K, 64K, 128K, near-200K. Avoid unnecessary work before making it faster.
+Рабочий хост: phoenix-nxm.
 
-> Профилирование -> гипотеза -> временный прототип/бенчмарк -> измерение -> анализ -> реализация -> E2E -> коммит и пуш в main -> новый baseline -> перепрофилирование -> следующий эксперимент.
+Именно на этом хосте находится RX 780M / gfx1103, Ryzen 7840HS, модель, ROCm 7.13, production и все исследовательские артефакты.
 
-Profile during planning **on Phoenix**; write temporary HIP/C++ prototypes and diagnostics. Use general agents for independent research, donors, alternatives and review (max two simultaneous). Follow one bottleneck deeply. Plan is a navigator, not rails; redesign, discard failures and take architectural risks based on measurements. Integrate and push deterministic wins without batching them to the end. Don't close after dynamic registration or a few percent. Deploy winning gfx1103 builds, verify actual ELF by HTTP and agent use. At finish show cumulative measured gain versus original production, time-to-correct, TTFT, prefill/decode, physical memory, successful and failed routes, remaining costs and final binary. Copy the plan and brief into the goal; record each iteration, ledger and reproducible artifacts; commit and push.
+Production можно останавливать для экспериментов.
+
+Мой RECON находится здесь:
+
+```
+~/.cache/opencode-tmp/opencode/polystrata-runs/rdna3-uma-recon/
+```
+
+Начни с REPORT.md. Там реальные аппаратные измерения, два работающих экспериментальных ELF, патчи, скрипты воспроизведения, rocprofv3 traces, ABBA, агентские задачи и негативные контроли.
+
+Используй мои прототипы как отправную точку, не начинай исследование с нуля.
+
+## Отправная точка
+
+Текущий движок частично использует архитектуру дискретной видеокарты на APU, где CPU и GPU физически используют одну DDR5.
+
+При первоначальной загрузке nonresident experts получают UMA GPU aliases, но при росте KV и вытеснении resident experts новые aliases не создаются, что приводит к CPU fallback.
+
+При сокращении KV движок повторно копирует уже GPU-accessible experts в resident slots, а при последующем росте контекста часть работы выполняется заново.
+
+Мои измерения:
+
+- Dynamic UMA Registration: 13.83 → 14.79 tok/s на 64K, ABBA, все 96 greedy IDs совпали.
+- GPU expert execution: 94.69% → 100%.
+- Две реальные многошаговые агентские задачи на 32K: 56.41 → 51.05 секунды, обе задачи решены в обоих вариантах.
+- Deferred registration + устранение redundant refill: TTFT возврата в длинную сессию 2.583 → 1.428 секунды.
+- Полный цикл переключения сессий: 17.157 → 16.048 секунды.
+- Освобождено 1029 MiB resident GTT после сокращения KV без повторного размещения уже GPU-accessible experts.
+
+Последний вариант D наиболее перспективен, но это только начало исследования.
+
+## Векторы исследования
+
+### P1. Native UMA Expert Residency Lifecycle
+
+Перенеси мои прототипы в кодовую базу.
+
+Исследуй разделение GPU-accessible expert и resident expert slot.
+
+Создай полноценный lifecycle управления GPU aliases, который учитывает реальные изменения residency, рост и сокращение KV, переиспользование зарегистрированных диапазонов и ownership исходных GGUF страниц.
+
+Исследуй оптимальное место и момент регистрации, batch registration, lazy registration, переиспользование GPU addresses.
+
+Устрани повторное копирование весов при переходах между короткими и длинными контекстами, если эти веса уже доступны GPU.
+
+Начни с варианта D, перепрофилируй, затем развивай архитектуру исходя из реальных bottlenecks.
+
+### P2. Native UMA Prefill
+
+Текущий W1 уже умеет исполнять экспертов непосредственно из UMA aliases, но batched moe_rows по-прежнему во многом использует staging, resident slots и CPU execution.
+
+Исследуй возможность устранения этой асимметрии.
+
+Прощупай direct UMA MMQ, indexed expert pointers, contiguous file-backed expert runs, grouped execution, native matrix cores, адаптивное сочетание resident и mapped weights.
+
+Измеряй расходы staging, host packing, memcpy, synchronization и реальные характеристики GPU-доступа к file-backed pages.
+
+Исследуй возможность выполнять prefill и decode на одном backing без дополнительных физических копий весов.
+
+Не считай zero-copy автоматически самым быстрым вариантом. На основании аппаратных измерений выбирай где полезнее прямой доступ, а где переупаковка или локальное размещение.
+
+### P3. Unified UMA Expert Store
+
+Изучи донор:
+
+https://github.com/stew675/llama-cpp-rdna-boosts
+
+Особенно GTT expert store, mmap-backed execution, bounded arena, memory registration и LFRU.
+
+Также изучи предыдущие реализации Strata, PolyStrata и актуальные донорские решения под RDNA3.
+
+Исследуй возможность отказаться от части архитектурных предположений, унаследованных от дискретных GPU.
+
+Прощупай единый GPU-addressable expert store, file-backed memory, VMM, различные memory allocation types, page granularity, GPU cacheability, TLB locality, huge pages и динамическое управление backing.
+
+Исследуй не только пропускную способность GPU, но и влияние всех этих механизмов на CPU, RAM, GTT и общий bandwidth DDR5.
+
+### P4. UMA-aware KV & Conversation Lifecycle
+
+Исследуй взаимодействие expert memory с уже реализованными SWA Compaction, SWA Replay, Hot Session Cache, Packed State Transfer, Scratch Alias и public prompt-end retention.
+
+Цель — устранить лишние allocations, копирования, повторные регистрации, refill и пересчёты при изменении активного контекста.
+
+Исследуй возможность динамически перераспределять физическую память между:
+
+- Expert weights.
+- Global KV.
+- SWA state.
+- Prefill scratch.
+- Parked conversations.
+- Временными вычислительными buffers.
+
+На Phoenix это одна физическая память, поэтому исследуй общую memory admission и ownership policy, а не только изолированное управление VRAM.
+
+Прощупай сохранение GPU-readable backing припаркованных сессий, переиспользование memory mappings, восстановление состояния без лишних промежуточных копий.
+
+### P5. Architecture-aware Execution
+
+После оптимизации memory lifecycle перепрофилируй весь движок.
+
+Исходя из нового bottleneck исследуй возможности ускорения W1, native small-M execution, grouped MoE, attention, GPU scheduling, controller projections и уменьшения host dispatch.
+
+Вернись к результатам предыдущих GOAL по DFlash2 и exact multi-token execution. Dynamic UMA может изменить условия, при которых раньше verifier проигрывал из-за CPU fallback.
+
+Перепроверь перспективные гипотезы, если изменился механизм, из-за которого они ранее провалились.
+
+Не повторяй dead ends механически. Особенно учитывай предыдущие неудачные попытки KV quantization, fixed sparse attention, Loop-Behind, early readout и уменьшения recurrent depth.
+
+Используй особенности модели, gfx1103, Wave32, 12 CU, WMMA, Zen4 и общей DDR5.
+
+### P6. Agentic Time-to-Correct
+
+Главная цель всего GOAL — не красивые цифры llama-bench, а сокращение времени от запроса до решения задачи агентом.
+
+Используй реальные OpenCode workloads, tool calls, длинные coding sessions, переключения разговоров, title requests, возврат результатов инструментов и восстановление контекста.
+
+Исследуй cold/hot TTFT, prefill, decode, p50/p90, cache reuse, restore latency, количество reasoning tokens, время до правильного ответа и влияние memory pressure.
+
+Проверяй разные глубины контекста, включая 32K, 64K, 128K и near-200K.
+
+Ищи возможности вообще не выполнять часть лишней работы движка, вместо того чтобы бесконечно ускорять уже существующие операции.
+
+---
+
+## Рабочий процесс
+
+Во время планирования ТЕБЕ нужно проводить профилирование непосредственно на phoenix-nxm, писать временные HIP/C++ прототипы, бенчмарки и диагностические инструменты.
+
+Донорский код это только треть дела, основной профит будет от аппаратных экспериментов, углубления и рефлексирования.
+
+Используй @general для независимого исследования текущего вектора, поиска доноров, альтернативных гипотез и ревью. Максимум 2 саб агента одновременно.
+
+Не вали все направления сразу в кучу. Выбирай наиболее перспективный текущий bottleneck, углубляйся в него, измеряй, интегрируй результат и переходи дальше.
+
+Приступай к профилированию.
+
+Переходи от RECON к реализации цели.
+
+План работ это GPS навигатор, а не ёбаные рельсы. Если аппаратные эксперименты показывают более перспективный маршрут, меняй план, перестраивай архитектуру, добавляй новые векторы, выбрасывай бесперспективные.
+
+Работай автономно длинными итеративными циклами:
+
+Профилирование -> гипотеза -> временный прототип/бенчмарк -> измерение -> анализ -> реализация -> E2E -> коммит и пуш в main -> новый baseline -> перепрофилирование -> следующий эксперимент.
+
+Если детерминированный профит получен, закрепляй результат и двигайся дальше. Не копи все изменения до завершения цели.
+
+При неудачах пересматривай гипотезы, исследуй причины проигрыша, пробуй принципиально другие реализации.
+
+Предпочитай рискованные архитектурные решения с большим потенциальным профитом. Риски экспериментальных изменений приняты.
+
+Не ограничивайся минимальными патчами и не бойся перерабатывать внутреннюю архитектуру движка, если железо и измерения показывают, что существующий дизайн неоптимален.
+
+После каждой существенной правки перепрофилируй движок, bottleneck будет смещаться. Не продолжай оптимизировать старый bottleneck только потому, что он записан в первоначальном плане.
+
+Это большая исследовательская цель. Не закрывай её после первого успешного переноса Dynamic UMA или очередных нескольких процентов прироста. Продолжай исследовать новые возможности, которые открываются после предыдущих итераций.
+
+Успешные оптимизации интегрируй в main, проверяй end to end прирост. Коммит и пуш в origin/main, далее новый baseline.
+
+Собирай production-бинарник под gfx1103, выкатывай выигравшие конфигурации на phoenix-nxm и проверяй фактически запущенный ELF через HTTP inference и агентские сценарии.
+
+В финале покажи накопительный измеренный прирост относительно исходного production, время решения задач, TTFT, prefill/decode, экономию физической памяти, успешные и неудачные подходы, оставшиеся bottlenecks и финальную сборку бинарника.
+
+---
+
+Делай копию плана и моей подсказки в цель, помни что документ с целью это глина, её можно мять как угодно по ходу работ, в эту глину пиши удачи/неудачи, новые гипотезы и результаты каждой итерации.
+
+Обновляй Hypothesis Ledger, сохраняй воспроизводимые артефакты.
+
+Используй саб агента general для ревью.
+
+Приступай.
+
+в цель пишеш и коммит пуш делать

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# On Phoenix: bash run.sh NEW_DIR CANDIDATE_ELF switch|chat|append|fresh|profile [legs...]
+# A = original installed, O = candidate flag off, D = lifecycle, P = prefill pilot.
+set -euo pipefail; umask 077
+R=$HOME/.cache/opencode-tmp/opencode/polystrata-runs
+G=$R/phoenix-uma-native; D=$R/rdna3-uma-recon; source "$R/rdna3-780m/paths.sh"
+out=$G/${1:?}; candidate=$(realpath "${2:?}"); kind=${3:?}; shift 3
+stock=$(cat "$D/production.path"); sha256sum -c "$D/production.sha"; mkdir "$out"
+sha256sum "$stock" "$candidate" > "$out/binaries.sha"
+while IFS= read -r v; do export "$v"; done < "$D/live.env"
+export STRATA_HIP_SMALL_GEMM_2X2=1 POLYSTRATA_HIPCC="$rocm/bin/hipcc" PYTHONPATH="$G/source"
+guard=$G/source/rdna2-rnd/scripts/run_guarded.py; p=$R/rdna3-780m/prompt-65536.ids; sve=$R/rdna3-exact-engine/whole2/long/prefix.sve
+exec 8>"$R/rdna3-prefill-next/gpu.lock"; flock -x 8; systemctl --user is-active --quiet strata
+restore(){ rc=$?; trap - EXIT; systemctl --user start strata; "$py" -B "$D/ready.py"; systemctl --user is-active strata > "$out/service-restored"; exit "$rc"; }; trap restore EXIT; trap 'exit 143' HUP TERM INT
+systemctl --user stop strata
+for leg do
+    bin=$candidate; export STRATA_RDNA3_UMA_LIFECYCLE=0 PHOENIX_UMA_PREFILL=0
+    case $leg in A*) bin=$stock;; O*) :;; D*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; *) exit 2;; esac
+    extra=(--vram-reserve-mib 3474 --cpu-share 0); probe=("$py" -B "$D/native-probe.py" "$bin" "$model" "$p" "$out/$leg" --sample-ms 200)
+    case $kind in
+        verifier)
+            # Only the placement changes versus the previous whole-KV experiment. Never bypass verified_width().
+            sed "s/'67584', '--kv-whole'/'67584'/;s/'--vram-reserve-mib', '3072'/'--vram-reserve-mib', '3474'/" \
+                "$R/rdna3-exact-engine/long-wire.py" > "$out/growing-verifier.py"
+            export STRATA_RDNA3_EXACT_MULTI=1 STRATA_RDNA3_RAGGED_MOE=1 STRATA_RDNA3_MULTI_QUERY=1 STRATA_IQ4_GROUP_ROWS=4 STRATA_RDNA3_IQ_GATE_PAIR=1 STRATA_RDNA3_Q5_HEAD=1 STRATA_RDNA3_Q6_WAVE4=1
+            cmd=("$py" -B "$out/growing-verifier.py" "$bin" "$model" "$model_dir/DFlash2/Inkling-2-Mini-DFlash2-Q4_K-mixed.gguf" "$p" "$out/$leg" --snapshot "$sve");;
+        refusal) cmd=("$py" -B "$G/refusal.py" "$bin" "$model" "$out/$leg");;
+        chat) cmd=("$py" -B "$D/agent-chat.py" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
+        switch) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
+        append|profile) opt=(); [[ $kind != profile ]] || opt+=(--rocprof "$rocm/bin/rocprofv3"); cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 65536 --outputs 32 "${opt[@]}" --engine-extra "${extra[@]}");;
+        fresh) cmd=("${probe[@]}" --context 200000 --limit 4096 --outputs 32 --engine-extra "${extra[@]}");;
+        *) exit 2;;
+    esac
+    "$py" -B "$guard" --output "$out/$leg.guard" -- timeout --kill-after=15s 360s "${cmd[@]}"
+done

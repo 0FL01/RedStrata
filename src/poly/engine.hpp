@@ -1216,8 +1216,14 @@ protected:
     std::atomic<bool> direct_ready_{false};        ///< direct_ and registered_ are complete
     std::vector<int> bounce_;                      ///< stage(): a call's experts that are not direct_
     bool uma_experts_ = false;                     ///< RDNA3 APU: zero-copy GPU execution of uncached mmap experts
+    bool uma_lifecycle_ = false;                   ///< maintain aliases after resident slots move (no follower)
+    bool uma_dirty_ = false;                       ///< actual evictions since the last W1 reconciliation
+    bool uma_refused_ = false;                     ///< retry incomplete registration after KV gives memory back
+    struct UmaSpan { uintptr_t a, b, d; };         ///< contiguous in both the GGUF mapping and device VA
+    std::vector<UmaSpan> uma_spans_;               ///< lookup only; registered_ owns the individual HIP handles
     void register_outside(const std::vector<std::pair<int, int>>& outside);
-    void register_uma_outside(const std::vector<std::pair<int, int>>& outside);
+    void refresh_uma(bool growing);
+    void register_uma_outside(const std::vector<std::pair<int, int>>& outside, bool growing);
 };
 
 }  // namespace strata::poly

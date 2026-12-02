@@ -751,7 +751,7 @@ void Engine::hfree(void* p) {
 // any architecture (LFM2.5 and Qwen3.6 alike), and never for a shorter one, whose cover() has nothing to map
 // and so never gives VRAM back.  On st_ the same copies are behind the syncs that were already there.
 void Engine::h2d(void* dst, const void* src, size_t bytes) {
-    if (!direct_stage_) {
+    if (!direct_stage_ && !uma_experts_) {
         ck(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, cs(st_)), "a copy into VRAM");
         return;
     }
@@ -1403,7 +1403,7 @@ size_t Engine::trim_kv(int64_t end) {
 size_t Engine::trim_card_kv(int64_t end) {
     const int64_t before = kv_reach_;
     kv_reach_ = end;
-    if (kv_.empty() || !exp_ || all_cached()) return 0;
+    if (kv_.empty() || (!exp_ && !uma_lifecycle_) || all_cached()) return 0;
     const int64_t rows = kv_rows_for(std::max(end, before));
     if (rows >= kv_rows_) return 0;
     OnCard here(device_, split_);
@@ -1445,6 +1445,7 @@ size_t Engine::trim_card_kv(int64_t end) {
         (void) logged;
     }
     kv_rows_ = rows;
+    if (freed && uma_lifecycle_ && uma_refused_) uma_dirty_ = true;
     return freed;
 }
 
@@ -1529,6 +1530,7 @@ void Engine::shrink_cache(size_t bytes) {
     }
     ck(cudaStreamSynchronize(cs(st_)), "the expert cache");
     vmm_unmap(arena_, cut);
+    if (uma_lifecycle_ && !past.empty()) uma_dirty_ = true;
     if (cut > kTail) zero_vram(exp_ + end, kTail);
     exp_at_ = std::min(exp_at_, end);
     staged_il_ = -1;
@@ -2016,6 +2018,7 @@ void Engine::fill_expert_cache() {
         slot_max_ = std::max(slot_max_, bytes);
         for (int e = 0; e < n_expert_; ++e) {
             const size_t i = (size_t) il * n_expert_ + e;
+            if (uma_lifecycle_ && !L.uma_gu.empty() && L.uma_gu[e]) continue;
             double used = (double) ((prior_.empty() ? 0 : prior_[i]) + use_[i]);
             if (!use_w_.empty()) used *= use_weight(il);
             cands.push_back({il, e, bytes, used / (double) bytes});
@@ -2281,6 +2284,7 @@ void Engine::resize_card_cache(int mib) {
 #endif
     opt_.vram_reserve_mib = mib < 0 ? asked_reserve_mib_ : mib;
     fill_expert_cache();
+    if (uma_lifecycle_) uma_dirty_ = true;
     ensure_stage();
     start_swaps();
 }
@@ -2463,12 +2467,19 @@ int Engine::grow_cache(size_t bytes, bool later) {
         for (int e = 0; e < n_expert_; ++e) {
             const size_t i = (size_t) il * n_expert_ + e;
             if (L.slot[(size_t) e] || (!coming_.empty() && coming_[i])) continue;
+            if (uma_lifecycle_ && !L.uma_gu.empty() && L.uma_gu[e]) continue;
             double used = (double) ((prior_.empty() ? 0 : prior_[i]) + use_[i]);
             if (!use_w_.empty()) used *= use_weight(il);
             cands.push_back({il, e, used / (double) L.slot_bytes});
         }
     }
     if (cands.empty()) return 0;
+    if (uma_lifecycle_) {
+        size_t end = exp_at_ + kTail;
+        for (const Cand& c : cands) end += layers_[c.il].slot_bytes;
+        const size_t target = up_to(end, grain_);
+        bytes = std::min(bytes, target > arena_.mapped ? target - arena_.mapped : 0);
+    }
     try {
         vmm_map(arena_, std::min(arena_.mapped + bytes, arena_.reserved), kArenaPiece, "the expert cache");
     } catch (const std::runtime_error&) {
@@ -3325,6 +3336,8 @@ void Engine::load(const Options& o) {
         std::fputs("strata-poly: STRATA_INKLING_COLD_SKIP is off: an exact verifier or draft checks serial steps\n", stderr);
     }
     reset();
+    if (const char* v = std::getenv("STRATA_RDNA3_UMA_LIFECYCLE"))
+        uma_lifecycle_ = uma_experts_ && looped_ && !pool_ && opt_.expert_swaps == 0 && std::strcmp(v, "1") == 0;
     std::vector<std::pair<int, int>> outside;
     if (opt_.lock_experts) {
         locked_.assign(layers_.size() * (size_t) n_expert_, 0);
@@ -3385,17 +3398,7 @@ void Engine::load(const Options& o) {
 #endif
         // RDNA3 APU: register uncached mmap experts (GPU-supported types) read-only+mapped for zero-copy GPU execution
         if (uma_experts_ && !pool_) {
-            std::vector<std::pair<int, int>> uma_list;
-            for (size_t il = 0; il < layers_.size(); ++il) {
-                const Layer& L = layers_[il];
-                if (!L.moe || !kernels::native_mmvq_supported((int) L.gu_type) ||
-                    (L.mixed() && !kernels::native_mmvq_supported((int) L.u_type)) ||
-                    !kernels::native_mmvq_supported((int) L.d_type))
-                    continue;
-                for (int e = 0; e < n_expert_; ++e)
-                    if (!L.slot[(size_t) e]) uma_list.emplace_back((int) il, e);
-            }
-            if (!uma_list.empty()) register_uma_outside(uma_list);
+            refresh_uma(false);
         }
         // the experts outside VRAM as the load left them, for STRATA_POLY_DIRECT_STAGE
         std::vector<std::pair<int, int>> direct;
@@ -3862,7 +3865,22 @@ void Engine::register_outside(const std::vector<std::pair<int, int>>& outside) {
     direct_ready_.store(true, std::memory_order_release);
 }
 
-void Engine::register_uma_outside(const std::vector<std::pair<int, int>>& outside) {
+void Engine::refresh_uma(bool growing) {
+    uma_dirty_ = false;
+    std::vector<std::pair<int, int>> outside;
+    for (size_t il = 0; il < layers_.size(); ++il) {
+        const Layer& L = layers_[il];
+        if (!L.moe || !kernels::native_mmvq_supported((int) L.gu_type) ||
+            !kernels::native_mmvq_supported((int) L.u_type) || !kernels::native_mmvq_supported((int) L.d_type)) continue;
+        // Same-type MMVQ reads a single gate|up matrix. Two separate tensors are not such a matrix.
+        if (!L.mixed() && L.gu_stride != L.gu2()) continue;
+        for (int e = 0; e < n_expert_; ++e)
+            if (!L.slot[e] && (L.uma_gu.empty() || !L.uma_gu[e])) outside.emplace_back((int) il, e);
+    }
+    if (!outside.empty()) register_uma_outside(outside, growing);
+}
+
+void Engine::register_uma_outside(const std::vector<std::pair<int, int>>& outside, bool growing) {
     cudaSetDevice(device_);
     const size_t page = 4096;
     std::vector<std::pair<uintptr_t, uintptr_t>> spans;
@@ -3877,12 +3895,30 @@ void Engine::register_uma_outside(const std::vector<std::pair<int, int>>& outsid
         if (!merged.empty() && s.first <= merged.back().second) merged.back().second = std::max(merged.back().second, s.second);
         else merged.push_back(s);
     }
-    struct DevSpan { uintptr_t a, b, d; };
-    std::vector<DevSpan> dev_spans;
+    // Adjacent experts often share their first/last page. Register only the uncovered gaps.
+    // uma_spans_ belongs to this engine thread; DIRECT_STAGE's mapper is disabled for UMA.
+    std::vector<std::pair<uintptr_t, uintptr_t>> gaps;
+    size_t i = 0;
+    for (auto [a, b] : merged) {
+        while (i < uma_spans_.size() && uma_spans_[i].b <= a) ++i;
+        for (size_t j = i; j < uma_spans_.size() && uma_spans_[j].a < b; ++j) {
+            if (a < uma_spans_[j].a) gaps.emplace_back(a, uma_spans_[j].a);
+            a = std::max(a, uma_spans_[j].b);
+        }
+        if (a < b) gaps.emplace_back(a, b);
+    }
+    // A pressure-driven eviction is not permission to consume the host reserve in registered pages.
+    // Charge every newly covered page even if it is already in the file cache; unknown room fails closed.
+    size_t room = SIZE_MAX;
+    if (growing) {
+        const size_t available = ram_available(), floor = std::max(size_t(4) << 30, size_t(reserve_mib_) << 20);
+        room = available > floor ? available - floor : 0;
+    }
     size_t bytes = 0;
     bool refused = false;
     volatile uint8_t sink = 0;
-    for (const auto& [a, b] : merged) {
+    for (const auto& [a, b] : gaps) {
+        if (b - a > room - bytes) { refused = true; continue; }
         for (uintptr_t p = a; p < b; p += page) sink = uint8_t(sink + *reinterpret_cast<const uint8_t*>(p));
         std::lock_guard<std::mutex> lock(reg_m_);
         if (cudaHostRegister((void*) a, b - a, cudaHostRegisterReadOnly | cudaHostRegisterMapped) != cudaSuccess) {
@@ -3897,18 +3933,28 @@ void Engine::register_uma_outside(const std::vector<std::pair<int, int>>& outsid
             refused = true;
             continue;
         }
-        registered_.emplace_back(a, b);
-        dev_spans.push_back({a, b, (uintptr_t) dp});
+        const auto span = std::make_pair(a, b);
+        registered_.insert(std::lower_bound(registered_.begin(), registered_.end(), span), span);
+        uma_spans_.push_back({a, b, (uintptr_t) dp});
         bytes += b - a;
     }
     (void) sink;
+    uma_refused_ = refused;
+    std::sort(uma_spans_.begin(), uma_spans_.end(), [](const UmaSpan& x, const UmaSpan& y) { return x.a < y.a; });
+    size_t kept = 0;
+    for (const UmaSpan s : uma_spans_) {
+        if (kept && uma_spans_[kept - 1].b == s.a && uma_spans_[kept - 1].d + (s.a - uma_spans_[kept - 1].a) == s.d)
+            uma_spans_[kept - 1].b = s.b;
+        else uma_spans_[kept++] = s;
+    }
+    uma_spans_.resize(kept);
     auto map_ptr = [&](const uint8_t* p, size_t n) -> const uint8_t* {
         if (!p || !n) return nullptr;
         const uintptr_t addr = (uintptr_t) p;
-        auto it = std::upper_bound(dev_spans.begin(), dev_spans.end(), addr,
-                                   [](uintptr_t v, const DevSpan& s) { return v < s.a; });
-        if (it == dev_spans.begin()) return nullptr;
-        const DevSpan& s = *std::prev(it);
+        auto it = std::upper_bound(uma_spans_.begin(), uma_spans_.end(), addr,
+                                   [](uintptr_t v, const UmaSpan& s) { return v < s.a; });
+        if (it == uma_spans_.begin()) return nullptr;
+        const UmaSpan& s = *std::prev(it);
         if (addr + n > s.b) return nullptr;
         return reinterpret_cast<const uint8_t*>(s.d + (addr - s.a));
     };
@@ -3920,7 +3966,7 @@ void Engine::register_uma_outside(const std::vector<std::pair<int, int>>& outsid
             L.uma_up.assign((size_t) n_expert_, nullptr);
             L.uma_down.assign((size_t) n_expert_, nullptr);
         }
-        const uint8_t* gu = map_ptr(L.exp_gate + (size_t) e * L.gu_stride, L.gu_bytes);
+        const uint8_t* gu = map_ptr(L.exp_gate + (size_t) e * L.gu_stride, L.mixed() ? L.gu_bytes : L.gu2());
         const uint8_t* up = L.mixed() ? map_ptr(L.exp_up + (size_t) e * L.u_stride, L.u_bytes) : nullptr;
         const uint8_t* dn = map_ptr(L.exp_down + (size_t) e * L.d_bytes, L.d_bytes);
         if (gu && dn && (!L.mixed() || up)) {
@@ -5689,6 +5735,7 @@ void Engine::run(const int32_t* tokens, int n) try {
 
     // h_r_ and h_cpu_ may still be the source of the previous call's copies
     ck(cudaStreamSynchronize(cs(st_)), "eval");
+    if (uma_dirty_ && n == 1) refresh_uma(true);   // after committed cover, never per RESTORE chunk
     // Greedy answers have to be a function of the request alone: which experts take the GPU path and which the
     // CPU one decides a layer's sums to the last bit (the two paths add in different orders), so the cache's
     // state at the first layer may not depend on whether an upload happened to have finished.  Every expert on
