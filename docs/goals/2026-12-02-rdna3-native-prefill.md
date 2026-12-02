@@ -1,6 +1,6 @@
 # Goal: RDNA3 Native Prefill Acceleration
 
-- Status: active
+- Status: complete
 - Source: [user request](rdna3-native-prefill/request.md), Phoenix `rdna3-prefill-next/REPORT.md`
 - Last updated: 2026-12-02
 
@@ -8,10 +8,10 @@
 
 | Outcome | Acceptance and primary evidence | Status |
 |---|---|---|
-| R1 — Accelerate Inkling prefill on Phoenix | Guarded same-model gfx1103 A/B versus the original production ELF at fresh 4K, 8K and long context, including a real append after restore. Record prefill, TTFT, decode and memory; 400+ tok/s is an exploration target, not a pass threshold. | First gain measured; further research in progress |
-| R2 — Qualify each win before shipping | Compare greedy output IDs at the same settings; investigate the first difference if any. Preserve the production arithmetic and W1 policy unless separately qualified. Reprofile the new baseline after substantive changes. | First rollout verified |
-| R3 — Deliver a verified rollout | Review with `general`, commit and push qualified changes incrementally to `origin/main`, build the final gfx1103 release, deploy the winning config, confirm the running `/proc/$pid/exe` SHA and run HTTP inference. Preserve rollback. | First rollout verified; repeat for subsequent wins |
-| R4 — Keep reproducible research | Record decisions and unsuccessful controls here, update the Hypothesis Ledger, retain commands, prompts, source, model identity, traces and raw checks on the host. Report cumulative gain versus the original baseline and the resulting bottleneck. | In progress |
+| R1 — Accelerate Inkling prefill on Phoenix | Guarded same-model gfx1103 A/B versus the original production ELF at fresh 4K, 8K and long context, including a real append after restore. Record prefill, TTFT, decode and memory; 400+ tok/s is an exploration target, not a pass threshold. | Verified in the [scoped release table](rdna3-native-prefill/experiments.md#scoped-h2-release-qualification); 400 was not reached |
+| R2 — Qualify each win before shipping | Compare greedy output IDs at the same settings; investigate the first difference if any. Preserve the production arithmetic and W1 policy unless separately qualified. Reprofile the new baseline after substantive changes. | Verified: packed-sign codebooks, H2 bit parity, all matched greedy sequences, and fresh and restore traces on final ELF |
+| R3 — Deliver a verified rollout | Review with `general`, commit and push qualified changes incrementally to `origin/main`, build the final gfx1103 release, deploy the winning config, confirm the running `/proc/$pid/exe` SHA and run HTTP inference. Preserve rollback. | Verified: [final rollout receipt](rdna3-native-prefill/experiments.md#final-rollback-and-rollout-receipt) |
+| R4 — Keep reproducible research | Record decisions and unsuccessful controls here, update the Hypothesis Ledger, retain commands, prompts, source, model identity, traces and raw checks on the host. Report cumulative gain versus the original baseline and the resulting bottleneck. | Verified: [experiment receipts](rdna3-native-prefill/experiments.md), [ledger](ledger.md) and host manifests |
 
 ## Boundaries
 
@@ -19,7 +19,7 @@ Inkling target prefill (`src/poly/`), its HIP/Phoenix kernels, scheduling and st
 
 ## Current checkpoint
 
-Original binary: release `4bdda283484c`, SHA256 `8752a2cd808e3a9243faa6bb561cf9bf79da49a584762d632033d3746e58e25a`. The second clean release (`release-04/`) is qualified with packed signs and the batch-scoped two-plane H2 workspace. It passes exact parity, the integrated H2 off/on restore ABBA, and the cumulative 4K/8K/32K/restore checks. Install it on Phoenix, verify the live SHA and HTTP generation, and publish the rollout receipt. Neither fused WMMA QK-only layout nor the Q6_K centering pilot qualified.
+Original binary: release `4bdda283484c`, SHA256 `8752a2cd808e3a9243faa6bb561cf9bf79da49a584762d632033d3746e58e25a`. Phoenix is now running `cf7071304157` with packed signs and the batch-scoped two-plane H2 workspace. The actual live SHA, both flags, and loopback HTTP generation passed. Neither fused WMMA QK-only layout nor Q6_K centering qualified.
 
 ## Checkpoint history
 
@@ -42,4 +42,8 @@ Original binary: release `4bdda283484c`, SHA256 `8752a2cd808e3a9243faa6bb561cf9b
 - Phoenix artifact root: `~/.cache/opencode-tmp/opencode/polystrata-runs/`; read `rdna3-prefill-next/REPORT.md`, `profile-summary.txt`, `final-results.txt`, `hist4.guard/stderr`, `dense/` and `patches/` before repeating work. Implementation experiments go in `rdna3-native-prefill/`.
 - Original trace: 8.354 s summed MMQ GPU time, H2 1.494 s, Q8 activation quantization ~0.569 s, SGEMM 0.979 s on a 4K prompt. These are not disjoint wall times. Installed 8K controls: 260.1 and 256.9 tok/s. Largest remaining MMQ type in the dense candidate was IQ4_NL (1.772 s at 4K), then IQ3_XXS (1.169 s).
 - Compaction removed >80% of MMQ workgroups but saved only 0.135 s of summed MMQ at 4K; scatter cut about 0.146 s of quantization. Treat as infrastructure, not a major E2E win. Native FP16 dense plus compact/scatter was +3.26% at 8K but first differed at greedy token 5. Per-expert FP16 launches and the first target WMMA flash design lost E2E. Scratch alias saved 397 MiB and added 135 resident experts, with no established speed gain.
-- Plan after the current checkpoint: accept only net global-attention improvement with the workspace build charged. Prior FP16 WMMA variants did not pay; do not count a standalone score-kernel or allocation win as inference evidence. Hold placement fixed for arithmetic checks. Roll out only another qualified setting. At 4K, 279.6 tok/s is 14.65 s; 400 tok/s would require removing about 4.4 s. The largest single remaining MMQ family has only 1.865 s of summed kernel time. Do not treat another local IQ4_NL improvement as a route to the target without a larger end-to-end mechanism.
+- Remaining bottlenecks: at 4K, routed MMQ still takes 7.978 s of summed kernel time. At 277.1 tok/s the prompt is about 14.78 s; 400 tok/s would require removing about 4.54 s. IQ4_NL accounts for only 1.869 s of kernel time, so that one family is not a route to the target by itself. After restore, H2 incl. prep is still 6.269 s, above 4.335 s MMQ. Do not resume fused QK/PV or LDS variants without evidence of better resource use. A separated ordered score/PV sketch would add roughly 127 GB of logical panel/state traffic over eight visits; it was not run and is not a supported win. Reopen that route only with a smaller materialization cost or evidence that the gain from phase separation could repay it. No alternate power profile was authorized on Phoenix; these are low-power measurements, not a ceiling for every profile.
+
+## Completion
+
+`dcfd1b5994f8` (packed signs) and `cf7071304157` (scoped H2) were qualified and pushed incrementally. The second release is the production ELF; the first is its rollback point. Research stopped after the resource and layout controls failed to support another material change under the tested model, arithmetic and power conditions. The measured improvement is modest on fresh prompts and larger on restored append; do not report 400 tok/s as achieved or disproved.
