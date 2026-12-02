@@ -10,6 +10,7 @@
 #include "engine.hpp"
 #include "dflash2/policy.hpp"
 #include "dflash2/runtime.hpp"
+#include "dflash2/shortlist.hpp"
 #include "guesses.hpp"
 #include "strata/core/conversation_memory.hpp"
 #include "strata/spec/draft_policy.hpp"
@@ -692,6 +693,9 @@ struct Session {
             int32_t w[strata::spec::DraftPolicy::kMaxT], d[strata::spec::DraftPolicy::kMaxT];
             dflash2::Policy df_policy(dflash2_budget_ms);
             using DFSource = dflash2::Policy::Source;
+            static_assert(strata::spec::DraftPolicy::kMaxT <= dflash2::block);
+            const bool can_shortlist = !pictures_any && engine.n_vocab() == dflash2::vocab && engine.dflash2_cpu_shortlist();
+            std::unique_ptr<dflash2::Shortlist> shortlist;
             int df_serial = 0, df_draft = 0, df_lookup = 0, df_replay = 0, lookup_w4 = 0;
             const bool dspark = engine.uses_dspark();
             const int block_window = engine.guesses_at_once() ? most : draft_most;
@@ -701,6 +705,8 @@ struct Session {
                 const Clock::time_point round = Clock::now();
                 const int64_t ctx_left = engine.max_context() - engine.pos();
                 if (engine.uses_exact_verifier()) {
+                    // This row is from the committed predecessor which predicted the shown anchor t.
+                    if (shortlist) shortlist->note(picked_from);
                     const int desired = (int) std::min<int64_t>(dflash2_most, max_new - r.produced);
                     const bool ready = !lookup_epoch && desired > 1 && engine.dflash2_ready();
                     const bool adaptive = dflash2_budget_ms > 0.;
@@ -714,6 +720,7 @@ struct Session {
                     } else if (adaptive) use = df_policy.choose(capacity, lookup_k, match, ready);
                     else use = {capacity ? DFSource::DFlash2 : DFSource::W1, capacity};
                     if (!use.k) {
+                        if (shortlist) shortlist->flush();  // A serial eval can replace its previous logits.
                         engine.eval_decode(t);
                         kept.read(&t, 1);
                         kept.on_decode_commit();
@@ -727,13 +734,21 @@ struct Session {
                     double proposal_ms = 0.;
                     if (use.source == DFSource::DFlash2) {
                         const auto began = Clock::now();
-                        engine.dflash2_propose(t, use.k, w + 1);
+                        if (can_shortlist && !shortlist && use.k == dflash2::shortlist_proposals) {
+                            // Requests that never choose K3 never need an archive. The first K3
+                            // seeds it with the most recent committed row and existing token history.
+                            shortlist = std::make_unique<dflash2::Shortlist>(history);
+                            shortlist->note(picked_from);
+                        }
+                        engine.dflash2_propose(t, use.k, w + 1, shortlist.get());
                         proposal_ms = ms_since(began);
                         ++df_draft;
                     } else {
                         ++df_lookup;
                         if (lookup_epoch && width == 4) ++lookup_w4;
                     }
+                    // Sparse K3 already flushed inside propose; lookup or dense may still have borrowed rows.
+                    if (shortlist) shortlist->flush();
                     engine.verified_window(w, width);
                     int fed = 1;
                     bool more = true;
@@ -747,6 +762,9 @@ struct Session {
                         t = pick(engine.logits_of(fed++));
                     }
                     engine.keep(fed);
+                    // The final kept row is picked_from. Queue it at the next anchor (or just before replay).
+                    if (shortlist)
+                        for (int row = 0; row + 1 < fed; ++row) shortlist->note(engine.logits_of(row));
                     kept.read(w, fed);
                     kept.on_decode_commit();
                     const int accepted = fed - 1 + (!more || replay);
@@ -755,6 +773,10 @@ struct Session {
                     r.guessed_right += accepted;
                     if (replay) {
                         ++df_replay;
+                        if (shortlist) {
+                            shortlist->note(picked_from);
+                            shortlist->flush();
+                        }
                         engine.eval_decode(t);
                         kept.read(&t, 1);
                         kept.on_decode_commit();
@@ -837,6 +859,8 @@ struct Session {
             if (engine.uses_dflash2())
                 std::fprintf(stderr, "strata-poly: DFlash2 rounds W1=%d lookup=%d draft=%d placement_replays=%d\n",
                              df_serial, df_lookup, df_draft, df_replay);
+            if (shortlist)
+                std::fprintf(stderr, "strata-poly: DFlash2 CPU shortlist calls=%d\n", shortlist->calls);
             if (lookup_epoch)
                 std::fprintf(stderr, "strata-poly: lookup-epoch rounds W1=%d W2=%d W4=%d placement_replays=%d\n",
                              df_serial, df_lookup - lookup_w4, lookup_w4, df_replay);

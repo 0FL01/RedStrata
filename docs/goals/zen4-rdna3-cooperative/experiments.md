@@ -58,6 +58,16 @@ and the joined time rises to **5.217 ms**. These rates are logical payload divid
 not DRAM counters. Keep the 8% and 16%/four-core arms for live testing; do not extend the split
 blindly or use a freshly quantized CPU Q8_K input as an exact substitute.
 
+Live `p2-live-ab` did not carry that gain. On 8K, two packed-GPU controls **18.76 / 18.83 tok/s**
+versus 8% split **18.84 / 18.82** and 16%/four-core split **18.83**. Proposal medians **16.02–16.10**
+vs **16.02 / 16.02 / 15.78 ms**, 8K p90 **140.34–141.57 ms** over every arm. At 4K **24.16 → 24.24**,
+proposal **16.11 → 15.92 ms**, one pair. All emitted IDs and **all recorded offered IDs** match, with
+fixed 2,482 slots and 78/144 (8K) or 89/114 (4K). The packed GPU suffix in live has to start after the
+actual backbone/readback; at 8% CPU took ~1.5–1.6 ms and host still waited ~3.7–3.8 ms for GPU local
+top-16/copy. At 16%/four cores, CPU took ~4.2 ms and residual GPU wait was ~0.94 ms. These are host
+stage averages; they do not prove a specific DRAM- or clock-level cause of the leaf/live gap. Keep
+the exact GPU head in release; do not promote the split from a leaf win or noise-level E2E gain.
+
 ## P1: CPU/GPU attention versus GPU BF16 WMMA
 
 The cooperative prototype uses CPU-visible coherent BF16 K/V for the CPU groups. K stores pairs of
@@ -126,6 +136,10 @@ loaded and compact speculative rates **14.36 / 14.19 / 12.18 tok/s**, wire p90 *
 180.57 ms**, fresh-tail prefill **140.25 / 140.10 / 139.91 tok/s** (bare/loaded/W4). Compact W4 is
 faster than the previous release receipt at **11.65**, but still loses to current bare W1 even if a
 few more milliseconds of proposal are removed. Resident experts: bare **2,311**, loaded and W4 **2,160**.
+The 59-round diagnostic means are **16.16 ms** proposal, **160.51 ms** verification and **0.85 ms**
+commit. At the observed 127 advanced rows over 59 rounds, even removing proposal time entirely
+would cap this fixed acceptance trajectory around **13.3 tok/s**. A long-context serving win needs
+fewer discarded verifier rows, cheaper verifier work or a different admission policy.
 
 Cleaned release source (no round/witness probes), `release-check`: 8K both flags off/on **18.07 → 18.88
 tok/s** and **146.91 → 139.84 ms p90** with equal 78/144 accepts and 128 IDs. The flags-on worker
@@ -152,6 +166,25 @@ Q8_K conversion on the captured gate/down was **22.6/114.0 µs**, outside the ab
 GPU/CPU publication and join are also excluded. ZMM wins for gate, not for eight-core down. The
 current draft has only Q4_K/Q6_K/Q8_0 backbone weights; VBMI IQ codebooks do not apply to this GGUF.
 
+Live `p3-hybrid-pic`: scope is all five proposal layers, with compact BF16 WMMA/packed Q5 retained.
+The host receives pinned FP32 inputs on a side stream while the main stream runs Q or up, packs
+and runs Q4_K CPU projection, and joins before RoPE or SwiGLU. The timings are sums across the
+five layers, measured per proposal from input ready to outputs joined and summarized by median.
+
+| Assignment | Q/K/V join ms | Gate/up join ms | 8K decode tok/s | Gap p90 ms |
+| --- | ---: | ---: | ---: | ---: |
+| All GPU controls A/B | 1.22–1.24 | 2.64–2.66 | 18.88 / 18.79 | 139.90 / 140.83 |
+| CPU K+V, eight physical cores | 2.96 | 2.65 | 18.55 | 142.63 |
+| CPU K+V, four physical cores | 3.88 | 2.64 | 18.41 | 143.87 |
+| CPU gate, eight physical cores | 1.24 | 6.89 | 18.32 | 144.16 |
+| Both splits, eight physical cores | 3.18 | 6.36 | 18.06 | 147.04 |
+
+All 128 IDs and **78/144** acceptance match, fixed 2,482 resident slots. CPU K+V takes **2.16 ms**
+over five layers even before the join, versus **1.22–1.24 ms** for the *entire* GPU group. CPU gate
+alone takes **6.29 ms** versus **2.64–2.66 ms** for both GPU branches. The fast hot leaf was not a
+good predictor of rotating weights with GPU kernels active on the shared APU. The leaf result still
+holds against ggml; neither live projection split is worth dispatching just to reduce GPU work.
+
 ## P5: full CPU-only draft control
 
 `cpu-leaves/p5-{4,8}.txt`: replay of a real 2,048-tap DFT1 history ending at 8,192. Real GGUF, full
@@ -164,6 +197,28 @@ but not a BF16 CPU proposer or a live acceptance test. Eight-core RSS: **90,496 
 allocations in the control itself. This does not yet measure recovered resident experts during
 live execution. The CPU-only control cannot compete with the **16.04 ms** GPU draft as executed;
 do not infer potential BF16/sparse combinations by summing unrelated leaf wins.
+
+### Independent CPU/GPU overlap pressure
+
+`p5-overlap-fresh`: W1 at 8K with stable placement and the CPU-only proposer replaying the first
+real DFT1 anchor only while W1 generates. The CPU and target use disjoint physical cores (four each);
+the CPU output is not fed into the verifier. ABBA, same 128 W1 IDs, 100% GPU-accessible experts:
+**18.02 / 17.96 → 16.74 / 16.72 tok/s** (mean **−7.0%**), p90 **56.35 → 61.41 ms**. Package
+energy per emitted decode ID **1.697 → 1.823 J** (**+7.45%**), with package draw still **30.49–30.54 W**.
+Reported GPU SCLK median drops from **2,329–2,357 to 2,123–2,133 MHz**; reported MCLK stays **800 MHz**.
+Concurrent CPU proposals are **206–214 ms** median versus **85.5 ms** in the separate isolated
+four-thread control. The host uses `powersave`/`power`; sysfs frequencies are estimates, and the
+package counter cannot assign joules to CPU versus GPU. This rejects treating background
+CPU work as free. A same-sequence proposal additionally depends on the committed target taps; no
+proof of a useful cross-round asynchronous schedule came from this test.
+
+`p5-smt/` repeats the native CPU-only DFT1 control with pinned affinity. Four physical cores were
+**109.44 ms** in this series; the same four cores with eight SMT threads were **70.06 ms**. Eight
+physical cores (one thread/core) measured **43.60–44.48 ms**, and 16 threads across those eight
+cores **40.05 ms**. SMT helps the FP32 attention-heavy CPU control, but eight physical cores beat
+eight threads squeezed onto four cores. All offers match. User CPU counters were readable; the
+reported events cover the process including initialization/DFT1 warmup, so they do not establish
+DRAM bandwidth or per-proposal L2/L3 hit rates. Package energy above comes from sysfs RAPL, not perf.
 
 ## P4: dynamic vocabulary admission on real proposal tapes
 
@@ -186,3 +241,86 @@ offers (125/126 fully equal at 4K, 111/126 at 8K). At 938 IDs it pays two extra 
 limit averages 1,711 admitted rows at 8K and gains one first hit but no paid round. This is evidence
 to try the 1,316 cap live, not proof it generalizes. Its live costs include gathering prior committed
 top-k, producing only admitted logits, and correction; do not time the indexed dot alone.
+
+### Live sparse head
+
+The private `p4-live-ab` overlay uses exact Q8_1 Q5_K arithmetic on selected rows, CPU top-16 and
+the unchanged sequential selector. Compute admission while the GPU queues/runs the backbone,
+read back **7,776 B** of normal Q8_1, and publish **384 B** of top-16 before selection. No rank
+score from a rejected row is retained. The target verifier and placement are unchanged; all eight
+arms have 2,482 resident experts and no swaps. The independent 8K code-review input is tokenized
+from the draft kernels/policy and guard/test sources with a task suffix; it is not the 4K prefix
+of the usual documentation prompt. The 4K and usual 8K prompts share a prefix.
+
+| Workload, head | Decode tok/s | Gap p90 ms | Proposal / verify / commit ms | Accepted / offered |
+| --- | ---: | ---: | ---: | ---: |
+| 8K dense A/B | 18.66 / 18.88 | 142.69 / 140.34 | 16.01–16.04 / 121.34–121.42 / 0.80–0.81 | 78/144 |
+| 8K shortlist, 1 CPU job | 19.55 | 135.35 | 11.79 / 120.67 / 0.81 | 78/144 |
+| 8K shortlist, 4 CPU jobs | 19.59 | 134.33 | 11.28 / 121.10 / 0.81 | 78/144 |
+| 4K dense → shortlist, 1 job | 24.25 → 24.51 | 139.54 → 134.64 | 15.98 → 11.83 / 119.99 → 118.96 / 0.81 → 0.80 | 89/114 → 88/117 |
+| 8K code review dense → shortlist, 1 job | 22.86 → 23.72 | 144.26 → 138.63 | 16.08 → 11.59 / 125.64 → 125.31 / 0.80 → 0.81 | 88/117 → 88/117 |
+
+All 128 greedy IDs match for each workload. The 8K 1-job/4-job head-plus-top-k CPU time averaged
+**1.024/0.500 ms** over 48 proposals, ranking about **0.16 ms per committed target row**. The
+**9.5 ms** measured input wait includes queued backbone kernels, not 9.5 ms of copying. Prefill
+in the eight arms stays within **245.6–248.6 tok/s** at 8K, **254.8–255.2** at 4K. The dense fallback
+still has all GPU weights and logits scratch: sparsity saves work, not target allocation. The
+1,316 selected rows touch about **2.08 MB** of raw weights: too large for one 1 MiB L2, within the
+16 MiB shared L3, and about 0.52 MB/job at four jobs. This is footprint arithmetic, not measured
+cache residency; the rows are not contiguous and OS placement can change. The unknown target
+distribution still needs a dense policy control; this does not prove broad
+acceptance stability. The 4K acceptance change is a measured counterexample to offer parity.
+
+### Release qualification and reprofile
+
+The tracked port replaces the probe's thread-local bridge with explicit request state, created
+only when K3 is selected. It shares runtime/ISA admission, validates jobs at load, and keeps the
+original dense fallback. The concrete gfx1103 head and CPU leaf both use the same DPP tree;
+generic gfx11 code uses a different reduction and is excluded from shortlist admission.
+
+| Workload, release mode | Prefill tok/s | Decode tok/s | Gap p90 ms | Accepted / offered |
+| --- | ---: | ---: | ---: | ---: |
+| 8K stock FP32/no pack | 244.1 | 17.89 | 148.60 | 78/144 |
+| 8K compact/packed dense controls | 242.1 / 245.9 | 18.88 / 18.84 | 140.00 / 140.37 | 78/144 |
+| 8K compact/shortlist, four jobs | 246.2 / 246.9 | 19.54 / 19.55 | 135.40 / 135.48 | 78/144 |
+| Independent 8K code review, dense → shortlist | 244.9 → 245.7 | 22.74 → 23.75 | 144.96 → 138.34 | 88/117 in both |
+| 4K compact dense → shortlist | 254.5 → 254.4 | 24.24 → 24.49 | 139.64 → 134.73 | 89/114 → 88/117 |
+| 4K loaded W1, shortlist flag set but no K3 | 254.1 | 18.02 | 56.28 | — |
+
+`shortlist-release/` matches all **128** IDs within each workload, including 4K matched-placement
+loaded W1. It reports 48 sparse calls in each main 8K arm, 39 in the code-review and 4K arms, and
+no archive/calls in loaded W1. Stock holds 2,468 resident experts; fixed-reserve compact arms
+all have 2,482. The **17.89 → 19.54–19.55** bundled speed comparison includes the footprint change;
+the dense/shortlist ABBA comparison does not.
+
+In the six-round post-change GPU trace, the draft stream has no dense head or top-k launches.
+It spends about **7.32 ms/round** in M8 Q4_K/Q6_K projections and **1.73 ms** in WMMA attention
+including merge. Target routed gate/up and grouped IQ4_NL down remain about **40.38 and 24.89 ms**
+of GPU kernel time per draft round. These and the ~121 ms E2E verifier call measured earlier
+put the next large opportunity in target work and paid-row efficiency, not the shortlist head.
+
+The final concrete gfx1103 executable is byte-identical to `shortlist-release/strata-poly` after
+the generic-image check. `shortlist-final/` runs the **linked release CPU implementation** on
+the captured Q8_1 and 1,316 real rows at position 8,192. All **48** ordered `(ID, FP32)` candidates
+match the packed GPU head restricted to the same rows, at one and four jobs. This proves selected
+row arithmetic, not equivalence to the unrestricted full head's candidate set. The HIP release
+build and existing focused attention/MMVQ checks passed on gfx1103. Offline RDNA2 gfx1031 build
+and generic gfx11 admission checks passed; no RDNA2 device benchmark in this series.
+
+### Final 64K resume
+
+Same release binary, one read-only 63,488-token prefix, 2,048 new prompt IDs and 128 generated IDs.
+All 128 greedy IDs match across bare W1, loaded W1, compact dense W4 and compact sparse W4.
+
+| 64K arm | Fresh tail prefill tok/s | Decode tok/s | Wire p90 ms | Accepted / offered |
+| --- | ---: | ---: | ---: | ---: |
+| Bare W1 | 142.0 | 14.37 | 71.26 | — |
+| Loaded W1 | 137.1 | 14.20 | 72.08 | — |
+| Compact dense W4 | 137.7 | 12.12 | 182.12 | 68/177 |
+| Compact shortlist W4 | 139.4 | 12.35 | 175.51 | 67/180 |
+
+The shortlist saves enough proposer work to improve the compact W4 arm despite paying one more
+round. It does **not** close the 64K gap to bare W1, and its pauses at 4K/8K also stay more than
+twice as long as W1's. Keep speculation off in the primary interactive service. Use the three
+optional acceleration flags together in a fixed-placement experiment; do not silently change the
+service KV allocation or target verifier policy.

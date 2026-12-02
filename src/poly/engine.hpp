@@ -38,6 +38,8 @@ struct TensorInfo;
 struct MetaValue;
 }
 
+namespace dflash2 { class Shortlist; }
+
 namespace strata::poly {
 
 class Shards;
@@ -349,7 +351,10 @@ public:
     bool uses_exact_verifier() const { return uses_dflash2() || uses_lookup_epoch(); }
     virtual bool dflash2_ready(bool /*full_window*/ = false) const { return false; }
     virtual bool dflash2_failed() const { return false; }
-    virtual void dflash2_propose(int32_t, int, int32_t*) { throw std::logic_error("no DFlash2 drafter"); }
+    virtual bool dflash2_cpu_shortlist() const { return false; }
+    virtual void dflash2_propose(int32_t, int, int32_t*, dflash2::Shortlist* = nullptr) {
+        throw std::logic_error("no DFlash2 drafter");
+    }
     // The anchor has the ordinary W1 placement. Before sampling a later row, advance its real
     // W1 placement once. If it changed any route's backend, keep the prefix and eval_decode()
     // that already-emitted row instead; its placement boundary was already executed.

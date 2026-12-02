@@ -2234,10 +2234,14 @@ bool Inkling2::dflash2_ready(bool full_window) const {
 
 bool Inkling2::dflash2_failed() const { return dflash2_ && !dflash2_->usable(); }
 
-void Inkling2::dflash2_propose(int32_t anchor, int k, int32_t* out) {
+bool Inkling2::dflash2_cpu_shortlist() const {
+    return dflash2_ && dflash2_->cpu_shortlist();
+}
+
+void Inkling2::dflash2_propose(int32_t anchor, int k, int32_t* out, dflash2::Shortlist* shortlist) {
     if (!dflash2_ready()) throw std::logic_error("DFlash2 is warming its context");
     dflash2::Proposal p;
-    dflash2_->propose(pos_, anchor, k, p, false, false);
+    dflash2_->propose(pos_, anchor, k, p, false, false, shortlist, workers_.get());
     std::copy_n(p.ids.begin(), k, out);
 }
 

@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <memory>
 
+namespace strata::poly { class Workers; }
+
 namespace dflash2 {
 
 inline constexpr int hidden = 2304, block = 8, proposals = block - 1, top_k = 16;
@@ -13,6 +15,8 @@ struct Candidate {
     int32_t id;
     float logit;
 };
+
+class Shortlist;
 
 struct Proposal {
     std::array<int32_t, proposals> ids{};
@@ -44,6 +48,7 @@ public:
     void reset(int64_t next_pos = 0);
     bool usable() const;
     bool ready(int64_t pos, bool full_window) const;
+    bool cpu_shortlist() const;
     // Four contiguous device FP32 [rows, hidden] planes, ordered target visits
     // 5, 23, 41, final norm 48. The producer must have finished writing them.
     // Positions must be contiguous from reset's next_pos. For compatibility,
@@ -53,8 +58,10 @@ public:
     // pos is the next uncommitted position, anchor is its target token. Always
     // computes the full bidirectional block; count in [1, 7] limits host results.
     // No draft KV is committed by this call. out.ids contains greedy proposals.
+    // shortlist, if supplied, holds only committed target logits and lives through this call.
     void propose(int64_t pos, int32_t anchor, int count, Proposal& out,
-                 bool read_hidden = false, bool details = true);
+                 bool read_hidden = false, bool details = true, Shortlist* shortlist = nullptr,
+                 strata::poly::Workers* workers = nullptr);
 
 private:
     struct Impl;

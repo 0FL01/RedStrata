@@ -17,7 +17,8 @@ public:
     bool causal_image_rows() const override { return true; }
     bool dflash2_ready(bool full_window = false) const override;
     bool dflash2_failed() const override;
-    void dflash2_propose(int32_t anchor, int k, int32_t* out) override;
+    bool dflash2_cpu_shortlist() const override;
+    void dflash2_propose(int32_t anchor, int k, int32_t* out, dflash2::Shortlist* shortlist = nullptr) override;
     size_t card_row_bytes() const override;
     size_t kv_headroom_bytes() const override { return swa_plan_.saved_bytes; }
     void save_card_rows(int64_t first, int64_t n, uint8_t* dst) override;

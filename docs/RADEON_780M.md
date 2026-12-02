@@ -75,6 +75,14 @@ Both flags require the opt-in RDNA3 DFlash2 path; they do not enable speculation
 See the [Phoenix cooperative draft study](goals/2026-12-02-zen4-rdna3-cooperative.md) for measured
 rates, acceptance and token gaps.
 
+On a concrete gfx1103 build with AVX-512 VNNI, `STRATA_DFLASH2_CPU_SHORTLIST=1` is an additional K3 experiment. It
+scores up to 1,316 vocabulary rows on the CPU, selected from the most recent committed target top-128
+lists and recent context IDs. The full head remains the fallback for other widths and unsupported
+hardware. `STRATA_DFLASH2_CPU_SHORTLIST_THREADS=4` uses four jobs from the existing CPU worker pool
+(default one; limited by `--threads`). The shortlist changes proposals, so use the dense head when
+you need the original acceptance behavior. It does not change the target verifier or free the head
+weights. The study also reports why Phoenix's primary service stays W1.
+
 ### Inkling serial decode trace and drafter pilot
 
 Same 7840HS, Fedora and ROCm as above, RedStrata `326e648f`, GSQ-RCO IQ3_S target with its raw Q5_K head.

@@ -2135,7 +2135,7 @@ if(STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP) AND NOT S
                             src/poly/gemma4.cpp src/poly/deepseek4.cpp src/poly/lfm2moe.cpp src/poly/flint.cpp
                             src/poly/kolibri1.cpp src/poly/cpu_experts.cpp src/poly/kernels.cu src/poly/kernels_dsv4.cu
                             src/poly/spill.cpp src/poly/disk_sessions.cpp src/core/conversation_memory.cpp
-                            src/core/conversation_file.cpp)
+                            src/core/conversation_file.cpp src/poly/dflash2/shortlist.cpp)
   target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
   # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
   # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
@@ -2166,7 +2166,7 @@ if(STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP) AND NOT S
     set(_strata_poly_inkling_sources src/poly/inkling2.cu src/poly/inkling_attend.cu src/poly/inkling_attend_lean.cu
                                   src/poly/inkling_attend_h2.cu src/poly/inkling_dspark.cu src/poly/dflash2/runtime.hip)
     target_sources(strata-poly PRIVATE ${_strata_poly_inkling_sources})
-    target_sources(poly_draft_race_test PRIVATE ${_strata_poly_inkling_sources})
+    target_sources(poly_draft_race_test PRIVATE ${_strata_poly_inkling_sources} src/poly/dflash2/shortlist.cpp)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       target_sources(strata-poly PRIVATE src/poly/inkling_v4_refit.cpp)
       target_sources(poly_draft_race_test PRIVATE src/poly/inkling_v4_refit.cpp)

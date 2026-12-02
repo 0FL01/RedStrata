@@ -6,6 +6,7 @@
 #include "attention_wmma_bf16.cuh"
 #include "q40.cuh"
 #include "native_books.cuh"
+#include "shortlist.hpp"
 
 #include "strata/artifact/gguf_reader.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
@@ -19,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <string_view>
 
 namespace dflash2 {
 namespace {
@@ -140,6 +142,48 @@ struct Layer {
     DeviceBuffer<uint16_t> bf16_k, bf16_v;
 };
 
+int shortlist_jobs(bool rdna3, int head_type) {
+    // The generic gfx11 image can run on Phoenix but uses a different head reduction tree.
+    constexpr std::string_view images = "," STRATA_HIP_ARCHS ",";
+    if constexpr (images.find(",gfx1103,") == images.npos || images.find(",gfx11-generic,") != images.npos) return 0;
+    const char* flag = std::getenv("STRATA_DFLASH2_CPU_SHORTLIST");
+    if (!rdna3 || head_type != GGML_TYPE_Q5_K || !flag || std::strcmp(flag, "1") != 0 || !cpu_shortlist_supported())
+        return 0;
+    const char* mmvq = std::getenv("STRATA_RDNA3_MMVQ");
+    if (mmvq && std::strcmp(mmvq, "0") == 0) return 0;
+    hipDeviceProp_t props{};
+    hip_check(hipGetDeviceProperties(&props, 0), "DFlash2 shortlist device properties");
+    // The CPU implementation matches the FP32 instructions and reduction on gfx1103.
+    if (!sk::gfx_arch_is(props.gcnArchName, "gfx1103")) return 0;
+    const char* setting = std::getenv("STRATA_DFLASH2_CPU_SHORTLIST_THREADS");
+    if (!setting) return 1;
+    char* end = nullptr;
+    const long jobs = std::strtol(setting, &end, 10);
+    if (end == setting || *end != '\0' || jobs < 1 || jobs > 32)
+        throw std::invalid_argument("STRATA_DFLASH2_CPU_SHORTLIST_THREADS must be in [1,32]");
+    return static_cast<int>(jobs);
+}
+
+struct ShortlistExchange {
+    struct Data {
+        std::array<uint8_t, shortlist_q8_bytes> quant;
+        ShortlistTop top;
+    };
+    Data* host = nullptr;
+    hipEvent_t ready = nullptr;
+
+    void allocate() {
+        hip_check(hipEventCreateWithFlags(&ready, hipEventDisableTiming), "DFlash2 shortlist activation event");
+        void* memory = nullptr;
+        hip_check(hipHostMalloc(&memory, sizeof(Data)), "DFlash2 shortlist pinned exchange");
+        host = std::construct_at(static_cast<Data*>(memory));
+    }
+    ~ShortlistExchange() {
+        if (ready) (void)hipEventDestroy(ready);
+        if (host) (void)hipHostFree(host);
+    }
+};
+
 void load_f32(DeviceBuffer<float>& to, Tensor from, hipStream_t stream) {
     if (from.type != GGML_TYPE_F32) throw std::runtime_error("expected F32 norm or convolution base");
     upload(to, from.data, from.bytes, stream);
@@ -162,6 +206,9 @@ struct Runtime::Impl {
     DeviceBuffer<float> concat, fused, x, h, conv_in, delta, q, q_rot, k, k_rot, v, attended, gate, up,
                         logits, gates;
     DeviceBuffer<Candidate> tile_top, top;
+    ShortlistExchange shortlist_exchange;
+    const uint8_t* shortlist_weights = nullptr;
+    int shortlist_threads = 0;
     std::array<float, hidden> mask_embedding{};
     int64_t next = 0;
     int warmup_rows = window;
@@ -172,6 +219,10 @@ struct Runtime::Impl {
     Impl(const char* draft_path, const char* target_path, const void* shared_head, bool rdna3)
         : draft(need_path(draft_path)), target(need_path(target_path)) {
         check_model(draft, target);
+        const auto head_tensor = tensor(target, "output.weight", {hidden, padded_vocab});
+        if (shared_head && head_tensor.type != (rdna3 ? GGML_TYPE_Q5_K : GGML_TYPE_Q6_K))
+            throw std::runtime_error("borrowed output.weight must be raw Q6_K on RDNA2 or Q5_K on RDNA3");
+        shortlist_threads = shortlist_jobs(rdna3, head_tensor.type);
         const char* wmma = std::getenv("STRATA_DFLASH2_WMMA_BF16");
         wmma_attention = rdna3 && wmma && std::strcmp(wmma, "1") == 0;
         if (wmma_attention) std::fputs("strata-poly: DFlash2 BF16 WMMA attention with compact KV\n", stderr);
@@ -188,9 +239,6 @@ struct Runtime::Impl {
         succ = tensor(draft, "selector_successor.weight", {rank, vocab});
         books.load(pred, succ, stream);
 
-        auto head_tensor = tensor(target, "output.weight", {hidden, padded_vocab});
-        if (shared_head && head_tensor.type != (rdna3 ? GGML_TYPE_Q5_K : GGML_TYPE_Q6_K))
-            throw std::runtime_error("borrowed output.weight must be raw Q6_K on RDNA2 or Q5_K on RDNA3");
         head.load(head_tensor, vocab, stream, shared_head);
         embedding = tensor(target, "token_embd.weight", {hidden, padded_vocab});
         load_f32(embd_norm, tensor(target, "token_embd_norm.weight", {hidden}), stream);
@@ -234,6 +282,12 @@ struct Runtime::Impl {
         upload(freqs, frequencies, sizeof(frequencies), stream);
         stream.wait();
 
+        if (shortlist_threads) {
+            if (head_tensor.row_bytes != shortlist_weight_row_bytes)
+                throw std::runtime_error("invalid DFlash2 shortlist Q5_K row size");
+            shortlist_weights = head_tensor.data;
+            shortlist_exchange.allocate();
+        }
         quant.allocate(sk::native_q8_1_bytes(4 * hidden, block));
         const char* packed_head = std::getenv("STRATA_DFLASH2_Q5_HEAD");
         if (rdna3 && head.type == GGML_TYPE_Q5_K && packed_head && std::strcmp(packed_head, "1") == 0)
@@ -334,7 +388,25 @@ struct Runtime::Impl {
         next = pos + rows;
     }
 
-    void propose(int64_t pos, int anchor, int n, Proposal& out, bool read_hidden, bool details) {
+    bool project_shortlist(Shortlist& shortlist, strata::poly::Workers* workers) {
+        auto& exchange = shortlist_exchange;
+        hip_check(hipMemcpyAsync(exchange.host->quant.data(), quant.get(), shortlist_q8_bytes,
+                                 hipMemcpyDeviceToHost, stream), "DFlash2 shortlist Q8_1 readback");
+        hip_check(hipEventRecord(exchange.ready, stream), "DFlash2 shortlist Q8_1 publication");
+        project(selector, h.get(), gates.get(), shortlist_proposals);
+        // Ranking the committed target rows can overlap the queued draft backbone.
+        const auto ids = shortlist.gather();
+        hip_check(hipEventSynchronize(exchange.ready), "DFlash2 shortlist Q8_1 wait");
+        if (!shortlist_top(shortlist_weights, exchange.host->quant, ids, exchange.host->top, workers, shortlist_threads))
+            return false;
+        hip_check(hipMemcpyAsync(top.get(), exchange.host->top.data(), sizeof(ShortlistTop),
+                                 hipMemcpyHostToDevice, stream), "DFlash2 shortlist candidate upload");
+        ++shortlist.calls;
+        return true;
+    }
+
+    void propose(int64_t pos, int anchor, int n, Proposal& out, bool read_hidden, bool details,
+                 Shortlist* shortlist, strata::poly::Workers* workers) {
         if (poisoned) throw std::runtime_error("draft handle is unusable after a device failure");
         if (warmup_rows < proposal_floor)
             throw std::invalid_argument(proposal_floor == window ? "draft requires 2048 committed warmup rows after nonzero reset" :
@@ -395,14 +467,17 @@ struct Runtime::Impl {
             }
             rms_norm<<<n, threads, 0, stream>>>(x.get() + hidden, out_norm.get(), h.get(), hidden);
             prepare(h.get(), n, head, selector.quantized());
-            if (!q5_head_x.get() ||
-                !sk::native_rdna3_q5_head(head.data, quant.get(), q5_head_x.get(), logits.get(),
-                                         head.in, head.out, n, stream)) {
-                project(head, h.get(), logits.get(), n);
+            const bool try_shortlist = shortlist && shortlist_exchange.host && n == shortlist_proposals;
+            if (!try_shortlist || !project_shortlist(*shortlist, workers)) {
+                if (!q5_head_x.get() ||
+                    !sk::native_rdna3_q5_head(head.data, quant.get(), q5_head_x.get(), logits.get(),
+                                             head.in, head.out, n, stream)) {
+                    project(head, h.get(), logits.get(), n);
+                }
+                if (!try_shortlist) project(selector, h.get(), gates.get(), n);
+                topk_tiles<<<dim3(tiles, n), threads, 0, stream>>>(logits.get(), tile_top.get());
+                topk_merge<<<n, threads, 0, stream>>>(tile_top.get(), top.get());
             }
-            project(selector, h.get(), gates.get(), n);
-            topk_tiles<<<dim3(tiles, n), threads, 0, stream>>>(logits.get(), tile_top.get());
-            topk_merge<<<n, threads, 0, stream>>>(tile_top.get(), top.get());
             books.run(pred, succ, stream, top.get(), gates.get(), h.get(), pos, anchor, n, out,
                       read_hidden, details, read_row);
         } catch (...) {
@@ -420,6 +495,7 @@ Runtime::Runtime(const char* draft, const char* target, const void* head) {
 }
 Runtime::~Runtime() { (void)hipSetDevice(0); }
 bool Runtime::usable() const { return !impl_->poisoned; }
+bool Runtime::cpu_shortlist() const { return impl_->shortlist_exchange.host != nullptr; }
 bool Runtime::ready(int64_t pos, bool full_window) const {
     return pos == impl_->next && pos <= max_positions - block &&
            impl_->warmup_rows >= (full_window ? window : impl_->proposal_floor);
@@ -436,9 +512,10 @@ void Runtime::append(int64_t pos, int rows, const std::array<const float*, 4>& t
     select_device();
     impl_->append(pos, rows, taps);
 }
-void Runtime::propose(int64_t pos, int32_t anchor, int count, Proposal& out, bool read_hidden, bool details) {
+void Runtime::propose(int64_t pos, int32_t anchor, int count, Proposal& out, bool read_hidden, bool details,
+                      Shortlist* shortlist, strata::poly::Workers* workers) {
     select_device();
-    impl_->propose(pos, anchor, count, out, read_hidden, details);
+    impl_->propose(pos, anchor, count, out, read_hidden, details, shortlist, workers);
 }
 
 } // namespace dflash2

@@ -129,26 +129,27 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-zen4-q5-split — exact small vocabulary partition can overlap the GPU head
 
-- **Verdict:** partial; native leaf positive, live proposal pending.
+- **Verdict:** partial; native leaf positive, tested live split not promoted.
 - **Conditions:** Phoenix AVX-512 VNNI + gfx1103, actual draft Q8_1 activation bytes (K3), raw real Q5_K head, physical-core workers, pinned handoff and partition-local top-16 merge included.
 - **Result:** **MICRO** eight-core all GPU **5.984 → 4.847 ms** at 8% CPU; four-core **6.667 → 5.317 ms** at 16% CPU. Full CPU matches all 600,174 GPU FP32 output bits; every split matches all 48 ordered candidate ID/score pairs. Effective joined throughput at eight cores **53.0 → 65.4 GB/s**; 12% CPU reduces the same-size GPU suffix rate **13.7%** and is slower than 8% CPU.
-- **Revisit:** actual inference with per-round ranks, affinity/energy costs and verifier timing. Resident CPU prefix can benefit from repeated weights; flush/warm evidence must be distinguished from rotating real rounds.
+- **Follow-up:** **E2E** all offered and emitted IDs exact, but 8K packed controls **18.76/18.83** and 8% split **18.84/18.82 tok/s**; 16%/four-core split **18.83**. The ready-input leaf does not establish a shorter live critical path. Revisit only with a different publication/top-k strategy or materially larger head cost.
 - **Evidence:** [Phoenix P2](zen4-rdna3-cooperative/experiments.md#p2-packed-q5_k-head).
 
-### H-dflash-committed-top-shortlist — committed target candidates restore paid rounds in replay
+### H-dflash-committed-top-shortlist — committed target candidates restore paid rounds at 8K
 
-- **Verdict:** partial; quality replay, no live sparse head timing yet.
+- **Verdict:** accepted opt-in in the tested 4K/8K workloads; broader acceptance and serving policy are unqualified.
 - **Conditions:** same Phoenix exact W1 history, 126 real proposal anchors at each of 4K/8K, Q5_K head and original sequential top-16 correction. Target top-k comes from rows committed before the proposed tokens.
 - **Result:** **SIM** static prompt 1,316 at 8K is **74/156** accepted/offered vs dense **78/144**. Cap 1,316 with the last eight committed top-128 lists plus context restores **78/144** at 8K and dense **87/120** at 4K. Full proposal sequences still change on some anchors. 938 with the same dynamic policy pays two extra rounds at 8K.
-- **Revisit:** actual measured top-k collection and indexed Q5_K path, accounting for shared memory, cycling candidate admission, producer/consumer overlap, and held-out workload acceptance.
+- **Follow-up:** **E2E** with compact WMMA and the packed head, 8K dense **18.66–18.88 → 19.55–19.59 tok/s**, independent 8K code review **22.86 → 23.72**. Exact target IDs and acceptance at each 8K input; 4K **24.25 → 24.51** with one extra paid round. Original 8K proposal **16.01–16.04 → 11.28 ms** (four CPU jobs). This saves head compute, not weight residency.
+- **Revisit:** same-setting release ABBA, 64K resume, and new distributions before using sparse mode as a default. Admission must draw only from committed target rows.
 - **Evidence:** [Phoenix P4](zen4-rdna3-cooperative/experiments.md#p4-dynamic-vocabulary-admission-on-real-proposal-tapes).
 
 ### H-zen4-draft-vnni-small-m — decode-once wins CPU leaves before the GPU handoff
 
-- **Verdict:** partial; CPU leaves qualify against CPU ggml, not a split projection yet.
+- **Verdict:** CPU leaves qualify against CPU ggml; the tested live projection splits lose.
 - **Conditions:** Ryzen 7 7840HS, Q4_K-mixed draft, captured real M8 activations, CPU Q8_K, physical cores.
 - **Result:** **MICRO** 8-core Q4_K gate **0.461 → 0.311 ms** with ZMM; Q6_K down **0.457 → 0.331 ms** with YMM. All 73,728 FP32 outputs bitwise equal to native CPU ggml for the tested matrices. Input conversion and handoff are additional costs.
-- **Revisit:** time Q GPU / K+V CPU and gate CPU / up GPU from ready input to joined output; CPU Q8_K is not the GPU Q8_1 tree. Check accepts and output IDs on real trajectories.
+- **Follow-up:** **E2E** all-GPU **18.79–18.88 tok/s**, eight-core CPU K/V **18.55**, CPU gate **18.32**, both **18.06**. All IDs/accepts match. CPU branch alone exceeds the entire corresponding GPU group, before joins. Keep Q/K/V and gate/up on GPU; a different CPU packing/cache locality mechanism must change the standalone critical path first.
 - **Evidence:** [Phoenix P3](zen4-rdna3-cooperative/experiments.md#p3-native-cpu-small-m-projections-on-captured-input).
 
 ### H-zen4-cpu-draft-control — full FP32-attention CPU proposal does not compete
@@ -156,7 +157,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Verdict:** rejected as a latency replacement for the tested draft; not a finding on BF16 CPU attention or sparse heads.
 - **Conditions:** Ryzen 7 7840HS, pinned physical cores, 2,048 real DFT1 rows at 8K, raw GGUF with native ggml CPU dot, FP32 attention and Q8_K head activations.
 - **Result:** **MICRO** full proposal **85.54/45.52 ms** at 4/8 cores vs **16.04 ms** for the separate GPU E2E proposal. The 8-core CPU attention/head cost **21.59/8.10 ms**. It uses no GPU allocations; actual target expert slots recovered by a live CPU draft were not measured.
-- **Revisit:** contention and actual overlap, or a separately qualified BF16/sparse CPU proposer with measured target residency improvement. An append speedup by itself has less than one millisecond to win on the current GPU path.
+- **Follow-up:** **E2E pressure control**, 8K W1 + simultaneous CPU DFT1 replay on disjoint four-core sets: target **17.99 → 16.73 tok/s**, gap p90 **56.35 → 61.41 ms**, package energy **1.697 → 1.823 J/token** with identical W1 IDs. CPU work is not free at this APU power/placement.
+- **Revisit:** a separately qualified BF16/sparse CPU proposer with measured target residency improvement, or asynchronous preparation with a dependency and shared-budget proof. An append speedup by itself has less than one millisecond to win on the current GPU path.
 - **Evidence:** [Phoenix P5](zen4-rdna3-cooperative/experiments.md#p5-full-cpu-only-draft-control).
 
 ## Prefill and serial compute
