@@ -72,6 +72,10 @@ PY
         leg "$tokens-off" "$bin" env -u "${setting%%=*}"
     fi
     if [[ $tokens == 4096 ]]; then
+        if [[ ${PREFILL_TRACE_CONTROL:-0} == 1 ]]; then
+            leg "$tokens-A-profile" "$baseline" "$rocm/bin/rocprofv3" --kernel-trace --memory-copy-trace \
+                --hip-runtime-trace --output-format csv --output-directory "$out/$tokens-A-trace" --output-file run --
+        fi
         leg "$tokens-B-profile" "$bin" env "$setting" "$rocm/bin/rocprofv3" --kernel-trace --memory-copy-trace \
             --hip-runtime-trace --output-format csv --output-directory "$out/$tokens-B-trace" --output-file run --
     fi
@@ -88,7 +92,7 @@ for tokens in sys.argv[2:]:
         return (out / f'{tokens}-{name}.ids').read_text().strip().split(',')
 
     baseline = ids('A1')
-    for label in ('A2', 'B1', 'B2', 'off', 'B-profile'):
+    for label in ('A2', 'B1', 'B2', 'off', 'A-profile', 'B-profile'):
         if not (out / f'{tokens}-{label}.ids').exists():
             continue
         bad = next(((i, x, y) for i, (x, y) in enumerate(zip_longest(baseline, ids(label)), 1) if x != y), None)
