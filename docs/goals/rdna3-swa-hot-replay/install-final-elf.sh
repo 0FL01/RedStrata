@@ -41,6 +41,8 @@ assert json.loads((base / (label + '.guard/stop-reasons.json')).read_text()) == 
 cfg = json.loads((p / 'worker.json').read_text())
 with open(cfg['exe'], 'rb') as exe:
     assert sha256(exe.read()).hexdigest() == sys.argv[2]
+# This receipt qualifies an independent cache-policy screen, not matched alias-on physical RSS.
+assert cfg['env'].get('STRATA_NO_SPILL', '0') == '0'
 args = cfg['args']
 for key, value in {'--conversation-cache-slots': '6', '--conversation-cache-l2-mib': '1536',
                    '--conversation-cache-mib': '4096', '--conversation-cache-min-free-mib': '6144',
@@ -52,7 +54,7 @@ summary = next(r for r in rows if r['type'] == 'summary')
 assert summary['target_tokens'] == 32768 and summary['task_passed'] and summary['totals']['passed'] == 11
 assert summary['totals']['reused_tokens'] >= 229785
 samples = (json.loads(s) for s in (p / 'samples.jsonl').open())
-first = last = next(samples)
+first, last = next(samples), next(samples)
 for last in samples:
     pass
 assert 0 <= last['write_bytes'] - first['write_bytes'] <= 1024**2

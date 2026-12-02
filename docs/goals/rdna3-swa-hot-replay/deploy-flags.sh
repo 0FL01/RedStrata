@@ -222,6 +222,7 @@ if sys.argv[3] in ('hot', 'elf', 'alias', 'browser'):
                          '--max-context': '200000', '--prompt-batch': '2048'})
     if sys.argv[3] == 'browser':
         assert env[b'STRATA_INKLING_SCRATCH_ALIAS'] == b'1' and env.get(b'STRATA_INKLING_FUND_EXPERTS', b'0') == b'0'
+        assert env.get(b'STRATA_NO_SPILL', b'0') == b'0'
         policies.update({'--vram-reserve-mib': '3474', '--max-context': '200000', '--prompt-batch': '2048'})
         if sys.argv[2] == '1':
             policies.update({'--conversation-cache-slots': '6', '--conversation-cache-l2-mib': '1536',
@@ -296,6 +297,7 @@ if sys.argv[4] == 'browser':
     args = j['args']
     assert '--hot-cache' in args and '--no-hot-cache' not in args
     assert env['STRATA_INKLING_SCRATCH_ALIAS'] == '1' and env.get('STRATA_INKLING_FUND_EXPERTS', '0') == '0'
+    assert env.get('STRATA_NO_SPILL', '0') == '0'
     for key, old, new in (('--conversation-cache-slots', '4', '6'),
                           ('--conversation-cache-l2-mib', '2048', '1536'),
                           ('--conversation-cache-min-free-mib', '3584', '6144')):
