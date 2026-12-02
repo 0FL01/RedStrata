@@ -524,6 +524,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** do not use visible reply lengths as exact native prefix lengths after tool JSON/hidden-reasoning canonicalization. The guarded 128K and near-198K HTTP cases solved, but A returned from 112,640 at 128K (19,689 fresh) vs 198,578 near cap (576 fresh). Check per-slot exact LCP and retained mark semantics; neither long case is an actual OpenCode client or a parking-off speed comparison.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
+### H-phoenix-inkling-prefix — pin multi-message system/tool prefixes
+
+- **Verdict:** native mark-selection cause proven on CPU; throughput/reuse effect pending A/B.
+- **Conditions:** release serving codec, Phoenix production Inkling tokenizer/template, same tools/system in A and B.
+- **Result:** **structural** A and B shared 2,589 actual IDs, but the tool/system/effort sequence opened roles at 0/51/2574. The inherited second-opener rule omitted `sys_at` at 51; the first real user starts at 2586. This is separate from loss of recent A checkpoints on a long return.
+- **Revisit:** use the unchanged renderer and same ELF, observe actual exact native LCP and a pinned candidate at the first user, compare B fresh rows and check A's existing returns. Do not keep more snapshots or change cache budgets in this A/B.
+- **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
+
 ### H-phoenix-scratch-alias — distinguish reclaimed bytes from additional slots
 
 - **Verdict:** fixed-placement memory and state gate passed; uncapped production tradeoff still open.
