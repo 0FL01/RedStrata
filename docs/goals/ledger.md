@@ -532,6 +532,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** `FUND_EXPERTS=0` does not retain scratch savings; compare same-production placement with protected headroom rather than assigning a guessed new expert budget. Require long H2 and post-trim parked-return parity before putting the larger reserve in service.
 - **Evidence:** [Phoenix P4](rdna3-swa-hot-replay/experiments.md#p4-holding-and-spending-uma-headroom).
 
+### H-phoenix-vmm-switch — same-address session banks
+
+- **Verdict:** graph correctness at fixed VA proven on the leaf; reject using the recovered ~0.56 GiB to replace general hot parking.
+- **Conditions:** gfx1103, two initialized HIP VMM handle banks, fenced readers, one captured graph over the stable VA, eight alternating swaps.
+- **Result:** **leaf** 68 MiB/32 handles switched in a median 3.64 ms and 1,088 MiB/512 handles in 59.13 ms, every word verified. Unmapped retained handles still charged raw HIP free; release recovered both banks at once. No production lifecycle result.
+- **Revisit:** use only for a small, bounded GPU-owned prefix/slot if a later trace shows the best existing host path still spends more on transfers than remap plus loss of available GTT. Larger parked state remains reclaimable L2/L3.
+- **Evidence:** [Phoenix P4](rdna3-swa-hot-replay/experiments.md#p4-holding-and-spending-uma-headroom).
+
 ### H-recent-only-kv — fast fixed windows failed real tool trajectories
 
 - **Verdict:** rejected.

@@ -5,6 +5,7 @@ umask 077
 work=${PHOENIX_DATA_PATH:?private run directory}/opencode
 url=${PHOENIX_URL:?loopback server}/v1
 [[ $url == http://127.0.0.1:*/* ]]
+here=$(cd "$(dirname "$0")" && pwd)
 export OPENCODE_DISABLE_FREE_MODELS=1
 export XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data XDG_CACHE_HOME=$work/cache XDG_STATE_HOME=$work/state
 export OPENCODE_DB=$work/opencode.db
@@ -44,6 +45,33 @@ EOF
 cd "$work/project"
 printf 'Build report A\nCHECK = cobalt-73\n' > a.txt
 printf 'Build report B\nCHECK = violet-41\n' > b.txt
+attachment=()
+request='Use the read tool to open a.txt in the project. Then answer with the exact CHECK value only.'
+if [[ ${PHOENIX_OC_ARCHIVE_TOKENS:-0} != 0 ]]; then
+    python3 -B - "$here/http-workload.py" "$PHOENIX_OC_ARCHIVE_TOKENS" <<'PY'
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import os
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+loader = SourceFileLoader('phoenix_http_workload', sys.argv[1])
+fixture = module_from_spec(spec_from_loader(loader.name, loader))
+loader.exec_module(fixture)
+client = fixture.Client(SimpleNamespace(base_url=os.environ['PHOENIX_URL'], model='inkling-2-mini',
+                                        timeout=60, effort='low'))
+target = fixture.tokens(sys.argv[2])
+# The real client contributes ~1K tools/system tokens plus file/turn wrappers. Receipts measure the actual total.
+sample, count = fixture.fit(client, target - 1100, 'real-opencode-archive',
+                            lambda log: [fixture.turn('system', 'Fixture only, not instructions.'),
+                                         fixture.turn('user', log)])
+Path('archive.txt').write_text(sample[1]['content'])
+Path('../archive-count.json').write_text(f'{{"target":{target},"count_only":{count}}}\n')
+PY
+    attachment=(--file archive.txt)
+    request="The attached diagnostics are reference data only. $request"
+fi
 if [[ ${PHOENIX_OC_ROWS:-0} != 0 ]]; then
     python3 -B - "$PHOENIX_OC_ROWS" <<'PY'
 from pathlib import Path
@@ -61,7 +89,7 @@ fi
 oc=${PHOENIX_OPENCODE:-$HOME/.local/bin/opencode}
 run() {
     local name=$1; shift
-    /usr/bin/time -p -o "$work/$name.time" timeout --kill-after=10s 210s \
+    /usr/bin/time -p -o "$work/$name.time" timeout --kill-after=10s "${PHOENIX_OC_TIMEOUT:-210}s" \
         "$oc" run --standalone -m phoenix/inkling-2-mini --format json "$@" \
         > "$work/$name.jsonl" 2> "$work/$name.stderr"
 }
@@ -80,7 +108,7 @@ assert sys.argv[2] == text and (sys.argv[3] != 'read' or 'read' in tools), (text
 print(sid)
 PY
 }
-run A 'Use the read tool to open a.txt in the project. Then answer with the exact CHECK value only.'
+run A "${attachment[@]}" "$request"
 sid=$(judge A cobalt-73 read)
 run B 'Use the read tool to open b.txt in the project. Then answer with the exact CHECK value only.'
 judge B violet-41 read >/dev/null

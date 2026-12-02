@@ -2,6 +2,7 @@
 """Run one private Phoenix HTTP worker and a workload command, with residency receipts."""
 
 import argparse
+from functools import wraps
 import importlib.util
 import json
 import os
@@ -14,6 +15,37 @@ import sys
 import threading
 import time
 from urllib.request import urlopen
+
+
+def trace_server(server, trace, argv):
+    # This launcher is only for the private fixture. Production does not capture prompts or generated IDs.
+    sys.argv = [str(server), *argv]
+    spec = importlib.util.spec_from_file_location('phoenix_fixture_server', server)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    original = module.StrataEngine.generate
+
+    with trace.open('x') as out:
+        @wraps(original)
+        def generate(self, ids, *args, **kwargs):
+            assert not self.batch, 'token trace expects one native sequence'
+            emitted = []
+            before = self.last
+            native = original(self, ids, *args, **kwargs)
+            try:
+                for token in native:
+                    if token is not None:
+                        emitted.append(token)
+                    yield token
+            finally:
+                native.close()  # including STOP and drain to this generation's DONE
+                done = self.last if self.last is not before else None
+                print(json.dumps({'prompt': ids, 'emitted': emitted, 'marks': self.turn_key(ids), 'done': done}),
+                      file=out, flush=True)
+
+        module.StrataEngine.generate = generate
+        return module.main()
 
 
 def worker_pid(server, engine):
@@ -42,6 +74,7 @@ def main():
     parser.add_argument('--checkpoints', type=int, default=8)
     parser.add_argument('--pack', type=int, choices=(0, 1), default=0)
     parser.add_argument('--engine', type=Path)
+    parser.add_argument('--token-trace', action='store_true')
     parser.add_argument('--command', nargs=argparse.REMAINDER, required=True)
     a = parser.parse_args()
     if not a.port:
@@ -89,7 +122,8 @@ def main():
     spec = importlib.util.spec_from_file_location('native_probe', Path(__file__).with_name('native-probe.py'))
     probe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(probe)
-    cmd = [sys.executable, '-B', str(a.server), '--engine', 'strata', '--config', str(path),
+    boot = [__file__, '--trace-server', str(a.server), str(a.out / 'native-ids.jsonl')] if a.token_trace else [str(a.server)]
+    cmd = [sys.executable, '-B', *boot, '--engine', 'strata', '--config', str(path),
            '--host', '127.0.0.1', '--port', str(a.port)]
     with (a.out / 'server.log').open('w') as log, (a.out / 'samples.jsonl').open('w') as samples:
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
@@ -139,4 +173,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--trace-server']:
+        sys.exit(trace_server(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:]))
     main()

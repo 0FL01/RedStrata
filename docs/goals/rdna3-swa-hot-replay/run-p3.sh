@@ -43,6 +43,7 @@ for arm in "$@"; do
         *) exit 2 ;;
     esac
     extra=(); if [[ -n ${PHOENIX_ENGINE:-} ]]; then extra+=(--engine "$PHOENIX_ENGINE"); fi
+    if [[ ${PHOENIX_TOKEN_TRACE:-0} == 1 ]]; then extra+=(--token-trace); fi
     printf '\n=== %s %s ===\n' "$size" "$arm"
     "$py" -B "$guard" --output "$out/$arm.guard" -- timeout --kill-after=20s "${PHOENIX_TIMEOUT:-900}s" \
         "$py" -B "$out/serve-workload.py" "$release/source/serve/server.py" "$cfg" "$out/$arm" \

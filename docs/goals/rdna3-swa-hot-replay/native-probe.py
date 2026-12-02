@@ -14,7 +14,7 @@ import time
 def metrics(pid):
     root = Path('/proc') / str(pid)
     result = {'t': time.monotonic()}
-    for fn, fields in [('/proc/meminfo', 'MemAvailable Cached Shmem SwapFree'),
+    for fn, fields in [('/proc/meminfo', 'MemTotal MemAvailable Cached Shmem Dirty Writeback SwapFree'),
                        (root / 'status', 'VmRSS RssAnon RssFile RssShmem VmSwap VmPin'),
                        (root / 'io', 'read_bytes write_bytes rchar wchar')]:
         for line in Path(fn).read_text().splitlines():
@@ -45,6 +45,12 @@ def metrics(pid):
     system_pressure = Path('/proc/pressure/memory')
     if system_pressure.is_file():
         result['memory_psi'] = system_pressure.read_text().splitlines()
+    group = next((line[3:] for line in (root / 'cgroup').read_text().splitlines() if line.startswith('0::')), None)
+    if group is not None:
+        path = Path('/sys/fs/cgroup') / group.lstrip('/')
+        result['cgroup_memory'] = {field: (path / f'memory.{field}').read_text().splitlines()
+                                   for field in ('current', 'high', 'max', 'events', 'pressure')
+                                   if (path / f'memory.{field}').is_file()}
     return result
 
 
@@ -93,6 +99,8 @@ def main():
             proc.stdin.write(s + '\n')
             proc.stdin.flush()
 
+        info = {}
+
         def until(tag):
             emitted, times = [], []
             for line in proc.stdout:
@@ -105,6 +113,8 @@ def main():
                     raise RuntimeError(line.strip())
                 if row[0] in ('SWAIT', 'SESSION'):
                     phases.append([now, *row])
+                if row[0] == 'INFO':
+                    info.update(s.split('=', 1) for s in row[1:] if '=' in s)
                 if row[0] == 'T':
                     emitted.append(int(row[1]))
                     times.append(now)
@@ -151,6 +161,7 @@ def main():
             until('READY')
             assert (Path('/proc') / str(proc.pid) / 'exe').resolve() == a.engine.resolve()
             result['ready'] = metrics(proc.pid)
+            result['info'] = info
             if a.sample_ms > 0:
                 sampler = threading.Thread(target=sample, daemon=True)
                 sampler.start()
@@ -175,10 +186,12 @@ def main():
                 if a.park_cycle:
                     # The unrelated 512/768-row prompts are below park_min, so only A needs a parked slot.
                     assert len(ids) >= 4096
+                    beginnings = {ids[0]}
                     for index, n in enumerate((512, 768), 1):
                         short = ids[-2*n:-n]
-                        if short[0] == ids[0]:
-                            short[0] = next(x for x in short if x != ids[0])
+                        if short[0] in beginnings:
+                            short[0] = next(x for x in short if x not in beginnings)
+                        beginnings.add(short[0])
                         generate(f'short{index}', short, 1)
                         assert result[f'short{index}']['reused'] == 0
                     returned = ids + actual + ids[-16:]
