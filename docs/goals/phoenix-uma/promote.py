@@ -40,6 +40,17 @@ if not dst.exists(): shutil.copy2(elf,dst)
 assert digest(dst) == sha
 backup = out/'original.json'; shutil.copy2(cfg,backup)
 c['exe']=str(dst); c['env']['STRATA_RDNA3_UMA_LIFECYCLE']='1'
+separate=dst.with_name('profile.json')
+if separate.exists():
+    # Post-198K qualification: only the measured adaptive split, with no cross-policy persisted state.
+    assert '--cpu-share' not in c['args']
+    for name in ('live-198-01','live-198-reverse-01'):
+        run=g/name; assert load(run/'D.guard/stop-reasons.json')==[]
+        assert (run/'binaries.sha').read_text().splitlines()[1].split()[0]==sha
+        tasks=load(run/'D/receipts.json'); assert len(tasks)==2 and all(t['success'] for t in tasks)
+    profile=load(separate); assert dict(profile,slot_save_path=c['slot_save_path'])==c
+    assert profile['slot_save_path']!=c['slot_save_path'] and Path(profile['slot_save_path']).is_dir()
+    c=profile
 tmp=cfg.with_name(cfg.name+'.uma-next'); assert not tmp.exists()
 tmp.write_text(json.dumps(c,indent=2)+'\n'); tmp.chmod(cfg.stat().st_mode); tmp.replace(cfg)
 
