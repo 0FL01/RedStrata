@@ -807,3 +807,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** Radeon 780M, GSQ-RCO-IQ3_S, LB3 with V sharing, dense Q8 and independent conv. Pack the three rows around the distinct logical attention histories; run the physical projections together.
 - **E2E:** grouped output alone vs grouped Q/K/V plus output: **22.09 → 24.39 tok/s**, all 477 generated IDs equal. **1/3 tasks correct** both ways; not a replacement for full-depth W1. On actual mixed-pass routes W3 grouped dot4 took **507 vs 664 µs** for separate calls on the sampled matrices. A 16×16 int8 WMMA did not beat grouped dot4 on the canonical diagonal down weights.
 - **Revisit:** share physical projections in a policy with demonstrated quality, not just favorable widths. [Checkpoint and raw route receipts](2026-12-02-rdna3-loop-behind.md#qualification-checkpoints).
+
+### H-phoenix-readout-fit — lower pre-coda error did not restore free decoding
+
+- **Conditions:** frozen GSQ-RCO-IQ3_S, gfx1103; full native prompt and first prediction. Fit a two-vector P1→P3 transform on a separate W1 source tape; pass 1 and coda then accumulate their own history.
+- **Result:** held-out hidden MSE **28.52 → 8.93**, yet the rank-128 ridge arm capped on **7/7** graded tasks (38.05 tok/s). Stock solved **7/7**. The first token and the placement were controlled; reducing hidden MSE alone was not a task-quality gate.
+- **Revisit:** use evidence on free trajectories or target-verifier cost, rather than optimizing teacher-forced hidden MSE on this tape. [Fit and grades](2026-12-02-rdna3-loop-behind.md#qualification-checkpoints).

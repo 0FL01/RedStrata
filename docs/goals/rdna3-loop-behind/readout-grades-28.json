@@ -1,0 +1,294 @@
+{
+ "readout-grade-28": {
+  "affine": {
+   "layout": [],
+   "elapsed_s": 104.207,
+   "outputs": 3584,
+   "decode_tps": 37.993,
+   "cases": {
+    "2k-logic-02": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.767,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "3ef42472cfa7039976c57c5dff2d6f80d64eb51c85bf5574e3f000647b019eeb"
+    },
+    "2k-logic-04": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.637,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "0d53a7915f737cb9ef76822d75259d08e9ca438c0b8c32aa95eb3ba65bef10bd"
+    },
+    "2k-py-03": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.872,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "ef04c0fb051bb83dd117269e4df85b2c713683b858126514058474c8e7bc8ddf"
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.79,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "3d7ad7f8a26afa570c28c893d0d2e8aec41c960a5545354b170af75666ed2e2a"
+    },
+    "2k-rs-06": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.712,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "95293ec061e3ba5844b9897f734182d7e57ebbfd5d87a8f9d870e492a3f2335e"
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 15.156,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "792022a8673a2cb889b9994cd913ce861f0a64dd6bde1fadfca572c9f0fefb81"
+    },
+    "devops-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 15.274,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "0bee190f4caef8ff2a71901788868f32c91a4f7fb9b91a169d396f646c89ec90"
+    }
+   }
+  },
+  "identity": {
+   "layout": [],
+   "elapsed_s": 104.701,
+   "outputs": 3584,
+   "decode_tps": 37.575,
+   "cases": {
+    "2k-logic-02": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.654,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "c1be5aff08880194eb132986f993b002112b9736d2b1957b69fb94f3f1e0b49a"
+    },
+    "2k-logic-04": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.757,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "e513d2573baeaaf592980c4d923c2e45b9681374ffcd1040918432a51def3b70"
+    },
+    "2k-py-03": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.889,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "54ca0e306da6e71b9cbbe108e3dd2896a325bc66f8081be73e0909365ff2779f"
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.972,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "e8431bb2c3f01ef8542d3a19c1a9719f461ba3464a003420b0e9d90b20fc47de"
+    },
+    "2k-rs-06": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.759,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "3ef391bdd2d26c71ab70da8b5da11be3e22924e02c21d22be89399e5c3fb780f"
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 406,
+     "seconds": 15.328,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "7d4ff449c45eb034026b4541f082184019bd9062461e038a1684b301feaf63ef"
+    },
+    "devops-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 244,
+     "seconds": 15.342,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "c13d3125007ec51462bbf406026113b4c5dfcdd918b16b55c16d2868b41575b9"
+    }
+   }
+  },
+  "ridge": {
+   "layout": [],
+   "elapsed_s": 104.051,
+   "outputs": 3584,
+   "decode_tps": 38.053,
+   "cases": {
+    "2k-logic-02": {
+     "solved": false,
+     "output": 512,
+     "thinking": 509,
+     "seconds": 14.703,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "aa168eed860dede0a1410d72703e79abed9a2f97f5dbc8cd9ee912da872d573b"
+    },
+    "2k-logic-04": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.426,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "422cde856007656a9d1d7225eef70c8cbd7c8cc071f05ea773d806062d341633"
+    },
+    "2k-py-03": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.877,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "6e84ab85e686b0f1cd3415cef46a1de905d51de99d6ab8339440d9ae93c0b351"
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.813,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "3c2c00f7299598c2a70445586e4d94b1ec09f27d785c862758b0cd5752ce0a16"
+    },
+    "2k-rs-06": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 14.774,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "4d648df983ba60534c0c4151e849049c18d993d573992bc31f5d6cd794f6013e"
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 509,
+     "seconds": 15.202,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "50f7b9d93a4aed4b78faaf8802cd2284a976722a437fbfbd37779e36c5d38b66"
+    },
+    "devops-debug": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 15.255,
+     "capped": true,
+     "calls": [],
+     "trajectory_sha256": "c8c9bd044dab888b40d83cccdb60deaa08ad081d6313d4543d6a072909300a7c"
+    }
+   }
+  },
+  "stock": {
+   "layout": [],
+   "elapsed_s": 70.315,
+   "outputs": 985,
+   "decode_tps": 19.269,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 128,
+     "thinking": 118,
+     "seconds": 7.92,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "57b9c2bb5f2058e3222f62cb4e25606d3d1d2a5153605e18368ab5445f9965e5"
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.543,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "b7b29876c57ccfbe04b9a1ad0760e2e0a6c7c2de011eb844d59bd52806208a25"
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 127,
+     "seconds": 8.933,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "3bb1990b583bf11647e4e48188bbf8c33112e8eb288a7817c9b690b7b1db10db"
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.24,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "5f6422d09faea67e8f2ebe25a72462c1050a26c756a3baeb7834ab93cffc2ad8"
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 113,
+     "thinking": 97,
+     "seconds": 7.177,
+     "capped": false,
+     "calls": [],
+     "trajectory_sha256": "5d751613368586d92f920ab839c8564bdcb846cd9d43af53d60a8adc6392bcf7"
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.943,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ],
+     "trajectory_sha256": "389dd4f8becd8415a0f71352f6d08c4856217bfb70a52b19832dcb4bcea07536"
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 175,
+     "thinking": 73,
+     "seconds": 15.56,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ],
+     "trajectory_sha256": "90b5654f6e85807b04909ec5fe28cbf4d21746ebdbcdd1f861b7d336d16374f1"
+    }
+   }
+  }
+ }
+}
