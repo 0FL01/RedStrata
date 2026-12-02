@@ -524,6 +524,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** do not use visible reply lengths as exact native prefix lengths after tool JSON/hidden-reasoning canonicalization. The guarded 128K and near-198K HTTP cases solved, but A returned from 112,640 at 128K (19,689 fresh) vs 198,578 near cap (576 fresh). Check per-slot exact LCP and retained mark semantics; neither long case is an actual OpenCode client or a parking-off speed comparison.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
+### H-phoenix-long-mark-reach — keep useful long-turn rollback boundaries
+
+- **Verdict:** large gap confirmed at 64K; cause inside individual parked slot still open.
+- **Conditions:** hot D256, 4096 MiB total, 2048 MiB L2, four slots, eight coarse marks; tracked worker input/output IDs, real serving renderer and tool flow. No pressure proxy in this test.
+- **Result:** **E2E** A return restored 53,248 and reread 13,571; a prior committed tape witnesses 66,101 exact prefix IDs. At least 12,853 rows cannot be explained by prompt canonicalization alone. No full eviction at the first return and no component trims. 128K had a similar time gap, near-198K did not.
+- **Revisit:** use per-slot LCP, mark positions, coverage and capture/prune receipts from the same trajectory. Test retaining one eligible mark with existing native pin before changing production policy. Do not spend more RAM or shorten D to solve a miss on a missing prompt-boundary mark.
+- **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
+
 ### H-phoenix-inkling-prefix — pin multi-message system/tool prefixes
 
 - **Verdict:** native mark-selection cause proven on CPU; throughput/reuse effect pending A/B.
