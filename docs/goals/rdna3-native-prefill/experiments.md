@@ -1,0 +1,42 @@
+# Phoenix prefill experiment receipts
+
+All named run directories are on `phoenix-nxm` under `~/.cache/opencode-tmp/opencode/polystrata-runs/rdna3-native-prefill/`. The parent directory `rdna3-prefill-next/` contains the user's source RECON and its input hashes. Use unique run names, the existing service lock and `run_guarded.py`. The production model is GSQ-RCO-IQ3_S, TheRock 7.13, Q8_0 KV, W1, 8 CPU threads, no swaps and batch 2048. The host remained on AC, `low-power` ACPI profile and TuneD `powersave`. The SSH session is not authorized by PolicyKit to hold another profile; there is no clock-controlled or high-power result in this series.
+
+## Exact and native WMMA global attention
+
+Use the `restore-baseline-01/` SAVE reflink, `rdna3-780m/prompt-65536.ids` and the [restore driver](run-restore-profile.sh). Every valid run restored 63,488 tokens and read exactly 2,048 new tokens. It emitted 32 greedy IDs. The control in each row is from the same screen, not the best baseline from another screen. Traces are separate and slow down the run. The original trace measures 6.908 s across eight global H2 launches and 0.613 s across 40 SWA launches.
+
+| Trial / host directory | Control → pilot, fresh tok/s | Global attention trace | Disposition |
+|---|---:|---:|---|
+| Chunk-major H2, 4,096 keys/launch (`h2-chunk-screen-02`) | 145.82 → 143.46 | 6.990 s | Same tile order/32 IDs. Extra scheduling and intermediate state traffic do not repay cache locality. |
+| Three waves, FP16 WMMA on bias-free K16, H2 relative/causal tail (`h2-far-screen-01`) | 142.61 → 133.41 | 7.234 s far + 0.117 s tail | 256 VGPRs, 23,552 B LDS. Matches the 32 IDs on this restore; not an attention-quality qualification. |
+| Six waves, parallel QK, LDS softmax, FP16 WMMA on K32 and same H2 tail (`h2-pair-screen-01`) | 147.57 → 124.66 | 8.731 s far + 0.113 s tail | 184 VGPRs, 34,816 B LDS, no scratch. Cutting per-wave PV accumulators did not offset more LDS and barriers. 32 IDs matched here. |
+| 32-token H2 workgroup, share one K/V tile across two prior query blocks (`h2-wide-screen-01`) | 140.84 → 142.38 | All attention 7.636 s vs original 7.521 s | 168 VGPRs, 11,776 B LDS and 256 threads. One untraced pair is inside observed spread, trace does not support a win. 32 IDs matched. |
+| Original 16-token H2 with packed Q8→half staging (`h2-packed-screen-01`) | 140.84 → 144.65 | 6.891 s global + 0.620 s SWA | Same 176 VGPRs and 32 IDs; total attention unchanged. Single untraced pair is not sufficient. |
+
+The first chunk run `h2-chunk-ab-01` did not have its candidate flag set: the environment import loop cleared it on EOF. This was caught by `general`, fixed in the driver, and the valid run above has a trace containing `flash_h2_kernel<true, false, true>`. The other pilot traces likewise contain their actual new kernels. The generated HIP and `build.py` are in `h2-{wide,packed,far}-*/`; `h2-chunk-01/inkling_attend_h2.cu` is the generated chunk source. Use `PREFILL_SCREEN_ONLY=1` with [`run-restore-profile.sh`](run-restore-profile.sh), the corresponding ELF, `PREFILL_EXPECT_KERNEL` set to the relevant trace symbol, and the flag printed in that run's `candidate.env` to replay the screen. These pilots do not change production dispatch.
+
+## MMQ width calibration
+
+`mmq-width-01/` applies J16/32/48/64/96/128 hints to the pinned MMQ using the actual first matching GGUF tensor for each type and K, 128 compact-expert weights, generated inputs and 128 samples from the captured histogram. All 1,024 timed products (five samples reported by median, warmup excluded) match the reference float output byte for byte. Not all requested hints are available and the stock selector can keep its own tile. Use `run-mmq-width.sh` on the host; the copied `mmq-width-leaf.hip`, SHA manifest and both guarded arm logs are in the run.
+
+The first pass through a shape can be much slower than repeating the *same* J later (e.g. 7.47 → 3.74 ms on capture 166, both IQ4_NL J64). Do not use the first control or their mean to claim gains. Against the last control, IQ2_XXS large cached J96 is 1.05–1.25×, IQ3_S small cached J16 is 1.29–1.31× and IQ2_S staged J48 is 1.05–1.13×. Most cohorts are flat and the largest IQ4_NL resident shapes do not improve reliably. The few local wins are small relative to total prefill and this was not used to fit a production table.
+
+## Ordered FP32 relative projection
+
+`rel-f32-screen-01/`: route only `2304→384`, rows ≥512, through the existing tiled FP32 FMA kernel instead of rocBLAS. Same-day fresh 4K **268.7 → 266.7 tok/s**, all 32 IDs equal; 8K **254.1 → 255.7**, first difference at output **5** (`150721 → 161554`). The changed projection took **605 → 704 ms** over 96 launches at 4K. Using FP32 alone does not establish the rocBLAS arithmetic contract. Reject. Pilot source and `build.py` are in `rel-f32-01/`; reproduce the screen with `PILOT_REL_F32=1` and [`run-ab.sh`](run-ab.sh).
+
+## MMQ activation feeding
+
+`mmq-paired-y-screen-01/`: keep weights, K256 step, CTA shape and the ordered `vec_dot` helpers; stage both K128 activation panels before the first barrier. The tested arm only changed stock J96+ calls and used the rectangular grid, so it is not the compact-map experiment. At 4K **269.3 → 210.9 tok/s**; 8K **254.5 → 200.7**; all 32 IDs match on each. Replaced 533 calls, and all MMQ went from **8.422 to 12.766 s** in traces. Q6_K J128 alone **1.297 → 2.942 s** on 238 calls. The double panel adds ~18 KiB LDS for J128, and changes global→LDS scheduling. The trace proves a loss; it does not isolate residency, compiler scheduling and LDS as independent causes. Artifacts `mmq-paired-y-01/`; flag `PILOT_MMQ_PAIRED_Y=1`.
+
+`mmq-gather-screen-01/`: the joined routed gate/up quantizer generates one D4/DS4 row per original token, not per expert selection; the stock row map selects its panels into the existing single-Y LDS design. This removes most duplicated activation bytes but trades coalesced reads of consecutive rows for indirect reads. 4K **268.7 → 240.5**, 8K **254.8 → 230.5 tok/s**; all 32 IDs match at each length. At 4K activation quantization **0.566 → 0.347 s**; MMQ **8.422 → 10.469 s** with 384 indirect calls. There is no weight-copy or engine scratch savings in this prototype. Keep expanded contiguous panels for this schedule. Artifacts `mmq-gather-01/`; flag `PILOT_MMQ_GATHER=1`.
+
+`mmq-situ-screen-01/`: fuse SiTU with the IQ4_NL/Q2_0 D4 quantizer. Traced 4K changed 192 separate SiTU launches (272 ms) + all 767 MMQ quantizers (566 ms) into 192 fused launches (262 ms) + 575 remaining quantizers (436 ms). No permanent buffer sizes change. Untraced 4K **272.5 → 272.4**, 8K **258.2 → 259.5 tok/s**; 32 IDs match at each length. The 139 ms summed saving did not produce a repeatable prompt win. Artifacts `mmq-situ-01/`; flag `PILOT_MMQ_SITU=1`.
+
+## Phoenix geometry and hardware ceilings
+
+`roofline-lowpower-02/`, same user profile on AC, [`run-roofline.sh`](run-roofline.sh): synthetic register-fed matrix instructions sustained **14.48 TOP/s signed INT8** and **13.01 TFLOP/s FP16** (both count multiply and add separately). Contiguous vector copy of 128 MiB read + 128 MiB written measured **65.45 GiB/s device-to-device**, **67.55 GiB/s pinned-mapped-to-device**. These are best-case issue/copy probes, not evidence that real routed UMA weights are faster than device weights. The 48-visit 4K MoE workload is nominally ~25 tera-operations before decode/scale overhead, so several-TOP/s real MMQ is well below isolated issue throughput. No separate power or clock changes were made.
+
+- `geometry-3072-01`: 8K, installed ELF: `(batch,reserve) (2048,3072) → (3072,2496)` held **2670** resident experts. Prefill **259.4 → 255.6**, TTFT **31.58 → 32.06 s**, decode **17.99 → 17.85**; all 32 IDs match. Thus lower residency alone does not explain the earlier large-batch result. This compares counts, not a byte-for-byte proof of identical placement IDs.
+- `geometry-reserve-01`: 8K, batch 2048, **3072 → 2432 MiB** reserve increased resident experts **2670 → 2886**. Prefill **257.3 → 258.3**, TTFT **31.84 → 31.72 s**, decode **17.93 → 18.05**; all 32 IDs match. One pair inside the observed drift; do not lower production reserve for this result.

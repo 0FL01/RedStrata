@@ -24,14 +24,20 @@ trap restore_service EXIT
 trap 'exit 143' HUP TERM INT
 systemctl --user stop strata
 guard=$r/zen4-cooperative/source/rdna2-rnd/scripts/run_guarded.py
-base=(--model "$model" --max-context 200000 --vram-reserve-mib 3072 --expert-swaps 0 --threads 8
-      --kv q8_0 --temperature 0 --lookup 0 --tokens - --no-draft --max-new "${PREFILL_OUTPUTS:-32}" --prompt-batch 2048)
+base=(--model "$model" --max-context 200000 --expert-swaps 0 --threads 8
+      --kv q8_0 --temperature 0 --lookup 0 --tokens - --no-draft --max-new "${PREFILL_OUTPUTS:-32}")
 leg() {
     local name=$1 eng=$2; shift 2
+    local reserve=3072 batch=2048
+    if [[ $name == *-B* ]]; then
+        reserve=${PREFILL_BENCH_RESERVE:-3072}
+        batch=${PREFILL_BENCH_BATCH:-2048}
+    fi
     echo "=== $name ==="
+    printf 'reserve=%s batch=%s\n' "$reserve" "$batch" > "$out/$name.geometry"
     if ! "$py" -B "$guard" --output "$out/$name.guard" -- bash -c \
         'out=$1; shift; exec /usr/bin/time -v -o "$out.time" "$@" > "$out.ids" 2> "$out.stderr"' _ "$out/$name" \
-        timeout --kill-after=15s 240s "$@" "$eng" "${base[@]}" < "$prompt"; then
+        timeout --kill-after=15s 240s "$@" "$eng" "${base[@]}" --vram-reserve-mib "$reserve" --prompt-batch "$batch" < "$prompt"; then
         tail -40 "$out/$name.stderr"; return 1
     fi
     grep -E '^prompt |^token timing|routed experts in VRAM|mapped zero-copy' "$out/$name.stderr"
@@ -46,8 +52,10 @@ for tokens in "$@"; do
     sha256sum "$prompt" >> "$out/input-sha256"
     leg "$tokens-A1" "$baseline"
     leg "$tokens-B1" "$bin" env "$setting"
-    leg "$tokens-B2" "$bin" env "$setting"
-    leg "$tokens-A2" "$baseline"
+    if [[ ${PREFILL_SCREEN_ONLY:-0} != 1 ]]; then
+        leg "$tokens-B2" "$bin" env "$setting"
+        leg "$tokens-A2" "$baseline"
+    fi
     if [[ $tokens == 4096 ]]; then
         leg "$tokens-B-profile" "$bin" env "$setting" "$rocm/bin/rocprofv3" --kernel-trace --memory-copy-trace \
             --hip-runtime-trace --output-format csv --output-directory "$out/$tokens-B-trace" --output-file run --
@@ -65,7 +73,9 @@ for tokens in sys.argv[2:]:
         return (out / f'{tokens}-{name}.ids').read_text().strip().split(',')
 
     baseline = ids('A1')
-    for label in ('A2', 'B1', 'B2'):
+    for label in ('A2', 'B1', 'B2', 'B-profile'):
+        if not (out / f'{tokens}-{label}.ids').exists():
+            continue
         bad = next(((i, x, y) for i, (x, y) in enumerate(zip_longest(baseline, ids(label)), 1) if x != y), None)
         print(f'{tokens} {label}: {bad if bad else str(len(baseline)) + " identical IDs"}')
         ok &= bad is None

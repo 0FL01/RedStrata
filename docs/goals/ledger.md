@@ -199,6 +199,24 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** select a different mechanism for the large resident groups, or establish a real end-to-end benefit under equally fixed placement before porting the narrow specialization. Do not widen with a 48-byte decoded weight bank (2.67× IQ4_NL storage; recoding did not pay in the measured leaf).
 - **Evidence:** [native prefill checkpoint](2026-12-02-rdna3-native-prefill.md#checkpoint-history).
 
+### H-gfx1103-prefill-far-wmma — the long global tail alone does not rescue the port
+
+- **Verdict:** no production win from the tested layouts; retain H2.
+- **Conditions:** same Phoenix/GSQ-RCO-IQ3_S/Q8_0, restored 63,488 + 2,048 fresh, batch 2048, W1, original packed-half H2. Eight global visits spent 6.908 s, 40 SWA visits 0.613 s in the control trace.
+- **Result:** **E2E** pure far K16 WMMA with stock H2 tail **142.61→133.41 tok/s**, six-wave 32-key layout **147.57→124.66**; same 32 greedy IDs, not quality qualification. Exact chunk-major H2, 32-query workgroups and packed Q8 unpack showed no supported trace gain.
+- **Why:** first port reached 256 VGPRs; second reduced that to 184 but used 34 KiB LDS plus extra barriers. Their far kernels alone took 7.234 and 8.731 s, before the unchanged-H2 relative tail. Chunking and dequant changes alone did not move the traced bottleneck.
+- **Revisit:** substantially different K/V feeding or a low-resource score/PV split, with an isolated long-run leaf plus the restored model fixture. Do not rerun the same donor variants simply at a wider prefix.
+- **Evidence:** [Phoenix restore screens](rdna3-native-prefill/experiments.md#exact-and-native-wmma-global-attention).
+
+### H-gfx1103-mmq-panel-feeding — lower pack cost and fewer barriers did not improve MMQ
+
+- **Verdict:** reject paired K128 panels and indirect gate/up activation gather in the tested schedules.
+- **Conditions:** Phoenix Radeon 780M/12 CU, TheRock 7.13, GSQ-RCO-IQ3_S, batch 2048, Q8_0 and W1, 2670 resident + 402 UMA experts; 32 IDs matched at 4K and 8K.
+- **Result:** **E2E** paired panels **269.3→210.9** at 4K, indirect gather **268.7→240.5 tok/s**. **TRACE** respective MMQ totals **8.422→12.766 / 10.469 s**. Gather reduced quantization **566→347 ms**. Pure WMMA **14.48 TOP/s I8** / **13.01 TFLOP/s F16**, ~65 GiB/s contiguous device copy on the same host's low-power profile.
+- **Why:** doubling panels adds LDS and changes scheduling; removing routed copies replaces contiguous panel reads with indirection. Neither result isolates instruction stalls from residency. The packed instruction peak is not total model throughput.
+- **Revisit:** maintain contiguous activation feeds and test a different useful-compute mechanism; calibrate on warmed real-weight and routing captures, not first-call timing or pure matrix-issue throughput.
+- **Evidence:** [MMQ feeding measurements](rdna3-native-prefill/experiments.md#mmq-activation-feeding).
+
 ### H-gfx1103-iq3s-serial — start with expert slots, not attention, at 4K
 
 - **Verdict:** partial; traced priority, no new kernel gain measured.
