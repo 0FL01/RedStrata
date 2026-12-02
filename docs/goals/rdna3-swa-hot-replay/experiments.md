@@ -86,6 +86,8 @@ For an initial short-context rollout keep total parked/L2 at measured **4096/204
 
 The 8K B return still reread **1,821** tokens despite the 4 GiB byte budget: logs reached four parked slots and three evictions while below 1.1 GB of parked blobs. Test six slots at the same byte and L2 budgets before increasing memory. Different rendering of generated reasoning remains another loss at A's restore; a larger budget cannot make those tokens exact.
 
+The first arm named `auto` reused exactly the off arm's 51,930 IDs and had no auto-budget startup receipt. The runner had removed the budget argument, which means parking off in **this** `strata-poly` (unlike the inherited executable). It now passes `--conversation-cache-mib auto` explicitly and requires a resolved startup sizing line; the first arm is not evidence against automatic sizing.
+
 ## P4: holding and spending UMA headroom
 
 **Fixed-placement scratch-alias screen:** `p4-fixed-01/`, [`run-p4.sh`](run-p4.sh), compact and packed switches in both arms, diagnostic expert+global-KV cap 7800 MiB and `--cpu-share 0`. Both place **2,614 resident + 458 UMA**. Requested aliased scratch **869,755,392 → 453,021,696 B (−397.43 MiB)**. At READY and after GEN worker-resident GTT fell **402.00 MiB** (post-GEN **10,719,488 → 10,307,840 KiB**, same 14,208 KiB VRAM). `MemAvailable` after GEN **14,950→15,350 MiB**, subject to host load. All 64 greedy IDs and the full SAVE matched (`db2df5243888…`). One timing pair: 4K prefill **280.2→278.8 tok/s**, wire decode **17.58→17.62 tok/s**; memory gain, not a measured speedup. This cap is a diagnostic control, not a production recommendation.

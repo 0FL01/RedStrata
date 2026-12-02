@@ -89,7 +89,7 @@ def main():
         cfg['exe'] = str(a.engine.resolve())
     engine = Path(cfg['exe']).resolve()
     # Keep model, tokenizer, GPU and reserve settings. Override only cache/transfer settings and test-server paths.
-    opt = {'--conversation-cache-mib': None if a.mode == 'auto' else 0 if a.mode == 'off' else a.budget,
+    opt = {'--conversation-cache-mib': 'auto' if a.mode == 'auto' else 0 if a.mode == 'off' else a.budget,
            '--conversation-cache-slots': a.slots, '--conversation-cache-l2-mib': a.l2,
            '--conversation-cache-min-free-mib': a.floor, '--swa-delta-every': a.delta,
            '--prompt-cache': a.checkpoints}
@@ -145,6 +145,12 @@ def main():
             assert health.get('api_key') and health['max_context'] == 200000, health
             (a.out / 'health.json').write_text(json.dumps(health) + '\n')
             pid = worker_pid(proc.pid, engine)
+            if a.mode == 'auto':
+                lines = (a.out / 'engine.log').read_text().splitlines()
+                sizing = [line for line in lines if line.startswith(('strata-poly: conversation cache sized from',
+                                                                       'strata-poly: conversation cache off:'))]
+                assert sizing, 'auto-budget startup decision was not observed'
+                (a.out / 'cache-sizing').write_text('\n'.join(sizing) + '\n')
 
             def sample():
                 while not stop.is_set():
