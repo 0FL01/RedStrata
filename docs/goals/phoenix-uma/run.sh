@@ -15,7 +15,7 @@ restore(){ rc=$?; trap - EXIT; systemctl --user start strata; "$py" -B "$D/ready
 systemctl --user stop strata
 for leg do
     bin=$candidate; export STRATA_RDNA3_UMA_LIFECYCLE=0 PHOENIX_UMA_PREFILL=0 PHOENIX_UMA_PREFILL_TRACE=0 PHOENIX_UMA_PACK=0
-    case $leg in A*) bin=$stock;; O*) :;; D*|M*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*|T*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; S*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=staged;; K*|H*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PACK=1;; *) exit 2;; esac
+    case $leg in A*) bin=$stock;; O*) :;; B*) export PHOENIX_UMA_PACK=1;; D*|M*) export STRATA_RDNA3_UMA_LIFECYCLE=1;; P*|T*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=1;; S*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PREFILL=staged;; K*|H*) export STRATA_RDNA3_UMA_LIFECYCLE=1 PHOENIX_UMA_PACK=1;; *) exit 2;; esac
     if [[ $leg == T* ]]; then export PHOENIX_UMA_PREFILL_TRACE=1; fi
     extra=(--vram-reserve-mib 3474 --cpu-share 0); probe=("$py" -B "$D/native-probe.py" "$bin" "$model" "$p" "$out/$leg" --sample-ms 200)
     # Negative control: no resident slots, W1 can use the entire registered file but MMQ still stages.
@@ -25,9 +25,10 @@ for leg do
     case $kind in
         deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600
             cmd=("$py" -B "$G/deep.py" "$G" "$bin" "$model" "$out/$leg" "$depth");;
-        chat128|chat198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
-            if [[ $kind == chat198 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
+        chat128|chat198|live198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
+            if [[ $kind != chat128 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
             cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/31000 < len(prefix) < 34000/len(prefix) == $size/" "$D/agent-chat.py" > "$out/deep-chat.py"
+            if [[ $kind == live198 ]]; then sed -i "s/,'--cpu-share','0'//" "$out/deep-chat.py"; fi
             cmd=("$py" -B "$out/deep-chat.py" "$bin" "$model" "$prep/$depth/save.sve" "$prep/$depth.ids" "$out/$leg");;
         verifier)
             # Only the placement changes versus the previous whole-KV experiment. Never bypass verified_width().
