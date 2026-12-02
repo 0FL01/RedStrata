@@ -29,6 +29,11 @@ The operator owning the GPU guard can then run the following. `run.sh` supplies
 the same `$model` used by the P1 capture, the lock, guard, and service lifecycle.
 Use a fresh prep and guarded run name for a second experiment.
 
+For the reported `leaf-01` and `actual-routes-24`, pass `--max-per-layer=3`
+to the extractor and `4` (not `8`) to `leaf`. The second trace is the
+per-row W1 route path of the live LB3 V-sharing policy, not canonical W1
+projected onto a hypothetical diagonal.
+
 ```bash
 bash "$work/src/run.sh" leaf-bench-01 bash -ec \
   'exec "$1" "$model" "$2" 8 >"$out/slots.csv"' \

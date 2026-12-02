@@ -49,6 +49,8 @@ if (lb_width && visit_ == kStart + (immediate-1)*kCore && serial_decode_) {
     auto* const attbase = att_; auto* const att8base = static_cast<uint8_t*>(attq_); auto* const aobase = ao_;
     const size_t att8stride = kernels::native_q8_1_bytes(kQuery);
     static const bool project_o = std::atoi(std::getenv("LB_PROJ_O") ?: "0");
+    static const bool project_qkv = std::atoi(std::getenv("LB_PROJ_QKV") ?: "0");
+    if(project_qkv && (!project_o || !lb_group || !s3q8_ || kStageRows < 5)) throw std::logic_error("LB QKV geometry");
     for (int il = kStart; il < kStart + kCore; ++il) {
         auto& L = layers_[il];
         for (int row = 0; row < m; ++row) {
@@ -63,8 +65,9 @@ if (lb_width && visit_ == kStart + (immediate-1)*kCore && serial_decode_) {
             else {
                 xq_ = xbase + row * xs; h_rl_ = rlbase + row * n_expert_; h_x_ = hxbase + row * kWidth;
                 if (project_o) { att_ = attbase + row*kQuery; attq_ = att8base + row*att8stride; lb_pause=true; }
+                if (project_qkv) lb_pack_row=row;
                 layer_head(L, il, 1);
-                lb_pause=false;
+                lb_pause=false; lb_pack_row=-1;
             }
             cache.planes = saved;
             live_depth[row] = depth_n_;
@@ -73,6 +76,24 @@ if (lb_width && visit_ == kStart + (immediate-1)*kCore && serial_decode_) {
             if (project_o) {
                 att_ = attbase; attq_ = att8base;
                 const Block& b = blocks_[il];
+                if(project_qkv) {
+                    float* const qs=q_; float* const ks=k_; float* const vs=v_; float* const rs=rel_; float* const gs=gate_;
+                    const auto x=[&](int i) {return input_[i]+4*kWidth;};
+                    const auto q=[&](int i) {return (uint8_t*)s3q8_+(4+i*4)*xs;};
+                    project(b,x(0),x(1),x(2),false,q(0),q(1),q(2),m);
+                    for(int row=0; row<m; ++row) {
+                        bind(row,il); const bool swa=local(visit_);
+                        const float *xq=x(0)+row*kWidth,*xk=x(1)+row*kWidth,*xv=x(2)+row*kWidth;
+                        q_=qs+row*kQuery; k_=ks+row*kKey; v_=vs+row*kKey;
+                        rel_=rs+row*kHeads*kRelative; gate_=gs+row*kQuery;
+                        att_=attbase+row*kQuery; attq_=att8base+row*att8stride;
+                        auto& cache=caches_[visit_]; const auto original=cache.planes;
+                        for(int j=0;j<4;++j) if(lb_planes&(1<<(j/2))) cache.planes[j]=caches_[il+2*kCore].planes[j];
+                        /* LB_ATTENTION */
+                        cache.planes=original;
+                    }
+                    q_=qs;k_=ks;v_=vs;rel_=rs;gate_=gs;att_=attbase;attq_=att8base;
+                }
                 if (!(b.o.type == GGML_TYPE_Q6_K && b.o.scale == 1.f &&
                       kernels::native_rdna3_q6_k_cols(b.o.p, attq_, ao_, kQuery, kWidth, m, st_)))
                     lin(b.o, att_, ao_, m, attq_);

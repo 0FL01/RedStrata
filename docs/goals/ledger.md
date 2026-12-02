@@ -801,3 +801,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** one cold short-context series, Radeon 780M GSQ-RCO-IQ3_S, full native prefill, 42 executed visits on folded decode. Substitute P1's first block for P2's first half but compute P2's second half and all of P3. Greedy, fixed placement.
 - **E2E:** 7/7 natural tasks, **69.88→60.92 s**. A separate cache-correct eager replay on warm turns reversed to **64.01→66.33 s**; held-out billing went from solved to capped without testing. Reject production rollout on the 7/7 result. An exact W2 that reuses the anchor's 18 early visits kept all pilot IDs, but the benefit depended on acceptance (tool **2230→2025 ms**, Python **3259→3440**).
 - **Revisit:** charge the full replay or exact verifier, use an independent tool-repair trajectory, report time to correct graded output. [P4/P5 and native receipts](2026-12-02-rdna3-loop-behind.md#p5--which-part-of-the-middle-pass-earns-its-cost).
+
+### H-phoenix-diagonal-projections — weights batch, historical attention does not have to
+
+- **Conditions:** Radeon 780M, GSQ-RCO-IQ3_S, LB3 with V sharing, dense Q8 and independent conv. Pack the three rows around the distinct logical attention histories; run the physical projections together.
+- **E2E:** grouped output alone vs grouped Q/K/V plus output: **22.09 → 24.39 tok/s**, all 477 generated IDs equal. **1/3 tasks correct** both ways; not a replacement for full-depth W1. On actual mixed-pass routes W3 grouped dot4 took **507 vs 664 µs** for separate calls on the sampled matrices. A 16×16 int8 WMMA did not beat grouped dot4 on the canonical diagonal down weights.
+- **Revisit:** share physical projections in a policy with demonstrated quality, not just favorable widths. [Checkpoint and raw route receipts](2026-12-02-rdna3-loop-behind.md#qualification-checkpoints).

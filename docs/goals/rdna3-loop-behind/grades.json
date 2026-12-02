@@ -1542,5 +1542,1028 @@
     }
    }
   }
+ },
+ "late-depth-16": {
+  "p0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 32.526,
+   "outputs": 576,
+   "decode_tps": 20.08,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.527,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 170,
+     "seconds": 10.779,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 22,
+     "seconds": 11.22,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "p2": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 36.607,
+   "outputs": 575,
+   "decode_tps": 20.167,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.436,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.749,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 191,
+     "thinking": 99,
+     "seconds": 15.423,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "p3": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 29.288,
+   "outputs": 422,
+   "decode_tps": 20.21,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 76,
+     "thinking": 68,
+     "seconds": 4.745,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.822,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 154,
+     "thinking": 62,
+     "seconds": 13.721,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "interleaved-17": {
+  "f13": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 81.215,
+   "outputs": 1776,
+   "decode_tps": 28.859,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 207,
+     "thinking": 197,
+     "seconds": 8.39,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 64,
+     "thinking": 56,
+     "seconds": 3.258,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 364,
+     "thinking": 346,
+     "seconds": 14.031,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 7.831,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 100,
+     "thinking": 84,
+     "seconds": 4.769,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 634,
+     "thinking": 558,
+     "seconds": 28.683,
+     "capped": true,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 215,
+     "thinking": 113,
+     "seconds": 14.251,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "f14": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 52.263,
+   "outputs": 958,
+   "decode_tps": 28.949,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 101,
+     "thinking": 91,
+     "seconds": 4.71,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": false,
+     "output": 86,
+     "thinking": 78,
+     "seconds": 4.023,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 172,
+     "thinking": 154,
+     "seconds": 7.384,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 191,
+     "thinking": 170,
+     "seconds": 7.872,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 80,
+     "thinking": 64,
+     "seconds": 4.193,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 182,
+     "thinking": 90,
+     "seconds": 12.538,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 146,
+     "thinking": 47,
+     "seconds": 11.542,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  }
+ },
+ "fast-drain-18": {
+  "d0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 66.891,
+   "outputs": 910,
+   "decode_tps": 17.53,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 139,
+     "thinking": 129,
+     "seconds": 8.804,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 71,
+     "thinking": 63,
+     "seconds": 5.188,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 117,
+     "thinking": 99,
+     "seconds": 7.924,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 196,
+     "thinking": 175,
+     "seconds": 11.662,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 88,
+     "thinking": 72,
+     "seconds": 6.352,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 156,
+     "thinking": 64,
+     "seconds": 13.814,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 143,
+     "thinking": 44,
+     "seconds": 13.146,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "d1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 66.51,
+   "outputs": 981,
+   "decode_tps": 18.754,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 139,
+     "thinking": 129,
+     "seconds": 8.289,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 71,
+     "thinking": 63,
+     "seconds": 4.88,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 117,
+     "thinking": 99,
+     "seconds": 7.451,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 196,
+     "thinking": 175,
+     "seconds": 11.193,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 88,
+     "thinking": 72,
+     "seconds": 5.965,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 170,
+     "thinking": 78,
+     "seconds": 13.694,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 200,
+     "thinking": 98,
+     "seconds": 15.038,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  }
+ },
+ "uniform-holdout-19b": {
+  "f0": {
+   "layout": [
+    "5195a60b01a5115c"
+   ],
+   "elapsed_s": 83.877,
+   "outputs": 1243,
+   "decode_tps": 18.922,
+   "cases": {
+    "2k-logic-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 137,
+     "seconds": 8.791,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-06": {
+     "solved": true,
+     "output": 327,
+     "thinking": 301,
+     "seconds": 18.503,
+     "capped": false,
+     "calls": []
+    },
+    "billing-repair": {
+     "solved": true,
+     "output": 771,
+     "thinking": 489,
+     "seconds": 56.583,
+     "capped": false,
+     "calls": [
+      "billing.py",
+      "rates-v4",
+      "test_expression"
+     ]
+    }
+   }
+  },
+  "f12": {
+   "layout": [
+    "5195a60b01a5115c"
+   ],
+   "elapsed_s": 87.762,
+   "outputs": 1670,
+   "decode_tps": 21.452,
+   "cases": {
+    "2k-logic-03": {
+     "solved": true,
+     "output": 174,
+     "thinking": 166,
+     "seconds": 9.142,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-06": {
+     "solved": true,
+     "output": 346,
+     "thinking": 320,
+     "seconds": 17.044,
+     "capped": false,
+     "calls": []
+    },
+    "billing-repair": {
+     "solved": false,
+     "output": 1150,
+     "thinking": 1072,
+     "seconds": 61.576,
+     "capped": true,
+     "calls": [
+      "billing.py",
+      "rates-v4"
+     ]
+    }
+   }
+  }
+ },
+ "vfit-20": {
+  "v0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 19.033,
+   "outputs": 576,
+   "decode_tps": 38.738,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.004,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.303,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 130,
+     "seconds": 6.725,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "v1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 19.035,
+   "outputs": 576,
+   "decode_tps": 38.801,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 5.992,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.326,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 58,
+     "seconds": 6.718,
+     "capped": true,
+     "calls": []
+    }
+   }
+  },
+  "v2": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 19.078,
+   "outputs": 576,
+   "decode_tps": 38.635,
+   "cases": {
+    "2k-logic-04": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.007,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.32,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 6.751,
+     "capped": true,
+     "calls": []
+    }
+   }
+  }
+ },
+ "spec-grade-25": {
+  "all": {
+   "layout": [
+    "fecedc8956b9edf7"
+   ],
+   "elapsed_s": 68.352,
+   "outputs": 985,
+   "decode_tps": 19.426,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 128,
+     "thinking": 118,
+     "seconds": 7.681,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.577,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 127,
+     "seconds": 8.763,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.298,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 113,
+     "thinking": 97,
+     "seconds": 7.07,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.342,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 175,
+     "thinking": 73,
+     "seconds": 14.622,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "stock": {
+   "layout": [
+    "fecedc8956b9edf7"
+   ],
+   "elapsed_s": 69.999,
+   "outputs": 985,
+   "decode_tps": 19.372,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 128,
+     "thinking": 118,
+     "seconds": 7.893,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.529,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 127,
+     "seconds": 8.915,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.176,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 113,
+     "thinking": 97,
+     "seconds": 7.139,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.854,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 175,
+     "thinking": 73,
+     "seconds": 15.493,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "tool": {
+   "layout": [
+    "fecedc8956b9edf7"
+   ],
+   "elapsed_s": 69.341,
+   "outputs": 985,
+   "decode_tps": 19.477,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 128,
+     "thinking": 118,
+     "seconds": 7.854,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.554,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 145,
+     "thinking": 127,
+     "seconds": 8.933,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 192,
+     "thinking": 171,
+     "seconds": 11.241,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 113,
+     "thinking": 97,
+     "seconds": 7.181,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 164,
+     "thinking": 72,
+     "seconds": 14.627,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 175,
+     "thinking": 73,
+     "seconds": 14.952,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  }
+ },
+ "qkv-26": {
+  "d0": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 30.342,
+   "outputs": 477,
+   "decode_tps": 22.087,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.787,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 10.111,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 14.443,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  },
+  "d1": {
+   "layout": [
+    "7ba4762c566c8965"
+   ],
+   "elapsed_s": 28.407,
+   "outputs": 477,
+   "decode_tps": 24.393,
+   "cases": {
+    "2k-logic-04": {
+     "solved": true,
+     "output": 107,
+     "thinking": 99,
+     "seconds": 5.369,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": false,
+     "output": 192,
+     "thinking": 190,
+     "seconds": 9.22,
+     "capped": true,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 178,
+     "thinking": 86,
+     "seconds": 13.818,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    }
+   }
+  }
+ },
+ "sampled-27": {
+  "f0": {
+   "layout": [
+    "5195a60b01a5115c"
+   ],
+   "elapsed_s": 85.37,
+   "outputs": 1201,
+   "decode_tps": 18.476,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 125,
+     "thinking": 115,
+     "seconds": 8.03,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 68,
+     "thinking": 60,
+     "seconds": 4.64,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": true,
+     "output": 102,
+     "thinking": 84,
+     "seconds": 6.9,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 248,
+     "thinking": 227,
+     "seconds": 14.615,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 112,
+     "thinking": 96,
+     "seconds": 7.353,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": true,
+     "output": 251,
+     "thinking": 159,
+     "seconds": 20.03,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 295,
+     "thinking": 193,
+     "seconds": 23.804,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  },
+  "f13": {
+   "layout": [
+    "5195a60b01a5115c"
+   ],
+   "elapsed_s": 98.227,
+   "outputs": 2119,
+   "decode_tps": 26.921,
+   "cases": {
+    "2k-logic-02": {
+     "solved": true,
+     "output": 273,
+     "thinking": 263,
+     "seconds": 11.424,
+     "capped": false,
+     "calls": []
+    },
+    "2k-logic-04": {
+     "solved": true,
+     "output": 86,
+     "thinking": 78,
+     "seconds": 4.136,
+     "capped": false,
+     "calls": []
+    },
+    "2k-py-03": {
+     "solved": false,
+     "output": 512,
+     "thinking": 510,
+     "seconds": 20.528,
+     "capped": true,
+     "calls": []
+    },
+    "2k-py-05": {
+     "solved": true,
+     "output": 448,
+     "thinking": 427,
+     "seconds": 17.91,
+     "capped": false,
+     "calls": []
+    },
+    "2k-rs-06": {
+     "solved": true,
+     "output": 223,
+     "thinking": 207,
+     "seconds": 9.567,
+     "capped": false,
+     "calls": []
+    },
+    "cpp-debug": {
+     "solved": false,
+     "output": 275,
+     "thinking": 183,
+     "seconds": 16.664,
+     "capped": false,
+     "calls": [
+      "test.log",
+      "batch.cc"
+     ]
+    },
+    "devops-debug": {
+     "solved": true,
+     "output": 302,
+     "thinking": 200,
+     "seconds": 17.998,
+     "capped": false,
+     "calls": [
+      "status.log",
+      "/etc/atlas.conf"
+     ]
+    }
+   }
+  }
  }
 }
