@@ -526,22 +526,24 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-long-mark-reach — keep useful long-turn rollback boundaries
 
-- **Verdict:** large gap is coarse pruning; one private pin recovered the predicted mark. Bounded policy not yet qualified.
+- **Verdict:** causal pin and fixed-share bounded prototype win; new build and real config path still need qualification.
 - **Conditions:** hot D256, 4096 MiB total, 2048 MiB L2, four slots, eight coarse marks; tracked worker input/output IDs, real serving renderer and tool flow. No pressure proxy in this test.
 - **Result:** **E2E** A return restored 53,248 despite LCP 66,101 in the actual parked slot. Full-tip capture at 66,794 pruned the eligible public prompt mark at 66,099 (7.49 MB incremental), leaving the newest continuation mark 66,165 too late. No full eviction at first return. 128K had a similar time gap, near-198K did not.
 - **Single-pin result:** the same mark 66,099 restored; return went **13,497→721 fresh** and **87.7→9.39 s**; late edit saved another 12,851 reused IDs. Both 11/11, but adaptive greedy diverged at A.open output index 4 before the pin. Root rollback still missed.
-- **Revisit:** reserve one place in the existing coarse quota, separate from the static anchor, and run fixed-share exact checks before changing production. Do not spend more RAM or shorten D to solve a miss on a pruned prompt-boundary mark.
+- **Bounded prototype:** same 18 native input tapes and 1,281 emitted IDs; fresh −37,981, A.return 88.38→7.62 s and root rollback fresh 12,280→1. Peak anon −738 MiB and sampled writes 120.5→37.5 MB at 64K with the 2 GiB proxy. Both 11/11.
+- **Revisit:** full clean HIP rebuild (disk sessions also include the cache header), native SAVE/RESTORE, actual server setting A/B, then verified source+ELF rollout if it passes. Keep quota and pressure trim unchanged; no larger logical budget needed for this miss.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-browser-pareto — budget live RAM without losing useful parked reuse
 
-- **Verdict:** 8K short knee 1280/1024; for mixed depth select 4096/1536 with six slots and floor 6144, live replay canary pending.
+- **Verdict:** 8K short knee 1280/1024; selected mixed 4096/1536, six slots, floor 6144 deployed with guarded 8K replay.
 - **Conditions:** rebuilt gfx1103 production ELF, host-only 2 GiB proxy, six slots, 6144 MiB admission floor, D256; four guarded single-pass 8K arms, all 11 grades passed.
 - **Result:** **E2E** 1536/1024 and 4096/2048 both reused 64,328 IDs and wrote essentially nothing, with the same ~1209 MiB peak anon RSS. 4096/768 saved only ~22 MiB RSS at 8K but wrote 47 MB; 1024/768 dropped 1,804 B reuse and B TTFT rose 1.18→7.96 s. The floor did not bind. No claim about actual browser interactivity.
 - **Follow-up:** 1280/1024 also matched 64,328 at 8K without spill. At 32K, 4096/1024 and 4096/2048 reused the same 229,785; 1024 cut peak worker anon by 332 MiB and had essentially equal TTFT but wrote 561.5 MB per 11-request fixture versus ~0 MB.
 - **64K actual client:** 4096/1024 with the proxy reused 65,437 +22 fresh on A return, 6.70 s client wall, but wrote 2.53 GB for the task/title/return sequence. A lower L2 quota is not a hard cap on working set or total RSS.
 - **32K midpoint:** 1536 L2 retained all 229,785, 11/11 and only 53,248 B of writes. Peak RSS stayed within 2 MiB of 2048, so the smaller cap limits growth but did not reclaim 512 MiB in that workload.
-- **Revisit:** validate live reuse with protected alias. 1–1.5 GiB total cannot cover the proved deep-session footprint. Retain scratch headroom rather than spending on experts; pressure floor is not a RAM reservation.
+- **Live:** on→off→on verified same ELF and protected alias; final 8K passed 11/11 and B return 4094+17 in 1.304 s, total 64,328 reused. The live test does not remeasure physical proxy RAM.
+- **Revisit:** compare faster warm returns and physical spill at deeper working sets with the current profile. 1–1.5 GiB total cannot cover the proved deep-session footprint. Retain scratch headroom rather than spending on experts; pressure floor is not a RAM reservation.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
 ### H-phoenix-inkling-prefix — pin multi-message system/tool prefixes
