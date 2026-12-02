@@ -534,10 +534,10 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ### H-phoenix-scratch-alias — distinguish reclaimed bytes from additional slots
 
-- **Verdict:** fixed-placement memory and state gate passed; uncapped production tradeoff still open.
+- **Verdict:** fixed-cap and uncapped protected headroom gates passed on the baseline ELF; prefer holding the memory for the host, pending rebuilt ELF/live canary.
 - **Conditions:** same gfx1103 compact/packed worker, native 4K W1, diagnostic 7800 MiB expert+KV cap in both arms, 2614 resident + 458 UMA and `--cpu-share 0`.
 - **Result:** **E2E** scratch payload −397.43 MiB and physical worker GTT **−402.00 MiB**, both at READY and after GEN. Compact+alias together saved **572.00 MiB** at fixed placement. All 64 greedy IDs and canonical SAVE matched. The 64K trace kept exact 32 IDs, full SAVE and all eight H2 prep/consumer pairs with alias. No supported timing gain.
-- **Revisit:** `FUND_EXPERTS=0` with unchanged reserve let 135 experts consume almost all recovered GTT; adding funding loaded 58 more with no supported 4K speed gain. Use the matched 200K-geometry headroom policy, not an arbitrary expert budget, if the corrected long H2/post-trim parked-return parity passes.
+- **Revisit:** `FUND_EXPERTS=0` with unchanged reserve let 135 experts consume almost all recovered GTT; adding funding loaded 58 more with no supported 4K speed gain. At 67K the geometry-correct +378 MiB kept both long states, greedy IDs and measured placement; at 200K geometry the +402 MiB protects headroom with no expert cost in the 4K trial. Do not copy the reserve increment to other geometries unmeasured.
 - **Evidence:** [Phoenix P4](rdna3-swa-hot-replay/experiments.md#p4-holding-and-spending-uma-headroom).
 
 ### H-phoenix-vmm-switch — same-address session banks

@@ -9,7 +9,7 @@ out=$r/rdna3-swa-hot/${1:?unique output name required}
 mode=${2:-fixed}
 release=$r/rdna3-native-prefill/release-04
 guard=$release/source/rdna2-rnd/scripts/run_guarded.py
-engine=$HOME/.local/libexec/strata/cf7071304157-gfx1103/strata-poly
+engine=${PHOENIX_ENGINE:-$HOME/.local/libexec/strata/cf7071304157-gfx1103/strata-poly}
 prompt=$r/redstrata-recon/prompt-4096.ids
 if [[ $mode == h2 || $mode == headroom-h2 ]]; then prompt=$r/rdna3-780m/prompt-65536.ids; fi
 mkdir -- "$out"
@@ -87,7 +87,7 @@ h2|headroom-h2)
     cmp "$out/A/save.sve" "$out/B/save.sve"
     sha256sum "$out/"{A,B}/save.sve > "$out/state-sha256"
     if [[ $mode == headroom-h2 ]]; then
-        cmp "$out/A/return.ids" "$out/B/return.ids"
+        for f in short1.ids short2.ids return.ids; do cmp "$out/A/$f" "$out/B/$f"; done
         cmp "$out/A/return.sve" "$out/B/return.sve"
         sha256sum "$out/"{A,B}/return.sve >> "$out/state-sha256"
     fi
