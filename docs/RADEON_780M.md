@@ -67,6 +67,20 @@ with packed prompt signs on in both arms, restoring 63,488 tokens and appending 
 prefill from **143.86 to 149.85 tok/s** in ABBA with 128 identical greedy IDs. See the
 [qualified release results](goals/rdna3-native-prefill/experiments.md#scoped-h2-release-qualification).
 
+### Compact SWA and packed checkpoints
+
+Set `STRATA_INKLING_COMPACT_SWA=1` to keep 1,024 rows per local-attention visit in W1 rather than
+3,071 at prompt batch 2048. On this 780M with dense Q8_0 and GSQ-RCO-IQ3_S, the same engine and expert
+placement used **170 MiB less resident GTT** at 4K and 64K. Both arms still used the scoped H2 workspace
+on the 64K append. Greedy IDs matched; full state matched in fixed CPU/GPU-share comparisons. Prefill and
+decode did not consistently change in speed.
+
+For disk checkpoints, `STRATA_INKLING_STATE_PACK=1` and `STRATA_POLY_DIRECT_STAGE=1` together borrow
+the existing expert stage. With the same compact worker and UMA experts enabled, a 63,488-row
+disk RESTORE followed by SAVE took **4.308 → 3.933 s**, including file I/O, with identical checkpoint bytes.
+A pinned copy through a separate CPU buffer was slower on Phoenix. See the
+[Phoenix SWA and state-transfer runs](goals/rdna3-swa-hot-replay/experiments.md) for conditions and rollback.
+
 ### Wave32 routed slots and opt-in multi-token verification
 
 `STRATA_RDNA3_Q2_SLOTS=1` keeps the Q2_0 down slot's original sum order while moving the partials

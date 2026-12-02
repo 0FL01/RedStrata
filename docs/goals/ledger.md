@@ -508,6 +508,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** use saved GTT headroom for UMA capacity policy, not as evidence to reserve additional VRAM or change expert placement blindly. Keep cold, restored and adaptive timing comparisons distinct.
 - **Evidence:** [Phoenix P1](rdna3-swa-hot-replay/experiments.md#p1-existing-worker-compaction-only).
 
+### H-phoenix-packed-state — borrow existing stage; do not add pinned bounce
+
+- **Verdict:** accept the existing packed pair on Phoenix (`STATE_PACK` + `DIRECT_STAGE`); reject the tested mapped bounce.
+- **Conditions:** same gfx1103 release with compact SWA, Q8_0 and same placement; RESTORE then immediate canonical SAVE, separate untraced/trace runs. Both 4,127- and 63,488-row files round-tripped exactly.
+- **Result:** **E2E** long RESTORE+SAVE **4.308→3.933 s**, SAVE **1.917→1.659 s**; one short restore stalled in storage/parse before any GPU transfer. Matching 64 greedy IDs and full continued SAVE. **TRACE** host copies cut to 69 from 2,273 restore / 2,320 save; D2D work and phase fences remain. **MICRO** a warm 68 MiB coherent mapped owner needs **2.09/2.07 ms** save/restore but adding the pageable owner's copy costs **28.32/13.18 ms**; allocation/mapping alone costs 65 ms.
+- **Revisit:** ownership change only if it removes an existing allocation/copy and preserves L2/L3 reclaimability. Do not equate pageable `hipMemcpyAsync` with independent DMA overlap.
+- **Evidence:** [Phoenix P2](rdna3-swa-hot-replay/experiments.md#p2-save-and-restore-including-file-io).
+
 ### H-recent-only-kv — fast fixed windows failed real tool trajectories
 
 - **Verdict:** rejected.
