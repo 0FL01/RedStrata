@@ -55,3 +55,27 @@ bash src/run.sh history bash -ec '
 "$py" src/scores.py history/paired
 bash src/run.sh grades bash -ec 'for d in 3 2 1; do "$py" src/tasks.py grade "$out/d$d" "$PWD/build/depth-worker" "$model" $d; done'
 ```
+
+## P2/P3 — a working native wavefront and the history it needs
+
+[Donor source pins](rdna3-loop-behind/donor-notes.md): LB changes prediction policy, whereas RLT's WCPB can schedule known prompt rows at full depth. Neither donor supplies an exact unverified W1 decode speedup. Our [diagonal](rdna3-loop-behind/diagonal.inc) keeps per-position residual/stack and immutable banks, and **visit-specific convolution**, runs each physical core layer oldest first, and runs the coda only on the newest row. A shared plane takes its codes **and scales** from pass 3's canonical prompt history, then older visits overwrite just their row before younger queries read it. No wrap, disk sessions, or live-cache reuse. EOS discards pending refinements, not a drain suitable for saving. In the first grouped prototype only the routed MoE was a flat multi-row launch; the other operations were still independent W1 launches. No claim of whole-layer fusion.
+
+`diagonal-03`, same three tasks, each GEN prefills from scratch at full depth. First pick always stock. Aggregate engine decode = Σ(produced−1) / Σ(decode seconds), **not** task throughput. Compare only within this series:
+
+| decode policy | decoded tok/s | passed / 3 | decisive observation |
+|---|---:|---:|---|
+| Stock W1, 3 serial passes | 19.07 | 3 | Cold tool returns included. |
+| Just pass 1 | 38.83 | 0 | All capped. |
+| LB3, independent K/V, per-row MoE | 19.59 | 0 | **576/576** IDs identical to just pass 1. Deferred compute has no path back to a later P1 query. |
+| LB3, last-loop K+V, per-row → flat MoE | 19.66 → 19.94 | 0 → 0 | All **518** IDs identical between MoE schedules. Linked tool order recovered, answer `row < count` instead of required `row<count`. |
+| LB2, last-loop K+V, flat | 26.14 | 0 | No gain in correctly completed tasks. |
+| LB3, only K shared, flat | 19.65 | 0 | All capped. |
+| LB3, only V shared, flat | 19.87 | 1 | Shelf correct in 107 IDs / 6.39 s vs 68 IDs / 5.10 s stock. Python capped; tool spacing still wrong. First changed ID vs stock: 18/30/5. |
+
+**How much weight can actually be reused?** [Actual canonical routes](rdna3-loop-behind/leaf.md), three evenly spaced windows per case/layer/width; 216 gate-up/down products per width, four repeats per timing leg in ABCCBA (ABBA for fallback). The [433-line receipt](rdna3-loop-behind/leaf-01.csv) includes declined formats. W2/W3 unique expert pointers were 78.1/72.3% of slots. Mean GPU µs for independent/flat/weight-grouped with flat fallback: **458/442/370** for W2 and **668/654/531** for W3. Every supported product matched the independent FP32 outputs bitwise. This is warm matrix traffic on real weights with seeded activations; neither activation preparation nor the rest of the model disappears.
+
+**Causal crossovers:** `cross-04` runs on three stock trajectories, predictor rows 3/12/24/36 each. [Analysis of all 408 full-vocabulary readouts](rdna3-loop-behind/cross-04.json). Swapping only the **six coda visits'** K, V and conv from shallow history into stock history reproduced the naturally shallow readout **bit-for-bit at all 12 positions** (same forced input). Separately moving K/V/conv changed 2/3/0 of 12 early greedy decisions; KL(early ∥ replacement) **.594/.383/.047**. Effects are not additive. This identifies a causal history difference, not merely a low byte-match rate.
+
+Taking pass 3's historical **V** only for the ten SWA physical core layers moved the mean KL(full ∥ early) from **.2341 to .00366** on these 12 rows, matching all 12 stock picks. Global-only V gave .1723, local/global K gave .3006/.3043. KV-head substitutions had different signs; per-head V intervention 2 gave .0543, head 6 gave .3953. This is a fixed-stock-history counterfactual, *not* 12 independent tasks or a learned head rule. Single-row zeroing both banks on pass 2/3 gave KL(full ∥ probe) **.000086/.000755**, bypassing the respective current-row controllers **.00154/.000431**, no changed picks. That is a reason to test one final pass with its own strong historical features; it does not prove that banks/controllers can be removed autoregressively.
+
+Reproduce: `python src/build.py RELEASE/build B diagonal` (or `cross`); run `src/tasks.py grade` under `run.sh` with `LB_WIDTH=1..3 LB_PLANES=0..3 LB_GROUP=0|1` (K=1, V=2). For the paired interventions run `B/cross "$model" inputs history-02/stock "$out"` under the guard, then `src/cross-scores.py "$out" history-02` with the Phoenix venv. See [leaf preparation](rdna3-loop-behind/leaf.md) for matrix replay. The first cold-worker SHA was `7d3b775dcb402d93006d3e27c9ea1f59770c8811958623f74a8bee3f85b74908`. Later revisions enforce cold-only use and reject out-of-range requests before emission. No experimental binary was installed.

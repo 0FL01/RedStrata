@@ -1,0 +1,122 @@
+[
+  {
+    "case": "case0",
+    "rows": 48,
+    "vocab": 200058,
+    "depth": [
+      {
+        "depth": 1,
+        "correct": 38,
+        "first_diff": 5,
+        "entropy": 0.6310959386696753,
+        "kl": 0.7501346695540981,
+        "confidence_90": [
+          20,
+          20
+        ]
+      },
+      {
+        "depth": 2,
+        "correct": 38,
+        "first_diff": 3,
+        "entropy": 0.45923044425123444,
+        "kl": 0.5527484863540959,
+        "confidence_90": [
+          24,
+          24
+        ]
+      },
+      {
+        "depth": 3,
+        "correct": 48,
+        "first_diff": null,
+        "entropy": 0.18230826820324197,
+        "kl": 0.0,
+        "confidence_90": [
+          36,
+          36
+        ]
+      }
+    ]
+  },
+  {
+    "case": "case1",
+    "rows": 48,
+    "vocab": 200058,
+    "depth": [
+      {
+        "depth": 1,
+        "correct": 37,
+        "first_diff": 5,
+        "entropy": 0.7814748719581265,
+        "kl": 0.5845393463509448,
+        "confidence_90": [
+          18,
+          18
+        ]
+      },
+      {
+        "depth": 2,
+        "correct": 33,
+        "first_diff": 3,
+        "entropy": 0.6629396412140585,
+        "kl": 0.8566499709534187,
+        "confidence_90": [
+          15,
+          16
+        ]
+      },
+      {
+        "depth": 3,
+        "correct": 48,
+        "first_diff": null,
+        "entropy": 0.13853362955537293,
+        "kl": 0.0,
+        "confidence_90": [
+          40,
+          40
+        ]
+      }
+    ]
+  },
+  {
+    "case": "case2",
+    "rows": 44,
+    "vocab": 200058,
+    "depth": [
+      {
+        "depth": 1,
+        "correct": 42,
+        "first_diff": 2,
+        "entropy": 0.10755140788906345,
+        "kl": 0.10513859219523902,
+        "confidence_90": [
+          40,
+          40
+        ]
+      },
+      {
+        "depth": 2,
+        "correct": 38,
+        "first_diff": 2,
+        "entropy": 0.2037622808794742,
+        "kl": 0.40499727044246964,
+        "confidence_90": [
+          38,
+          39
+        ]
+      },
+      {
+        "depth": 3,
+        "correct": 44,
+        "first_diff": null,
+        "entropy": 0.03371239908833826,
+        "kl": 0.0,
+        "confidence_90": [
+          42,
+          42
+        ]
+      }
+    ]
+  }
+]

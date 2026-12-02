@@ -22,7 +22,7 @@ if mode == 'render':
             tools=[q.TOOL] if c.get('files') else [], reasoning_effort=effort))
         ids = tok.encode(template.render(norm, tools=tools, **kw), parse_special=True)
         (out / f'{i}.ids').write_text(' '.join(map(str, ids)) + '\n')
-elif mode == 'grade':
+elif mode in ('grade', 'profile'):
     exe, model, depth = args
     # Do not import RDNA2 launch settings, or share prompt/disk cache between policies.
     w = q.Worker.__new__(q.Worker)
@@ -31,13 +31,21 @@ elif mode == 'grade':
     cmd = [exe, '--model', model, '--kv', 'q8_0', '--serve', '--window', '1', '--lookup', '0', '--no-draft',
            '--temperature', '0', '--eos-ids', '200006', '--max-context', '2048', '--prompt-batch', '256',
            '--vram-reserve-mib', '3474', '--expert-swaps', '0', '--cpu-share', '0', '--threads', '8', '--kv-whole']
+    if Path(exe).name == 'cold-worker': cmd += ['--prompt-cache', '0']
+    if mode == 'profile':
+        cmd = ['rocprofv3', '--output-directory', str(out), '--output-format', 'csv', '--output-file', 'trace',
+               '--kernel-trace', '--'] + cmd
     w.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=w.err, text=True,
                            env={**os.environ, 'LB_PROBE_DEPTH': depth})
     try:
         while not w._line().startswith('READY'):
             pass
         q.SAMPLING = 'temperature=0 top_p=1 top_k=0 min_p=0'
-        for c in cases:
+        if mode == 'profile':
+            prompt = list(map(int, Path('inputs/1.ids').read_text().split()))
+            gen, meta = w.gen(prompt, 12, sampling=q.SAMPLING, seed=17)
+            (out / 'trace.ids').write_text(' '.join(map(str,gen)))
+        for c in cases if mode == 'grade' else []:
             result = q.task(w, dict(c, max_new_tokens=192), tok, template, 17, effort)
             if c is q.DEBUG[0] and result['success'] and result['dispatched'] != ['test.log', 'batch.cc']:
                 result.update(success=False, time_to_correct_s=None)

@@ -4,7 +4,8 @@
 if (lb_width && visit_ == kStart && serial_decode_) {
     const int64_t newest = pos_;
     if (n != 1 || rows_ < 32 || pos_ >= swa_plan_.ring_rows - 1 || !q8() || v4_ || k256_ ||
-        opt_.expert_swaps || draft_ || dflash2_ || exact_window_ || prefetch_k_ || !fused(1))
+        opt_.expert_swaps || draft_ || dflash2_ || exact_window_ || prefetch_k_ || !fused(1) ||
+        (lb_group && std::getenv("LB_TRACE_ROUTE")))
         throw std::logic_error("outside short diagonal pilot geometry");
     if (lb_fill && lb_next != pos_) throw std::logic_error("discontinuous LB queue");
     lb_next = pos_ + 1;
