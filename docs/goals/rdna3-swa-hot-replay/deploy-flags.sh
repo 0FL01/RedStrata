@@ -18,6 +18,29 @@ engine=$HOME/.local/libexec/strata/cf7071304157-gfx1103/strata-poly
 sha=287fd03b8c45781e71ee1b71195df7be507e48fde6eb200136f5f6a6012a31d9
 backup=$cfg.before-$checkpoint-cf7071304157
 candidate=$engine candidate_sha=$sha
+py=${PYTHON:-python3}
+
+wait_ready() {
+    "$py" -B - <<'PY'
+import json
+import time
+from urllib.request import urlopen
+
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    try:
+        with urlopen('http://127.0.0.1:8080/health', timeout=2) as res:
+            data = json.load(res)
+        if data['loaded'] and data['model'] == 'inkling-2-mini':
+            print(json.dumps(data))
+            break
+    except (OSError, KeyError, ValueError):
+        pass
+    time.sleep(0.5)
+else:
+    raise SystemExit('service did not finish loading')
+PY
+}
 if [[ $step == elf ]]; then
     candidate_sha=${PHOENIX_FINAL_SHA:?qualified SHA required}
     [[ $candidate_sha =~ ^[0-9a-f]{64}$ && $candidate_sha != "$sha" ]]
@@ -50,12 +73,14 @@ if [[ $step == alias ]]; then
         cmp "$parity/A/save.sve" "$parity/B/save.sve"
         sha256sum -c "$parity/input-sha256"
         systemctl --user is-active --quiet strata
+        # A previous guarded benchmark may just have started the unit (Type=simple).
+        wait_ready
         live_cg=$(systemctl --user show strata -p ControlGroup --value)
         [[ $live_cg == /* && $live_cg != / ]]
         live_pid=$(while read -r p; do
             if [[ $(readlink "/proc/$p/exe" || :) == "$engine" ]]; then printf '%s\n' "$p"; fi
         done < "/sys/fs/cgroup$live_cg/cgroup.procs")
-        [[ $live_pid =~ ^[0-9]+$ ]]
+        [[ $live_pid =~ ^[0-9]+$ ]] || { echo 'Expected one live rebuilt worker in the unit' >&2; exit 1; }
         printf '%s  %s\n' "$sha" "/proc/$live_pid/exe" | sha256sum -c -
         "${PYTHON:-python3}" -B - "$parity" "$cfg" "$engine" "$live_pid" "$sha" <<'PY'
 import json
@@ -107,7 +132,6 @@ assert gtt(a) - gtt(b) == 402 * 1024
 PY
     fi
 fi
-py=${PYTHON:-python3}
 if [[ $mode == rollout ]]; then systemctl --user is-active --quiet strata; fi
 printf '%s  %s\n' "$sha" "$engine" | sha256sum -c -
 
@@ -155,25 +179,7 @@ verify() {
     local setting=$1 cg pid expected=$engine hash=$sha
     if [[ $step == elf && $setting == 1 ]]; then expected=$candidate hash=$candidate_sha; fi
     systemctl --user restart strata || return 1
-    "$py" -B - <<'PY' || return 1
-import json
-import time
-from urllib.request import urlopen
-
-deadline = time.monotonic() + 60
-while time.monotonic() < deadline:
-    try:
-        with urlopen('http://127.0.0.1:8080/health', timeout=2) as res:
-            data = json.load(res)
-        if data['loaded'] and data['model'] == 'inkling-2-mini':
-            print(json.dumps(data))
-            break
-    except (OSError, KeyError, ValueError):
-        pass
-    time.sleep(0.5)
-else:
-    raise SystemExit('service did not finish loading')
-PY
+    wait_ready || return 1
     cg=$(systemctl --user show strata -p ControlGroup --value) || return 1
     [[ $cg == /* && $cg != / ]] || return 1
     pid=$(while read -r p; do
