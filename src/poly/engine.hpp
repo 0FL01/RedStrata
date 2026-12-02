@@ -270,6 +270,7 @@ public:
     }
     int n_embd() const { return n_embd_; }
     int max_context() const { return opt_.max_context; }
+    int gpu_device() const { return device_; }
     int threads() const { return workers_ ? workers_->threads() : 0; }
     /// The NUMA node the CPU threads were kept on, and the share of the experts' pages it holds; -1: no node chosen.
     int numa_node() const { return node_; }

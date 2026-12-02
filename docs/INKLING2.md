@@ -25,6 +25,13 @@ with the result: [the Phoenix 198K tool grades](goals/2026-12-02-phoenix-native-
 the existing prefill stage on the GPU. It does not choose experts, change MMQ layout or make
 an incompletely mapped round direct. Both additional switches are off unless requested.
 
+`STRATA_INKLING_UMA_ELASTIC_L2=1` is an optional parking policy for Inkling hot cache on integrated
+RDNA3. Between requests, it can keep parked blobs in host RAM up to the **existing total parking
+quota**, instead of spilling at the smaller L2 quota. For a 4096 MiB quota, 1536 MiB L2 and a
+6144 MiB free-memory floor, borrowing needs at least **9728 MiB** available to the process. Below
+7168 MiB or with unknown availability it releases parked-exclusive blobs; an explicit L2 of zero
+still forces spill. This does not page back blobs that have already spilled or reserve system RAM.
+
 ## Follow a token through the loop
 
 | Stage | Visits (zero-based, inclusive) | Physical layers | Input at the start of the stage |

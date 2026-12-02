@@ -64,16 +64,24 @@ PY
             fi
             cmd=("$py" -B "$agent" "$bin" "$model" "$D/chat-prefix.sve" "$D/chat-prefix.ids" "$out/$leg");;
         switch) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
-        park198)
+        park198|live-park198)
             prep=$G/deep-198-receipt/A; budget=4096; l2=1536
             if [[ $leg == *big* ]]; then budget=6144; l2=4096; fi
             mkdir "$out/spill-$leg"; export TMPDIR="$out/spill-$leg"
+            park_probe=$D/native-probe.py
+            if [[ $kind == live-park198 ]]; then
+                extra=(--vram-reserve-mib 3474) # production adaptive prefill
+                park_probe=$out/park-probe.py
+                # Read final worker-wide I/O, including the async spill thread, before reaping the child.
+                # No per-token sampling or barrier inside the timed park/return cycle.
+                sed '/^            assert proc.wait(timeout=45)/i\            import os\n            os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)\n            result["final_io"] = (Path("/proc") / str(proc.pid) / "io").read_text()' "$D/native-probe.py" > "$park_probe"
+            fi
             "$py" - "$prep/near198k.ids" "$out/tip.ids" <<'PY'
 from pathlib import Path
 import sys
 t=Path(sys.argv[1]).read_text().strip().split(','); assert len(t)==198000; Path(sys.argv[2]).write_text(','.join(t+t[-1024:-1007]))
 PY
-            cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$out/tip.ids" "$out/$leg" --sample-ms 200 --context 200000 --restore "$prep/near198k/save.sve" --prefix 198000 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib "$budget" --conversation-cache-slots 6 --conversation-cache-l2-mib "$l2" --conversation-cache-min-free-mib "${PHOENIX_PARK_FLOOR:-6144}" --prompt-cache 8 --swa-delta-every 256);;
+            cmd=("$py" -B "$park_probe" "$bin" "$model" "$out/tip.ids" "$out/$leg" --sample-ms 200 --context 200000 --restore "$prep/near198k/save.sve" --prefix 198000 --outputs 32 --park-cycle --engine-extra "${extra[@]}" --hot-cache --conversation-cache-mib "$budget" --conversation-cache-slots 6 --conversation-cache-l2-mib "$l2" --conversation-cache-min-free-mib "${PHOENIX_PARK_FLOOR:-6144}" --prompt-cache 8 --swa-delta-every 256);;
         append|profile) opt=(); [[ $kind != profile ]] || opt+=(--rocprof "$rocm/bin/rocprofv3"); cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 65536 --outputs 32 "${opt[@]}" --engine-extra "${extra[@]}");;
         fresh) cmd=("${probe[@]}" --context 200000 --limit 4096 --outputs 32 --engine-extra "${extra[@]}");;
         warm96) cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit 63505 --outputs 96 --engine-extra "${extra[@]}");;

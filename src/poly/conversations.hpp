@@ -74,6 +74,7 @@ struct CacheOptions {
     int64_t l2_ram_mib = -1;         ///< parked MiB kept hot in L2 RAM before spilling to L3 (-1: park_mib)
     std::function<bool(size_t)> admit;   ///< whether the host can spare this many bytes; unset: it can
     std::function<bool()> l2_ok;         ///< whether host RAM has headroom to keep L2 hot without spilling; unset: yes
+    std::function<int64_t()> l2_release_mib; ///< if set, one sampled budget for this release, including pressure checks
     FILE* log = nullptr;       ///< where parking is reported; the server reads these lines
 };
 
@@ -357,9 +358,9 @@ public:
             }
             return;
         }
-        const bool keep_l2 = !o_.l2_ok || o_.l2_ok();
-        const int64_t mib = o_.l2_ram_mib >= 0 ? o_.l2_ram_mib : o_.park_mib;
-        const size_t l2_budget = keep_l2 && mib > 0 ? ((size_t) mib << 20) : 0;
+        const int64_t fixed = o_.l2_ram_mib >= 0 ? o_.l2_ram_mib : o_.park_mib;
+        const int64_t mib = o_.l2_release_mib ? o_.l2_release_mib() : (!o_.l2_ok || o_.l2_ok() ? fixed : 0);
+        const size_t l2_budget = mib > 0 ? ((size_t) mib << 20) : 0;
         // Order parked slots hottest-first so the most recently active sessions stay in L2 RAM.
         std::vector<size_t> order;
         for (size_t i = 0; i < slots_.size(); ++i)
@@ -379,7 +380,7 @@ public:
             for (const Blob* b : bs) {
                 if (std::binary_search(seen.begin(), seen.end(), b)) continue;
                 seen.insert(std::upper_bound(seen.begin(), seen.end(), b), b);
-                if (l2_used + b->bytes() <= l2_budget) l2_used += b->bytes();
+                if (b->bytes() <= l2_budget - l2_used) l2_used += b->bytes();
                 else b->release();
             }
         }

@@ -15,6 +15,11 @@
 #include "strata/core/conversation_memory.hpp"
 #include "strata/spec/draft_policy.hpp"
 #include "strata/spec/suffix_drafter.hpp"
+#if defined(STRATA_USE_HIP)
+#include "inkling2.hpp"
+#include "strata/kernels/gfx_arch.hpp"
+#include <cuda_runtime.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1874,6 +1879,33 @@ int main(int argc, char** argv) {
                                  "decode delta every %lld tokens (0 is off)\n",
                          cache.hot.has_value() ? "forced" : "auto", (long long) cache.o.park_mib,
                          (long long) l2_mib, (long long) cache.o.swa_delta_every);
+#if defined(STRATA_USE_HIP)
+            if (const char* v = std::getenv("STRATA_INKLING_UMA_ELASTIC_L2");
+                want_serve && v && std::strcmp(v, "1") == 0 && l2_mib > 0 && l2_mib < cache.o.park_mib &&
+                dynamic_cast<const strata::poly::Inkling2*>(&engine)) {
+                cudaDeviceProp prop{};
+                if (cudaGetDeviceProperties(&prop, engine.gpu_device()) == cudaSuccess && prop.integrated &&
+                    strata::kernels::gfx_arch_is_rdna3(prop.gcnArchName)) {
+                    cache.o.l2_release_mib = [fixed = l2_mib, cap = cache.o.park_mib,
+                                              floor = ((uint64_t) cache.min_free_mib + 1024ull) << 20,
+                                              previous = int64_t{-1}]() mutable -> int64_t {
+                        // All three outcomes use the same host/cgroup sample. Parking itself still uses admit().
+                        const auto avail = strata::core::available_host_bytes();
+                        int64_t budget = 0;
+                        if (avail && *avail >= floor)
+                            budget = ((*avail - floor) >> 20) >= (uint64_t) (cap - fixed) ? cap : fixed;
+                        if (budget != previous) {
+                            std::fprintf(stderr, "strata-poly: elastic L2 release %lld MiB (available %lld MiB)\n",
+                                         (long long) budget, avail ? (long long) (*avail >> 20) : -1LL);
+                            previous = budget;
+                        }
+                        return budget;
+                    };
+                    std::fprintf(stderr, "strata-poly: elastic L2 enabled: up to %lld MiB under the parking cap\n",
+                                 (long long) cache.o.park_mib);
+                }
+            }
+#endif
         } else if (cache.hot.value_or(false)) {
             std::fprintf(stderr, "strata-poly: hot session cache not supported by this engine configuration; using legacy cache\n");
         }
