@@ -500,6 +500,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** qualify every new batch/verify/rollback geometry separately; distinguish byte-exact storage reclamation from changed-placement quality/performance.
 - **Evidence:** [ring invariants and gates](2026-11-25-exact-swa-memory-compaction.md), [production decision](2026-11-25-adaptive-global-kv/production.md).
 
+### H-phoenix-compact-swa — the same exact ring releases resident GTT
+
+- **Verdict:** accept on the measured Phoenix W1 settings as a capacity win, not a throughput win.
+- **Conditions:** Radeon 780M `gfx1103`, TheRock 7.13, GSQ-RCO-IQ3_S, dense Q8_0, batch 2048, no swaps, same `cf7071304157` ELF with packed signs and scoped H2.
+- **Result:** **E2E** resident GTT **−170.00 MiB** after 4K and 64K GEN and at the sampled 64K H2 peak, no increase in experts. Fresh 4K/8K and restored 64K greedy IDs matched; fixed CPU-share canonical state, rollback and cross-layout SAVE also matched. W8 partial-keep/cancel tapes matched. **TRACE** 40 gather + 40 commit cost 5.27 ms per long append; both arms ran all eight prestaged H2 visits. No clear prefill/decode change.
+- **Revisit:** use saved GTT headroom for UMA capacity policy, not as evidence to reserve additional VRAM or change expert placement blindly. Keep cold, restored and adaptive timing comparisons distinct.
+- **Evidence:** [Phoenix P1](rdna3-swa-hot-replay/experiments.md#p1-existing-worker-compaction-only).
+
 ### H-recent-only-kv — fast fixed windows failed real tool trajectories
 
 - **Verdict:** rejected.
