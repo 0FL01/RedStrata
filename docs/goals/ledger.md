@@ -813,3 +813,9 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** frozen GSQ-RCO-IQ3_S, gfx1103; full native prompt and first prediction. Fit a two-vector P1→P3 transform on a separate W1 source tape; pass 1 and coda then accumulate their own history.
 - **Result:** held-out hidden MSE **28.52 → 8.93**, yet the rank-128 ridge arm capped on **7/7** graded tasks (38.05 tok/s). Stock solved **7/7**. The first token and the placement were controlled; reducing hidden MSE alone was not a task-quality gate.
 - **Revisit:** use evidence on free trajectories or target-verifier cost, rather than optimizing teacher-forced hidden MSE on this tape. [Fit and grades](2026-12-02-rdna3-loop-behind.md#qualification-checkpoints).
+
+### H-phoenix-paid-prefix — recycle actual P1 work; shortlist only its proposal
+
+- **Conditions:** Radeon 780M, dense Q8, all experts GPU-accessible on a bounded 8K allocation. P1 proposes, the complete target verifies; old suffixes can widen W2 to W4. Only the weak head uses the 4096-row shortlist.
+- **E2E:** on an unseen multi-turn frame-reader repair with parking after SWA wrap, **22.875 → 21.086 s** vs the installed executable under the same workload settings. All **225 IDs** and the three warm reuse frontiers matched. P90 gaps **54.46 → 136.37 ms**. This measures a warm task win, not the behavior of 200K growing KV or disk sessions. On short controls, omitting head rows changed margin decisions on 4/114 sampled proposal positions; it didn't change verified IDs.
+- **Revisit:** measure the actual production memory/placement policy and activation counts; the fixed-allocation control is insufficient for deployment. [Pipeline qualification](2026-12-02-rdna3-loop-behind.md#qualification-checkpoints).

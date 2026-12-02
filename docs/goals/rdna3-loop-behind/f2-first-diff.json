@@ -1,0 +1,44 @@
+{
+  "2k-logic-02": {
+    "turn": 0,
+    "offset": 71,
+    "before": 150710,
+    "after": 154837
+  },
+  "2k-logic-04": {
+    "turn": 0,
+    "offset": 22,
+    "before": 11,
+    "after": 13
+  },
+  "2k-py-03": {
+    "turn": 0,
+    "offset": 21,
+    "before": 11,
+    "after": 13
+  },
+  "2k-py-05": {
+    "turn": 0,
+    "offset": 2,
+    "before": 1003,
+    "after": 371
+  },
+  "2k-rs-06": {
+    "turn": 0,
+    "offset": 17,
+    "before": 149880,
+    "after": 196997
+  },
+  "cpp-debug": {
+    "turn": 0,
+    "offset": 8,
+    "before": 13,
+    "after": 150135
+  },
+  "devops-debug": {
+    "turn": 1,
+    "offset": 14,
+    "before": 153464,
+    "after": 170289
+  }
+}

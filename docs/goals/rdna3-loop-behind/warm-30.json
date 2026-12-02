@@ -1,0 +1,122 @@
+[
+  {
+    "label": "bare",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 23.071,
+    "p90_gap_ms": 54.663,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 0,
+    "rejected": 0,
+    "first_diff": null,
+    "first_ttft_ms": 6420.14
+  },
+  {
+    "label": "matched",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 23.064,
+    "p90_gap_ms": 54.717,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 0,
+    "rejected": 0,
+    "first_diff": null,
+    "first_ttft_ms": 6388.29
+  },
+  {
+    "label": "all",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 22.497,
+    "p90_gap_ms": 96.984,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 89,
+    "rejected": 3,
+    "first_diff": null,
+    "first_ttft_ms": 6398.15
+  },
+  {
+    "label": "tool",
+    "correct": true,
+    "actions": [
+      "failure.log",
+      "framing.cc",
+      "node-limits.ini"
+    ],
+    "ids": 225,
+    "task_s": 22.656,
+    "p90_gap_ms": 95.77,
+    "positions": [
+      1791,
+      22,
+      1861,
+      1942,
+      1997
+    ],
+    "reused": [
+      0,
+      0,
+      1834,
+      1913,
+      1977
+    ],
+    "accepted": 44,
+    "rejected": 1,
+    "first_diff": null,
+    "first_ttft_ms": 6402.56
+  }
+]

@@ -1,0 +1,46 @@
+{
+  "p0": {
+    "intervals": 8,
+    "kernels_per_row": 1019.0,
+    "elapsed_ms": 45.84723525,
+    "kernel_sum_ms": 42.568390875,
+    "kernel_union_ms": 42.568390875,
+    "uncovered_ms": 3.278844375,
+    "top_ms_per_row": {
+      "void strata::kernels::rdna3_mmvq::kq_kernel<13, 1, 4, false>": 4.986,
+      "void strata::kernels::rdna3_mmvq::segments_kernel<14, 1>(strata::kernels::MmvqSegments, int)": 4.098,
+      "void strata::kernels::(anonymous namespace)::rdna3_iq4nl::iq4nl_ragged_slots<3, 4>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, int)": 3.708,
+      "void strata::kernels::rdna3_mmvq::segments_kernel<13, 1>(strata::kernels::MmvqSegments, int)": 2.173,
+      "void strata::kernels::rdna3_mmvq::kq_kernel<12, 1, 4, false>": 1.919,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<18, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.768,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<21, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.581,
+      "strata::poly::(anonymous namespace)::control_out3_kernel(strata::poly::(anonymous namespace)::Control3, int)": 1.575,
+      "void strata::kernels::(anonymous namespace)::rdna3_iq4nl::iq4nl_ragged_slots<1, 4>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, int)": 1.481,
+      "void strata::kernels::(anonymous namespace)::mmvq_slots_kernel<16, strata::kernels::MmvqSlots, true>(strata::kernels::MmvqSlots, unsigned long, int, int)": 1.33,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<22, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.278,
+      "strata::poly::(anonymous namespace)::gemv_rows_segments_kernel(strata::poly::F32Segments, int, int, int)": 1.159
+    }
+  },
+  "p1": {
+    "intervals": 8,
+    "kernels_per_row": 1157.0,
+    "elapsed_ms": 42.064314375,
+    "kernel_sum_ms": 38.544917625,
+    "kernel_union_ms": 38.544917625,
+    "uncovered_ms": 3.51939675,
+    "top_ms_per_row": {
+      "void strata::kernels::rdna3_mmvq::kq_kernel<13, 1, 4, false>": 5.092,
+      "void strata::kernels::(anonymous namespace)::rdna3_iq4nl::iq4nl_ragged_slots<3, 4>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, int)": 3.523,
+      "void strata::kernels::rdna3_mmvq::q6k_kernel<3, 3, 8>": 2.229,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<18, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.752,
+      "void strata::kernels::(anonymous namespace)::mmvq_slots_kernel<16, strata::kernels::MmvqSlots, true>(strata::kernels::MmvqSlots, unsigned long, int, int)": 1.538,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<21, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.463,
+      "strata::poly::(anonymous namespace)::control_out3_kernel(strata::poly::(anonymous namespace)::Control3, int)": 1.46,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<22, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.426,
+      "void strata::kernels::(anonymous namespace)::rdna3_iq4nl::iq4nl_ragged_slots<1, 4>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, int)": 1.421,
+      "strata::poly::(anonymous namespace)::gemv_rows_segments_kernel(strata::poly::F32Segments, int, int, int)": 1.156,
+      "void strata::kernels::(anonymous namespace)::rdna3_iq4nl::iq4nl_ragged_slots<2, 4>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, int)": 1.054,
+      "void strata::kernels::(anonymous namespace)::iq_paired_gate_slots<17, 3, true>(strata::kernels::MmvqSlots, strata::kernels::SlotGroups, unsigned long)": 1.013
+    }
+  }
+}

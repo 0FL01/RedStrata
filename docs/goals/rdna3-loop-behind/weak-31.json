@@ -1,0 +1,53 @@
+{
+  "full": {
+    "paid": 113,
+    "w2": 55,
+    "resume": 58,
+    "accepted": 54,
+    "prompt_ms": 3653.6000000000004,
+    "decode_ms": 8581.0
+  },
+  "packed": {
+    "paid": 114,
+    "w2": 56,
+    "resume": 58,
+    "accepted": 53,
+    "prompt_ms": 3644.8,
+    "decode_ms": 8091.4,
+    "packed_rows": [
+      4096,
+      4096,
+      4096
+    ],
+    "peak_buffer_bytes": 6521088,
+    "canonical_in": 105,
+    "rejects": 3,
+    "select_ms": 0.889,
+    "pack_ms": 2.405,
+    "head_ms": 61.862,
+    "free_ms": 0.8
+  },
+  "audit": {
+    "paid": 114,
+    "w2": 56,
+    "resume": 58,
+    "accepted": 53,
+    "prompt_ms": 3614.4,
+    "decode_ms": 8705.7,
+    "packed_rows": [
+      4096,
+      4096,
+      4096
+    ],
+    "peak_buffer_bytes": 6521088,
+    "winner_in": 109,
+    "top2_in": 88,
+    "margin_flip": 4,
+    "canonical_in": 105,
+    "rejects": 3,
+    "select_ms": 1.112,
+    "pack_ms": 2.714,
+    "head_ms": 598.521,
+    "free_ms": 1.1360000000000001
+  }
+}
