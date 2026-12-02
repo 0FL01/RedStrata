@@ -543,6 +543,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **64K actual client:** 4096/1024 with the proxy reused 65,437 +22 fresh on A return, 6.70 s client wall, but wrote 2.53 GB for the task/title/return sequence. A lower L2 quota is not a hard cap on working set or total RSS.
 - **32K midpoint:** 1536 L2 retained all 229,785, 11/11 and only 53,248 B of writes. Peak RSS stayed within 2 MiB of 2048, so the smaller cap limits growth but did not reclaim 512 MiB in that workload.
 - **Live:** on→off→on verified same ELF and protected alias; final 8K passed 11/11 and B return 4094+17 in 1.304 s, total 64,328 reused. The live test does not remeasure physical proxy RAM.
+- **Actual 128K client at 4096/1536 with alias and proxy:** return 130,983+22 in 9.62 s; peak worker anon 4098 MiB, min host available 8635 MiB and sampled writes 2.147 GB. Guard passed. Cold title independently read 130,369 fresh. No claim that 1536 caps total worker memory or eliminates deep spill.
 - **Revisit:** compare faster warm returns and physical spill at deeper working sets with the current profile. 1–1.5 GiB total cannot cover the proved deep-session footprint. Retain scratch headroom rather than spending on experts; pressure floor is not a RAM reservation.
 - **Evidence:** [Phoenix P3](rdna3-swa-hot-replay/experiments.md#p3-parking-and-exact-swa-replay).
 
