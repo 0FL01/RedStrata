@@ -2,8 +2,8 @@
 # Phoenix only, inside the shared GPU lock and the recovery-aware guard. Rollout tests rollback once.
 set -euo pipefail
 umask 077
-mode=${1:?rollout or rollback required}
-[[ $mode == rollout || $mode == rollback ]]
+mode=${1:?rollout, rollback or restore-config required}
+[[ $mode == rollout || $mode == rollback || $mode == restore-config ]]
 step=${2:-swa}
 case "$step" in
     swa) checkpoint=swa-compaction; switches=(STRATA_INKLING_COMPACT_SWA) ;;
@@ -18,14 +18,24 @@ sha=287fd03b8c45781e71ee1b71195df7be507e48fde6eb200136f5f6a6012a31d9
 backup=$cfg.before-$checkpoint-cf7071304157
 candidate=$engine candidate_sha=$sha
 if [[ $step == elf ]]; then
-    candidate=$(realpath "${PHOENIX_FINAL_ELF:?installed final ELF required}")
     candidate_sha=${PHOENIX_FINAL_SHA:?qualified SHA required}
-    [[ $candidate_sha =~ ^[0-9a-f]{64}$ && $candidate_sha != "$sha" && $candidate != "$engine" ]]
+    [[ $candidate_sha =~ ^[0-9a-f]{64}$ && $candidate_sha != "$sha" ]]
     backup+=-${candidate_sha:0:12}
-    printf '%s  %s\n' "$candidate_sha" "$candidate" | sha256sum -c -
+    if [[ $mode == rollout ]]; then
+        candidate=$(realpath "${PHOENIX_FINAL_ELF:?installed final ELF required}")
+        [[ $candidate != "$engine" ]]
+        printf '%s  %s\n' "$candidate_sha" "$candidate" | sha256sum -c -
+        parity=${PHOENIX_FINAL_PARITY:?guarded parity receipts required}
+        test -s "$parity/parity-sha256"
+        awk -v sha="$candidate_sha" '$1 == sha {yes=1} END {exit !yes}' "$parity/input-sha256"
+        for g in attend old new; do test "$(tr -d '[:space:]' < "$parity/$g.guard/stop-reasons.json")" = '[]'; done
+        for f in gen.ids short1.ids short2.ids return.ids save.sve return.sve; do
+            cmp "$parity/old/$f" "$parity/new/$f"
+        done
+    fi
 fi
 py=${PYTHON:-python3}
-systemctl --user is-active --quiet strata
+if [[ $mode == rollout ]]; then systemctl --user is-active --quiet strata; fi
 printf '%s  %s\n' "$sha" "$engine" | sha256sum -c -
 
 verify() {
@@ -91,9 +101,9 @@ restore_config() {
     cp --reflink=always -a -- "$backup" "$cfg.rollback" || return 1
     mv -f -- "$cfg.rollback" "$cfg"
 }
-if [[ $mode == rollback ]]; then
+if [[ $mode == rollback || $mode == restore-config ]]; then
     restore_config
-    verify 0
+    if [[ $mode == rollback ]]; then verify 0; fi
     exit 0
 fi
 
@@ -102,7 +112,12 @@ cp --reflink=always -a -- "$cfg" "$backup"
 on_failure() {
     local status=$?
     if (( status != 0 )); then
-        restore_config && verify 0 || echo 'Rollback verification failed' >&2
+        if [[ $step == elf ]]; then
+            systemctl --user stop strata || echo 'Failed to stop candidate service' >&2
+            restore_config || echo 'Rollback config restore failed' >&2
+        else
+            restore_config && verify 0 || echo 'Rollback verification failed' >&2
+        fi
     fi
     return "$status"
 }
@@ -162,7 +177,7 @@ if [[ $step == hot || $step == elf ]]; then
     engine_log=$("$py" -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["log"])' "$cfg")
     tail -n 150 "$engine_log" | grep -F 'hot session cache enabled (forced): parking 4096 MiB, L2 2048 MiB, decode delta every 256 tokens'
     "$py" -B "${PHOENIX_HOT_CHECK:?set to http-workload.py}" --base-url http://127.0.0.1:8080 \
-        --sizes 4K --label production | tee "$receipt"
+        --sizes 4K --label production --require-success | tee "$receipt"
     "$py" -B - "$receipt" <<'PY'
 import json
 from pathlib import Path

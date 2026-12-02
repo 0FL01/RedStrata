@@ -39,5 +39,6 @@ for arm in old new; do
         --conversation-cache-l2-mib 2048 --conversation-cache-slots 4 --conversation-cache-min-free-mib 3584 \
         --prompt-cache 8 --swa-delta-every 256
 done
-for f in gen.ids return.ids save.sve return.sve; do cmp "$out/old/$f" "$out/new/$f"; done
-sha256sum "$out/new/"{gen.ids,return.ids,save.sve,return.sve} | tee "$out/parity-sha256"
+files=(gen.ids short1.ids short2.ids return.ids save.sve return.sve)
+for f in "${files[@]}"; do cmp "$out/old/$f" "$out/new/$f"; done
+(cd "$out/new"; sha256sum "${files[@]}") | tee "$out/parity-sha256"
