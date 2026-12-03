@@ -1,0 +1,442 @@
+diff --git a/src/poly/b4_prefill.hpp b/src/poly/b4_prefill.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/poly/b4_prefill.hpp
+@@ -0,0 +1,144 @@
++// Private Phoenix B4 diagnostic: one restored native GEN, until its first T.
++#pragma once
++
++#include <algorithm>
++#include <charconv>
++#include <cerrno>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace strata::poly::b4 {
++
++class Tape;
++// Set only by native serve on the thread doing GEN. Router workers and Behind never touch it.
++inline thread_local Tape* active = nullptr;
++
++inline constexpr uint64_t hash_initial = 14695981039346656037ull;
++inline constexpr uint64_t hash_byte(uint64_t hash, unsigned char byte) {
++    return (hash ^ byte) * 1099511628211ull;
++}
++
++class Tape {
++public:
++    static std::unique_ptr<Tape> open() {
++        const char* record = std::getenv("STRATA_B4_PREFILL_RECORD");
++        const char* replay = std::getenv("STRATA_B4_PREFILL_REPLAY");
++        if (record && !*record) record = nullptr;
++        if (replay && !*replay) replay = nullptr;
++        if (record && replay) fail("set only one tape path");
++        if (!record && !replay) return nullptr;
++        auto tape = std::make_unique<Tape>();
++        if (record) {
++            tape->out_.reset(std::fopen(record, "wx"));
++            if (!tape->out_) fail(std::string("cannot create tape: ") + std::strerror(errno));
++        } else {
++            tape->replay_ = true;
++            std::ifstream in(replay);
++            if (!std::getline(in, tape->header_) || !tape->header_.starts_with("B4-prefill-v1\t"))
++                fail("missing or incompatible tape header");
++            std::string line;
++            while (std::getline(in, line) && line.starts_with("D\t"))
++                tape->reference_.push_back(line);
++            if (tape->reference_.empty() || line != footer(tape->reference_.size()) || in.peek() != EOF || in.bad())
++                fail("missing or invalid tape footer");
++        }
++        return tape;
++    }
++
++    ~Tape() { if (active == this) active = nullptr; }
++    bool complete() const { return complete_; }
++
++    void begin(std::string_view gen, int64_t restored) {
++        if (active || complete_ || restored <= 0) fail("expected first GEN immediately after a nonempty RESTORE");
++        uint64_t hash = hash_initial;
++        for (const unsigned char byte : gen) hash = hash_byte(hash, byte);
++        const std::string input = "B4-prefill-v1\trestored=" + std::to_string(restored) +
++                                  "\twire_bytes=" + std::to_string(gen.size()) + "\twire_fnv64=" + std::to_string(hash);
++        if (replay_ && input != header_) fail("GEN wire request or restored length differs from tape");
++        header_ = input;
++        restored_ = restored;
++        active = this;
++    }
++
++    void resumed(int64_t at) const {
++        if (at != restored_) fail("GEN did not reuse the full restored prefix");
++    }
++
++    int choose(std::string_view shape, int proposed, int eligible, int64_t pos, int visit) const {
++        if (!replay_) return proposed;
++        const std::string where = "decision " + std::to_string(observed_.size()) + " pos=" + std::to_string(pos) +
++                                  " visit=" + std::to_string(visit);
++        if (observed_.size() >= reference_.size()) fail(where + ": tape exhausted");
++        const std::string_view line = reference_[observed_.size()];
++        const auto sep = line.find("\tapply=");
++        if (sep == line.npos) fail(where + ": missing CPU assignment");
++        const auto expected = line.substr(0, sep);
++        if (expected != shape) {
++            const auto first = std::mismatch(expected.begin(), expected.end(), shape.begin(), shape.end());
++            const auto offset = static_cast<size_t>(first.first - expected.begin());
++            const auto field = expected.rfind('\t', offset) + 1;
++            fail(where + ": mismatched " + std::string(expected.substr(field, expected.find('=', field) - field)));
++        }
++        auto value = line.substr(sep + sizeof("\tapply=") - 1);
++        const auto metric = value.find('\t');
++        if (metric == value.npos) fail(where + ": missing metrics");
++        value = value.substr(0, metric);
++        int applied = -1;
++        const auto end = value.data() + value.size();
++        const auto parsed = std::from_chars(value.data(), end, applied);
++        if (parsed.ec != std::errc{} || parsed.ptr != end || applied < 0 || applied > eligible)
++            fail(where + ": invalid CPU assignment for live eligible experts");
++        return applied;
++    }
++
++    void append(std::string line, bool mixed_eligible) {
++        observed_.push_back(std::move(line));
++        if (mixed_eligible) ++mixed_;
++    }
++
++    void finish() {
++        if (!mixed_) fail("no adaptive decision split CPU-eligible work across both backends");
++        if (replay_ && observed_.size() != reference_.size())
++            fail("first token reached with " + std::to_string(reference_.size() - observed_.size()) + " unused decisions");
++        FILE* file = replay_ ? stderr : out_.get();
++        write(file, header_);
++        for (const std::string& line : observed_) write(file, line);
++        write(file, footer(observed_.size()));
++        if (std::fflush(file) != 0) fail("failed to flush trace");
++        complete_ = true;
++        active = nullptr;
++        std::fprintf(stderr, "B4 %s complete: %zu decisions, %zu mixed eligible splits\n",
++                     replay_ ? "replay" : "record", observed_.size(), mixed_);
++    }
++
++    [[noreturn]] static void fail(const std::string& why) { throw std::runtime_error("B4 prefill: " + why); }
++
++private:
++    static std::string footer(size_t n) { return "END\t" + std::to_string(n); }
++
++    static void write(FILE* file, const std::string& line) {
++        if (std::fwrite(line.data(), 1, line.size(), file) != line.size() || std::fputc('\n', file) == EOF)
++            fail("failed to write trace");
++    }
++
++    struct CloseFile {
++        void operator()(FILE* file) const { std::fclose(file); }
++    };
++    std::unique_ptr<FILE, CloseFile> out_;
++    std::vector<std::string> reference_, observed_;
++    std::string header_;
++    int64_t restored_ = 0;
++    size_t mixed_ = 0;
++    bool replay_ = false, complete_ = false;
++};
++
++} // namespace strata::poly::b4
+diff --git a/src/poly/engine.cpp b/src/poly/engine.cpp
+--- a/src/poly/engine.cpp
++++ b/src/poly/engine.cpp
+@@ -1,6 +1,7 @@
+ // src/poly/engine.cpp - see the header.  What every architecture shares: the files, the weights' way to VRAM, the
+ // routed experts (the cache, the CPU, a prompt batch), the sequence's state, and the calls that feed tokens.
+ #include "engine.hpp"
++#include "b4_prefill.hpp"
+ #include "stage_copy.hpp"
+
+ #include "deepseek4.hpp"
+@@ -46,6 +47,8 @@
+ #include <immintrin.h>
+ #include <new>
+ #include <numeric>
++#include <optional>
++#include <sstream>
+ #include <stdexcept>
+ #include <thread>
+ #include <unordered_map>
+@@ -5276,7 +5279,7 @@
+ // L.ahead before it knows the routing, on a stream of its own, so the upload runs under the layer's attention.
+ // A call that copies only the experts it routes to leaves a share of them to the CPU, which computes them while
+ // the others are copied: the share that had the two take about as long (Options::cpu_share).
+-void Engine::moe_rows(Layer& L, int il, int n) {
++void Engine::moe_rows(Layer& L, int il, int n, int visit) {
+     const int rr = n * n_used_;
+     const size_t cap = (size_t) rows_ * n_used_;
+     const bool ahead = opt_.stage_ahead > 0 && (n >= opt_.stage_ahead || shared_ahead_);
+@@ -5415,6 +5418,53 @@
+     std::sort(chan_.begin(), chan_.end(),
+               [&](int32_t a, int32_t b) { return L.slot[(size_t) a] < L.slot[(size_t) b]; });
+     const int n_chan = (int) chan_.size();
++    struct B4Decision {
++        std::string shape;
++        uint64_t weight_bits = b4::hash_initial;
++        int proposed;
++        double share_before;
++        double cpu_ms = -1., gpu_ms = -1.;
++        B4Decision(int n, double share) : proposed(n), share_before(share) {}
++    };
++    std::optional<B4Decision> trace;
++    b4::Tape* const tape = b4::active;
++    if (tape) {
++        if (visit < 0 || ahead || freeze_experts_ || !(opt_.cpu_share < 0))
++            b4::Tape::fail("only adaptive Inkling prompt MMQ without stage-ahead or frozen experts is covered");
++        trace.emplace(n_cpu, share_[size]);
++        std::ostringstream shape;
++        shape << "D\tcall=" << pos_ << ':' << visit << ':' << il << ':' << n << ':' << rr << ':' << size << ':'
++              << n_expert_ << ':' << n_used_ << ':' << n_embd_ << ':' << n_ff_exp_
++              << "\tformat=" << L.gu_type << ':' << L.u_type << ':' << L.d_type
++              << "\tdispatch=" << on_card << ':' << parts << ':' << workers_->threads() << ':' << spare << ':'
++              << (pool_ != nullptr) << ':' << stage_bytes_ / (L.gu_step + L.d_bytes) << ':' << half_sum_guard_ << ':'
++              << mmq_narrow_min_experts_ << "\ttiles=";
++        for (const int tile : staged_tiles_) shape << tile << ',';
++        shape << "\tcounts=";
++        for (const int rows : count_) shape << rows << ',';
++        shape << "\teligible=";
++        if (spare) for (const int e : spare_) shape << e << ',';
++        shape << "\tresident=";
++        for (int j = 0; j < n_chan; ++j) {
++            const int e = chan_[(size_t) j];
++            if (j > 0) {
++                const int prev = chan_[(size_t) j - 1];
++                shape << (L.slot[(size_t) e] == L.slot[(size_t) prev] + L.slot_bytes ? ',' : ';');
++            }
++            shape << e;
++        }
++        shape << "\troutes=";
++        for (int i = 0; i < rr; ++i) {
++            shape << ids_[(size_t) i] << ',';
++            const uint32_t bits = std::bit_cast<uint32_t>(w[i]);
++            for (int shift = 0; shift < 32; shift += 8)
++                trace->weight_bits = b4::hash_byte(trace->weight_bits, (unsigned char) (bits >> shift));
++        }
++        trace->shape = std::move(shape).str();
++        n_cpu = tape->choose(trace->shape, trace->proposed, n_spare, pos_, visit);
++        for (int j = std::min(n_cpu, trace->proposed); j < std::max(n_cpu, trace->proposed); ++j)
++            on_cpu_[(size_t) spare_[(size_t) j]] = (uint8_t) (j < n_cpu);
++    }
+     group_.clear();
+     for (int c = 0; c < kClasses; ++c)
+         for (const int32_t e : chan_)
+@@ -5700,6 +5750,10 @@
+         const double cpu = ms_since(start);
+         behind.wait();
+         const double gpu = std::chrono::duration<double, std::milli>(done - start).count();
++        if (trace) {
++            trace->cpu_ms = cpu;
++            trace->gpu_ms = gpu;
++        }
+         stats_.cpu_ms += cpu;
+         stats_.cpu_experts += (int64_t) host_.size();
+         // the share that would have had both done at once, if each one's time grows with its share
+@@ -5713,6 +5767,15 @@
+     if (ahead && holds >= 0) {
+         staged_.assign(group_.begin() + round_[(size_t) holds], group_.begin() + round_[(size_t) holds + 1]);
+         staged_il_ = il;
++    }
++    if (trace) {
++        std::ostringstream metrics;
++        metrics << "\tapply=" << n_cpu << "\tproposed=" << trace->proposed << "\tweight_fnv64=" << trace->weight_bits
++                << "\trows=" << host_.size() << ':' << rc << ':' << rg - rc
++                << "\tgroups=" << n_cpu << ':' << n_cached << ':' << n_group - n_cached << ':' << n_round
++                << "\tms=" << trace->cpu_ms << ':' << trace->gpu_ms
++                << "\tshare=" << trace->share_before << ':' << share_[size];
++        tape->append(std::move(trace->shape) + std::move(metrics).str(), n_cpu > 0 && n_cpu < n_spare);
+     }
+ }
+
+@@ -6395,12 +6458,12 @@
+ }
+
+ // A layer for n tokens, as run() hands it to the card when nothing is replayed or printed.
+-void Engine::layer(int il, int n) {
++void Engine::layer(int il, int n, int visit) {
+     Layer& L = layers_[(size_t) il];
+     layer_head(L, il, n);
+     if (!L.moe) return;
+     if (batched(L, n)) {
+-        moe_rows(L, il, n);
++        moe_rows(L, il, n, visit);
+     } else {
+         ck(cudaEventRecord((cudaEvent_t) ev_, cs(st_)), "router");
+         moe_shared(L, il, n);
+diff --git a/src/poly/engine.hpp b/src/poly/engine.hpp
+--- a/src/poly/engine.hpp
++++ b/src/poly/engine.hpp
+@@ -682,7 +682,7 @@
+     void eval_rows(const int32_t* tokens, int n, bool want_logits, bool skip_draft);
+     bool pick_way(int t);
+     void took_way(int t, double ms);
+-    void layer(int il, int n);
++    void layer(int il, int n, int visit = -1);
+     void save_last(uint8_t* dst);
+     void moe_router(const Layer& L, int n);
+     bool moe(Layer& L, int il, int n, const std::function<void()>* first = nullptr);
+@@ -698,7 +698,7 @@
+     virtual void moe_add(int n);
+     template <class F>
+     void* record(F&& work);
+-    void moe_rows(Layer& L, int il, int n);
++    void moe_rows(Layer& L, int il, int n, int visit = -1);
+     void stage(const Layer& L, const int32_t* experts, int m, void* stream, bool alone = false);
+     void mind_memory();
+     struct Swap;
+diff --git a/src/poly/inkling2.cu b/src/poly/inkling2.cu
+--- a/src/poly/inkling2.cu
++++ b/src/poly/inkling2.cu
+@@ -2233,7 +2233,7 @@
+                     ck(cudaMemcpyAsync(taps + (size_t) j * rows_ * kWidth, r_, (size_t) n * kWidth * sizeof(float),
+                                        cudaMemcpyDeviceToDevice, cs(st_)),
+                        "Inkling draft taps");
+-        layer(physical(visit_), n);
++        layer(physical(visit_), n, visit_);
+     }
+     // Free after the last ordered reader, before the next batch can grow KV or reconsider expert placement.
+     ck(scratch.release(), "releasing Inkling H2 workspace");
+diff --git a/src/poly/main.cpp b/src/poly/main.cpp
+--- a/src/poly/main.cpp
++++ b/src/poly/main.cpp
+@@ -6,6 +6,7 @@
+ // The protocol is the one `strata --serve` speaks (src/program/generate.cpp): GEN, GENI for a prompt with pictures,
+ // STOP and QUIT in, and RESUME, PP, T, DONE and ERR out.
+ #include "conversations.hpp"
++#include "b4_prefill.hpp"
+ #include "disk_sessions.hpp"
+ #include "engine.hpp"
+ #include "dflash2/policy.hpp"
+@@ -73,6 +74,7 @@
+ using strata::poly::Guesses;
+ using strata::poly::KvFmt;
+ using strata::poly::Options;
++namespace b4 = strata::poly::b4;
+ using Clock = std::chrono::steady_clock;
+
+ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+@@ -942,11 +944,14 @@
+     Clock::time_point t0;
+ };
+
+-int serve(Session& ss, bool want_disk_sessions) {
++int serve(Session& ss, bool want_disk_sessions, b4::Tape* tape) {
+     Engine& engine = ss.engine;
+     std::vector<Slot> slots((size_t) engine.sequences() - 1);
+     engine.trim();
+     strata::poly::DiskSessions disk(engine, want_disk_sessions, (uint64_t) ss.flags.min_free_mib << 20);
++    if (tape && (!disk.supported() || ss.most != 1 || engine.drafts() || engine.uses_exact_verifier()))
++        b4::Tape::fail("need single-sequence Inkling with disk sessions and W1 generation without a drafter");
++    int64_t restored_for_b4 = 0;
+     std::printf("INFO context=%d expert_slots=%d expert_cache_mib=%lld pool_workers=%d conversation_cache_mib=%lld "
+                 "conversation_cache_slots=%d conversation_cache_min_free_mib=%lld vram_free_mib=%lld vram_elastic=1 "
+                 "batch_slots=%d engine=" STRATA_VERSION "\n",
+@@ -1100,6 +1105,9 @@
+         }
+         if (line == "QUIT") break;
+         if (line.empty()) continue;
++        b4::Tape* const capture = tape && !tape->complete() ? tape : nullptr;
++        if (capture && !line.starts_with(restored_for_b4 ? "GEN " : "RESTORE "))
++            b4::Tape::fail("expected RESTORE then one text GEN in a fresh worker");
+         // BSTOP <slot>: the slot ends with its next token.  BYIELD: a long read gives way to a shorter one in the
+         // other engine only; this one reads it to its end.
+         if (line.rfind("BSTOP ", 0) == 0) {
+@@ -1179,6 +1187,11 @@
+         if (line.rfind("SAVE ", 0) == 0 || line.rfind("RESTORE ", 0) == 0) {
+             const bool save = line.front() == 'S';
+             if (!disk.run(save, line.substr(save ? 5 : 8), ss.kept)) return 1;
++            if (capture) {
++                restored_for_b4 = engine.pos();
++                if (restored_for_b4 <= 0 || restored_for_b4 != (int64_t) ss.kept.seq().size())
++                    b4::Tape::fail("RESTORE did not install a nonempty prefix");
++            }
+             continue;
+         }
+         if (line.rfind("GEN ", 0) != 0 && line.rfind("GENI ", 0) != 0) {
+@@ -1187,6 +1200,7 @@
+             continue;
+         }
+         if (!parse_gen(line, max_new, s, pad, turn_at, pin_at, public_end, file, ids)) {
++            if (capture) b4::Tape::fail("invalid GEN");
+             std::printf("ERR bad request\n");
+             std::fflush(stdout);
+             continue;
+@@ -1211,6 +1225,12 @@
+             std::printf("ERR %s\n", wrong.c_str());
+             std::fflush(stdout);
+             continue;
++        }
++        if (capture) {
++            if (s.temperature != 0.f || max_new < 1 || n <= restored_for_b4 ||
++                !std::equal(ss.kept.seq().begin(), ss.kept.seq().end(), ids.begin()))
++                b4::Tape::fail("need greedy GEN with the exact restored IDs followed by a fresh suffix");
++            capture->begin(line, restored_for_b4);
+         }
+
+         const strata::poly::Stats before = engine.stats();
+@@ -1232,12 +1252,14 @@
+             r = ss.generate(
+                 ids, pictures, pad, turn_at, max_new, s, lines.stop,
+                 [&](int32_t t) {
++                    if (capture && first < 0) capture->finish();
+                     first = t;
+                     std::printf("T %d\n", (int) t);
+                     std::fflush(stdout);
+                 },
+                 [&](int64_t at, int64_t total, double ms, bool first) {
+                     if (first) {
++                        if (capture) capture->resumed(at);
+                         resume = at;
+                         std::printf("RESUME %lld\n", (long long) at);
+                     } else {
+@@ -1247,6 +1269,7 @@
+                     std::fflush(stdout);
+                 },
+                 slots.empty() ? nullptr : &between, pin_at, slots.empty() && public_end);
++            if (capture && !capture->complete()) b4::Tape::fail("GEN ended before its first token");
+             if (r.gave_way >= 0) {
+                 engine.copy_seq(0, gives_to + 1);
+                 slots[(size_t) gives_to] = Slot{};
+@@ -1254,6 +1277,7 @@
+                 std::printf("YIELDED %d %lld\n", gives_to, (long long) r.gave_way);
+             }
+         } catch (const std::exception& e) {
++            if (capture) throw;   // never continue a rejected diagnostic worker with partially evaluated state
+             if (failed) return 1;   // step() said ERR: the slots' sequences are in no known state
+             if (engine.dflash2_failed()) {
+                 std::fprintf(stderr, "strata-poly: DFlash2 device work failed: %s\n", e.what());
+@@ -1326,6 +1350,7 @@
+             saved = Clock::now();
+         }
+     }
++    if (tape && !tape->complete()) b4::Tape::fail("worker quit before a complete capture");
+     std::fprintf(stderr, "strata-poly: %lld of %lld prompt tokens were not read again (%.1f%%); %zu conversations "
+                          "parked in %zu MiB, %zu pushed out; %lld MiB of VRAM free at the end\n",
+                  ss.reused, ss.asked, ss.asked > 0 ? 100.0 * (double) ss.reused / (double) ss.asked : 0.0,
+@@ -1817,6 +1842,8 @@
+
+     std::unique_ptr<Engine> loaded;
+     try {
++        auto b4_tape = b4::Tape::open();
++        if (b4_tape && !want_serve) b4::Tape::fail("diagnostic requires --serve");
+         const Clock::time_point t0 = Clock::now();
+         loaded = Engine::open(o);
+         Engine& engine = *loaded;
+@@ -1915,7 +1942,7 @@
+         if (draft_max >= 0) ss.dflash2_most = 1 + std::min(draft_max, strata::spec::DraftPolicy::kMaxT - 1);
+         int rc = 0;
+         if (want_serve) {
+-            rc = serve(ss, want_disk_sessions);
++            rc = serve(ss, want_disk_sessions, b4_tape.get());
+         } else if ((long long) ids.size() + max_new > engine.max_context()) {
+             throw std::runtime_error("the prompt and --max-new together exceed --max-context");
+         } else if (check > 0) {

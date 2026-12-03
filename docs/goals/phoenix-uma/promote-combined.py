@@ -14,6 +14,9 @@ def sha(path):
     with path.open('rb') as f: return hashlib.file_digest(f, 'sha256').hexdigest()
 
 c = load(cfg); old = Path(c['exe']); digest = sha(elf)
+regression = g/'installed-128-reverse-02'
+if regression.exists() and digest == (regression/'binaries.sha').read_text().splitlines()[1].split()[0]:
+    assert all(t['success'] for t in load(regression/'Helastic/receipts.json')), 'rejected at 128K; leave the combined profile opt-in'
 assert sha(old) == '0984ac4b2a83dd6674c0ccf39cba82aed2d42f8ba110722b7f45f964e93da758'
 assert c == load(old.with_name('profile.json')) and '--cpu-share' not in c['args']
 for name, mode in [('elastic-live-03','grant'),('elastic-live-idle-04','grant'),('elastic-live-floor-03','zero')]:

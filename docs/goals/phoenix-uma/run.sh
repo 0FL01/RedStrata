@@ -78,6 +78,10 @@ PY
         b4-state|b4-state-quarter) # SAVE contains the prompt, not the sampled first output.
             split=(); if [[ $kind == b4-state-quarter ]]; then split=(--cpu-share 0.25); fi
             cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$G/b4-inputs-01/cpp.ids" "$out/$leg" --context 200000 --restore "$G/deep-198-receipt/A/near198k/save.sve" --prefix 198000 --outputs 1 --save --engine-extra "${split[@]}" --vram-reserve-mib 3474 --eos-ids 200006 --hot-cache --conversation-cache-mib 4096 --conversation-cache-slots 6 --conversation-cache-l2-mib 1536 --conversation-cache-min-free-mib 6144 --prompt-cache 8 --swa-delta-every 256);;
+        b4-cal) # Independent documentation input, not a held-out tool task or its route/answer tape.
+            n=${PHOENIX_CAL_ROWS:?}; [[ $n =~ ^[0-9]+$ ]] && (( n>=32 && n<=256 )) || exit 2
+            export STRATA_B4_PREFILL_RECORD="$out/$leg.tsv"; unset STRATA_B4_PREFILL_REPLAY
+            cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit "$((63488+n+1))" --outputs 1 --engine-extra --vram-reserve-mib 3474);;
         park198|live-park198)
             prep=$G/deep-198-receipt/A; budget=4096; l2=1536
             if [[ $leg == *big* ]]; then budget=6144; l2=4096; fi
