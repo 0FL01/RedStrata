@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from compare import (LAB_PROFILES, LOOPBACK, add_polaris_options, check_polaris_options,
-                     clean_env, polaris_cmd, polaris_settings, write_receipt)
+                     clean_env, polaris_cmd, polaris_settings, ranked_hot, write_receipt)
 
 
 def main():
@@ -17,11 +17,14 @@ def main():
     add_polaris_options(ap)
     a = ap.parse_args()
     check_polaris_options(ap, a)
+    if a.seed_profile and a.profile != 'structured':
+        ap.error('--seed-profile needs --profile structured')
     if not a.name or a.name in {'.', '..'} or Path(a.name).name != a.name:
         ap.error('name must be a single directory name')
 
     try:
-        args = json.loads(a.config.read_text())['args']
+        cfg = json.loads(a.config.read_text())
+        args = cfg['args']
         model = Path(args[args.index('--model') + 1]).expanduser().resolve()
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         ap.error('could not read --model from the installed config')
@@ -29,14 +32,15 @@ def main():
         ap.error(f'target GGUF is not a local file: {model}')
 
     run = a.run.resolve()
-    cmd = polaris_cmd(run, True, model, a.port, a.cache_mib, profile=a.profile, draft_k=a.draft_k)
-    cmd += ['--alias', 'polaris-lab', '--jinja', '--no-ui']
-    if not Path(cmd[0]).is_file() or not os.access(cmd[0], os.X_OK):
-        ap.error(f'build the separate lab binary first: {cmd[0]}')
-
+    exe = run / 'lab-build/bin/llama-server'
+    if not exe.is_file() or not os.access(exe, os.X_OK):
+        ap.error(f'build the separate lab binary first: {exe}')
     os.umask(0o077)
     out = run / a.name
     out.mkdir()
+    cmd = polaris_cmd(run, True, model, a.port, a.cache_mib, profile=a.profile, draft_k=a.draft_k,
+                      hot=ranked_hot(cfg, out) if a.seed_profile else None)
+    cmd += ['--alias', 'polaris-lab', '--jinja', '--no-ui']
     settings = polaris_settings(a.profile)
     env = clean_env() | settings
     write_receipt(out, cmd, settings)

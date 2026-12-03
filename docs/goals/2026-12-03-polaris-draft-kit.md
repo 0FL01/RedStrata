@@ -157,6 +157,22 @@ All eight requests validated. Visible content byte-identical across engines; on 
 
 Morning desktop: **6500 MiB** cache hit the guard at **1307 MiB free** during chat, vs 1789 MiB minimum in the overnight direct run. Retried at **5900 MiB**, minimum 1753 and 1779 MiB on the two completed natural-API series; that is the structured launcher's default. Do not turn down the guard. The other profile (`lab`) retains the predictor and K≤4 at 6000 MiB. Both use a separate loopback server and leave production alone.
 
+### Fix the first request rather than hiding it
+
+The resize policy started the **132-token first prompt** with the expert banks released. With op offload disabled its large graph had 98 splits and could not use the GPU hot spare. For this short-input workload, keep the banks allocated and split the prompt into ubatches of at most 32 (the non-resizing donor's hot-spare limit). This lets the GPU use its resident experts **on the first ubatch**. Read the installed PolyStrata layer/expert/count file and rank the *physical* experts once at startup. No conversion of GGUF weights, changes to scores or learned predictor. Later swaps still use the donor's normal route history.
+
+| First 20-record conversion; all 323 output IDs identical | TTFT, s | Decode ID/s | Time to correct, s |
+|---|---:|---:|---:|
+| Production HIP | 1.16 | 52.18 | 7.33 |
+| 5900 MiB K≤6, original resize | 4.81 | 69.35 | 9.46 |
+| Fixed banks, `-ub 32`, no seed | 4.03 | 75.03 | 8.33 |
+| Fixed banks, `-ub 32`, native counts | 1.75 | 78.15 | **5.87** |
+| Release + op offload + phase aliases | 3.36 | 52.82 | 9.45 |
+
+With/without the seed the 49 verify rounds each yielded 6.59 positions. Target `process` **81.51 → 78.11 ms/round**; the bigger difference was prompt latency. The hot-spare small-ubatch hit rate for the two-request session rose **78.43 → 87.72%**, uploads fell **11,323 → 5,751 MiB**. The checked-in `--structured --seed-profile` repeat finished in **5.97 s**, 76.59 ID/s, TTFT 1.77 s. Receipts `cold-{resize,fixed,seed,release,prod}`, `direct-seed`. Times start at request submission on a loaded but not yet used worker.
+
+**Same natural API, same two orders, seeded worker.** All four answers passed the strict JSON checks. Against the production rows above: twenty first **17.18 → 10.58 s**, held-out second **14.33 → 10.85 s**; held-out first **14.99 → 11.99 s**, twenty second **16.34 → 12.17 s**. First nonempty SSE text after 1.52–2.24 s. The first 20-record response emitted **611** tokens vs production's **814**, with identical visible JSON; that 6.60 s win is not a same-trajectory decode speedup. The other order used 814 on both arms. Loading the seeded worker to health took **3.95–4.01 s**, vs 2.01–2.26 s for production text-only. Receipts `api-seed-e/f`. This is a separate **opt-in** recipe for short structured requests, not a 200K server.
+
 ### Replay
 
 From the engine checkout, with `$R` and the kit as above, production service inactive, run **one arm at a time**. Use fresh output names on a repeat. The [runner](polaris-draft-kit/compare.py) copies the expert profile, binds only to localhost, saves the actual input/output IDs and separates the first-token latency. It does not install a server.

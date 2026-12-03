@@ -40,7 +40,7 @@ CONVERT_PROMPT = (
 CONVERT_EOG = re.compile(r'<\|end_message\|>|<\|content_model_end_sampling\|>')
 
 
-def polaris_cmd(run, kit, model, port, cache=None, *, profile=None, draft_k=None):
+def polaris_cmd(run, kit, model, port, cache=None, *, profile=None, draft_k=None, hot=None):
     files = run / 'kit'
     default_cache, default_k = LAB_PROFILES[profile] if profile else (4600, 4)
     cache = default_cache if cache is None else cache
@@ -48,8 +48,9 @@ def polaris_cmd(run, kit, model, port, cache=None, *, profile=None, draft_k=None
     build = 'lab-build' if profile else 'build'
     cmd = [run/build/'bin/llama-server', '-m', model, '--host', LOOPBACK, '--port', str(port),
            '--device', 'Vulkan0', '-ngl', '99', '-ot', '_exps=CPU', '-t', '6', '-c', '4096', '-np', '1',
-           '-b', '512', '-ub', '512', '--no-warmup', '--moe-cache-mode', 'hot-spare', '--moe-cache-resize',
-           '--moe-cache-mib', str(cache), '--moe-cache-batch', '512']
+           '-b', '512', '-ub', '32' if hot else '512', '--no-warmup', '--moe-cache-mode', 'hot-spare',
+           '--moe-cache-mib', str(cache)]
+    cmd += ['--moe-cache-hot', hot] if hot else ['--moe-cache-resize', '--moe-cache-batch', '512']
     if profile != 'structured':
         cmd += ['--moe-cache-predictor', files/'inkling2-pred-v5.moepred', '--moe-cache-predictor-start',
                 files/'inkling2-start-v5.moepred', '--moe-cache-predictor-device', 'Vulkan0']
@@ -87,6 +88,30 @@ def add_polaris_options(ap):
     ap.add_argument('--port', type=int, default=17867)
     ap.add_argument('--cache-mib', type=int)
     ap.add_argument('--draft-k', type=int, choices=range(1, 8), help='override the profile\'s draft cap')
+    ap.add_argument('--seed-profile', action='store_true', help='structured kit only: seed fixed banks from the installed Inkling expert counts')
+
+
+def ranked_hot(cfg, out):
+    """Translate the native physical layer/expert/count list; never open the original for writing."""
+    args = cfg['args']
+    if '--expert-profile' not in args:
+        raise ValueError('--seed-profile needs a configured native --expert-profile')
+    path = Path(cfg['cwd']) / args[args.index('--expert-profile') + 1]
+    rows = {}
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        layer, expert, count = map(int, line.split())
+        if not (0 <= layer < 24 and 0 <= expert < 128 and count >= 0) or (layer, expert) in rows:
+            raise ValueError(f'not an Inkling-2-Mini physical expert profile: {path}')
+        rows[layer, expert] = count
+    if not any(rows.values()):
+        raise ValueError(f'no measured expert counts in {path}')
+    hot = out / 'ranked-hot.txt'
+    with hot.open('x') as f:
+        for layer, expert in sorted(rows, key=rows.get, reverse=True):
+            f.write(f'{layer} {expert}\n')
+    return hot
 
 
 def check_polaris_options(ap, a):
@@ -140,6 +165,8 @@ def main():
         ap.error('--lab needs the kit arm')
     if a.structured and a.arm == 'plain':
         ap.error('--structured needs the prod or kit arm')
+    if a.seed_profile and not (a.structured and a.arm == 'kit'):
+        ap.error('--seed-profile needs the structured kit arm')
 
     sys.path.insert(0, str(ROOT))
     from serve.frontend import ChatTemplate
@@ -170,7 +197,7 @@ def main():
         profile = 'structured' if a.structured else 'lab' if a.lab else None
         settings = polaris_settings(profile)
         cmd = polaris_cmd(run, a.arm == 'kit', args[args.index('--model')+1], a.port, a.cache_mib,
-                          profile=profile, draft_k=a.draft_k)
+                          profile=profile, draft_k=a.draft_k, hot=ranked_hot(cfg, out) if a.seed_profile else None)
     env.update(settings)
     url = f'http://{LOOPBACK}:{a.port}'
     open_local = build_opener(ProxyHandler({})).open

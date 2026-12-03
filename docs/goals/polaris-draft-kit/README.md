@@ -78,6 +78,8 @@ flock -x "$LOCK" python3 rdna2-rnd/scripts/run_guarded.py --output "$R/g-recipe-
 
 `convert.json` keeps the prompt and output IDs, decoded text and request timings. `time_to_correct_s` is the elapsed time from request submission through the terminal response, excluding server startup. It is `null` and the command exits nonzero if the decoded JSON fails validation. The check compares all 20 objects in order, ignoring JSON whitespace and the trailing Inkling end controls. The cap is 500 generated IDs at temperature 0 and seed 42.
 
+For short structured inputs on the measured host, add **`--seed-profile`** to the structured kit screen or launcher. It reads the 24-layer Inkling native `--expert-profile` from the installed config, writes ranked `layer expert` pairs under the new result directory, and passes those to the donor at startup. Fixed banks with `-ub 32` keep the hot experts available during the first prompt. The source profile is never updated. Without a populated native profile use the unseeded variant; do not substitute a profile from another model. The two variants differ most on the first request.
+
 ## Run a local lab server
 
 `launch.py` serves multiple requests on `127.0.0.1:17867` using `$R/lab-build/bin/llama-server`. Its named default, `--profile lab`, uses 6000 MiB, the trained expert predictor and K4. Choose `--profile structured` for the same no-predictor K6 settings as the structured screen. `--draft-k` and `--port` can be set explicitly. Release the production GPU allocation first, use a fresh name, and run from the PolyStrata root:
@@ -86,7 +88,7 @@ flock -x "$LOCK" python3 rdna2-rnd/scripts/run_guarded.py --output "$R/g-recipe-
 LOCK=${LOCK:-"$R/gpu.lock"}
 flock -x "$LOCK" python3 rdna2-rnd/scripts/run_guarded.py --output "$R/g-serve-structured" -- \
   timeout --preserve-status --signal=TERM --kill-after=20s 15m \
-  python3 -B docs/goals/polaris-draft-kit/launch.py "$R" serve-structured --profile structured
+  python3 -B docs/goals/polaris-draft-kit/launch.py "$R" serve-structured --profile structured --seed-profile
 ```
 
 While it is running, check readiness and send several independent requests from another terminal:
