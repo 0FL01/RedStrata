@@ -21,7 +21,10 @@ p.add_argument('--trace', action='store_true')
 p.add_argument('--bin')
 p.add_argument('--fixed', action='store_true', help='arithmetic witness only, not production placement')
 p.add_argument('--save', action='store_true', help='canonical state after the last request, outside timings')
+p.add_argument('--memory', action='store_true', help='snapshot worker and host memory after each request (untraced)')
 args = p.parse_args()
+if args.memory and args.trace:
+    p.error('--memory needs the worker PID, not the trace wrapper')
 r = Path(os.environ['R']); g = r / 'phoenix-uma-native'
 base, folder = {'64': (65536, '64k'), '128': (131072, '128k'), '198': (198000, 'near198k')}[args.depth]
 src = g / f'deep-{args.depth}-receipt' / 'A'
@@ -67,6 +70,13 @@ with (args.out/'stderr').open('w') as err, (args.out/'rows.jsonl').open('w', buf
                         prefill_ms=float(done[3]), ttft_ms=(ts[0]-t0)*1000, decode_ms=float(done[4]),
                         p50_ms=statistics.median(gaps) if gaps else None,
                         p90_ms=sorted(gaps)[math.ceil(.9*len(gaps))-1] if gaps else None))+'\n')
+            if args.memory:
+                def sample(path, keys):
+                    return {k:int(v.split()[0]) for k,v in (line.split(':',1) for line in Path(path).read_text().splitlines())
+                            if k in keys}
+                with (args.out/'memory.jsonl').open('a') as mem:
+                    mem.write(json.dumps(dict(history=history,host_kib=sample('/proc/meminfo',{'MemAvailable','SwapFree'}),
+                                  worker_kib=sample(f'/proc/{proc.pid}/status',{'RssAnon','RssFile','RssShmem','VmRSS','VmHWM'})))+'\n')
         if args.save:
             send(f'SAVE {(args.out/"tip.sve").resolve()}'); saved, _, _ = until('SAVED')
             assert int(saved[1]) == len(ids) + args.last_outputs - 1, saved

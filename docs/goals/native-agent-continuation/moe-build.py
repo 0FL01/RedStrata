@@ -66,6 +66,15 @@ elif len(sys.argv)>3 and sys.argv[3]=='merge':
         }
         std::fprintf(stderr,"MERGE %zu/%zu\\n",calls,spans.size());
     } else for (size_t i = 0; i < n; ++i) expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);''')
+elif len(sys.argv)>3 and sys.argv[3]=='headroom':
+    change('    for (size_t i = 0; i < n; ++i) expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);', '''    // Private screen: defer only the unpinned clean file mappings of resident experts, not h_res_,
+    // decode leases, cache spill, or any of the pressure/fault accounting.
+    const size_t avail = uma_lifecycle_ ? ram_available() : 0;
+    const bool defer = std::getenv("PHX_TRIM_HEADROOM") && answered && uma_lifecycle_ && !pool_ &&
+                       opt_.ram_experts_mib < 0 && !opt_.lock_experts &&
+                       avail >= (size_t{12} << 30);
+    std::fprintf(stderr,"HEADROOM %zu defer=%d\\n",avail>>20,defer);
+    if (!defer) for (size_t i = 0; i < n; ++i) expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);''')
 elif len(sys.argv)>3 and sys.argv[3]=='cohort':
     change('        d_ = fbuf((size_t) card_rows() * n_embd_);', '''        d_ = fbuf((size_t) std::max(card_rows(), phoenix_micro_moe_ ? kCpuRows * kMaxUsed : 0) * n_embd_);''')
     change('''            ScaledRows sum{};
