@@ -886,6 +886,10 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 - `public-reach-01` on clean combined gfx1103 build tagged only a single public end. Branch restored **65,696→65,730**, read **51→17** with equal 16 output IDs, no eviction and TTFT **1.712→1.052 s**. This follows the earlier public mark pruning result; it is a native synthetic quota/tape witness, not a fresh 12K reuse or an HTTP grade. [New checkpoint](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
 
+### H-phoenix-cache-only-982 — qualify the short-tool return separately
+
+- 780M/ROCm 7.13, installed adaptive D2 ELF (unchanged), actual OpenCode with 16K A and 2 GiB background proxy. On threshold-only 1024/982/982/1024 ABBA all reads/long returns passed. Short return reuse **0/987/1007/0** and prefill **5.254/1.121/1.113/5.219 s**; short task **20.68→16.33 s** mean, total **107.42→102.34 s** mean. Keep host floor, quota and engine path. This authentic workload does not use a frozen prompt/answer tape; do not claim cross-policy canonical ID parity or generalize the effect to 0K, where the fixture found a different shared prefix and no benefit. [Exact cache cause and client results](2026-12-03-native-agent-continuation.md#short-cache-miss).
+
 ### H-phoenix-model-free-alloc — a verifier-loaded W1 can already be different
 
 - `suffix-price-01`: no model drafter, growing Q8, adaptive D2 at 65,536+24, 96 output IDs. Loading W4 changed 2337/735 resident/mapped to 2335/737 before first decode. With zero paid rounds, greedy still matched but same-seed sampled first changed at ID 78. A matched-allocation verifier cost may still be useful, but cannot claim to preserve installed D2 merely because no guess ran. [Control and interpretation](2026-12-03-native-agent-continuation.md#no-drafter-verifier-allocation-is-a-policy-change).
