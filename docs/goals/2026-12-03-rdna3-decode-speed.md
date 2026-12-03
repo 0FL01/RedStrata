@@ -89,7 +89,7 @@ the token is ≥ 3 ms faster (shares shift).
 
 | # | Lever | Evidence so far | EST ms/token | First falsifiable step | Kill if |
 |---|---|---|---:|---|---|
-| L1 | BF16 storage of BF16-exact router and loop controllers (`gemv_rows*`, `control_out*`) | 100.00% BF16-exact; leaf bitwise, 16.9→9.8 / 15.3→9.4 / 25.2→9.6 µs | **2.4** | load-time exactness check + BF16 variants; 4K ABBA | E2E < 1.0 ms or any ID differs |
+| L1 | BF16 storage of BF16-exact router and loop controllers (`gemv_rows*`, `control_out*`) | **Shipped opt-in** `STRATA_PHOENIX_BF16_EXACT=1`: 4K p50 50.30/50.41→48.47/48.41 ms, 64K 66.00/66.27→64.42/64.35 ms; IDs, top-8 probs and full 4K SAVE equal | 1.9 (4K) / 1.75 (64K) measured | near-cap pair | — |
 | L2 | Streaming persistent IQ4_NL down slots (contiguous expert ranges, long b128 streams, stock per-row lane/tree) | load-only 154→128 µs dev, 190→139 map | **1.2** | exact leaf vs `iq4nl_ragged_slots<1,4>` on real bytes, dev + map | leaf < 8% on dev |
 | L3 | Same streaming core for IQ2/IQ3/IQ1 gate/up, then the exact 4-row lane packing (152 vs 194 µs hot) | stock 270 vs streaming 174 vs hot ALU 194 µs; packing alone loses cold | **2–3** | IQ3_XXS first (14 calls/token) | IQ3_XXS leaf < 10% cold |
 | L4 | Dense MMVQ: IQ4_XS (43 GB/s), Q5_K (63 GB/s) incl. the 4.2 ms head | per-call bytes in trace | **~1.5** | leaf per format against streaming reads | < 0.5 ms total |
@@ -103,20 +103,18 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 ## Current Checkpoint
 
 - Closes: R4 (L1), progress on R1/R2.
-- Smallest next action: L1. At load, verify the 120 controller/router tensors are BF16-exact and keep a BF16
-  copy behind `STRATA_PHOENIX_BF16_CONTROL=1` (gfx1103 only); add BF16-weight variants of `gemv_rows_body`
-  and `control_out_body` with the same float order; extend a parity test to compare F32 vs BF16 outputs
-  bitwise; 4K ABBA plus 8K/64K ID checks.
-- Expected evidence: p50 −1.5 to −2.4 ms at 4K, identical IDs.
-- Stop or replan if: the E2E gain is under 1 ms (the controllers are then hidden behind something else:
-  reprofile before L2).
+- Smallest next action: reprofile with L1 on, then L2/L3 (routed expert request locality: request geometry,
+  coalescing, TLB locality, workgroup scheduling, outstanding requests, contiguous streams, device vs registered
+  backing) on real weights and routed distributions, each against stock and the load-only ceiling.
+- Expected evidence: a slot kernel within ~10% of streaming reads on real routes, then 4K/64K ABBA.
+- Stop or replan if: no variant beats stock by ≥8% on the cold leaf for down or IQ3_XXS gate/up.
 
 ## Current State
 
-- Resolved: RECON complete; baseline 19.39–19.61 tok/s, p50 50.2–50.6 ms at 4K; 64K traced 66.7 ms.
-- Last relevant evidence: `traces/base4k`, `traces/base64k`, leaf receipts in the RECON.
+- Resolved: RECON; L1 opt-in (−1.9 ms at 4K, −1.75 ms at 64K, exact). R1 needs ≤45.0 ms: ~3.4 ms to go.
+- Last relevant evidence: `runs/l1-4096-*`, `runs/l1-65536-*`, `runs/l1-save-*` on phoenix-nxm.
 - Blocker: none.
-- Next: L1.
+- Next: reprofile on L1, then L2/L3.
 
 ## Material Decisions
 
@@ -124,6 +122,16 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 - 2026-12-03: exact-only scope; policy levers (speculation, KV/weight precision, skipping) excluded.
 
 ## Checkpoint History
+
+- 2026-12-03: L1. Router + 96 controller tensors kept as BF16-exact halves (168 tensors, 67.5 MiB). Kernel parity
+  test 60/60 bitwise (`poly_f32_halves_test`); default-path float kernels compile to identical gfx1103
+  instructions (segment kernels differ only in three kernel-argument offsets). Matched-placement ABBA (2670/3072
+  experts): 4K p50 **50.30/50.41 → 48.47/48.41 ms**, p90 50.69/50.91 → 48.81/48.87; 64K **66.00/66.27 →
+  64.42/64.35 ms**; all 128/32 IDs and the 64K top-8 probabilities equal; 4K canonical SAVE after 64 IDs
+  byte-identical (165,293,092 bytes). Review found that freeing the arena can move experts (CPU→GPU changes
+  bits): `=1` now holds the saved bytes out of placement, `=2` releases them. Bit audit of all other tensors:
+  float tensors use 5-bit exponent spans and full 7-bit mantissas (13-bit exact packing, ≤0.5 ms bound), no
+  zero blocks or scales in any quantized format; nothing else worth an exact repacking now.
 
 - 2026-12-03: RECON. Ceiling 89.6 GB/s; 4K floor ~35 ms vs 50.2 ms measured. Leaks ranked: expert slots
   ~5.4 ms, F32 controllers 2.4 ms (exact fix), dense ~1.5–2 ms, tiny kernels + idle ~2–4 ms, attention 1 ms

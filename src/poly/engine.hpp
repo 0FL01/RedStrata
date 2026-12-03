@@ -647,7 +647,9 @@ protected:
     float* pass_rows(int n);
     /// kGuessMat: quantized again to Q4_0, for a matrix only guesses are made with: a guess is checked, so a less
     /// exact one costs a wrong guess now and then and no token.
-    enum Want { kF32, kFloatMat, kAnyMat, kGuessMat };
+    /// kF32Exact16 / kMatExact16: as kF32 / kAnyMat, but an F32 tensor with every value exact in BF16 is kept as
+    /// kTypeF32H when f32_halves_ is set (half the bytes, the same floats).
+    enum Want { kF32, kFloatMat, kAnyMat, kGuessMat, kF32Exact16, kMatExact16 };
     Dev upload(const TensorInfo* t, const std::string& name, int64_t n_in, int64_t n_out, Want want,
                float (*fix)(float) = nullptr);
     Dev upload_as(const TensorInfo* t, const std::string& name, int64_t n_in, int64_t n_out, Want want,
@@ -1016,6 +1018,10 @@ protected:
                                 ///< the host its copies itself in its gemv's launch - the scores to h_rl_, the
                                 ///< experts' input row to h_x_ (router_scores()) - and moe_router() launches no
                                 ///< copy2 for them.  One token at a time only.
+    bool f32_halves_ = false;   ///< STRATA_PHOENIX_BF16_EXACT (Inkling's load_geometry()): see kTypeF32H
+    size_t f32_halves_n_ = 0, f32_halves_saved_ = 0;   ///< tensors kept so and the arena bytes that saved
+    bool f32_halves_release_ = false;   ///< =2: the saved bytes go to experts; =1 holds them (placement_free())
+    size_t f32_halves_hold_ = 0;        ///< arena bytes placement_free() keeps out, so placement is the F32 run's
     bool route_dual_done_ = false;   ///< router_scores() took that path for the call under way
     float* wf_ = nullptr;      ///< the largest BF16 matrix as floats: lin() multiplies a prompt batch by cuBLAS
     size_t bf16_max_ = 0;      ///< that matrix's values

@@ -20,6 +20,10 @@
 namespace strata::poly {
 
 constexpr uint32_t kTypeF32 = 0, kTypeBF16 = 30;
+// F32 weights whose every value is exact in BF16, kept as their upper 16 bits (STRATA_PHOENIX_BF16_EXACT).
+// Not a GGML type: only the F32 products (lin_raw, Inkling's controls and router) read it, widening each
+// weight back to its float, so the results are the F32 path's to the bit.
+constexpr uint32_t kTypeF32H = 0xF32B;
 constexpr int kMaxUsed = 32;
 constexpr int kSumRows = 32;        // routed experts one launch adds into their tokens' rows (ScaledRows)
 constexpr int kSlots = 32;          // the most cached experts one launch multiplies (kernels::MmvqSlots), = kSumRows:

@@ -13,6 +13,7 @@
 #include "strata/kernels/native_mmvq.hpp"
 
 #include <cuda_fp16.h>
+#include <type_traits>
 #include "ggml.h"
 
 #include <algorithm>
@@ -484,22 +485,33 @@ struct Control3 {
     const float* gain[3];
     const float* forget[3];
     const float* rank[3];
+    const uint16_t* gain_h[3];     // instead of gain/forget: BF16-exact halves (STRATA_PHOENIX_BF16_EXACT)
+    const uint16_t* forget_h[3];
 };
 __global__ void control_in3_kernel(const float* bank0, const float* bank1, Control3 c) {
     const int s = blockIdx.y;
     control_in_row(bank0, bank1, c.query[s], c.cur[s], c.msg[s], c.pair[s], (size_t) blockIdx.x * kRowWidth);
 }
 
+// Four weights: floats, or the upper halves of BF16-exact floats (STRATA_PHOENIX_BF16_EXACT), the same values.
+__device__ __forceinline__ float4 ctl4(const float* p, int i) { return reinterpret_cast<const float4*>(p)[i]; }
+__device__ __forceinline__ float4 ctl4(const uint16_t* p, int i) {
+    const uint2 h = reinterpret_cast<const uint2*>(p)[i];
+    return make_float4(__uint_as_float(h.x << 16), __uint_as_float(h.x & 0xffff0000u), __uint_as_float(h.y << 16),
+                       __uint_as_float(h.y & 0xffff0000u));
+}
+
 // The third: the gain and the forget gate of each value from the rank, eight lanes an output, applied to the stream.
-__device__ __forceinline__ void control_out_body(const float* gain, const float* forget, const float* rank,
+template <typename W>
+__device__ __forceinline__ void control_out_body(const W* gain, const W* forget, const float* rank,
                                                  const float* msg, float* cur, int ranks) {
     const int lane = threadIdx.x % 8, o = blockIdx.x * 32 + threadIdx.x / 8, t = blockIdx.y;
-    const float4* g = reinterpret_cast<const float4*>(gain + (size_t) o * ranks);
-    const float4* f = reinterpret_cast<const float4*>(forget + (size_t) o * ranks);
+    const W* g = gain + (size_t) o * ranks;
+    const W* f = forget + (size_t) o * ranks;
     const float4* r = reinterpret_cast<const float4*>(rank + (size_t) t * ranks);
     float ga = 0.f, fa = 0.f;
     for (int i = lane; i < ranks / 4; i += 8) {
-        const float4 a = g[i], b = f[i], x = r[i];
+        const float4 a = ctl4(g, i), b = ctl4(f, i), x = r[i];
         ga += a.x * x.x + a.y * x.y + a.z * x.z + a.w * x.w;
         fa += b.x * x.x + b.y * x.y + b.z * x.z + b.w * x.w;
     }
@@ -514,14 +526,17 @@ __device__ __forceinline__ void control_out_body(const float* gain, const float*
     }
 }
 
-__global__ void __launch_bounds__(256) control_out_kernel(const float* gain, const float* forget, const float* rank,
+template <typename W>
+__global__ void __launch_bounds__(256) control_out_kernel(const W* gain, const W* forget, const float* rank,
                                                           const float* msg, float* cur, int ranks) {
-    control_out_body(gain, forget, rank, msg, cur, ranks);
+    control_out_body<W>(gain, forget, rank, msg, cur, ranks);
 }
 
+template <typename W>
 __global__ void __launch_bounds__(256) control_out3_kernel(Control3 c, int ranks) {
     const int s = blockIdx.z;
-    control_out_body(c.gain[s], c.forget[s], c.rank[s], c.msg[s], c.cur[s], ranks);
+    if constexpr (std::is_same_v<W, float>) control_out_body<W>(c.gain[s], c.forget[s], c.rank[s], c.msg[s], c.cur[s], ranks);
+    else control_out_body<W>(c.gain_h[s], c.forget_h[s], c.rank[s], c.msg[s], c.cur[s], ranks);
 }
 
 }  // namespace
@@ -724,6 +739,15 @@ void Inkling2::load_geometry() {
                    stderr);
     if (!q8() && opt_.kv_format != KvFmt::kFp16)
         throw std::runtime_error("Inkling-2-Mini supports Q8_0 or FP16 KV");
+    // Measured on the 12-CU Phoenix APU only (docs/goals/rdna3-decode-speed): the router and loop controllers are
+    // F32 tensors whose values are all exact BF16; half the bytes, the same floats and the same sums.
+    // =1 holds the saved arena out of expert placement (the F32 run's placement), =2 gives it to the cache.
+    // The halves kernels match the F32 ones in the default -O3 build; -ffast-math may reorder them differently.
+    if (const char* v = std::getenv("STRATA_PHOENIX_BF16_EXACT"); phoenix && decode_ && v && (!std::strcmp(v, "1") ||
+                                                                                          !std::strcmp(v, "2"))) {
+        f32_halves_ = true;
+        f32_halves_release_ = v[0] == '2';
+    }
     k256_ = kv_switch("STRATA_INKLING_K256");
     v4_ = kv_switch("STRATA_INKLING_V4");
     v4_scalar_ = v4_ && kv_switch("STRATA_INKLING_V4_SCALAR");
@@ -998,9 +1022,10 @@ void Inkling2::load_layer(int il) {
         if (loop_layout_) b.message_query = part("loop_msg_query.weight", kWidth, 4);
         for (int i = 0; i < 4; ++i) {
             const std::string pre = std::string("loop_") + (loop_layout_ ? loop_streams[i] : streams[i]);
-            b.control[i] = {part((pre + "_down.weight").c_str(), 2 * kWidth, kRank),
-                            part((pre + "_gain.weight").c_str(), kRank, kWidth),
-                            part((pre + "_forget.weight").c_str(), kRank, kWidth)};
+            const Want want = f32_halves_ ? kF32Exact16 : kF32;
+            b.control[i] = {part((pre + "_down.weight").c_str(), 2 * kWidth, kRank, want),
+                            part((pre + "_gain.weight").c_str(), kRank, kWidth, want),
+                            part((pre + "_forget.weight").c_str(), kRank, kWidth, want)};
         }
     }
 }
@@ -2123,8 +2148,14 @@ void Inkling2::control(const Block& b, int il, int stream, float* in, int n) {
     if (fused(n) && c.gain.type == kTypeF32 && c.forget.type == kTypeF32 && c.gain.scale == 1.f &&
         c.forget.scale == 1.f) {
         lin(c.down, pair_, rank_, n);
-        control_out_kernel<<<dim3(kWidth / 32, n), 256, 0, cs(st_)>>>(fp(c.gain), fp(c.forget), rank_, msg_, in,
-                                                                      kRank);
+        control_out_kernel<float><<<dim3(kWidth / 32, n), 256, 0, cs(st_)>>>(fp(c.gain), fp(c.forget), rank_, msg_, in,
+                                                                             kRank);
+        return;
+    }
+    if (fused(n) && c.gain.type == kTypeF32H && c.forget.type == kTypeF32H) {
+        lin(c.down, pair_, rank_, n);
+        control_out_kernel<uint16_t><<<dim3(kWidth / 32, n), 256, 0, cs(st_)>>>(
+            (const uint16_t*) c.gain.p, (const uint16_t*) c.forget.p, rank_, msg_, in, kRank);
         return;
     }
     lin(c.down, pair_, rank_, n);
@@ -2140,9 +2171,12 @@ void Inkling2::control(const Block& b, int il, int stream, float* in, int n) {
 // is not the F32 products control() fuses).
 bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const Dev* const* norm) {
     if (!fused(n) || il == 0 || !s3in_ || depth_n_ + 1 > 5) return false;
+    // all nine control matrices F32, or all nine BF16-exact halves (kTypeF32H)
+    const bool halves = loop && b.control[0].down.type == kTypeF32H;
+    const uint32_t kind = halves ? kTypeF32H : kTypeF32;
     if (loop)
         for (const Control& c : {b.control[0], b.control[1], b.control[2]})
-            if (c.down.type != kTypeF32 || c.down.scale != 1.f || c.gain.type != kTypeF32 || c.forget.type != kTypeF32 ||
+            if (c.down.type != kind || c.down.scale != 1.f || c.gain.type != kind || c.forget.type != kind ||
                 c.gain.scale != 1.f || c.forget.scale != 1.f || c.down.n_in != 2 * kWidth || c.down.n_out != kRank)
                 return false;
     const size_t w = (size_t) n * kWidth;
@@ -2163,17 +2197,24 @@ bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const D
             c.cur[i] = s3cur_ + i * w;
             c.msg[i] = s3msg_ + i * w;
             c.pair[i] = s3pair_ + 2 * i * w;
-            c.gain[i] = fp(b.control[i].gain);
-            c.forget[i] = fp(b.control[i].forget);
+            if (halves) {
+                c.gain_h[i] = (const uint16_t*) b.control[i].gain.p;
+                c.forget_h[i] = (const uint16_t*) b.control[i].forget.p;
+                down.h[i] = (const uint16_t*) b.control[i].down.p;
+            } else {
+                c.gain[i] = fp(b.control[i].gain);
+                c.forget[i] = fp(b.control[i].forget);
+                down.w[i] = fp(b.control[i].down);
+            }
             c.rank[i] = s3rank_ + (size_t) i * n * kRank;
-            down.w[i] = fp(b.control[i].down);
             down.x[i] = c.pair[i];
             down.y[i] = s3rank_ + (size_t) i * n * kRank;
         }
         control_in3_kernel<<<dim3(n, 3), kThreads, 0, cs(st_)>>>(bank0_, bank1_, c);
         // lin(c.down, pair_, rank_, n) of each stream: gemv_f32_waves() with a row of outputs to its input
         gemv_f32_waves_segments(down, 3, 2 * kWidth, kRank, kRank, n, st_);
-        control_out3_kernel<<<dim3(kWidth / 32, n, 3), 256, 0, cs(st_)>>>(c, kRank);
+        if (halves) control_out3_kernel<uint16_t><<<dim3(kWidth / 32, n, 3), 256, 0, cs(st_)>>>(c, kRank);
+        else control_out3_kernel<float><<<dim3(kWidth / 32, n, 3), 256, 0, cs(st_)>>>(c, kRank);
     }
     if (norm_q8_) {   // the three stream norms and their Q8_1 in one launch (s3in_ then already Q8_1 in s3q8_)
         kernels::NormQ8Row rs[3];

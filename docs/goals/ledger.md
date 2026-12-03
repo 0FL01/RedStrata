@@ -918,11 +918,12 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 ### H-phoenix-bf16-exact-controllers — store BF16-exact F32 weights at half the bytes
 
-- **Verdict:** partial; leaf-proven, E2E pending.
-- **Conditions:** GSQ-RCO-IQ3_S GGUF; Radeon 780M, TheRock 7.13, engine kernel shapes, 48 rotated weight copies.
-- **Result:** **MICRO** all 24 `ffn_gate_inp` and 96 `loop_*_ctrl_*` F32 tensors have zero low 16 bits in 100.00% of elements. BF16 storage with in-kernel widening and unchanged order: router 2304→128 **16.88→9.84 µs**, ctrl_down 4608→64 **15.34→9.36**, gain+forget 64→2304 **25.17→9.59** per stream, all bitwise equal. **EST** ~2.4 ms of a 50.2 ms token. `loop_msg_query`, `*_res_query`, `exp_probs_b` are not BF16-exact.
-- **Revisit:** check exactness per file at load; other quants of the model may store different bits.
-- **Evidence:** [decode RECON](rdna3-decode-speed/recon.md#loop-controllers-and-router-exact-bf16-storage).
+- **Verdict:** accepted opt-in (`STRATA_PHOENIX_BF16_EXACT=1`, 780M).
+- **Conditions:** GSQ-RCO-IQ3_S; Radeon 780M, TheRock 7.13, production env, matched placement (2670/3072 experts).
+- **Result:** **MICRO** all 24 `ffn_gate_inp` and 96 `loop_*_ctrl_*` F32 tensors have zero low 16 bits; leaf router 2304→128 **16.88→9.84 µs**, ctrl_down **15.34→9.36**, gain+forget **25.17→9.59** per stream, bitwise. **E2E** ABBA 4K p50 **50.30/50.41→48.47/48.41 ms**, 64K **66.00/66.27→64.42/64.35 ms**; equal IDs, top-8 probabilities and 4K SAVE bytes. Arena −67.5 MiB.
+- **Why:** these GEMVs are small and memory-bound; F32 rows of 64 values were also poorly coalesced in `control_out`.
+- **Revisit:** check exactness per file at load (done in code); `=2` gives the bytes to experts and can change placement and, with CPU experts, output bits. Other tensors: no further exact repacking above ~1%.
+- **Evidence:** [decode-speed goal](2026-12-03-rdna3-decode-speed.md#checkpoint-history).
 
 ### H-phoenix-slot-request-locality — cold expert slots need streams, not more parallel loads
 

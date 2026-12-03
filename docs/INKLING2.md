@@ -21,6 +21,12 @@ from registered GGUF pages. With `--expert-swaps 0`, `STRATA_RDNA3_UMA_LIFECYCLE
 experts evicted by KV growth and avoids copying already accessible experts back into slots.
 Moving an expert from CPU to GPU can change greedy output. Keep the prefill CPU-share setting
 with the result: [the Phoenix 198K tool grades](goals/2026-12-02-phoenix-native-uma.md) depended on it.
+`STRATA_PHOENIX_BF16_EXACT=1` (780M only, with `STRATA_INKLING_DECODE=1`) keeps the router and the loop
+controllers, F32 tensors whose every value is exact in BF16, as their upper 16 bits: 67.5 MiB less arena and
+the same floats and sums. At load each tensor is checked and kept as F32 if any value is not exact. `=1` holds
+the saved bytes out of expert placement, so experts land where they do without it; `=2` gives them to the cache,
+which can move experts and change output. Measured gains: [decode-speed goal](goals/2026-12-03-rdna3-decode-speed.md).
+
 `STRATA_RDNA3_UMA_PACK=1` is independent: on the 780M it can gather a whole mapped round into
 the existing prefill stage on the GPU. It does not choose experts, change MMQ layout or make
 an incompletely mapped round direct. Both additional switches are off unless requested.

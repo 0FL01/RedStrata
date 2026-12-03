@@ -1637,7 +1637,8 @@ void Engine::load_moe(int il, bool shared) {
     Layer& L = layers_[(size_t) il];
     auto mat = [&](const char* n, int64_t a, int64_t b) { return upload(tensor(il, n), blk(il, n), a, b, kAnyMat); };
     L.moe = true;
-    L.gate_inp = mat("ffn_gate_inp.weight", n_embd_, n_expert_);
+    L.gate_inp = upload(tensor(il, "ffn_gate_inp.weight"), blk(il, "ffn_gate_inp.weight"), n_embd_, n_expert_,
+                        f32_halves_ ? kMatExact16 : kAnyMat);
     if (shared) {
         L.sh_gate = mat("ffn_gate_shexp.weight", n_embd_, n_ff_shexp_);
         L.sh_up = mat("ffn_up_shexp.weight", n_embd_, n_ff_shexp_);
@@ -1878,6 +1879,26 @@ Dev Engine::upload_as(const TensorInfo* t, const std::string& name, int64_t n_in
                                  std::to_string(n_out) + "]");
     const size_t bytes = home(*t).payload(*t), count = (size_t) t->elements();
     if (dense_) uploaded_.emplace_back(home(*t).data(*t), bytes);
+    if (want == kF32Exact16 || want == kMatExact16) {
+        want = want == kF32Exact16 ? kF32 : kAnyMat;
+        bool exact = f32_halves_ && !fix && t->type == kTypeF32;
+        const auto* v = reinterpret_cast<const uint32_t*>(home(*t).data(*t));
+        for (size_t i = 0; exact && i < count; ++i) exact = (v[i] & 0xffffu) == 0;
+        if (exact) {
+            const size_t out = count * sizeof(uint16_t);
+            bf16_max_ = std::max(bf16_max_, count);   // lin_raw() widens it into wf_ for a prompt batch
+            const Dev d{dense_ ? dense_ + dense_at_ : nullptr, kTypeF32H, (int) n_in, (int) n_out};
+            dense_at_ += pad(out) + kTail;
+            if (!dense_) return d;
+            if (dense_at_ > dense_bytes_) throw std::logic_error("the dense arena is too small for " + t->name);
+            std::vector<uint16_t> h(count);
+            for (size_t i = 0; i < count; ++i) h[i] = (uint16_t) (v[i] >> 16);
+            h2d(d.p, h.data(), out);
+            ++f32_halves_n_;
+            f32_halves_saved_ += pad(bytes) - pad(out);   // the arena the F32 copy would have taken
+            return d;
+        }
+    }
     if (want == kGuessMat && !fix && n_in % ggml_blck_size(GGML_TYPE_Q4_0) == 0 &&
         ggml_get_type_traits((ggml_type) t->type)->to_float) {
         const size_t row = ggml_row_size(GGML_TYPE_Q4_0, n_in), out = row * (size_t) n_out;
@@ -2432,6 +2453,7 @@ size_t Engine::charged_rows() const {
 }
 
 size_t Engine::placement_free(size_t free, int64_t cover_rows) const {
+    free = free > f32_halves_hold_ ? free - f32_halves_hold_ : 0;   // STRATA_PHOENIX_BF16_EXACT=1
     if (fund_experts_) return free;
     const size_t saved = kv_headroom_bytes() + kv_codec_saved_bytes(cover_rows < 0 ? kv_rows_ : cover_rows);
     return free > saved ? free - saved : 0;
@@ -3145,7 +3167,16 @@ void Engine::load(const Options& o) {
             output_.n_out = n_vocab_;  // padded rows are not tokens and never enter logits or sampling
         }
         if (draft_) load_drafter();
+        if (pass == 1 && f32_halves_) {
+            // =1 keeps the expert placement of the F32 run (a GPU expert in place of a CPU one can change bits);
+            // =2 lets the cache take the saved bytes.
+            f32_halves_hold_ = f32_halves_release_ ? 0 : f32_halves_saved_;
+            std::fprintf(stderr, "strata-poly: STRATA_PHOENIX_BF16_EXACT: %zu BF16-exact F32 tensors kept as halves, "
+                                 "%.1f MiB saved, %s\n", f32_halves_n_, f32_halves_saved_ / 1048576.0,
+                         f32_halves_release_ ? "given to the expert cache" : "held out of expert placement");
+        }
         if (pass == 0) {
+            f32_halves_n_ = f32_halves_saved_ = 0;
             dense_bytes_ = dense_at_;
             dense_ = (uint8_t*) dmalloc(dense_bytes_ + 256, "the dense weights");
             zero_vram(dense_, dense_bytes_ + 256);   // between the tensors: kTail
@@ -4262,6 +4293,17 @@ void Engine::expert_activation(const float* gate_up, float* out, int rows, float
 }
 
 void Engine::lin_raw(const Dev& w, const float* x, float* y, int n, const void* xq, int rows_per_x) {
+    if (w.type == kTypeF32H) {   // the F32 path's own products, from the widened halves
+        const int per = rows_per_x ? rows_per_x : w.n_out;
+        const size_t count = (size_t) w.n_in * w.n_out;
+        if (n >= kStageRows) {
+            if (!wf_ || count > bf16_max_) throw std::logic_error("BF16-exact weights: no float scratch for a batch");
+            bf16_to_f32((const uint16_t*) w.p, wf_, count, st_);
+            return gemm_f32(blas_, wf_, x, y, w.n_in, w.n_out, per, n);
+        }
+        if (!wave_gemv_) throw std::logic_error("BF16-exact weights need the wave GEMV (STRATA_INKLING_DECODE=1)");
+        return gemv_f32_waves((const uint16_t*) w.p, x, y, w.n_in, w.n_out, per, n, st_);
+    }
     if (w.type == kTypeF32 || w.type == kTypeBF16) {
         const int per = rows_per_x ? rows_per_x : w.n_out;
         const size_t count = (size_t) w.n_in * w.n_out;
@@ -4276,7 +4318,8 @@ void Engine::lin_raw(const Dev& w, const float* x, float* y, int n, const void* 
             return gemm_f32(blas_, wf, x, y, w.n_in, w.n_out, per, n);
         }
         if (w.type == kTypeF32)
-            return (wave_gemv_ ? gemv_f32_waves : gemv_f32)(fp(w), x, y, w.n_in, w.n_out, per, n, st_);
+            return wave_gemv_ ? gemv_f32_waves(fp(w), x, y, w.n_in, w.n_out, per, n, st_)
+                              : gemv_f32(fp(w), x, y, w.n_in, w.n_out, per, n, st_);
         return gemv_bf16((const uint16_t*) w.p, x, y, w.n_in, w.n_out, per, n, st_);
     }
     // a prompt batch: llama.cpp's matrix-matrix kernels read the weights once for all the tokens
@@ -4334,19 +4377,24 @@ void Engine::lin_raw(const Dev& w, const float* x, float* y, int n, const void* 
 
 void Engine::router_scores(const Layer& L, int n) {
 #if defined(STRATA_USE_HIP)
-    if (exact_window_ && n > 1 && wave_gemv_ && L.gate_inp.type == kTypeF32 && L.gate_inp.scale == 1.f &&
-        L.gate_inp.n_in == 2304 && L.gate_inp.n_out == 128) {
+    if (exact_window_ && n > 1 && wave_gemv_ && (L.gate_inp.type == kTypeF32 || L.gate_inp.type == kTypeF32H) &&
+        L.gate_inp.scale == 1.f && L.gate_inp.n_in == 2304 && L.gate_inp.n_out == 128) {
         route_dual_done_ = false;
-        inkling_verifier_router(fp(L.gate_inp), xn_, rl_, n, st_);
+        if (L.gate_inp.type == kTypeF32H) inkling_verifier_router((const uint16_t*) L.gate_inp.p, xn_, rl_, n, st_);
+        else inkling_verifier_router(fp(L.gate_inp), xn_, rl_, n, st_);
         return;
     }
 #endif
     // STRATA_INKLING_ROUTE_DUAL: one token's scores also land in h_rl_ and the gemv's input row (the normed
     // experts' input) in h_x_, the host's copies, in the gemv's own launch - moe_router() then launches no
     // copy2 for them.  The product's sums are the plain path's own (the copies ride the same kernel).
-    route_dual_done_ = route_dual_ && n == 1 && wave_gemv_ && L.gate_inp.type == kTypeF32 &&
-                       gemv_f32_waves_dual(fp(L.gate_inp), xn_, rl_, h_rl_, h_x_, L.gate_inp.n_in, L.gate_inp.n_out,
-                                           L.gate_inp.n_out, n, st_);
+    route_dual_done_ = route_dual_ && n == 1 && wave_gemv_ &&
+                       ((L.gate_inp.type == kTypeF32 &&
+                         gemv_f32_waves_dual(fp(L.gate_inp), xn_, rl_, h_rl_, h_x_, L.gate_inp.n_in, L.gate_inp.n_out,
+                                             L.gate_inp.n_out, n, st_)) ||
+                        (L.gate_inp.type == kTypeF32H &&
+                         gemv_f32_waves_dual((const uint16_t*) L.gate_inp.p, xn_, rl_, h_rl_, h_x_, L.gate_inp.n_in,
+                                             L.gate_inp.n_out, L.gate_inp.n_out, n, st_)));
     if (route_dual_done_) return;
     lin(L.gate_inp, xn_, rl_, n, xq_);
 }

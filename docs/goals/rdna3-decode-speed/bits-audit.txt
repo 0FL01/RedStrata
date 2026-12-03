@@ -1,0 +1,103 @@
+attn_gate[12] {'n': 248832.0, 'bytes': 35831808.0, 'allzero_payload': 0.0}
+attn_gate[12].scale@0 {'n': 248832.0, 'distinct': 1508, 'emin': 1, 'emax': 5, 'zero_scale': 0.0, 'neg': 0.0}
+attn_gate[12].scale@2 {'n': 248832.0, 'distinct': 1851, 'emin': 4, 'emax': 8, 'zero_scale': 0.0, 'neg': 0.0}
+attn_gate[13] {'n': 165888.0, 'bytes': 29196288.0, 'allzero_payload': 0.0}
+attn_gate[13].scale@0 {'n': 165888.0, 'distinct': 1164, 'emin': 0, 'emax': 3, 'zero_scale': 0.0, 'neg': 0.0}
+attn_gate[13].scale@2 {'n': 165888.0, 'distinct': 1729, 'emin': 4, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_gate[14] {'n': 193536.0, 'bytes': 40642560.0, 'allzero_payload': 0.0}
+attn_gate[14].scale@208 {'n': 193536.0, 'distinct': 1078, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 96103.0}
+attn_gate[23] {'n': 55296.0, 'bytes': 7520256.0, 'allzero_payload': 0.0}
+attn_gate[23].scale@0 {'n': 55296.0, 'distinct': 803, 'emin': 0, 'emax': 1, 'zero_scale': 0.0, 'neg': 27862.0}
+attn_k[12] {'n': 36864.0, 'bytes': 5308416.0, 'allzero_payload': 0.0}
+attn_k[12].scale@0 {'n': 36864.0, 'distinct': 1479, 'emin': 1, 'emax': 3, 'zero_scale': 0.0, 'neg': 0.0}
+attn_k[12].scale@2 {'n': 36864.0, 'distinct': 1773, 'emin': 4, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_k[13] {'n': 64512.0, 'bytes': 11354112.0, 'allzero_payload': 0.0}
+attn_k[13].scale@0 {'n': 64512.0, 'distinct': 1353, 'emin': 0, 'emax': 3, 'zero_scale': 0.0, 'neg': 0.0}
+attn_k[13].scale@2 {'n': 64512.0, 'distinct': 1864, 'emin': 4, 'emax': 8, 'zero_scale': 0.0, 'neg': 0.0}
+attn_k[14] {'n': 82944.0, 'bytes': 17418240.0, 'allzero_payload': 0.0}
+attn_k[14].scale@208 {'n': 82944.0, 'distinct': 954, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 41582.0}
+attn_k[23] {'n': 27648.0, 'bytes': 3760128.0, 'allzero_payload': 0.0}
+attn_k[23].scale@0 {'n': 27648.0, 'distinct': 1165, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 13902.0}
+attn_k[8] {'n': 73728.0, 'bytes': 2506752.0, 'allzero_payload': 0.0}
+attn_k[8].scale@0 {'n': 73728.0, 'distinct': 406, 'emin': 2, 'emax': 6, 'zero_scale': 0.0, 'neg': 0.0}
+attn_k_conv[F32=BF16] {'n': 98304.0, 'zeros': 0.0, 'emin': 108, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 21}
+attn_k_conv_proj[BF16] {'n': 294912.0, 'zeros': 0.0, 'emin': 102, 'emax': 126, 'mant_tz': 0, 'ndistinct_e': 23}
+attn_k_inp_norm[F32=BF16] {'n': 9216.0, 'zeros': 0.0, 'emin': 120, 'emax': 129, 'mant_tz': 0, 'ndistinct_e': 9}
+attn_norm[F32=BF16] {'n': 46080.0, 'zeros': 0.0, 'emin': 122, 'emax': 129, 'mant_tz': 0, 'ndistinct_e': 7}
+attn_output[12] {'n': 55296.0, 'bytes': 7962624.0, 'allzero_payload': 0.0}
+attn_output[12].scale@0 {'n': 55296.0, 'distinct': 1704, 'emin': 0, 'emax': 4, 'zero_scale': 0.0, 'neg': 0.0}
+attn_output[12].scale@2 {'n': 55296.0, 'distinct': 1913, 'emin': 3, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_output[13] {'n': 193536.0, 'bytes': 34062336.0, 'allzero_payload': 0.0}
+attn_output[13].scale@0 {'n': 193536.0, 'distinct': 1442, 'emin': 0, 'emax': 3, 'zero_scale': 0.0, 'neg': 0.0}
+attn_output[13].scale@2 {'n': 193536.0, 'distinct': 2091, 'emin': 2, 'emax': 8, 'zero_scale': 0.0, 'neg': 0.0}
+attn_output[14] {'n': 331776.0, 'bytes': 69672960.0, 'allzero_payload': 0.0}
+attn_output[14].scale@208 {'n': 331776.0, 'distinct': 1046, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 165158.0}
+attn_output[8] {'n': 663552.0, 'bytes': 22560768.0, 'allzero_payload': 0.0}
+attn_output[8].scale@0 {'n': 663552.0, 'distinct': 599, 'emin': 0, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_post_conv[F32=BF16] {'n': 221184.0, 'zeros': 0.0, 'emin': 105, 'emax': 133, 'mant_tz': 0, 'ndistinct_e': 24}
+attn_q[12] {'n': 165888.0, 'bytes': 23887872.0, 'allzero_payload': 0.0}
+attn_q[12].scale@0 {'n': 165888.0, 'distinct': 1580, 'emin': 1, 'emax': 4, 'zero_scale': 0.0, 'neg': 0.0}
+attn_q[12].scale@2 {'n': 165888.0, 'distinct': 1949, 'emin': 4, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_q[13] {'n': 82944.0, 'bytes': 14598144.0, 'allzero_payload': 0.0}
+attn_q[13].scale@0 {'n': 82944.0, 'distinct': 1154, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 0.0}
+attn_q[13].scale@2 {'n': 82944.0, 'distinct': 1716, 'emin': 4, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_q[14] {'n': 276480.0, 'bytes': 58060800.0, 'allzero_payload': 0.0}
+attn_q[14].scale@208 {'n': 276480.0, 'distinct': 1096, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 138083.0}
+attn_q[23] {'n': 138240.0, 'bytes': 18800640.0, 'allzero_payload': 0.0}
+attn_q[23].scale@0 {'n': 138240.0, 'distinct': 1216, 'emin': 0, 'emax': 1, 'zero_scale': 0.0, 'neg': 69363.0}
+attn_q_clip[F32=BF16] {'n': 73728.0, 'zeros': 0.0, 'emin': 114, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 16}
+attn_q_inp_norm[F32=BF16] {'n': 9216.0, 'zeros': 0.0, 'emin': 119, 'emax': 129, 'mant_tz': 0, 'ndistinct_e': 10}
+attn_rel[BF16] {'n': 21233664.0, 'zeros': 0.0, 'emin': 97, 'emax': 126, 'mant_tz': 0, 'ndistinct_e': 27}
+attn_rel_bias[F32=BF16] {'n': 393216.0, 'zeros': 0.0, 'emin': 106, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 19}
+attn_rel_clip[F32=BF16] {'n': 9216.0, 'zeros': 0.0, 'emin': 115, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 12}
+attn_sink_proj[BF16] {'n': 1327104.0, 'zeros': 0.0, 'emin': 101, 'emax': 126, 'mant_tz': 0, 'ndistinct_e': 22}
+attn_v[12] {'n': 9216.0, 'bytes': 1327104.0, 'allzero_payload': 0.0}
+attn_v[12].scale@0 {'n': 9216.0, 'distinct': 1205, 'emin': 1, 'emax': 4, 'zero_scale': 0.0, 'neg': 0.0}
+attn_v[12].scale@2 {'n': 9216.0, 'distinct': 1475, 'emin': 4, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_v[13] {'n': 46080.0, 'bytes': 8110080.0, 'allzero_payload': 0.0}
+attn_v[13].scale@0 {'n': 46080.0, 'distinct': 1064, 'emin': 0, 'emax': 3, 'zero_scale': 0.0, 'neg': 0.0}
+attn_v[13].scale@2 {'n': 46080.0, 'distinct': 1547, 'emin': 4, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_v[14] {'n': 101376.0, 'bytes': 21288960.0, 'allzero_payload': 0.0}
+attn_v[14].scale@208 {'n': 101376.0, 'distinct': 1036, 'emin': 0, 'emax': 2, 'zero_scale': 0.0, 'neg': 50937.0}
+attn_v[8] {'n': 516096.0, 'bytes': 17547264.0, 'allzero_payload': 0.0}
+attn_v[8].scale@0 {'n': 516096.0, 'distinct': 462, 'emin': 2, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+attn_v_conv[F32=BF16] {'n': 98304.0, 'zeros': 0.0, 'emin': 109, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 20}
+attn_v_conv_proj[BF16] {'n': 294912.0, 'zeros': 0.0, 'emin': 103, 'emax': 126, 'mant_tz': 0, 'ndistinct_e': 24}
+attn_v_inp_norm[F32=BF16] {'n': 9216.0, 'zeros': 0.0, 'emin': 116, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 14}
+ffn_down_exps[20] {'n': 222953472.0, 'bytes': 4013162496.0, 'allzero_payload': 0.0}
+ffn_down_exps[20].scale@0 {'n': 222953472.0, 'distinct': 7444, 'emin': 1, 'emax': 7, 'zero_scale': 0.0, 'neg': 111468245.0}
+ffn_down_exps[42] {'n': 15925248.0, 'bytes': 286654464.0, 'allzero_payload': 0.0}
+ffn_down_exps[42].scale@0 {'n': 15925248.0, 'distinct': 5434, 'emin': 8, 'emax': 13, 'zero_scale': 0.0, 'neg': 7928183.0}
+ffn_gate_inp[F32=BF16] {'n': 7077888.0, 'zeros': 0.0, 'emin': 97, 'emax': 126, 'mant_tz': 0, 'ndistinct_e': 24}
+ffn_gate_up_exps[16] {'n': 15925248.0, 'bytes': 1051066368.0, 'allzero_payload': 0.0}
+ffn_gate_up_exps[16].scale@0 {'n': 15925248.0, 'distinct': 2799, 'emin': 2, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+ffn_gate_up_exps[17] {'n': 5308416.0, 'bytes': 392822784.0, 'allzero_payload': 0.0}
+ffn_gate_up_exps[17].scale@0 {'n': 5308416.0, 'distinct': 2396, 'emin': 2, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+ffn_gate_up_exps[18] {'n': 15925248.0, 'bytes': 1560674304.0, 'allzero_payload': 0.0}
+ffn_gate_up_exps[18].scale@0 {'n': 15925248.0, 'distinct': 3373, 'emin': 0, 'emax': 5, 'zero_scale': 0.0, 'neg': 0.0}
+ffn_gate_up_exps[19] {'n': 7962624.0, 'bytes': 398131200.0, 'allzero_payload': 0.0}
+ffn_gate_up_exps[19].scale@0 {'n': 7962624.0, 'distinct': 2877, 'emin': 5, 'emax': 9, 'zero_scale': 0.0, 'neg': 0.0}
+ffn_gate_up_exps[21] {'n': 10616832.0, 'bytes': 1167851520.0, 'allzero_payload': 0.0}
+ffn_gate_up_exps[21].scale@0 {'n': 10616832.0, 'distinct': 2786, 'emin': 1, 'emax': 5, 'zero_scale': 0.0, 'neg': 0.0}
+ffn_gate_up_exps[22] {'n': 7962624.0, 'bytes': 652935168.0, 'allzero_payload': 0.0}
+ffn_gate_up_exps[22].scale@0 {'n': 7962624.0, 'distinct': 2865, 'emin': 2, 'emax': 7, 'zero_scale': 0.0, 'neg': 0.0}
+ffn_norm[F32=BF16] {'n': 55296.0, 'zeros': 0.0, 'emin': 113, 'emax': 129, 'mant_tz': 0, 'ndistinct_e': 12}
+ffn_post_conv[F32=BF16] {'n': 221184.0, 'zeros': 0.0, 'emin': 106, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 22}
+loop_ffn_ctrl_down[F32=BF16] {'n': 3538944.0, 'zeros': 0.0, 'emin': 99, 'emax': 124, 'mant_tz': 0, 'ndistinct_e': 24}
+loop_ffn_ctrl_forget[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 103, 'emax': 128, 'mant_tz': 0, 'ndistinct_e': 22}
+loop_ffn_ctrl_gain[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 101, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 24}
+loop_k_ctrl_down[F32=BF16] {'n': 3538944.0, 'zeros': 0.0, 'emin': 99, 'emax': 124, 'mant_tz': 0, 'ndistinct_e': 24}
+loop_k_ctrl_forget[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 103, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 22}
+loop_k_ctrl_gain[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 103, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 23}
+loop_q_ctrl_down[F32=BF16] {'n': 3538944.0, 'zeros': 0.0, 'emin': 98, 'emax': 124, 'mant_tz': 0, 'ndistinct_e': 25}
+loop_q_ctrl_forget[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 101, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 21}
+loop_q_ctrl_gain[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 101, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 24}
+loop_v_ctrl_down[F32=BF16] {'n': 3538944.0, 'zeros': 0.0, 'emin': 94, 'emax': 125, 'mant_tz': 0, 'ndistinct_e': 24}
+loop_v_ctrl_forget[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 104, 'emax': 128, 'mant_tz': 0, 'ndistinct_e': 23}
+loop_v_ctrl_gain[F32=BF16] {'n': 1769472.0, 'zeros': 0.0, 'emin': 101, 'emax': 127, 'mant_tz': 0, 'ndistinct_e': 23}
+output.weight[13] {'n': 1809216.0, 'bytes': 318422016.0, 'allzero_payload': 0.0}
+output.weight[13].scale@0 {'n': 1809216.0, 'distinct': 2096, 'emin': 0, 'emax': 3, 'zero_scale': 0.0, 'neg': 0.0}
+output.weight[13].scale@2 {'n': 1809216.0, 'distinct': 2992, 'emin': 3, 'emax': 8, 'zero_scale': 0.0, 'neg': 0.0}
+output_norm.weight[F32=BF16] {'n': 2304.0, 'zeros': 0.0, 'emin': 121, 'emax': 131, 'mant_tz': 0, 'ndistinct_e': 11}
+token_embd.weight[BF16] {'n': 463159296.0, 'zeros': 0.0, 'emin': 98, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 32}
+token_embd_norm.weight[F32=BF16] {'n': 2304.0, 'zeros': 0.0, 'emin': 124, 'emax': 130, 'mant_tz': 0, 'ndistinct_e': 7}

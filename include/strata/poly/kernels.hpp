@@ -34,20 +34,28 @@ void gemv_bf16(const uint16_t* w, const float* x, float* y, int n_in, int n_out,
 /// it, Inkling's STRATA_INKLING_DECODE=1): its sums go in another order than gemv_f32's.
 void gemv_f32_waves(const float* w, const float* x, float* y, int n_in, int n_out, int rows_per_x, int rows,
                     void* stream);
+/// The same with w the upper 16 bits of F32 weights whose lower 16 bits are zero (STRATA_PHOENIX_BF16_EXACT):
+/// each weight widens back to its float, so every output is the float overload's, to the bit.
+void gemv_f32_waves(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int rows_per_x, int rows,
+                    void* stream);
 /// Inkling verifier router only: 2-8 rows of the 2304 x 128 F32 router. Each row uses the W1
 /// one-block-per-output reduction, irrespective of the normal multi-row dispatch threshold.
 void inkling_verifier_router(const float* w, const float* x, float* y, int rows, void* stream);
+void inkling_verifier_router(const uint16_t* w, const float* x, float* y, int rows, void* stream);
 /// gemv_f32_waves' own one-block-a-row shape (its dispatch condition, the same launch) with the product also
 /// written to y_host and the input row's values to x_host: the same product, and the host's copies the router's
 /// scores and the experts' input ride it (STRATA_INKLING_ROUTE_DUAL).  False, nothing written: not that shape, or
 /// the copy could not carry it whole (one input row a token: rows_per_x = n_out, and n_in <= 256 * n_out).
 bool gemv_f32_waves_dual(const float* w, const float* x, float* y, float* y_host, float* x_host, int n_in,
                          int n_out, int rows_per_x, int rows, void* stream);
+bool gemv_f32_waves_dual(const uint16_t* w, const float* x, float* y, float* y_host, float* x_host, int n_in,
+                         int n_out, int rows_per_x, int rows, void* stream);
 /// Up to four gemv_f32_waves() products of the same shape in one launch, each its own w, x and y; every output is
 /// the one gemv_f32_waves() gives for its segment, to the bit.
 struct F32Segments {
     static constexpr int kMost = 4;
     const float* w[kMost] = {};
+    const uint16_t* h[kMost] = {};   ///< instead of w: BF16-exact halves (all segments or none)
     const float* x[kMost] = {};
     float* y[kMost] = {};
 };

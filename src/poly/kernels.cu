@@ -11,6 +11,7 @@
 #include <cublas_v2.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include <type_traits>
 #if defined(STRATA_USE_HIP)
 #include "strata/kernels/gfx_arch.hpp"
 #include "hip_prefill_gemm.cuh"
@@ -2885,19 +2886,28 @@ void gemv_f32(const float* w, const float* x, float* y, int n_in, int n_out, int
 
 namespace {
 
+// Four weights from row r: floats, or (uint16_t) the upper halves of floats whose lower halves are zero
+// (STRATA_PHOENIX_BF16_EXACT): widening gives back the very same floats, so the sums below are unchanged.
+__device__ __forceinline__ float4 w4(const float* __restrict__ r, int i) { return reinterpret_cast<const float4*>(r)[i]; }
+__device__ __forceinline__ float4 w4(const uint16_t* __restrict__ r, int i) {
+    const uint2 h = reinterpret_cast<const uint2*>(r)[i];
+    return make_float4(__uint_as_float(h.x << 16), __uint_as_float(h.x & 0xffff0000u), __uint_as_float(h.y << 16),
+                       __uint_as_float(h.y & 0xffff0000u));
+}
+
 // gemv_f32_waves(): L lanes of a wave take an output row, float4s L apart, and meet by xor shuffles inside their L.
-template <int L> __device__ __forceinline__ void
-gemv_waves_body(const float* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
+template <int L, typename W = float> __device__ __forceinline__ void
+gemv_waves_body(const W* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
                 int rows_per_x) {
     const int lane = threadIdx.x % L, o = blockIdx.x * (256 / L) + threadIdx.x / L;
     const size_t tok = blockIdx.y;
     if (o >= n_out) return;
-    const float4* wr = reinterpret_cast<const float4*>(w + size_t(o) * n_in);
+    const W* wr = w + size_t(o) * n_in;
     const float4* xr =
         reinterpret_cast<const float4*>(x + (tok * size_t(n_out / rows_per_x) + size_t(o / rows_per_x)) * n_in);
     float acc = 0.0f;
     for (int i = lane; i < n_in / 4; i += L) {
-        const float4 a = wr[i], b = xr[i];
+        const float4 a = w4(wr, i), b = xr[i];
         acc += a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     }
 #pragma unroll
@@ -2905,28 +2915,28 @@ gemv_waves_body(const float* __restrict__ w, const float* __restrict__ x, float*
     if (lane == 0) y[tok * n_out + o] = acc;
 }
 
-template <int L> __global__ void __launch_bounds__(256)
-gemv_waves_kernel(const float* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
+template <int L, typename W = float> __global__ void __launch_bounds__(256)
+gemv_waves_kernel(const W* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
                   int rows_per_x) {
-    gemv_waves_body<L>(w, x, y, n_in, n_out, rows_per_x);
+    gemv_waves_body<L, W>(w, x, y, n_in, n_out, rows_per_x);
 }
 
 // A row too long for the few rows there are to fill the card: a block a row, float4s 256 apart.  y2 (null: none)
 // also takes the product, and x_host (null: none) the input row's values: the host's copies the router's scores
 // and the experts' input ride (STRATA_INKLING_ROUTE_DUAL) - copy2() would have carried both.  The product's sums
 // are the plain kernel's own, untouched.
-__device__ __forceinline__ void
-gemv_rows_body(const float* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
+template <typename W = float> __device__ __forceinline__ void
+gemv_rows_body(const W* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
                int rows_per_x, float* __restrict__ y2 = nullptr, float* __restrict__ x_host = nullptr) {
     __shared__ float waves[8];
     const int o = blockIdx.x;
     const size_t tok = blockIdx.y;
-    const float4* wr = reinterpret_cast<const float4*>(w + size_t(o) * n_in);
+    const W* wr = w + size_t(o) * n_in;
     const float4* xr =
         reinterpret_cast<const float4*>(x + (tok * size_t(n_out / rows_per_x) + size_t(o / rows_per_x)) * n_in);
     float acc = 0.0f;
     for (int i = threadIdx.x; i < n_in / 4; i += 256) {
-        const float4 a = wr[i], b = xr[i];
+        const float4 a = w4(wr, i), b = xr[i];
         acc += a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     }
 #pragma unroll
@@ -2946,37 +2956,67 @@ gemv_rows_body(const float* __restrict__ w, const float* __restrict__ x, float* 
     }
 }
 
-__global__ void __launch_bounds__(256)
-gemv_rows_kernel(const float* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
+template <typename W = float> __global__ void __launch_bounds__(256)
+gemv_rows_kernel(const W* __restrict__ w, const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out,
                  int rows_per_x) {
-    gemv_rows_body(w, x, y, n_in, n_out, rows_per_x);
+    gemv_rows_body<W>(w, x, y, n_in, n_out, rows_per_x);
 }
 
-__global__ void __launch_bounds__(256)
-gemv_rows_dual_kernel(const float* __restrict__ w, const float* __restrict__ x, float* __restrict__ y,
+template <typename W = float> __global__ void __launch_bounds__(256)
+gemv_rows_dual_kernel(const W* __restrict__ w, const float* __restrict__ x, float* __restrict__ y,
                       float* __restrict__ y2, float* __restrict__ x_host, int n_in, int n_out, int rows_per_x) {
-    gemv_rows_body(w, x, y, n_in, n_out, rows_per_x, y2, x_host);
+    gemv_rows_body<W>(w, x, y, n_in, n_out, rows_per_x, y2, x_host);
+}
+
+template <typename W> __device__ __forceinline__ const W* seg_w(const F32Segments& s, int g) {
+    if constexpr (std::is_same_v<W, float>) return s.w[g];
+    else return s.h[g];
 }
 
 // gemv_f32_waves_segments(): a segment a blockIdx.z, each row as the one-segment kernels'
-template <int L> __global__ void __launch_bounds__(256)
+template <int L, typename W = float> __global__ void __launch_bounds__(256)
 gemv_waves_segments_kernel(F32Segments s, int n_in, int n_out, int rows_per_x) {
     const int g = blockIdx.z;
-    gemv_waves_body<L>(s.w[g], s.x[g], s.y[g], n_in, n_out, rows_per_x);
+    gemv_waves_body<L, W>(seg_w<W>(s, g), s.x[g], s.y[g], n_in, n_out, rows_per_x);
 }
 
-__global__ void __launch_bounds__(256) gemv_rows_segments_kernel(F32Segments s, int n_in, int n_out, int rows_per_x) {
+template <typename W = float> __global__ void __launch_bounds__(256)
+gemv_rows_segments_kernel(F32Segments s, int n_in, int n_out, int rows_per_x) {
     const int g = blockIdx.z;
-    gemv_rows_body(s.w[g], s.x[g], s.y[g], n_in, n_out, rows_per_x);
+    gemv_rows_body<W>(seg_w<W>(s, g), s.x[g], s.y[g], n_in, n_out, rows_per_x);
 }
 
 }  // namespace
 
-void inkling_verifier_router(const float* w, const float* x, float* y, int rows, void* stream) {
+template <typename W>
+static void verifier_router(const W* w, const float* x, float* y, int rows, void* stream) {
     if (!w || !x || !y || rows < 2 || rows > 8 ||
         (reinterpret_cast<uintptr_t>(w) | reinterpret_cast<uintptr_t>(x)) % 16)
         throw std::logic_error("Inkling verifier router: expected aligned 2304 x 128 inputs and 2-8 rows");
-    gemv_rows_kernel<<<dim3(128, rows), 256, 0, (cudaStream_t) stream>>>(w, x, y, 2304, 128, 128);
+    gemv_rows_kernel<W><<<dim3(128, rows), 256, 0, (cudaStream_t) stream>>>(w, x, y, 2304, 128, 128);
+}
+void inkling_verifier_router(const float* w, const float* x, float* y, int rows, void* stream) {
+    verifier_router(w, x, y, rows, stream);
+}
+void inkling_verifier_router(const uint16_t* w, const float* x, float* y, int rows, void* stream) {
+    verifier_router(w, x, y, rows, stream);
+}
+
+// The F32 waves launchers, for float weights or for the upper halves of BF16-exact floats (identical sums).
+template <typename W>
+static void waves_launch(const W* w, const float* x, float* y, int n_in, int n_out, int rows_per_x, int rows,
+                         cudaStream_t st) {
+    const auto launch = [&]<int L>() {
+        gemv_waves_kernel<L, W><<<dim3((n_out + 256 / L - 1) / (256 / L), rows), 256, 0, st>>>(w, x, y, n_in, n_out,
+                                                                                          rows_per_x);
+    };
+    // fewer blocks than two a compute unit of an RX 6700 XT at 32 lanes a row: a block a row instead
+    if (n_in >= 1024 && (n_out + 7) / 8 * rows < 80)
+        gemv_rows_kernel<W><<<dim3(n_out, rows), 256, 0, st>>>(w, x, y, n_in, n_out, rows_per_x);
+    else if (n_in >= 256) launch.template operator()<32>();
+    else if (n_in >= 128) launch.template operator()<16>();
+    else if (n_in >= 64) launch.template operator()<8>();
+    else launch.template operator()<4>();
 }
 
 void gemv_f32_waves(const float* w, const float* x, float* y, int n_in, int n_out, int rows_per_x, int rows,
@@ -2984,18 +3024,14 @@ void gemv_f32_waves(const float* w, const float* x, float* y, int n_in, int n_ou
     // float4 rows: the engine's buffers are aligned and every product of a model that asks for this is whole float4s
     if (n_in % 4 || (reinterpret_cast<uintptr_t>(w) | reinterpret_cast<uintptr_t>(x)) % 16)
         return gemv(w, x, y, n_in, n_out, rows_per_x, rows, stream);
-    const cudaStream_t st = (cudaStream_t) stream;
-    const auto launch = [&]<int L>() {
-        gemv_waves_kernel<L><<<dim3((n_out + 256 / L - 1) / (256 / L), rows), 256, 0, st>>>(w, x, y, n_in, n_out,
-                                                                                       rows_per_x);
-    };
-    // fewer blocks than two a compute unit of an RX 6700 XT at 32 lanes a row: a block a row instead
-    if (n_in >= 1024 && (n_out + 7) / 8 * rows < 80)
-        gemv_rows_kernel<<<dim3(n_out, rows), 256, 0, st>>>(w, x, y, n_in, n_out, rows_per_x);
-    else if (n_in >= 256) launch.template operator()<32>();
-    else if (n_in >= 128) launch.template operator()<16>();
-    else if (n_in >= 64) launch.template operator()<8>();
-    else launch.template operator()<4>();
+    waves_launch(w, x, y, n_in, n_out, rows_per_x, rows, (cudaStream_t) stream);
+}
+
+void gemv_f32_waves(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int rows_per_x, int rows,
+                    void* stream) {
+    if (n_in % 4 || reinterpret_cast<uintptr_t>(w) % 8 || reinterpret_cast<uintptr_t>(x) % 16)
+        throw std::logic_error("gemv_f32_waves: BF16-exact weights need whole, aligned float4 rows");
+    waves_launch(w, x, y, n_in, n_out, rows_per_x, rows, (cudaStream_t) stream);
 }
 
 // gemv_f32_waves' own one-block-a-row shape, with the product also written to y_host and the input row's values
@@ -3003,38 +3039,59 @@ void gemv_f32_waves(const float* w, const float* x, float* y, int n_in, int n_ou
 // (STRATA_INKLING_ROUTE_DUAL), which copy2() would have carried.  False, with nothing written: this shape is not
 // that one, or the copy could not carry it whole - one input row a token (rows_per_x = n_out), and a thread a
 // float for all of it (n_in <= 256 * n_out, the launch's own threads) - and the caller takes the plain path.
-bool gemv_f32_waves_dual(const float* w, const float* x, float* y, float* y_host, float* x_host, int n_in,
-                         int n_out, int rows_per_x, int rows, void* stream) {
-    if (n_in % 4 || (reinterpret_cast<uintptr_t>(w) | reinterpret_cast<uintptr_t>(x)) % 16) return false;
+template <typename W>
+static bool waves_dual(const W* w, const float* x, float* y, float* y_host, float* x_host, int n_in, int n_out,
+                       int rows_per_x, int rows, void* stream) {
+    if (n_in % 4 || (reinterpret_cast<uintptr_t>(w) | reinterpret_cast<uintptr_t>(x)) % (std::is_same_v<W, float> ? 16 : 8))
+        return false;
+    if (reinterpret_cast<uintptr_t>(x) % 16) return false;
     if (!(n_in >= 1024 && (n_out + 7) / 8 * rows < 80)) return false;   // gemv_f32_waves' condition, the same launch
     if (rows_per_x != n_out || n_in > 256 * n_out) return false;   // x_host: the token's one row, a thread a float
     const cudaStream_t st = (cudaStream_t) stream;
-    gemv_rows_dual_kernel<<<dim3(n_out, rows), 256, 0, st>>>(w, x, y, y_host, x_host, n_in, n_out, rows_per_x);
+    gemv_rows_dual_kernel<W><<<dim3(n_out, rows), 256, 0, st>>>(w, x, y, y_host, x_host, n_in, n_out, rows_per_x);
     return true;
+}
+bool gemv_f32_waves_dual(const float* w, const float* x, float* y, float* y_host, float* x_host, int n_in,
+                         int n_out, int rows_per_x, int rows, void* stream) {
+    return waves_dual(w, x, y, y_host, x_host, n_in, n_out, rows_per_x, rows, stream);
+}
+bool gemv_f32_waves_dual(const uint16_t* w, const float* x, float* y, float* y_host, float* x_host, int n_in,
+                         int n_out, int rows_per_x, int rows, void* stream) {
+    return waves_dual(w, x, y, y_host, x_host, n_in, n_out, rows_per_x, rows, stream);
 }
 
 void gemv_f32_waves_segments(const F32Segments& s, int count, int n_in, int n_out, int rows_per_x, int rows,
                              void* stream) {
     if (count < 1 || count > F32Segments::kMost) throw std::invalid_argument("gemv_f32_waves_segments: 1 to 4 segments");
+    const bool halves = s.h[0] != nullptr;
     bool aligned = n_in % 4 == 0;
-    for (int g = 0; g < count; ++g)
-        aligned = aligned && (reinterpret_cast<uintptr_t>(s.w[g]) | reinterpret_cast<uintptr_t>(s.x[g])) % 16 == 0;
+    for (int g = 0; g < count; ++g) {
+        if (halves != (s.h[g] != nullptr) || (halves && s.w[g]))
+            throw std::invalid_argument("gemv_f32_waves_segments: all segments float or all BF16-exact halves");
+        const uintptr_t w = halves ? reinterpret_cast<uintptr_t>(s.h[g]) : reinterpret_cast<uintptr_t>(s.w[g]);
+        aligned = aligned && w % (halves ? 8 : 16) == 0 && reinterpret_cast<uintptr_t>(s.x[g]) % 16 == 0;
+    }
     if (!aligned) {   // gemv_f32_waves() would take gemv() for each: so do they here
+        if (halves) throw std::logic_error("gemv_f32_waves_segments: BF16-exact weights need aligned float4 rows");
         for (int g = 0; g < count; ++g) gemv_f32_waves(s.w[g], s.x[g], s.y[g], n_in, n_out, rows_per_x, rows, stream);
         return;
     }
     const cudaStream_t st = (cudaStream_t) stream;
-    const auto launch = [&]<int L>() {
-        gemv_waves_segments_kernel<L><<<dim3((n_out + 256 / L - 1) / (256 / L), rows, count), 256, 0, st>>>(
-            s, n_in, n_out, rows_per_x);
+    const auto run = [&]<typename W>() {
+        const auto launch = [&]<int L>() {
+            gemv_waves_segments_kernel<L, W><<<dim3((n_out + 256 / L - 1) / (256 / L), rows, count), 256, 0, st>>>(
+                s, n_in, n_out, rows_per_x);
+        };
+        // the choice gemv_f32_waves() makes for one segment
+        if (n_in >= 1024 && (n_out + 7) / 8 * rows < 80)
+            gemv_rows_segments_kernel<W><<<dim3(n_out, rows, count), 256, 0, st>>>(s, n_in, n_out, rows_per_x);
+        else if (n_in >= 256) launch.template operator()<32>();
+        else if (n_in >= 128) launch.template operator()<16>();
+        else if (n_in >= 64) launch.template operator()<8>();
+        else launch.template operator()<4>();
     };
-    // the choice gemv_f32_waves() makes for one segment
-    if (n_in >= 1024 && (n_out + 7) / 8 * rows < 80)
-        gemv_rows_segments_kernel<<<dim3(n_out, rows, count), 256, 0, st>>>(s, n_in, n_out, rows_per_x);
-    else if (n_in >= 256) launch.template operator()<32>();
-    else if (n_in >= 128) launch.template operator()<16>();
-    else if (n_in >= 64) launch.template operator()<8>();
-    else launch.template operator()<4>();
+    if (halves) run.template operator()<uint16_t>();
+    else run.template operator()<float>();
 }
 
 #if defined(STRATA_USE_HIP)
