@@ -14,7 +14,7 @@
 
 namespace suffix_pilot {
 
-enum class Mode { off, bare, w1, price, local, consensus };
+enum class Mode { off, bare, w1, price, local, consensus, adaptive };
 
 struct Config {
     Mode mode = Mode::off;
@@ -30,6 +30,11 @@ inline const Config& config() {
         const std::string_view mode(raw);
         if (mode == "bare" || mode == "w1") {
             c.mode = mode == "bare" ? Mode::bare : Mode::w1;
+            return c;
+        }
+        if (mode == "adaptive") {
+            c.mode = Mode::adaptive;
+            c.width = 4;
             return c;
         }
         if (mode.empty() || mode.back() < '2' || mode.back() > '4')
@@ -68,7 +73,8 @@ public:
 
     // Each distinct completed answer has at most one vote at its longest match.
     // Ambiguous occurrences in that answer abstain; tied overall votes abstain.
-    bool propose(const std::vector<int32_t>& history, size_t start, int k, int32_t* out) const {
+    bool propose(const std::vector<int32_t>& history, size_t start, int k, int32_t* out,
+                 double minimum_expected = 0.) const {
         constexpr size_t min_match = 6, max_match = 32;
         if (history.size() - start < min_match || answers_.size() < 2) return false;
         using Continuation = std::array<int32_t, 3>;
@@ -94,16 +100,26 @@ public:
             }
             if (best && !ambiguous) ++votes[choice];
         }
-        int best = 1;
+        int best = 1, total = 0;
         bool unique = false;
         for (const auto& [tokens, count] : votes) {
+            total += count;
             if (count > best) {
                 best = count;
                 unique = true;
                 std::copy_n(tokens.begin(), k, out);
             } else if (count == best) unique = false;
         }
-        return unique;
+        return unique && k * ((best + 1.) / (total + 2.)) >= minimum_expected;
+    }
+
+    int choose(const std::vector<int32_t>& history, size_t start, int most, int32_t* out) const {
+        // 64K matched-allocation break-even prices plus margin. This is a fixed diagnostic
+        // rule, not a calibrated probability for a different client or context.
+        constexpr double minimum[] = {0., .51, 1.01, 1.37};
+        for (int k = std::min(most, 4) - 1; k >= 1; --k)
+            if (propose(history, start, k, out, minimum[k])) return k + 1;
+        return 1;
     }
 
 private:

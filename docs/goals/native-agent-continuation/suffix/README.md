@@ -58,6 +58,8 @@ done
   The original, uninstrumented binary supplies its actual outputs and route counts, not a hash.
   A mismatch means there is no matched performance comparison. `verified_width()` still checks
   window state, KV coverage/context, and all required expert aliases for every attempted round.
+  In a **paid** arm, `gpu_routes` reports different accounting (W1 also credits UMA, verifier commits
+  credit resident slots only); preserve it in the diff but judge IDs, placement and total work separately.
   `--matched-only` deliberately bypasses the **bare-to-loaded gate** for a diagnostic and compares
   every priced or natural arm to loaded W1, not to bare. A successful diagnostic does not establish
   production parity; check the bare/loaded rows in all cases.
@@ -75,6 +77,10 @@ done
   separate from greedy; these captures are not a statistical distribution test or an agent grade.
   The original output count bounds each replayed request; a recorded client cancellation at 50 IDs
   is replayed as a 50-ID request, not as the original asynchronous CANCEL event.
+  `--adaptive --matched-only` uses the vote before `verified_width()`, widest profitable width first
+  using the observed 64K extra-kept break-even plus 0.1 row of margin. It discounts small vote
+  totals using one vote for each side as a prior. This is a fixed diagnostic heuristic, not a
+  calibrated estimate of natural hit rate or permission to ignore matched placement.
 - `comparison.json` stores first unequal ID positions, work/placement receipts and paid rounds.
   `totals.json` stores per-width time and commits plus full request times and admission reasons.
   Check `denied` (verifier cannot run) separately from `missed` (no proposal); zero paid rounds is

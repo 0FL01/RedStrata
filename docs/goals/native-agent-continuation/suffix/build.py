@@ -56,8 +56,9 @@ def main_overlay(text):
     text = replace(text, '            engine.begin_decode_turn();', '''            engine.begin_decode_turn();
             suffix_pilot::placement_pending = p2;''')
     text = replace(text, '                    const int capacity = (ready || use_lookup) ? engine.verified_width(desired) - 1 : 0;\n'
-                         '                    const int lookup_k = use_lookup && capacity > 0 ? repeats.propose(capacity, w + 1) : 0;', '''                    const bool eligible = p2 && pilot.width > 1 && max_new - r.produced >= pilot.width;
-                    const int capacity = p2 ? (eligible ? engine.verified_width(pilot.width) - 1 : 0)
+                         '                    const int lookup_k = use_lookup && capacity > 0 ? repeats.propose(capacity, w + 1) : 0;', '''                    const bool variable = pilot.mode == P2::adaptive;
+                    const bool eligible = p2 && pilot.width > 1 && max_new - r.produced >= (variable ? 2 : pilot.width);
+                    const int capacity = p2 ? (eligible && !variable ? engine.verified_width(pilot.width) - 1 : 0)
                                             : (ready || use_lookup) ? engine.verified_width(desired) - 1 : 0;
                     const auto lookup_start = Clock::now();
                     const int lookup_k = use_lookup && capacity > 0 && (!p2 || capacity == pilot.width - 1)
@@ -67,7 +68,15 @@ def main_overlay(text):
     text = replace(text, '                    if (lookup_epoch) {\n                        // Verify three known suffix', '''                    if (p2) {
                         if (eligible) {
                             ++p2_metrics.eligible;
-                            if (capacity != pilot.width - 1) ++p2_metrics.denied;
+                            if (variable) {
+                                const auto began = Clock::now();
+                                const int w_pick = completed.choose(history, answer_start,
+                                    (int) std::min<int64_t>(4, max_new - r.produced), w + 1);
+                                p2_metrics.proposal_ms += ms_since(began);
+                                if (w_pick == 1) ++p2_metrics.missed;
+                                else if (engine.verified_width(w_pick) != w_pick) ++p2_metrics.denied;
+                                else use = {DFSource::Lookup, w_pick - 1};
+                            } else if (capacity != pilot.width - 1) ++p2_metrics.denied;
                             else {
                                 const auto began = Clock::now();
                                 const int k = pilot.width - 1;
@@ -103,7 +112,7 @@ def main_overlay(text):
     text = replace(text, '                    policy.observe(false, 1, 0, 0, count(1, 1));', '''                    if (p2) p2_metrics.add(1, 1, false, 0., ms_since(round));
                     policy.observe(false, 1, 0, 0, count(1, 1));''')
     text = replace(text, '        r.decode_ms = ms_since(t0);', '''        suffix_pilot::placement_pending = false;
-        if (pilot.mode == P2::consensus && std::strcmp(r.finish, "cancel") != 0)
+        if ((pilot.mode == P2::consensus || pilot.mode == P2::adaptive) && std::strcmp(r.finish, "cancel") != 0)
             completed.add(history, answer_start);
         r.decode_ms = ms_since(t0);
         if (p2) p2_metrics.print();''')

@@ -232,7 +232,10 @@ def main():
     p.add_argument('--widths', choices=('2', '3', '4', '234', '432'), default='234')
     p.add_argument('--installed', action='store_true', help='also run original installed D2')
     p.add_argument('--matched-only', action='store_true', help='diagnostic: price against loaded W1, even if allocation changes bare W1')
+    p.add_argument('--adaptive', action='store_true', help='use cost-based W2–W4 consensus instead of the fixed-width natural arms')
     a = p.parse_args()
+    if a.adaptive and not a.capture:
+        p.error('--adaptive requires --capture')
     a.out, a.binary = a.out.resolve(), a.binary.resolve(strict=True)
     if a.restore:
         a.restore = a.restore.resolve(strict=True)
@@ -246,7 +249,7 @@ def main():
         if profile.exists():
             shutil.copyfile(profile, snapshot)
     if a.capture:
-        arms = [f'{src}{w}' for w in a.widths for src in ('local', 'consensus')]
+        arms = ['adaptive'] if a.adaptive else [f'{src}{w}' for w in a.widths for src in ('local', 'consensus')]
     else:
         arms = [f'price{w}' for w in a.widths]
     reference = a.out / 'w1-reference.ids'
@@ -262,7 +265,10 @@ def main():
     write(a.out / 'totals.json', summary)
 
     def equal(rows):
-        return all(r['first_id_difference'] is None and not r['work_difference'] and
+        # W1 credits resident and UMA slots to GPU; commit_routes() credits only resident slots.
+        # Preserve both counters in the receipt. Do not equate that accounting delta to CPU work.
+        return all(r['first_id_difference'] is None and
+                   not (r['work_difference'].keys() - ({'gpu_routes'} if r.get('paid_rounds') else set())) and
                    r.get('same_placement', True) and r.get('placement_replays', 0) == 0 for r in rows)
 
     control_equal = all(map(equal, results.values()))
