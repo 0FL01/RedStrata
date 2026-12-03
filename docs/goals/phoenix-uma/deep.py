@@ -22,9 +22,10 @@ opening=ids[100:102]; closing=ids[32136:]; previous=recon/'chat-prefix.sve'
 if label == 'near198k':
     prior=g/'deep-128-receipt/A'; previous=prior/'128k/save.sve'
     ids=list(map(int,(prior/'128k.ids').read_text().split(','))); assert len(ids)==131072
-if label in ('128k','near198k'):
-    n=131072 if label=='128k' else 198000
-    archive=(r/f'rdna3-swa-hot/p3-opencode-{label}-01/opencode/opencode/project/archive.txt').read_text()
+if label in ('64k','128k','near198k'):
+    n={'64k':65536,'128k':131072,'near198k':198000}[label]
+    archive_source='128k' if label=='64k' else label
+    archive=(r/f'rdna3-swa-hot/p3-opencode-{archive_source}-01/opencode/opencode/project/archive.txt').read_text()
     ordinary=tok.encode(archive,parse_special=False); take=n-len(ids)-len(opening)-len(closing)
     assert 0<take<=len(ordinary); prefix=len(ids); ids+=opening+ordinary[:take]+closing
     name=out/f'{label}.ids'; name.write_text(','.join(map(str,ids)))

@@ -47,7 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
-| [Native Phoenix UMA execution](2026-12-02-phoenix-native-uma.md) | Active: file-backed expert lifecycle and measured time to correct tool-task completion on gfx1103. |
+| [Native Phoenix UMA execution](2026-12-02-phoenix-native-uma.md) | Complete, gfx1103: adaptive D2 deployed. Original vs D2 + opt-in title excerpt **313.01→201.09 s** on the 32K OpenCode sequence. 64K graded tasks tied 2/4; the combined pack/elastic profile lost a repeated 128K tool call and was rolled back. B1–B3 remain backlog. |
 | [2 Dec: RDNA2 transfers on Phoenix](2026-12-02-rdna2-ports-phoenix.md) | Deployed: 64K→short shrink-turn TTFT 7.21→3.53 s; exact small GEMM +1.4%/+2.8% fresh 4K/8K prefill. The 64K continuation used CPU experts at every decode position. |
 | [2 Dec: native loop-behind decode on RDNA3](2026-12-02-rdna3-loop-behind.md) | Phoenix: exact recycled P1 + compact proposals installed as a separate 8K greedy worker. Warm repair 22.88 → 21.09 s, same IDs, higher p90. The 200K API stays on W1; the 64K continuation offered zero guesses. |
 | [2 Dec: RDNA3 native SWA compaction and hot replay](2026-12-02-rdna3-swa-hot-replay.md) | Production stabilized on Phoenix; protected headroom and the 4096/1536 MiB hot profile deployed. Further R&D stopped on request. |

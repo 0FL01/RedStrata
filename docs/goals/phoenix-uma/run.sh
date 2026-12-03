@@ -40,10 +40,10 @@ from pathlib import Path
 rows=[json.loads(s) for s in Path(sys.argv[1]).read_text().splitlines()]; p,=[x['prompt'] for x in rows if len(x['prompt'])==957]; Path(sys.argv[2]).write_text(','.join(map(str,p)))
 PY
             cmd=("$py" -B "$D/native-probe.py" "$bin" "$model" "$out/train.ids" "$out/$leg" --context 200000 --outputs 32 --engine-extra "${extra[@]}" --expert-profile "$out/counts");;
-        deep128|deep198) depth=128k; [[ $kind == deep128 ]] || depth=near198k; seconds=3600
+        deep64|deep128|deep198) case $kind in deep64) depth=64k;; deep128) depth=128k;; deep198) depth=near198k;; esac; seconds=3600
             cmd=("$py" -B "$G/deep.py" "$G" "$bin" "$model" "$out/$leg" "$depth");;
-        chat128|live128|chat198|live198|split198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
-            if [[ $kind != *128 ]]; then depth=near198k; size=198000; prep=$G/deep-198-receipt/A; fi
+        live64|chat128|live128|chat198|live198|split198) depth=128k; size=131072; prep=$G/deep-128-receipt/A
+            case $kind in live64) depth=64k; size=65536; prep=$G/deep-64-receipt/A;; *198) depth=near198k; size=198000; prep=$G/deep-198-receipt/A;; esac
             cp --reflink=always "$D/native-probe.py" "$out/native-probe.py"; sed "s/31000 < len(prefix) < 34000/len(prefix) == $size/" "$D/agent-chat.py" > "$out/deep-chat.py"
             if [[ $kind == live* ]]; then sed -i "s/,'--cpu-share','0'//" "$out/deep-chat.py"; fi
             if [[ $kind == split198 ]]; then
