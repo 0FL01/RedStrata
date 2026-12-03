@@ -863,6 +863,7 @@ protected:
     bool head_warps_ = false;  ///< lin(): the output head of one row by native_q6_k_mmvq_warps() (Inkling's decode switch)
     bool rdna3_exact_multi_ = false;  ///< W2–W8 follow gfx11 W1 projection arithmetic, not the drafter's kernels
     bool phoenix_micro_moe_ = false; ///< ordinary small Inkling prompts may share repeated GPU expert weights
+    bool phoenix_pair_w1_ = false; ///< paired joined IQ gate/up for ordinary Inkling serial decode
     void* rdna3_q5_head_x_ = nullptr;  ///< opt-in vocabulary Q5_K activation fragments
     bool situ_q8_ = false;     ///< the cached experts' SiTU and Q8_1 in one launch (Inkling's decode switch)
     bool inkling_scratch_alias_ = false;   ///< Inkling attention and MoE use the same scratch at different times

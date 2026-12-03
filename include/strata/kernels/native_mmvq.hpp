@@ -164,6 +164,9 @@ bool native_mmvq_slots(int ggml_type, const MmvqSlots& slots, int count, int n_i
 // Reuse weight fragments across equal matrix pointers in an Inkling verifier slot launch.
 // Same arithmetic and original destinations as native_mmvq_slots; false means nothing launched.
 bool native_inkling_rdna3_grouped_slots(int ggml_type, const MmvqSlots& slots, int count, int n_in, int n_out, void* stream);
+// For the measured gfx1103 Wave32 device only (selected by caller): 2–8 joined IQ gate/up slots on one input.
+bool native_inkling_rdna3_paired_gu_slots(int ggml_type, const MmvqSlots& slots, int count, int n_in, int n_out,
+                                         void* stream);
 // Opt-in RDNA2 Inkling Q4_0, 2..8 experts, 2304 outputs and 2304 or 1152 inputs. Same sums as the regular
 // slots path. The caller selects the device and format; unsupported shapes return false without launching.
 bool native_inkling_q4_0_slots(const MmvqSlots& slots, int count, int n_in, int n_out, void* stream);

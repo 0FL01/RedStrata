@@ -3692,7 +3692,8 @@ template<int TY, bool Packed>
 void launch_iq_ragged(const MmvqSlots& s, SlotGroups g, size_t rb, void* st) {
     const dim3 grid(1152 / 4, g.count), block(32, 4);
 #define COL(C) iq_paired_gate_slots<TY, C, Packed><<<grid, block, 0, (cudaStream_t) st>>>(s, g, rb)
-    if (g.largest == 2) { COL(2); }
+    if (g.largest == 1) { COL(1); }
+    else if (g.largest == 2) { COL(2); }
     else if (g.largest == 3) { COL(3); }
     else if (g.largest == 4) { COL(4); }
     else { COL(8); }

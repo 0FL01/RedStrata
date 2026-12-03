@@ -81,6 +81,12 @@ It does not change MMQ or W1. On a fixed-share 64K tape, grouping the supported 
 down products cut 32-fresh prefill from **1.58 to 1.44 s** with identical generated IDs and saved state.
 Do not treat this as a task-time or general model quality result.
 
+`STRATA_PHOENIX_PAIR_W1=1` pairs joined IQ gate/up work for 2–8 GPU slots during ordinary
+one-token decode on the same 780M. It leaves prompt prediction, the verifier, unsupported
+formats and routing unchanged. On the same release ELF, 64-ID adaptive decode fell from
+**4.027 to 3.938 s** at 64K and **5.893 to 5.816 s** at 198K with identical greedy IDs.
+It is off by default; a serial decode gain does not imply a gain in time to complete a task.
+
 ### Compact SWA and packed checkpoints
 
 Set `STRATA_INKLING_COMPACT_SWA=1` to keep 1,024 rows per local-attention visit in W1 rather than

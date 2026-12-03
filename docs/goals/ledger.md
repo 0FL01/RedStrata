@@ -901,3 +901,7 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 ### H-phoenix-host-top8 — a one-pass CPU selector does not move the measured gap
 
 - 780M/7840HS, restored 64K, fixed share with shared Q8/grouped slots: stable top-eight scan versus eight maxima, equal SAVE and greedy IDs. 29-fresh TTFT **1395.6/1385.8/1413.3/1393.6 ms** in ABBA, 64-ID decode **4.0165/4.0056/4.0182/4.0027 s**. No supported gain; this does not remove router waiting or file-map advice. [Dispatch experiments](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
+
+### H-phoenix-paired-w1 — share decode work between joined gate/up rows
+
+- **Keep opt-in on gfx1103:** same release ELF adaptive ABBA, GSQ-RCO-IQ3_S, 780M/TheRock 7.13, 64 outputs. **4.027→3.938 s** at 64K / **5.893→5.816 s** at 198K with equal IDs; raw FP32 for 84 shapes/mode matches for all six joined formats. Only ordinary serial W1 dispatch; no prompt prediction or verifier. A separate pilot grade passed all 20 tasks but took longer on billing repair, with adaptive control trajectories varying too. Do not equate exact leaf/serial gains with a deployment advantage. [Receipts and live gate](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).

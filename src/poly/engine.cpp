@@ -4999,6 +4999,11 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 if (mixed_slots && mixed_gu)
                     one = inkling_mixed_w1_slots(L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
 #endif
+#if defined(STRATA_USE_HIP)
+                if (!one && phoenix_pair_w1_ && n == 1 && serial_decode_ && !block_pass_ && !exact_window_ &&
+                    !draft_ && !uses_exact_verifier() && !L.mixed())
+                    one = kernels::native_inkling_rdna3_paired_gu_slots((int) L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
+#endif
                 one = one || launch_slots(L.gu_type, gate_up, n_embd_, gu_rows);
                 for (int j = 0; j < m && !one; ++j)
                     kernels::native_mmvq((int) L.gu_type, gate_up.w[j], gate_up.x[j], gate_up.y[j], n_embd_, gu_rows, 1,

@@ -4384,6 +4384,27 @@ bool native_mmvq_slots(int ggml_type, const MmvqSlots& slots, int count, int n_i
 }
 
 #if defined(STRATA_USE_HIP)
+bool native_inkling_rdna3_paired_gu_slots(int type, const MmvqSlots& s, int count, int ni, int no, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ni != 2304 || no != 2304 || count < 2 || count > 8) return false;
+    if (type != 16 && type != 17 && type != 18 && type != 19 && type != 21 && type != 22) return false;
+    SlotGroups g{};
+    g.count = count;
+    g.largest = 1;
+    for (int i = 0; i < count; ++i) {
+        if (s.x[i] != s.x[0]) return false;
+        g.slot[i] = static_cast<uint8_t>(i);
+        g.start[i + 1] = static_cast<uint8_t>(i + 1);
+    }
+    validate_slots(s, count, no);
+    validate_stream(stream);
+    iq_rdna3_ragged_slots(type, s, g, stream);
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool native_inkling_rdna3_grouped_slots(int type, const MmvqSlots& s, int count, int ni, int no, void* stream) {
 #if defined(__HIP_PLATFORM_AMD__)
     if (no != 2304 || count < 2 || count > kMmvqSlotsMax) return false;
