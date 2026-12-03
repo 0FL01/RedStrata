@@ -30,13 +30,20 @@ if mode == 'w1-far':
     pilot = pilot.replace('            if (i < last) {', '            if (!Near || i < last) {')
     pilot = pilot.replace('            if (i >= last) continue;', '            if (Near && i >= last) continue;')
     pilot = pilot.replace('            if (delta < kExtent) {', '            if (Near && delta < kExtent) {')
-    pilot = pilot.replace('                for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);', '''                if constexpr (Dpp) {
+    pilot = pilot.replace('''            for (int r = 0; r < kGroup; ++r)
+#pragma unroll
+                for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);''', '''            for (int r = 0; r < kGroup; ++r) {
+                if constexpr (Dpp) {
                     float v = sc[r], a, b;
                     asm("v_add_f32_dpp %0, %1, %1 dpp8:[4,5,6,7,0,1,2,3]" : "=v"(a) : "v"(v));
                     asm("v_add_f32_dpp %0, %1, %1 dpp8:[2,3,0,1,6,7,4,5]" : "=v"(b) : "v"(a));
                     asm("v_add_f32_dpp %0, %1, %1 dpp8:[1,0,3,2,5,4,7,6]" : "=v"(v) : "v"(b));
                     sc[r] = v;
-                } else for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);''')
+                } else {
+#pragma unroll
+                    for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);
+                }
+            }''')
     pilot = pilot.replace("    }\n    // the wave's four groups", '''    };
     int i0=first;
     constexpr int stride=4*kAttUnroll;

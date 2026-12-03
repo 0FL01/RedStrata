@@ -740,6 +740,11 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **MICRO/E2E:** same-bit 32-slot kernels qualified opt-in for existing native exact windows. On E4 lookup, powered by **37 W4** rounds on the same correct 323 IDs, completion **9.09/8.42→8.77/8.18 s**. W1 kept its dispatch and remained faster on the tested AgentOps tool workflow. [Paid rows, rollback at SWA wrap, and free comparisons](2026-12-03-native-verifier-shadow.md#p1-lease-the-slots-keep-the-prefix).
 - **Revisit:** use accepted-prefix cost rather than rejected-suffix-free ceilings. Prior kept-row misses help predict window cost, but that did not improve admission at fixed replay anchors. A native proposer needs a credible yield signal, especially on code and mixed traffic.
 
+### H-dspark-round-lease — use the existing native proposer against a cheaper target
+
+- **E2E:** RX 6700 XT / 5700X, 5300 MiB experts+KV, native F16-head DSpark unchanged. Leasing placement across each round, keeping production per-row cold-skip and the fitted stage, and widening resident kernels moved four greedy prompts **49.86–50.58→55.46–57.55 ID/s** vs same attached proposer. 323 equal correct IDs in **5.49–5.52→4.92–4.95 s**. Bare W1 was **43.92–44.32 ID/s** on the short mixed screen, but TTFT on the parked task was lower. Billing repair solved in **22.91 s** vs W1 **32.37 s**, and an authenticated parked tool return passed in **9.77 vs 10.46 s**. Live IDs do change, including greedy code at ID 6.
+- **Boundary:** accept opt-in on one RDNA2 Inkling DSpark worker; not a new default or universal 60+ mode. Fixed-placement restart after partial accepts across SWA wrap preserved the canonical SAVE. Instrumented target still uses ~88% of round time. [Comparisons and binary receipt](2026-12-03-native-verifier-shadow.md#p4-real-native-speculation-with-a-production-aware-target).
+
 ### H-shadow-budget — low-bit cold tiers can displace useful hot experts
 
 - **TRACE/MICRO:** same Ablit49 cap, named donor GU/original down 768 MiB held 247 shadows but lost 173 original slots, with no W1 gain. Full sign GPU pack removed most CPU expert work at 2800 MiB, but changed code/reasoning argmaxes early and reached only **50.14/50.99** forced ID/s. The guarded sign leaf itself passed. Shared rank-128 down basis + rank-32 residual saved 20.2% of full expert bytes at 88.0% median held-out local error. [Shadow controls and memory](2026-12-03-native-verifier-shadow.md#p2-gpu-shadows-displaced-useful-originals).
@@ -874,6 +879,7 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 - **E2E (worker):** 780M, GSQ-RCO-IQ3_S, 64K restored and fixed CPU share; 32 fresh IDs, M31+1. Down/GU/both grouping gave **1.52/1.49/1.44 s** prefill, stock **1.58 s**. All six full canonical SAVEs and emitted tapes matched. Adaptive 64K M16 trace with shared attention already on: routed GPU time **326.89→264.01 ms**. Keep unsupported shapes, W1, CPU rows and wider MMQ unchanged.
 - **Qualification boundary:** native arithmetic and a targeted latency win qualified opt-in. The first combined engine/cache trial lost a 128K tool grade and took more reasoning steps on a short repair. Do not equate exact all-GPU slot reuse with timing-independent adaptive CPU/GPU placement. [Receipts and live gate](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
+- **128K B4 counterfactual:** both tapes run M41+1, ineligible for both micro flags. Visit 30 changed from six to seven CPU experts, then visit 31 changed routes and weight bits. Four replays on the same ELF forced the initial miss/solve trajectory regardless of flags and matched the entire first-turn IDs of their respective tape. This narrows the cause in that fixture; it does not prove a task-wide improvement or pin later placement decisions.
 
 ### H-phoenix-public-end-recheck — pressure and arithmetic are separate gates
 
@@ -883,3 +889,7 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 - `suffix-price-01`: no model drafter, growing Q8, adaptive D2 at 65,536+24, 96 output IDs. Loading W4 changed 2337/735 resident/mapped to 2335/737 before first decode. With zero paid rounds, greedy still matched but same-seed sampled first changed at ID 78. A matched-allocation verifier cost may still be useful, but cannot claim to preserve installed D2 merely because no guess ran. [Control and interpretation](2026-12-03-native-agent-continuation.md#no-drafter-verifier-allocation-is-a-policy-change).
 - Same-allocation paid diagnostic: on the oracle tape W2/W3/W4 cost **1.41/1.91/2.27×** W1 with **0.41/0.91/1.27** extra kept guesses per paid round needed to break even. All 96 IDs matched loaded W1 for greedy and same-seed sampled; p90 went **64→92/123/146 ms**. On a real 8K capture, installing even unloaded-arm W1 versus verifier-loaded W1 already diverges at greedy ID 28. [Hardware price and admission boundary](2026-12-03-native-agent-continuation.md#no-drafter-verifier-allocation-is-a-policy-change).
+
+### H-phoenix-host-top8 — a one-pass CPU selector does not move the measured gap
+
+- 780M/7840HS, restored 64K, fixed share with shared Q8/grouped slots: stable top-eight scan versus eight maxima, equal SAVE and greedy IDs. 29-fresh TTFT **1395.6/1385.8/1413.3/1393.6 ms** in ABBA, 64-ID decode **4.0165/4.0056/4.0182/4.0027 s**. No supported gain; this does not remove router waiting or file-map advice. [Dispatch experiments](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
