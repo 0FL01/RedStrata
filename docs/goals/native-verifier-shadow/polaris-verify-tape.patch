@@ -1,0 +1,88 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -28,6 +28,8 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <cinttypes>
++#include <cstdio>
++#include <cstdlib>
+ #include <deque>
+ #include <exception>
+ #include <memory>
+@@ -4899,6 +4901,27 @@
+     }
+ 
+     void post_decode(int32_t n_batch_tokens, int32_t off) {
++        // Record the rows actually submitted to the target, after draft truncation
++        // and before any information about a rejected suffix is discarded.
++        static const bool verify_tape = std::getenv("POLARIS_VERIFY_TAPE") != nullptr;
++        auto write_tape = [&](const server_slot & slot, const char * kind, const char * outcome,
++                const std::vector<int32_t> & indices, const llama_tokens & sampled_ids, size_t processed) {
++            llama_tokens input_ids;
++            std::vector<llama_pos> positions;
++            for (const int32_t idx : indices) {
++                const auto & row = batch.tokens[idx];
++                input_ids.push_back(row.token);
++                positions.push_back(row.pos[0]);
++            }
++            const auto payload = json{
++                {"schema", 1}, {"task_id", slot.task->id}, {"slot_id", slot.id},
++                {"kind", kind}, {"outcome", outcome}, {"positions", positions},
++                {"input_ids", input_ids}, {"kept", sampled_ids.size()},
++                {"sampled_ids", sampled_ids}, {"processed", processed},
++            }.dump();
++            std::fprintf(stderr, "POLARIS_VERIFY_TAPE %s\n", payload.c_str());
++        };
++
+         // for checking if a given batch index is inside the current sub-batch
+         auto is_inside_view = [&](int32_t idx) {
+             return idx >= off && idx < off + n_batch_tokens;
+@@ -4980,6 +5003,10 @@
+                 id = common_sampler_sample(slot.smpl.get(), slot.ctx_tgt, tok_idx);
+             }
+ 
++            if (verify_tape) {
++                const char * kind = batch.tokens[slot.i_batch].is_prompt ? "prompt" : "serial";
++                write_tape(slot, kind, "commit", {slot.i_batch}, {id}, 1);
++            }
+             slot.i_batch = -1;
+ 
+             common_sampler_accept(slot.smpl.get(), id, true);
+@@ -5072,6 +5099,9 @@
+                 // check for partial draft acceptance
+                 if (n_rollback > 0) {
+                     if (use_ckpt_tgt) {
++                        if (verify_tape) {
++                            write_tape(slot, "verify", "restore_checkpoint", spec_i_batch, accepted, 0);
++                        }
+                         if (trace > 0) {
+                             SLT_INF(slot, "accepted %2zu/%2zu draft tokens (restore checkpoint)\n", accepted.size() - 1, slot.spec_draft.size());
+                         }
+@@ -5112,6 +5142,7 @@
+             wt.n_batch = n_draft + 1;
+ 
+             const auto ids = std::move(slot.spec_draft);
++            const char * tape_outcome = slot.spec_is_replay ? "commit_replay" : "commit";
+ 
+             wt.n_got = ids.size();
+ 
+@@ -5161,6 +5192,9 @@
+                 slot.stats.n_gen += 1;
+ 
+                 if (!process_token(result, slot)) {
++                    if (verify_tape) {
++                        write_tape(slot, "verify", tape_outcome, spec_i_batch, ids, i + 1);
++                    }
+                     slot.print_timings();
+                     send_final_response(slot);
+                     slot.release();
+@@ -5169,6 +5203,9 @@
+                 }
+             }
+ 
++            if (verify_tape) {
++                write_tape(slot, "verify", tape_outcome, spec_i_batch, ids, ids.size());
++            }
+             wt.lap(window_timing::TOKENS);
+ 
+             slot.print_timings_tg();

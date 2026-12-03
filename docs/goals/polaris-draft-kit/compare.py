@@ -159,6 +159,7 @@ def main():
     modes = ap.add_mutually_exclusive_group()
     modes.add_argument('--lab', action='store_true', help='kit arm only: test the separate patched build, Q8 KV and tuned queues')
     modes.add_argument('--structured', action='store_true', help='prod/kit only: run and grade the exact 20-record conversion')
+    ap.add_argument('--verify-tape', action='store_true', help='collect exact input IDs with the private verifier diagnostic build')
     a = ap.parse_args()
     check_polaris_options(ap, a)
     if a.lab and a.arm != 'kit':
@@ -167,6 +168,9 @@ def main():
         ap.error('--structured needs the prod or kit arm')
     if a.seed_profile and not (a.structured and a.arm == 'kit'):
         ap.error('--seed-profile needs the structured kit arm')
+    if a.verify_tape and (a.arm != 'kit' or not (a.lab or a.structured) or
+                          not (a.run / 'build-receipt.json').is_file()):
+        ap.error('--verify-tape requires the diagnostic overlay in lab or structured kit mode')
 
     sys.path.insert(0, str(ROOT))
     from serve.frontend import ChatTemplate
@@ -198,6 +202,8 @@ def main():
         settings = polaris_settings(profile)
         cmd = polaris_cmd(run, a.arm == 'kit', args[args.index('--model')+1], a.port, a.cache_mib,
                           profile=profile, draft_k=a.draft_k, hot=ranked_hot(cfg, out) if a.seed_profile else None)
+        if a.verify_tape:
+            settings.update(POLARIS_VERIFY_TAPE='1', LD_LIBRARY_PATH=str(run/'lab-build/bin'))
     env.update(settings)
     url = f'http://{LOOPBACK}:{a.port}'
     open_local = build_opener(ProxyHandler({})).open
@@ -230,6 +236,8 @@ def main():
                 prompt = tok.encode(rendered, parse_special=True)
                 temp = int(key=='sample')
                 ids, ts, done = [], [], None
+                wire_rows = []
+                stop_type = None
                 start = time.monotonic()
                 if prod:
                     proc.stdin.write(f'GEN {n} temperature={temp} top_k=0 top_p=1 min_p=0 seed=42 '+','.join(map(str,prompt))+'\n')
@@ -250,8 +258,11 @@ def main():
                                 row = json.loads(raw[6:]); now = time.monotonic()
                                 tokens = row.get('tokens', [])
                                 ids.extend(tokens); ts.extend([now]*len(tokens))
+                                if a.verify_tape and tokens:
+                                    wire_rows.append([row['tokens_predicted'], tokens])
                                 if row['stop']:
                                     done = row['timings']
+                                    stop_type = row.get('stop_type')
                                     break
                 elapsed = time.monotonic() - start
                 if done is None or (not a.structured and (len(ids)<3 or ts[-1]<=ts[0])):
@@ -260,6 +271,8 @@ def main():
                 result = dict(prompt=prompt, ids=ids, text=tok.decode(ids), ttft=ts[0]-start if ts else None,
                               tps=len(gaps)/(ts[-1]-ts[0]) if gaps and ts[-1]>ts[0] else None,
                               p90=statistics.quantiles(gaps,n=10,method='inclusive')[8] if len(gaps)>1 else None, done=done)
+                if a.verify_tape:
+                    result.update(wire_rows=wire_rows, stop_type=stop_type, temperature=temp)
                 if a.structured:
                     correct = convert_correct(result['text'])
                     result.update(correct=correct, elapsed=elapsed, time_to_correct_s=elapsed if correct else None)

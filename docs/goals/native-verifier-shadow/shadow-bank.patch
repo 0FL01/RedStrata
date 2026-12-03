@@ -1,0 +1,133 @@
+diff --git a/src/poly/engine.cpp b/src/poly/engine.cpp
+index da86f14c..58441702 100644
+--- a/src/poly/engine.cpp
++++ b/src/poly/engine.cpp
+@@ -1965,8 +1965,29 @@ int64_t Engine::vram_free_mib() const {
+ //
+ // The line was 4 GiB while the two staging chunks held 1 GiB of pinned memory by now; they hold 128 MiB, and
+ // the line moved with them, so that the same PC in the same state keeps the reserve it had.
++// Single-worker research build, not a service ABI. The immutable second bank has no
++// original-cache slots and can never be passed to MMQ, SAVE or follower writes.
++static struct LabTier {
++    uint8_t* bank{}; size_t bytes{}, used{}, shadows{};
++    struct Slot { uint8_t* p{}; size_t gu{}; int type{}; } slots[24][128]{};
++    float share = 1.f;
++    ~LabTier() { if (bank) std::fprintf(stderr,"LAB_SHADOW_CALLS %zu\n",shadows); }
++} tier;
+ void Engine::fill_expert_cache() {
+     if (!opt_.gpu_experts || n_moe_ == 0) return;
++    const char* donor = std::getenv("LAB_DONOR");
++    const bool populate = donor && !tier.bank;
++    if (populate) {
++        if (!looped_ || split_ || pool_on_ || n_layer_ != 24 || n_expert_ != 128 || n_embd_ != 2304 || n_ff_exp_ != 1152)
++            throw std::runtime_error("unexpected lab tier geometry");
++        tier.bytes = size_t(std::stoul(std::getenv("LAB_TIER_MIB"))) << 20;
++        if (!tier.bytes || tier.bytes > (2ull<<30) || (expert_kv_cap_ && tier.bytes >= expert_kv_cap_))
++            throw std::runtime_error("invalid lab shadow budget");
++        if (expert_kv_cap_) expert_kv_cap_ -= tier.bytes;
++        tier.bank = (uint8_t*)dmalloc(tier.bytes,"GPU shadow bank");
++        zero_vram(tier.bank,tier.bytes);
++        if (const char* q = std::getenv("LAB_SHARE")) tier.share=std::stof(q);
++    }
+     size_t free_b = 0, total_b = 0;
+     ck(cudaMemGetInfo(&free_b, &total_b), "cudaMemGetInfo");
+     free_b = placement_free(free_b);
+@@ -2187,6 +2208,22 @@ void Engine::fill_expert_cache() {
+         }
+     }
+ #endif
++    if (populate) {
++        Shards d(donor); int cnt=0;
++        for (const Cand& c : cands) {
++            Layer& l = layers_[c.il]; if (l.slot[c.e]) continue;
++            const auto* gu = d.find(blk(c.il,"ffn_gate_up_exps.weight"));
++            if (!gu || gu->shape.size()!=3 || gu->shape[0]!=2304 || gu->shape[1]!=2304 || gu->shape[2]!=128 ||
++                !kernels::native_mmvq_supported(gu->type) || gu->type==GGML_TYPE_NVFP4 || l.mixed() || !l.h_s_down.empty())
++                throw std::runtime_error("unexpected donor tensor");
++            const size_t g = d.payload(*gu)/128, size = (g + l.d_bytes + kTail + 255) & ~size_t(255);
++            if (size > tier.bytes-tier.used) continue;
++            auto* p = tier.bank+tier.used;
++            h2d(p,d.data(*gu)+g*c.e,g); h2d(p+g,l.exp_down+l.d_bytes*c.e,l.d_bytes);
++            tier.slots[c.il][c.e]={p,g,(int)gu->type}; tier.used += size; ++cnt;
++        }
++        std::fprintf(stderr,"LAB_TIER %d slots, %zu bytes; share <= %.3f\n",cnt,tier.used,tier.share);
++    }
+     if (full_bytes_ == 0) {
+         full_bytes_ = arena;
+         full_cached_ = cached_;
+@@ -4938,12 +4975,29 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
+                     ++end;
+                 }
+                 bool drop = end-i >= cold_skip_.min_host[v] && host_rel[weak] < cold_skip_.share[v] && host_rel[weak] <= cold_skip_.cap[v];
+-                for (int j=i;j<end;++j) if (!drop || j!=weak) host[out++]=host[j];
++                for (int j=i;j<end;++j) if (!drop || j!=weak) { host_e[out]=host_e[j]; host_rel[out]=host_rel[j]; host[out++]=host[j]; }
+                 stats_.tail_experts += drop;
+                 i=end;
+             }
+             n_host=out;
+         }
++        const int originals = n_cached;
++        if (tier.bank && (exact_window_ || serial_decode_) && !pool_ && !opt_.tail_skip && !opt_.skip_weight) {
++            int out=0;
++            for (int j=0;j<n_host;++j) {
++                const auto& sh=tier.slots[il][host_e[j]];
++                if (sh.p && host_rel[j] <= tier.share) {
++                    cached[n_cached++]={sh.p,sh.p+sh.gu/2,sh.p+sh.gu,host[j].weight,at+host[j].row,host_e[j]};
++                    ++tier.shadows;
++                } else host[out++]=host[j];
++            }
++            n_host=out;
++        }
++        if (std::getenv("LAB_TRACE") && (serial_decode_ || exact_window_)) {
++            std::fprintf(stderr,"LAB_VIS %lld %d %d %d %d %d %d",(long long)pos_,moe_visit(),n,n_host,originals,n_cached-originals,il);
++            for (int j=0;j<n_host;++j) std::fprintf(stderr," %d:%td",host[j].row,(host[j].gate-L.exp_gate)/(ptrdiff_t)L.gu_stride);
++            std::fputc('\n',stderr);
++        }
+         if (pool_) pool_take(L, il, host, n_host);
+         if (!exact_window_) {
+             stats_.gpu_experts += n_cached;
+@@ -4967,8 +5021,10 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
+             const int most = kernels::native_mmvq_slots_wide() ? kSlots : 8;
+             const int per = rows_ >= most ? most : rows_ >= 8 ? 8 : 1;
+             ScaledRows sum{};
+-            for (int i0 = 0; i0 < n_cached; i0 += per) {
+-                const int m = std::min(per, n_cached - i0);
++            for (int i0 = 0; i0 < n_cached; ) {
++                const bool shadow = i0 >= originals;
++                const int m = std::min({per,(shadow ? n_cached : originals)-i0,kSumRows - i0%kSumRows});
++                const uint32_t gt = shadow ? tier.slots[il][cached[i0].e].type : L.gu_type;
+                 kernels::MmvqSlots gate_up{}, up{}, down{};
+                 for (int j = 0; j < m; ++j) {
+                     const Cached& c = cached[i0 + j];
+@@ -5002,19 +5058,19 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
+ #if defined(STRATA_POLY_INKLING_MIXED_W1)
+                 // At two or more CPU misses the host normally finishes last. Shortening only the resident
+                 // branch there did not reliably shorten W1 on the restored 64K Ablit49 workload.
+-                if (mixed_w1_gu && m > 1 && n_host <= n)
++                if (!shadow && mixed_w1_gu && m > 1 && n_host <= n)
+                     one = inkling_mixed_w1_slots(L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
+ #endif
+-                one = one || launch_slots(L.gu_type, gate_up, n_embd_, gu_rows);
++                one = one || launch_slots(gt, gate_up, n_embd_, gu_rows);
+                 for (int j = 0; j < m && !one; ++j)
+-                    kernels::native_mmvq((int) L.gu_type, gate_up.w[j], gate_up.x[j], gate_up.y[j], n_embd_, gu_rows, 1,
++                    kernels::native_mmvq((int) gt, gate_up.w[j], gate_up.x[j], gate_up.y[j], n_embd_, gu_rows, 1,
+                                          st_);
+                 if (L.mixed()) {
+                     const bool one_u = launch_slots(L.u_type, up, n_embd_, n_ff_exp_);
+                     for (int j = 0; j < m && !one_u; ++j)
+                         kernels::native_mmvq((int) L.u_type, up.w[j], up.x[j], up.y[j], n_embd_, n_ff_exp_, 1, st_);
+                 }
+-                ExpertScales es = expert_scales(L);
++                ExpertScales es = shadow ? ExpertScales{} : expert_scales(L);
+                 for (int j = 0; j < m && (es.gate || es.up); ++j) es.e[j] = cached[i0 + j].e;
+ #if defined(STRATA_USE_HIP)
+                 if (situ_q8_ && situ_.beta > 0.f)
+@@ -5048,6 +5104,7 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
+                     } else if (k == kSumRows - 1 || i0 + j == n_cached - 1)
+                         add_scaled(sum, k + 1, n_embd_, st_);
+                 }
++                i0+=m;
+             }
+ #if defined(STRATA_GPU_METAL)
+             if (opt_.metal_optimize && n_host > 0)

@@ -1,0 +1,94 @@
+--- a/src/poly/engine.cpp
++++ b/src/poly/engine.cpp
+@@ -4981,6 +4981,7 @@
+             }
+             n_host=out;
+         }
++        if (std::getenv("LAB_FREE_COLD") && (serial_decode_ || exact_window_)) n_host = 0;
+         const int originals = n_cached;
+         if (tier.bank && (exact_window_ || serial_decode_) && !pool_ && !opt_.tail_skip && !opt_.skip_weight) {
+             int out=0;
+@@ -5058,7 +5059,7 @@
+ #if defined(STRATA_POLY_INKLING_MIXED_W1)
+                 // At two or more CPU misses the host normally finishes last. Shortening only the resident
+                 // branch there did not reliably shorten W1 on the restored 64K Ablit49 workload.
+-                if (!shadow && mixed_w1_gu && m > 1 && n_host <= n)
++                if (!shadow && mixed_w1_gu && m > 1 && (n_host <= n || (exact_window_ && std::getenv("LAB_SLOTS"))))
+                     one = inkling_mixed_w1_slots(L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
+ #endif
+                 one = one || launch_slots(gt, gate_up, n_embd_, gu_rows);
+@@ -5083,7 +5084,7 @@
+                 }
+                 bool one_d = false;
+ #if defined(STRATA_POLY_INKLING_MIXED_W1)
+-                if (mixed_w1_down && m > 1 && n_host <= n)
++                if (mixed_w1_down && m > 1 && (n_host <= n || (exact_window_ && std::getenv("LAB_SLOTS"))))
+                     one_d = inkling_mixed_w1_slots(L.d_type, down, m, n_ff_exp_, n_embd_, st_);
+ #endif
+                 if (!one_d && !launch_slots(L.d_type, down, n_ff_exp_, n_embd_))
+@@ -6757,7 +6758,7 @@
+     window(tokens, n);
+     counted_routes_ = 0;
+     // Lab round lease: a placement publication is allowed only at the next anchor.
+-    verified_ = std::getenv("LAB_WINDOWS") ? n : n_swap_ && !freeze_experts_ ? 1 : n;
++    verified_ = (std::getenv("LAB_WINDOWS") || std::getenv("LAB_LOOKUP")) ? n : n_swap_ && !freeze_experts_ ? 1 : n;
+ }
+ 
+ bool Engine::verify_next(int row) {
+@@ -6883,7 +6884,7 @@
+     if (verified_) {
+         features_kept(n);
+         while (counted_routes_ < n) {
+-            if (counted_routes_ && n_swap_ && std::getenv("LAB_WINDOWS")) decay_recent(1);
++            if (counted_routes_ && n_swap_ && (std::getenv("LAB_WINDOWS") || std::getenv("LAB_LOOKUP"))) decay_recent(1);
+             commit_routes(counted_routes_++);
+         }
+         if (decode_stage_) stage_decode_rows_ = std::min(kDecodeStageWarm, stage_decode_rows_ + n);
+--- a/src/poly/inkling2.cu
++++ b/src/poly/inkling2.cu
+@@ -810,7 +810,7 @@
+             throw std::runtime_error("--max-context exceeds the DFlash2 position limit");
+         opt_.window = window > 0 ? window : std::min(kDsBlock, opt_.prompt_batch);
+     }
+-    if (uses_lookup_epoch() && std::getenv("LAB_WINDOWS")) {
++    if (uses_lookup_epoch() && (std::getenv("LAB_WINDOWS") || std::getenv("LAB_LOOKUP"))) {
+         if (!rdna2 || !decode_ || !q8() || drafter || expert_epoch_ || window < 2 || window > 8 || opt_.prompt_batch < window)
+             throw std::runtime_error("lab round lease requires small RDNA2 target-only windows");
+         opt_.window = window;
+--- a/src/poly/main.cpp
++++ b/src/poly/main.cpp
+@@ -719,12 +719,13 @@
+                     const bool ready = !lookup_epoch && desired > 1 && engine.dflash2_ready();
+                     const bool adaptive = dflash2_budget_ms > 0.;
+                     const int capacity = (ready || use_lookup) ? engine.verified_width(desired) - 1 : 0;
+-                    const int lookup_k = use_lookup && capacity > 0 ? repeats.propose(capacity, w + 1) : 0;
++                    const int lookup_k = use_lookup && capacity > 0 && (!std::getenv("LAB_LOOKUP") || s.temperature == 0.f) ? repeats.propose(capacity, w + 1) : 0;
+                     const int match = lookup_k ? repeats.last_match() : 0;
+                     dflash2::Policy::Pick use;
+                     if (lookup_epoch) {
+                         // Verify three known suffix tokens when all fit; otherwise try just one. No model ask.
+-                        if (match >= 6) use = {DFSource::Lookup, lookup_k == 3 ? 3 : 1};
++                        if (std::getenv("LAB_LOOKUP")) { if (lookup_k) use = {DFSource::Lookup,lookup_k}; }
++                        else if (match >= 6) use = {DFSource::Lookup, lookup_k == 3 ? 3 : 1};
+                     } else if (adaptive) use = df_policy.choose(capacity, lookup_k, match, ready);
+                     else use = {capacity ? DFSource::DFlash2 : DFSource::W1, capacity};
+                     if (!use.k) {
+@@ -1914,6 +1915,7 @@
+         Session ss(engine, eos, cache, lookup, dflash2_budget_ms);
+         if (draft_max > 0 || (engine.uses_dspark() && draft_max == 0))
+             ss.draft_most = 1 + std::min(draft_max, strata::spec::DraftPolicy::kMaxT - 1);
++        if (std::getenv("LAB_LOOKUP")) ss.dflash2_most = engine.max_window();
+         if (draft_max >= 0) ss.dflash2_most = 1 + std::min(draft_max, strata::spec::DraftPolicy::kMaxT - 1);
+         int rc = 0;
+         if (want_serve) {
+--- a/src/poly/inkling_mixed_w1.cu
++++ b/src/poly/inkling_mixed_w1.cu
+@@ -152,7 +152,7 @@
+ }  // namespace
+ 
+ bool inkling_mixed_w1_slots(uint32_t type, const MmvqSlots& slots, int count, int n_in, int n_out, void* stream) {
+-    if (count < 2 || count > 8 || n_out != kWidth || !stream) return false;
++    if (count < 2 || count > (std::getenv("LAB_SLOTS") ? kernels::kMmvqSlotsMax : 8) || n_out != kWidth || !stream) return false;
+     const bool gate_up = type == GGML_TYPE_NVFP4 && n_in == kWidth;
+     if (!gate_up && !(type == GGML_TYPE_IQ4_NL && n_in == kHidden)) return false;
+ 

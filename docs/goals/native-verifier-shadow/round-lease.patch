@@ -1,0 +1,142 @@
+--- a/src/poly/main.cpp
++++ b/src/poly/main.cpp
+@@ -1,3 +1,4 @@
++#include <fstream>
+ // src/poly/main.cpp - strata-poly: GLM 5.3 Flash from its GGUF.
+ //
+ //   strata-poly --model M.gguf --tokens 1,2,3 [--max-new N]   one prompt; prints the generated ids
+@@ -694,6 +695,7 @@
+             else return r.produced < max_new;
+             return false;
+         };
++#include "lab_oracle.inc"
+         if (max_new > 0) {
+             engine.begin_decode_turn();
+             int32_t w[strata::spec::DraftPolicy::kMaxT], d[strata::spec::DraftPolicy::kMaxT];
+--- a/src/poly/inkling2.cu
++++ b/src/poly/inkling2.cu
+@@ -810,7 +810,11 @@
+             throw std::runtime_error("--max-context exceeds the DFlash2 position limit");
+         opt_.window = window > 0 ? window : std::min(kDsBlock, opt_.prompt_batch);
+     }
+-    if (uses_lookup_epoch()) {
++    if (uses_lookup_epoch() && std::getenv("LAB_WINDOWS")) {
++        if (!rdna2 || !decode_ || !q8() || drafter || expert_epoch_ || window < 2 || window > 8 || opt_.prompt_batch < window)
++            throw std::runtime_error("lab round lease requires small RDNA2 target-only windows");
++        opt_.window = window;
++    } else if (uses_lookup_epoch()) {
+         const char* compact = std::getenv("STRATA_INKLING_COMPACT_SWA");
+         if (expert_epoch_ != 4 || !compact || std::strcmp(compact, "1") || !decode_ || !q8() || k256_ || v4_ ||
+             drafter || !rdna2 || device != 0 ||
+--- a/src/poly/engine.cpp
++++ b/src/poly/engine.cpp
+@@ -2807,7 +2807,7 @@
+         uint8_t*& given = layers_[(size_t) out.il].slot[(size_t) out.e];
+         s->il = in.il;
+         s->e = in.e;
+-        if (uint8_t* extra = decode_stage_ && serial_decode_ ? decode_stage_slot(layers_[(size_t) in.il]) : nullptr) {
++        if (uint8_t* extra = decode_stage_ && (serial_decode_ || exact_window_) ? decode_stage_slot(layers_[(size_t) in.il]) : nullptr) {
+             s->slot = extra;  // keep the victim; publish the extra expert only when its usual upload arrives
+             s->adds = true;
+         } else {
+@@ -3327,11 +3327,11 @@
+     if (opt_.cache_bias > 0.f) bias_rl_.assign((size_t) n_expert_, 0.f);
+     start_swaps();
+     decode_stage_ = decode_stage_ && fit_stage_ && stage_ && n_swap_ && !pool_ && !freeze_experts_asked_ &&
+-                    !draft_ && !uses_exact_verifier() && !expert_epoch_;
++                    !draft_ && (!uses_exact_verifier() || std::getenv("LAB_POLICY")) && !expert_epoch_;
+     if (decode_stage_)
+         std::fputs("strata-poly: STRATA_INKLING_DECODE_STAGE=1: long serial answers admit trades into the fitted stage\n", stderr);
+     // An exact verifier's window must reproduce the serial step it stands for; a window computes every expert.
+-    if (cold_skip_.on && (draft_ || uses_exact_verifier())) {
++    if (cold_skip_.on && (draft_ || (uses_exact_verifier() && !std::getenv("LAB_POLICY")))) {
+         cold_skip_.on = false;
+         std::fputs("strata-poly: STRATA_INKLING_COLD_SKIP is off: an exact verifier or draft checks serial steps\n", stderr);
+     }
+@@ -4789,7 +4789,7 @@
+     const float limit = clamp_exp_[(size_t) il];
+     const size_t xq_row = kernels::native_q8_1_bytes(n_embd_);
+ #if defined(STRATA_POLY_INKLING_MIXED_W1)
+-    const bool mixed_w1 = inkling_mixed_w1_ && n == 1 && !block_pass_ && !exact_window_;
++    const bool mixed_w1 = inkling_mixed_w1_ && !block_pass_ && ((n == 1 && !exact_window_) || (exact_window_ && std::getenv("LAB_POLICY")));
+     const bool mixed_w1_gu = mixed_w1 && !L.mixed() && L.gu_type == GGML_TYPE_NVFP4 &&
+                              (L.d_type == GGML_TYPE_IQ4_NL || L.d_type == GGML_TYPE_Q5_1);
+     const bool mixed_w1_down = mixed_w1 && L.d_type == GGML_TYPE_IQ4_NL;
+@@ -4924,6 +4924,26 @@
+                 }
+             }
+         }
++        if (cold_skip_.on && exact_window_ && std::getenv("LAB_POLICY")) {
++            // Production policy d: independent tail of each row. Count the full route for placement;
++            // no renormalization and never spend a second row's skip budget on the first.
++            const int v = moe_visit();
++            if (v < 0 || opt_.skip_weight || opt_.tail_skip || cold_skip_.renorm || cold_skip_.shadow ||
++                cold_skip_.max[v] != 1 || cold_skip_.heavy_host[v]) throw std::runtime_error("probe needs policy d");
++            int out = 0;
++            for (int i=0; i<n_host;) {
++                int end=i+1, weak=i;
++                while (end<n_host && host[end].row == host[i].row) {
++                    if (host_rel[end] < host_rel[weak]) weak=end;
++                    ++end;
++                }
++                bool drop = end-i >= cold_skip_.min_host[v] && host_rel[weak] < cold_skip_.share[v] && host_rel[weak] <= cold_skip_.cap[v];
++                for (int j=i;j<end;++j) if (!drop || j!=weak) host[out++]=host[j];
++                stats_.tail_experts += drop;
++                i=end;
++            }
++            n_host=out;
++        }
+         if (pool_) pool_take(L, il, host, n_host);
+         if (!exact_window_) {
+             stats_.gpu_experts += n_cached;
+@@ -4982,7 +5002,7 @@
+ #if defined(STRATA_POLY_INKLING_MIXED_W1)
+                 // At two or more CPU misses the host normally finishes last. Shortening only the resident
+                 // branch there did not reliably shorten W1 on the restored 64K Ablit49 workload.
+-                if (mixed_w1_gu && m > 1 && n_host <= 1)
++                if (mixed_w1_gu && m > 1 && n_host <= n)
+                     one = inkling_mixed_w1_slots(L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
+ #endif
+                 one = one || launch_slots(L.gu_type, gate_up, n_embd_, gu_rows);
+@@ -5007,7 +5027,7 @@
+                 }
+                 bool one_d = false;
+ #if defined(STRATA_POLY_INKLING_MIXED_W1)
+-                if (mixed_w1_down && m > 1 && n_host <= 1)
++                if (mixed_w1_down && m > 1 && n_host <= n)
+                     one_d = inkling_mixed_w1_slots(L.d_type, down, m, n_ff_exp_, n_embd_, st_);
+ #endif
+                 if (!one_d && !launch_slots(L.d_type, down, n_ff_exp_, n_embd_))
+@@ -5753,7 +5773,8 @@
+ // n tokens from pos() through every layer.  The sequence is not longer for it: the caller says by how much.
+ void Engine::run(const int32_t* tokens, int n) try {
+     if (decode_stage_) {
+-        if (serial_decode_) stage_decode_rows_ = std::min(stage_decode_rows_ + 1, kDecodeStageWarm);
++        if (exact_window_ && n < kStageRows && std::getenv("LAB_POLICY")) {} // warm only after commit
++        else if (serial_decode_) stage_decode_rows_ = std::min(stage_decode_rows_ + 1, kDecodeStageWarm);
+         else release_decode_stage();  // before any prefetch, prompt MMQ or speculative window
+     }
+     if (expert_join_layers_) settle_swaps();
+@@ -6678,7 +6699,8 @@
+     exact_window_ = true;
+     window(tokens, n);
+     counted_routes_ = 0;
+-    verified_ = n_swap_ && !freeze_experts_ ? 1 : n;
++    // Lab round lease: a placement publication is allowed only at the next anchor.
++    verified_ = std::getenv("LAB_WINDOWS") ? n : n_swap_ && !freeze_experts_ ? 1 : n;
+ }
+ 
+ bool Engine::verify_next(int row) {
+@@ -6803,7 +6825,11 @@
+     }
+     if (verified_) {
+         features_kept(n);
+-        while (counted_routes_ < n) commit_routes(counted_routes_++);
++        while (counted_routes_ < n) {
++            if (counted_routes_ && n_swap_ && std::getenv("LAB_WINDOWS")) decay_recent(1);
++            commit_routes(counted_routes_++);
++        }
++        if (decode_stage_) stage_decode_rows_ = std::min(kDecodeStageWarm, stage_decode_rows_ + n);
+         kv_reach_ = std::max(kv_reach_, pos_ + n);
+         verified_ = counted_routes_ = 0;
+     }
