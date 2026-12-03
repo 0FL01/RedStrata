@@ -75,6 +75,12 @@ rows, and 2–31 query rows. It retains the whole batch's splits, not each query
 and wide Flash H2 are unchanged. At 198K, 29 fresh tokens (28+1) went from **2.39 to 1.92 s wire TTFT**
 in a same-binary ABBA on the 780M. [Measurements and limitations](goals/2026-12-03-native-agent-continuation.md).
 
+`STRATA_PHOENIX_MICRO_MOE=1` shares weight fragments for repeated GPU picks in the ordinary
+16–31 row path on that same 780M. It preserves CPU placement, the expert order and the weight formats.
+It does not change MMQ or W1. On a fixed-share 64K tape, grouping the supported IQ gate/up and IQ4_NL
+down products cut 32-fresh prefill from **1.58 to 1.44 s** with identical generated IDs and saved state.
+Do not treat this as a task-time or general model quality result.
+
 ### Compact SWA and packed checkpoints
 
 Set `STRATA_INKLING_COMPACT_SWA=1` to keep 1,024 rows per local-attention visit in W1 rather than

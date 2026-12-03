@@ -861,6 +861,7 @@ protected:
     bool wave_gemv_ = false;   ///< lin(): F32 products of a few tokens by gemv_f32_waves() (Inkling's decode switch)
     bool head_warps_ = false;  ///< lin(): the output head of one row by native_q6_k_mmvq_warps() (Inkling's decode switch)
     bool rdna3_exact_multi_ = false;  ///< W2–W8 follow gfx11 W1 projection arithmetic, not the drafter's kernels
+    bool phoenix_micro_moe_ = false; ///< ordinary small Inkling prompts may share repeated GPU expert weights
     void* rdna3_q5_head_x_ = nullptr;  ///< opt-in vocabulary Q5_K activation fragments
     bool situ_q8_ = false;     ///< the cached experts' SiTU and Q8_1 in one launch (Inkling's decode switch)
     bool inkling_scratch_alias_ = false;   ///< Inkling attention and MoE use the same scratch at different times

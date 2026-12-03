@@ -858,3 +858,8 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 - **E2E, gfx1103:** same release off/on/on/off on adaptive D2 settings. For 29 fresh at 64K/198K, wire TTFT **1.64→1.48 / 2.39→1.92 s**. The first 28 queries keep the ordinary batch's chunk layout; one W1 still produces logits. Equal greedy outputs in the six-request tapes and equal canonical 64K SAVE under a 160-chunk stress setting. M32+ Flash H2 and SWA unchanged.
 - **Negative W1 control:** keeping splits fixed and distributing KV heads across 1/2/4 waves rather than eight did not materially cut 64K/198K single-query attention. A shared multi-query win is not a serial decode win. [Trace and leaf](2026-12-03-native-agent-continuation.md#first-integrated-results).
+
+### H-phoenix-micro-slot-reuse — group repeated picks after placement
+
+- **E2E (worker):** 780M, GSQ-RCO-IQ3_S, 64K restored and fixed CPU share; 32 fresh IDs, M31+1. Down/GU/both grouping gave **1.52/1.49/1.44 s** prefill, stock **1.58 s**. All six full canonical SAVEs and emitted tapes matched. Adaptive 64K M16 trace with shared attention already on: routed GPU time **326.89→264.01 ms**. Keep unsupported shapes, W1, CPU rows and wider MMQ unchanged.
+- **Qualification boundary:** native arithmetic and a targeted latency win qualified opt-in. The first combined engine/cache trial lost a 128K tool grade and took more reasoning steps on a short repair. Do not equate exact all-GPU slot reuse with timing-independent adaptive CPU/GPU placement. [Receipts and live gate](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).

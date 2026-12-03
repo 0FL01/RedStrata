@@ -553,6 +553,9 @@ void Inkling2::load_geometry() {
     const char* exact = std::getenv("STRATA_RDNA3_EXACT_MULTI");
     const char* mmvq = std::getenv("STRATA_RDNA3_MMVQ");
     rdna3_exact_multi_ = rdna3 && exact && std::strcmp(exact, "1") == 0 && !(mmvq && std::strcmp(mmvq, "0") == 0);
+    // Measured on 12-CU Phoenix: no change to the CPU/GPU route, only how repeated GPU picks read weights.
+    phoenix_micro_moe_ = rdna3 && kernels::gfx_arch_is(p.gcnArchName, "gfx1103") && p.multiProcessorCount == 6 &&
+                         enabled("STRATA_PHOENIX_MICRO_MOE");
     if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
     if (const char* lease = std::getenv("STRATA_INKLING_DECODE_STAGE")) decode_stage_ = std::strcmp(lease, "1") == 0;
     const char* scratch_alias = std::getenv("STRATA_INKLING_SCRATCH_ALIAS");

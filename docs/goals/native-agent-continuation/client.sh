@@ -15,6 +15,7 @@ from pathlib import Path
 c=json.loads(Path(sys.argv[1]).read_bytes()); assert c['env']['STRATA_RDNA3_UMA_LIFECYCLE']=='1'
 if sys.argv[3].startswith('B'):
     c['exe']=sys.argv[4]; c['env']['STRATA_PHOENIX_MICRO_Q8']='1'
+    c['env']['STRATA_PHOENIX_MICRO_MOE']='1'
     c['args']+=['--conversation-cache-min-tokens','768']
 Path(sys.argv[2]).write_text(json.dumps(c))
 PY

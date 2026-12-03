@@ -4969,7 +4969,8 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                         const char* v = std::getenv("STRATA_RDNA3_RAGGED_MOE");
                         return v && v[0] == '1' && v[1] == '\0';
                     }();
-                    if (ragged && exact_window_ && n > 1 &&
+                    const bool micro = phoenix_micro_moe_ && !block_pass_ && !exact_window_ && n >= 16 && n < kStageRows;
+                    if (((ragged && exact_window_ && n > 1) || micro) &&
                         kernels::native_inkling_rdna3_grouped_slots((int) type, s, m, ni, no, st_)) return true;
                     if (inkling_q4_0_slots_ && n == 1 && !block_pass_ && type == GGML_TYPE_Q4_0 &&
                         kernels::native_inkling_q4_0_slots(s, m, ni, no, st_)) return true;
