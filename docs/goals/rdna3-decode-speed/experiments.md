@@ -36,6 +36,11 @@ quant pairs as 64-bit loads; same math, same order. Leaf, real tensors, cold: **
 Q4_K 61→56, Q5_K 68→65, Q5_K head 4170–4300→3940 µs; 0 differing outputs on every shape. Load-only per-row
 16-byte reads of the head reach 91.6 GB/s (3480 µs), so the head has ~0.45 ms left.
 
+Wave-private row staging (each wave reads its own row with 16-byte loads into an LDS slice, then the same
+per-lane math reads LDS; no block barrier) recovers part of that for Q5_K only: head ~4030 → 3720–3760 µs,
+2304×3072 65 → 62–64 µs, bitwise equal. Q4_K (55 → 56–57) and IQ4_XS (50 → 52–53, 8-byte rows) do not gain.
+Packing the activations as `prepare_q5_head_x` does (one 16-byte load per lane) changed nothing.
+
 ## E2E receipts (untraced ABBA, same placement 2670/3072, production env + `STRATA_PHOENIX_BF16_EXACT=1`)
 
 | Change | 4K p50 (128 IDs) | 64K p50 (32 IDs) | Parity |
@@ -45,6 +50,9 @@ Q4_K 61→56, Q5_K 68→65, Q5_K head 4170–4300→3940 µs; 0 differing output
 | sign helpers (vs L1) | 48.48/48.57 → 48.25/48.39 | | IDs |
 | `STRATA_PHOENIX_KQ_UNIFORM` (vs L1+helpers) | 48.40/48.39 → 47.23/47.21 | | IDs |
 | helpers + KQ (vs L1) | | 63.98/64.08 → 62.85/62.73 | IDs, top-8 probs, 4K SAVE |
+| helpers + KQ near-cap (vs L1), 196,608 IDs | 92.76 → 91.48 | | IDs, top-8 probs |
+| staged Q5_K rows (vs KQ) | 47.23/47.30 → 47.03/47.07 | pending | IDs |
+| spin-polling the router event (vs KQ) | 47.32/47.30 → 47.52/47.42 | | rejected |
 
 ## Host round trip (L6)
 

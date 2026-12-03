@@ -3063,6 +3063,77 @@ __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restr
     }
 }
 
+
+// Q5_K rows of 2304 (STRATA_PHOENIX_KQ_UNIFORM): each wave first reads its whole 1584-byte row with 16-byte
+// coalesced loads into its own LDS slice, then runs kq_kernel's Uniform per-lane math on those bytes. The same
+// values and order; no block barrier (a wave's own LDS accesses are ordered). Measured on gfx1103: head
+// 2304x201024 ~4030 -> ~3760 us, 2304x3072 65 -> 62 us. Q4_K and IQ4_XS gained nothing this way.
+__device__ __forceinline__ float q5k_row_staged(const uint8_t* __restrict__ wrow, const Q81Block* __restrict__ x,
+                                                uint4* slice, int lane) {
+    constexpr int NSB = 9, BB = 176, R16 = NSB * BB / 16;   // 99 uint4
+    const uint4* src = reinterpret_cast<const uint4*>(wrow);
+#pragma unroll
+    for (int i = lane; i < R16; i += 32) slice[i] = src[i];
+    __builtin_amdgcn_s_waitcnt(0);
+    __builtin_amdgcn_wave_barrier();
+    const uint8_t* wr = reinterpret_cast<const uint8_t*>(slice);
+    const int j = lane >> 2, l0 = (lane & 3) * 8;
+    const int qo = 48 + (j >> 1) * 32 + l0, ns = 4 * (j & 1);
+    float acc = 0.0f;
+#pragma unroll
+    for (int sb = 0; sb < NSB; ++sb) {
+        const uint8_t* b = wr + sb * BB;
+        const uint2 q = *reinterpret_cast<const uint2*>(b + qo), h = *reinterpret_cast<const uint2*>(b + 16 + l0);
+        const uint32_t v0 = ((q.x >> ns) & 0x0f0f0f0fu) | (((h.x >> j) & 0x01010101u) << 4);
+        const uint32_t v1 = ((q.y >> ns) & 0x0f0f0f0fu) | (((h.y >> j) & 0x01010101u) << 4);
+        const uint4 hs = *reinterpret_cast<const uint4*>(b);
+        auto sb8 = [&](int k) -> int {
+            const uint32_t wd = k < 4 ? hs.y : (k < 8 ? hs.z : hs.w);
+            return int((wd >> (8 * (k & 3))) & 0xffu);
+        };
+        int sc, m;
+        if (j < 4) { sc = sb8(j) & 63; m = sb8(j + 4) & 63; }
+        else { sc = (sb8(j + 4) & 0xF) | ((sb8(j - 4) >> 6) << 4); m = (sb8(j + 4) >> 4) | ((sb8(j) >> 6) << 4); }
+        const float2 dm = __half22float2(*reinterpret_cast<const half2*>(&hs.x));
+        const float f1 = dm.x * float(sc), f2 = dm.y * float(m);
+        const Q81Block* xb8 = x + sb * 8 + j;
+        const int* qq = reinterpret_cast<const int*>(xb8->qs) + (l0 >> 2);
+        const int a = qq[0], bq = qq[1];
+        const float d8 = __low2float(xb8->ds);
+        const int s1 = STRATA_DP4A(int(v1), bq, STRATA_DP4A(int(v0), a, 0));
+        const int sum8 = STRATA_DP4A(0x01010101, bq, STRATA_DP4A(0x01010101, a, 0));
+        acc = fmaf(d8, f1 * float(s1) - f2 * float(sum8), acc);
+    }
+    return wsum32(acc);
+}
+
+__launch_bounds__(256)
+__global__ void q5k_staged_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x, float* __restrict__ y,
+                                  int n_out) {
+    __shared__ uint4 slices[8][100];
+    const int lane = int(threadIdx.x) & 31, wv = int(threadIdx.x) >> 5;
+    const int row = __builtin_amdgcn_readfirstlane(int(blockIdx.x) * 8 + wv);
+    if (row >= n_out) return;
+    const float v = q5k_row_staged(w + std::size_t(row) * 1584, x, slices[wv], lane);
+    if (lane == 0) y[row] = v;
+}
+
+__launch_bounds__(256)
+__global__ void q5k_staged_segments_kernel(MmvqSegments s) {
+    __shared__ uint4 slices[8][100];
+    const int lane = int(threadIdx.x) & 31, wv = int(threadIdx.x) >> 5;
+    int row = __builtin_amdgcn_readfirstlane(int(blockIdx.x) * 8 + wv);
+    int seg = 0;
+    while (seg < s.count && row >= s.rows[seg]) {
+        row -= s.rows[seg];
+        ++seg;
+    }
+    if (seg >= s.count) return;
+    const float v = q5k_row_staged(static_cast<const uint8_t*>(s.w[seg]) + std::size_t(row) * 1584,
+                                   static_cast<const Q81Block*>(s.x[seg]), slices[wv], lane);
+    if (lane == 0) s.y[seg][row] = v;
+}
+
 __global__ void prepare_q5_head_x(const Q81Block* x, int4* packed, int count) {
     const int i = int(blockIdx.x) * 128 + int(threadIdx.x);
     if (i >= count) return;
@@ -3245,6 +3316,12 @@ void launch_kq(const void* weights, const void* x_q8_1, float* y, int n_in, int 
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
     if (ncols == 1 && kq_uniform() && kq_uniform_aligned<FMT>(weights)) {
+        if constexpr (FMT == 13) {
+            if (n_in == 2304) {
+                q5k_staged_kernel<<<blocks, 256, 0, s>>>(wb, x, y, n_out);
+                return;
+            }
+        }
         kq_kernel<FMT, 1, 4, false, true><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out);
         return;
     }
@@ -4021,7 +4098,8 @@ bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* 
         case 13: {
             bool uniform = rdna3_mmvq::kq_uniform();
             for (int g = 0; uniform && g < s.count; ++g) uniform = rdna3_mmvq::kq_uniform_aligned<13>(s.w[g]);
-            if (uniform) rdna3_mmvq::segments_kernel<13, 1, true><<<wblocks, 256, 0, st>>>(s, n_in);
+            if (uniform && n_in == 2304) rdna3_mmvq::q5k_staged_segments_kernel<<<wblocks, 256, 0, st>>>(s);
+            else if (uniform) rdna3_mmvq::segments_kernel<13, 1, true><<<wblocks, 256, 0, st>>>(s, n_in);
             else rdna3_mmvq::segments_kernel<13><<<wblocks, 256, 0, st>>>(s, n_in);
             break;
         }

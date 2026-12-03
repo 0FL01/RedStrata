@@ -92,7 +92,7 @@ the token is ≥ 3 ms faster (shares shift).
 | L1 | BF16 storage of BF16-exact router and loop controllers | **Shipped opt-in** `STRATA_PHOENIX_BF16_EXACT=1` (`468607f2`): 4K −1.9, 64K −1.75, near-cap −1.9 ms; IDs, probs, SAVE equal | done | — | — |
 | L2 | Routed IQ4_NL down request locality | persistent LDS streaming **rejected** (2× slower: shallow in-flight depth); exact 2-rows×8-waves geometry −3.4% on real routes (−8% mapped) | 0.2 | integrate r2w8 as opt-in, 4K/64K ABBA | E2E < 0.1 ms |
 | L3 | IQ gate/up slots | ALU-bound (~200 µs hot, DRAM +50); persistent streaming rejected; full-rate sign helpers **shipped** (`8f89cab8`, −0.2 ms); kernel shell −6.5% IQ3_XXS only | 0.2–0.3 more | per-format shell (IQ3_XXS, IQ2_XXS) | E2E < 0.1 ms |
-| L4 | Dense MMVQ loads | **Shipped opt-in** `STRATA_PHOENIX_KQ_UNIFORM=1`: IQ4_XS 85→51 µs, Q4_K/Q5_K −4…−7%, head −6%; 4K −1.18, 64K −1.24 (with helpers), near-cap −1.29 ms | head ~0.45 more | head kernel with 16-byte row reads (load-only 91.6 GB/s) | leaf < 5% |
+| L4 | Dense MMVQ loads | **Shipped opt-in** `STRATA_PHOENIX_KQ_UNIFORM=1`: IQ4_XS 85→51 µs, Q4_K/Q5_K −4…−7%; 4K −1.18, 64K −1.24 (with helpers), near-cap −1.29 ms. Staged Q5_K rows (head 4318→3721 µs) 4K −0.22 ms | ~0.2 head left | — | — |
 | L5 | Fewer tiny launches (~12 per visit, 3–6 µs each + ~2.5 µs boundaries) | sequence mapped per visit; reductions must keep their trees | ~1 | fuse conv_add + mix + add_rms_norm chain exactly | E2E < 0.5 ms |
 | L6 | Router round trip (~26 µs traced every visit, 1.27 ms/token traced) | spin-polling the router event **rejected** (+0.15 ms: power-capped APU); device routing earlier neutral | ≤ 1 | pre-enqueued expert launches waiting on a host-written table (no launch on the critical path) | E2E < 0.3 ms |
 | L7 | Full-visit attention at 64K+ | 8 × 1.87 ms at 64K, 76 GB/s; re-chunking SWA/global changes FP32 order (out of C2) | 2 at 64K | only if R3 is at risk | — |
@@ -104,15 +104,15 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 ## Current Checkpoint
 
 - Closes: progress on R1 (4K p50 47.2–47.3 ms; target ≤45.0).
-- Smallest next action: L4 head (16-byte row reads, exact) and L2 r2w8 down as opt-ins, then L5/L6.
+- Smallest next action: L2 r2w8 down and the per-format L3 shell as opt-ins, then L5/L6; batch 64K/near-cap.
 - Expected evidence: −0.4 to −0.7 ms at 4K from the head and down kernels; IDs and SAVE equal.
 - Stop or replan if: neither leaf beats stock by ≥5% cold, or E2E < 0.3 ms combined.
 
 ## Current State
 
 - Resolved: L1, L3 sign helpers and L4 dense loads shipped opt-in and qualified (4K, 64K, near-cap, 4K SAVE).
-  4K p50 50.2–50.6 → 47.2–47.3 ms (−3.0 ms, 19.9 → 21.2 tok/s); 64K 66.0–66.3 → 62.7–62.9; near-cap
-  94.8 → 91.5 ms. R1 needs ~2.3 ms more.
+  4K p50 50.2–50.6 → 47.0–47.1 ms with staged Q5_K rows (−3.2 ms, 19.9 → 21.3 tok/s); 64K 66.0–66.3 →
+  62.7–62.9; near-cap 94.8 → 91.5 ms. R1 needs ~2.1 ms more.
 - Last relevant evidence: `runs/l3q-*`, `runs/l3nc-*`, `runs/l3-save-*`, `runs/l4v-*`; [experiments](rdna3-decode-speed/experiments.md).
 - Blocker: none.
 - Next: L4 head, L2 down geometry, then L5/L6.
