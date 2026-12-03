@@ -48,7 +48,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
 | [Native verifier and shadow experts on RX 6700 XT](2026-12-03-native-verifier-shadow.md) | Active. Full Polaris input/keep tapes and paid native windows; a colocated low-bit bank did not preserve quality or eliminate the CPU join. |
-| [Native agent continuations on Phoenix](2026-12-03-native-agent-continuation.md) | Active. Ordinary Q8 micro-prefill and exact short-session reuse measured against installed adaptive D2; no client changes. |
+| [Native agent continuations on Phoenix](2026-12-03-native-agent-continuation.md) | Complete. Short-session cache minimum and RAM-gated trim deployed on 780M; 16K OpenCode −8.6% against original D2. Micro-prefill and paired W1 remain opt-in; no client changes. |
 | [3 Dec: Polaris Draft Kit on RX 6700 XT](2026-12-03-polaris-draft-kit.md) | Ablit49: seeded fixed banks cut a first 323-ID record conversion from 7.33 to 5.87–5.97 s; two ordinary chat tasks passed both orders. Mixed decode and 8K review still favour production HIP. Separate [build and launcher](polaris-draft-kit/); no service change. |
 | [Native Phoenix UMA execution](2026-12-02-phoenix-native-uma.md) | Complete, gfx1103: adaptive D2 deployed. Original vs D2 + opt-in title excerpt **313.01→201.09 s** on the 32K OpenCode sequence. 64K graded tasks tied 2/4; the combined pack/elastic profile lost a repeated 128K tool call and was rolled back. B1–B3 remain backlog. |
 | [2 Dec: RDNA2 transfers on Phoenix](2026-12-02-rdna2-ports-phoenix.md) | Deployed: 64K→short shrink-turn TTFT 7.21→3.53 s; exact small GEMM +1.4%/+2.8% fresh 4K/8K prefill. The 64K continuation used CPU experts at every decode position. |
