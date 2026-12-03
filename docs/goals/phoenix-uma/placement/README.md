@@ -26,6 +26,13 @@ two times or report capture timing as production throughput. W1, sub-32-row eval
 and arithmetic within each backend are untouched. Compare the **first** generated sequence separately
 from the final grade; later turns run without the tape.
 
+For `b4-quarter-tape-01`, apply the same overlay, then widen just its diagnostic guard in
+`src/poly/engine.cpp`: replace `!(opt_.cpu_share < 0)` in the `if (visit < 0 || ahead || freeze_experts_ …)`
+check with `!(opt_.cpu_share < 0 || opt_.cpu_share == 0.25f)`. Build in a separate directory. Record
+`split198 Helastic` into `q.tsv`; replay it into `live198 Delastic Helastic`. Replay the successful
+`b4-diagnostic-01/b.tsv` in the reverse direction using `split198 Helastic`. This does not set the
+quarter fraction when running adaptive: all unforced decisions still use the real host estimate.
+
 To compare just prompt-end state without the diagnostic overlay, build the private prompt with
 `PYTHONPATH=source "$py" -B b4-input.py "$PWD" "$PWD/b4-inputs-01/cpp.ids"` (directory must exist).
 Then `run.sh NEW ELF b4-state Helastic1 Helastic2` and repeat with `b4-state-quarter`. Compare both
@@ -38,3 +45,23 @@ b4-cal Helastic` (restore the frozen 63,488-row documentation prefix and append 
 visits out of 48. At 32 rows 13.13% of all routed rows went to the CPU, median mixed CPU/GPU-side
 time 5.67/10.39 ms; at 256, 9.26%, 27.05/24.15 ms. The two clocks overlap; this is not CPU-only or
 GPU-only bandwidth. These v1 tapes do not distinguish bounce vs packed payload for fitting a cost table.
+
+## Independent cost calibration (research only)
+
+Apply [`cost/b4-cost.patch`](cost/b4-cost.patch) **after** the replay patch and build a second private
+HIP target. Leave `STRATA_B4_COST_TABLE` unset for observation. Record `b4-cal` with adaptive placement,
+pack on and widths **32, 64, 128, 256**, one fresh worker per width. The enhanced tape counts CPU
+rows/groups, cached/staged GPU rows and active launch groups, and nominal packed vs bounce payload.
+This payload is not measured bus traffic. For the extended series use the same four widths twice more,
+setting `PHOENIX_CAL_SUFFIX_AT` to **8192**, then **20000** to append other documentation excerpts to
+the unchanged 63,488-row SAVE. No held-out agent input, grade or answer enters the fit.
+
+Run `python3 fit.py NEW_TABLE /absolute/path/to/each/Helastic.tsv …` with the [fitter](cost/fit.py).
+Each format/configuration needs ≥32 timed visits, ≥3 widths and ≥3 distinct requests. Group repeated
+wire inputs in the same validation fold. Keep only identifiable nonnegative CPU/GPU models with
+leave-request-out relative errors ≤25% median and ≤50% p90 on both clocks. Reject the pilot if no class
+covers 32–63 rows; do not generate coefficients by hand. If a table qualifies, freeze its digest before
+testing *either* depth. The experimental evaluator minimizes the larger predicted concurrent time over
+supported sorted CPU prefixes. Unsupported covered visits explicitly fall back to quarter, not to an
+unreported adaptive estimate. Record fitted/fallback counts and time to **correct** on two new workers
+each at 128K/198K. Matching IDs alone is insufficient. Neither overlay nor any table is in production.

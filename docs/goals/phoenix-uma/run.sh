@@ -81,6 +81,16 @@ PY
         b4-cal) # Independent documentation input, not a held-out tool task or its route/answer tape.
             n=${PHOENIX_CAL_ROWS:?}; [[ $n =~ ^[0-9]+$ ]] && (( n>=32 && n<=256 )) || exit 2
             export STRATA_B4_PREFILL_RECORD="$out/$leg.tsv"; unset STRATA_B4_PREFILL_REPLAY
+            if [[ -n ${PHOENIX_CAL_SUFFIX_AT:-} ]]; then
+                # Preserve every restored row. Append another excerpt from the independent documentation fixture.
+                "$py" - "$p" "$out/cal.ids" "$PHOENIX_CAL_SUFFIX_AT" "$n" <<'PY'
+import sys
+from pathlib import Path
+ids=Path(sys.argv[1]).read_text().strip().split(','); start,n=map(int,sys.argv[3:]); assert 0<=start and start+n+1<=63488<=len(ids)
+Path(sys.argv[2]).write_text(','.join(ids[:63488]+ids[start:start+n+1]))
+PY
+                probe[5]=$out/cal.ids
+            fi
             cmd=("${probe[@]}" --context 67584 --restore "$sve" --prefix 63488 --limit "$((63488+n+1))" --outputs 1 --engine-extra --vram-reserve-mib 3474);;
         park198|live-park198)
             prep=$G/deep-198-receipt/A; budget=4096; l2=1536

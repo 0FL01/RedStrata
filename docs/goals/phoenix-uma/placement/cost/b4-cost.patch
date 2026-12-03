@@ -1,0 +1,386 @@
+diff --git a/src/poly/b4_cost.hpp b/src/poly/b4_cost.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/poly/b4_cost.hpp
+@@ -0,0 +1,179 @@
++// Private B4 pilot. Only integer work and immutable fitted coefficients enter admission.
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <bit>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <memory>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace strata::poly::b4_cost {
++
++constexpr int expert_count = 128;
++constexpr size_t max_classes = 8;
++constexpr int64_t max_coefficient = 1'000'000'000;
++constexpr int64_t max_feature = 1 << 24;
++using Features = std::array<int64_t, 9>;
++enum Index { width, cpu_rows, cpu_groups, cached_rows, staged_rows, cached_groups, staged_groups, bounce_kib, pack_kib };
++
++struct Work {
++    struct Expert {
++        int rows, rank;
++        unsigned tile;
++        bool mapped;
++    };
++    int rows = 0, cached = 0, cached_runs = 0, per_round = 0, pack_limit = 0;
++    size_t expert_kib = 0;
++    std::array<Expert, expert_count> outside;
++    int count = 0, eligible = 0;
++
++    Features at(int n_cpu) const {
++        Features x{};
++        x[width] = rows;
++        x[cpu_groups] = n_cpu;
++        x[cached_rows] = cached;
++        x[cached_groups] = cached_runs;
++        int m = 0;
++        unsigned tiles = 0;
++        bool pack = true;
++        const auto finish_round = [&] {
++            x[staged_groups] += std::popcount(tiles);
++            x[pack && m <= pack_limit ? pack_kib : bounce_kib] += (int64_t) (m * expert_kib);
++            m = 0;
++            tiles = 0;
++            pack = true;
++        };
++        for (int j = 0; j < count; ++j) {
++            const Expert& e = outside[(size_t) j];
++            if (e.rank < n_cpu) {
++                x[cpu_rows] += e.rows;
++                continue;
++            }
++            x[staged_rows] += e.rows;
++            tiles |= e.tile;
++            pack &= e.mapped;
++            if (++m == per_round) finish_round();
++        }
++        if (m) finish_round();
++        return x;
++    }
++};
++
++inline int bucket(int n) { return std::bit_width((unsigned) n) - 6; }
++inline int quarter(int eligible) { return (eligible + 2) / 4; }
++
++struct Class {
++    std::string key;
++    unsigned widths = 0;
++    Features lo{}, hi{};
++    std::array<int64_t, 2> cpu{};
++    std::array<int64_t, 5> gpu{};
++
++    bool supports(const Features& x) const {
++        if (!(widths & (1u << bucket((int) x[width])))) return false;
++        for (size_t j = 0; j < x.size(); ++j)
++            if (x[j] < lo[j] || x[j] > hi[j]) return false;
++        return true;
++    }
++
++    int64_t cost(const Features& x) const {
++        const int64_t c = cpu[0] * x[cpu_rows] + cpu[1] * x[cpu_groups];
++        const int64_t g = gpu[0] * x[cached_rows] + gpu[1] * x[staged_rows] +
++                          gpu[2] * (x[cached_groups] + x[staged_groups]) +
++                          gpu[3] * x[bounce_kib] + gpu[4] * x[pack_kib];
++        return std::max(c, g);
++    }
++};
++
++class Table {
++public:
++    static std::unique_ptr<Table> open() {
++        const char* path = std::getenv("STRATA_B4_COST_TABLE");
++        if (!path || !*path) return nullptr;
++        std::ifstream in(path);
++        std::string line;
++        if (!std::getline(in, line) || line != "B4-cost-v1") fail("bad table header");
++        auto table = std::make_unique<Table>();
++        while (std::getline(in, line)) {
++            if (line == "END" && !table->classes_.empty() && in.peek() == EOF && !in.bad()) return table;
++            if (line.size() > 1024 || table->classes_.size() == max_classes) fail("oversized table");
++            Class cell;
++            std::istringstream row(line);
++            int samples = 0, tapes = 0;
++            if (!(row >> cell.key >> cell.widths >> samples >> tapes) || cell.widths < 1 || cell.widths > 15 ||
++                samples < 32 || tapes < 3 || table->find(cell.key)) fail("invalid or duplicate class");
++            for (size_t j = 0; j < cell.lo.size(); ++j)
++                if (!(row >> cell.lo[j] >> cell.hi[j]) || cell.lo[j] < 0 || cell.hi[j] < cell.lo[j] ||
++                    cell.hi[j] > max_feature) fail("invalid support bounds");
++            const auto coefficients = [&](auto& values) {
++                for (auto& v : values)
++                    if (!(row >> v) || v < 0 || v > max_coefficient) fail("invalid coefficient");
++                if (std::none_of(values.begin(), values.end(), [](auto v) { return v > 0; })) fail("zero cost model");
++            };
++            coefficients(cell.cpu);
++            coefficients(cell.gpu);
++            std::string extra;
++            if (row >> extra) fail("trailing class data");
++            table->classes_.push_back(std::move(cell));
++        }
++        fail("missing table footer");
++    }
++
++    int choose(const std::string& key, const Work& work, int& fitted) const {
++        int selected = quarter(work.eligible);
++        fitted = 0;
++        if (const Class* cell = find(key)) {
++            int64_t best = INT64_MAX;
++            // Only positive mixed prefixes have an observed pair of concurrent elapsed times.
++            for (int k = 1; k < work.eligible; ++k) {
++                const auto x = work.at(k);
++                if (!cell->supports(x)) continue;
++                const int64_t predicted = cell->cost(x);
++                if (predicted < best) {
++                    best = predicted;
++                    selected = k;
++                    fitted = 1;
++                }
++            }
++        }
++        return selected;
++    }
++
++    void used(int fitted, int selected, int eligible) {
++        ++visits_[(size_t) fitted];
++        different_ += selected != quarter(eligible);
++    }
++
++    void report() {
++        std::fprintf(stderr, "B4-cost fitted=%zu quarter_fallback=%zu different_from_quarter=%zu\n",
++                     visits_[1], visits_[0], different_);
++        visits_ = {};
++        different_ = 0;
++    }
++
++    [[noreturn]] static void fail(const char* why) { throw std::runtime_error(std::string("B4 cost: ") + why); }
++
++private:
++    const Class* find(const std::string& key) const {
++        for (const auto& cell : classes_)
++            if (cell.key == key) return &cell;
++        return nullptr;
++    }
++    std::vector<Class> classes_;
++    std::array<size_t, 2> visits_{};
++    size_t different_ = 0;
++};
++
++// Native serve owns it on the calling thread. Counters do not drive decisions.
++inline thread_local Table* active = nullptr;
++inline thread_local bool phoenix = false;
++
++} // namespace strata::poly::b4_cost
+diff --git a/src/poly/b4_prefill.hpp b/src/poly/b4_prefill.hpp
+--- a/src/poly/b4_prefill.hpp
++++ b/src/poly/b4_prefill.hpp
+@@ -56,6 +56,7 @@
+
+     ~Tape() { if (active == this) active = nullptr; }
+     bool complete() const { return complete_; }
++    bool replaying() const { return replay_; }
+
+     void begin(std::string_view gen, int64_t restored) {
+         if (active || complete_ || restored <= 0) fail("expected first GEN immediately after a nonempty RESTORE");
+diff --git a/src/poly/engine.cpp b/src/poly/engine.cpp
+--- a/src/poly/engine.cpp
++++ b/src/poly/engine.cpp
+@@ -1,6 +1,7 @@
+ // src/poly/engine.cpp - see the header.  What every architecture shares: the files, the weights' way to VRAM, the
+ // routed experts (the cache, the CPU, a prompt batch), the sequence's state, and the calls that feed tokens.
+ #include "engine.hpp"
++#include "b4_cost.hpp"
+ #include "b4_prefill.hpp"
+ #include "stage_copy.hpp"
+
+@@ -5406,9 +5407,6 @@
+         std::stable_sort(spare_.begin(), spare_.end(),
+                          [&](int32_t a, int32_t b) { return count_[(size_t) a] < count_[(size_t) b]; });
+         n_spare = (int) spare_.size();
+-        const double s = opt_.cpu_share > 0 ? std::min(opt_.cpu_share, 1.f) : share_[size];
+-        n_cpu = (int) std::lround(s * n_spare);
+-        for (int j = 0; j < n_cpu; ++j) on_cpu_[(size_t) spare_[(size_t) j]] = 1;
+     }
+     // The cached experts that have rows, class after class and a class's in the order of the slots (chan_ has
+     // every cached expert in that order); the experts already on their way; then the others that have rows.
+@@ -5428,10 +5426,67 @@
+     };
+     std::optional<B4Decision> trace;
+     b4::Tape* const tape = b4::active;
++    b4_cost::Table* const cost_table = b4_cost::active;
++    const bool cost_scope = (tape || cost_table) && b4_cost::phoenix && visit >= 0 && n >= 32 && n <= 256 &&
++        opt_.cpu_share < 0 && spare && n_spare > 0 && !freeze_experts_ && !split_ && !pool_ && n_swap_ == 0 &&
++        n_expert_ == b4_cost::expert_count && n_used_ == 8 && n_embd_ == 2304 && n_ff_exp_ == 1152;
++    const bool bounded_cost = cost_scope && cost_table;
++    if (spare && (!bounded_cost || tape)) {
++        const double s = opt_.cpu_share > 0 ? std::min(opt_.cpu_share, 1.f) : share_[size];
++        n_cpu = (int) std::lround(s * n_spare);
++    }
++    const int proposed = n_cpu;
++    std::optional<b4_cost::Work> work;
++    std::string cost_key;
++    int fitted = 0;
++    if (cost_scope && !direct_ready_.load(std::memory_order_acquire)) {
++        work.emplace();
++        work->rows = n;
++        work->eligible = n_spare;
++        work->per_round = (int) (stage_bytes_ / (L.gu_step + L.d_bytes));
++        work->expert_kib = (L.gu2() + L.d_bytes + 1023) / 1024;
++        std::array<int, b4_cost::expert_count> rank;
++        rank.fill(n_spare);
++        for (int j = 0; j < n_spare; ++j) rank[(size_t) spare_[(size_t) j]] = j;
++        if (uma_pack_ && !L.uma_gu.empty() && L.gu_stride == (L.mixed() ? L.gu_bytes : L.gu2()) && L.gu_step >= L.gu2())
++            work->pack_limit = PhoenixUmaPack::kMost;   // per_round already allows for stage()'s +256 alignment margin
++        for (int e = 0; e < n_expert_; ++e) {
++            const int rows = count_[(size_t) e];
++            if (rows == 0 || L.slot[(size_t) e]) continue;
++            const auto cls = std::lower_bound(staged_tiles_.begin(), staged_tiles_.end(), rows) - staged_tiles_.begin();
++            const bool mapped = work->pack_limit > 0 && L.uma_gu[(size_t) e] && L.uma_down[(size_t) e] &&
++                                (!L.mixed() || L.uma_up[(size_t) e]);
++            work->outside[(size_t) work->count++] = {rows, rank[(size_t) e], 1u << cls, mapped};
++        }
++        unsigned classes = 0;
++        const uint8_t* prev = nullptr;
++        for (int e : chan_) {
++            const auto* slot = L.slot[(size_t) e];
++            if (prev && slot != prev + L.slot_bytes) {
++                work->cached_runs += std::popcount(classes);
++                classes = 0;
++            }
++            const int rows = count_[(size_t) e];
++            if (rows > 0) classes |= 1u << tile_class(rows);
++            work->cached += rows;
++            prev = slot;
++        }
++        work->cached_runs += std::popcount(classes);
++        std::ostringstream key;
++        key << L.gu_type << ':' << L.u_type << ':' << L.d_type << ':' << workers_->threads() << ':' << uma_pack_ << ':'
++            << stream_stage_ << ':' << kcopy_ << ':' << half_sum_guard_ << ':' << mmq_narrow_min_experts_ << ':'
++            << work->expert_kib;
++        for (int tile : staged_tiles_) key << ':' << tile;
++        cost_key = std::move(key).str();
++    }
++    if (bounded_cost) {
++        n_cpu = work ? cost_table->choose(cost_key, *work, fitted) : b4_cost::quarter(n_spare);
++        cost_table->used(fitted, n_cpu, n_spare);
++    }
+     if (tape) {
+         if (visit < 0 || ahead || freeze_experts_ || !(opt_.cpu_share < 0))
+             b4::Tape::fail("only adaptive Inkling prompt MMQ without stage-ahead or frozen experts is covered");
+-        trace.emplace(n_cpu, share_[size]);
++        trace.emplace(proposed, share_[size]);
+         std::ostringstream shape;
+         shape << "D\tcall=" << pos_ << ':' << visit << ':' << il << ':' << n << ':' << rr << ':' << size << ':'
+               << n_expert_ << ':' << n_used_ << ':' << n_embd_ << ':' << n_ff_exp_
+@@ -5461,10 +5516,9 @@
+                 trace->weight_bits = b4::hash_byte(trace->weight_bits, (unsigned char) (bits >> shift));
+         }
+         trace->shape = std::move(shape).str();
+-        n_cpu = tape->choose(trace->shape, trace->proposed, n_spare, pos_, visit);
+-        for (int j = std::min(n_cpu, trace->proposed); j < std::max(n_cpu, trace->proposed); ++j)
+-            on_cpu_[(size_t) spare_[(size_t) j]] = (uint8_t) (j < n_cpu);
+-    }
++        n_cpu = tape->choose(trace->shape, n_cpu, n_spare, pos_, visit);
++    }
++    for (int j = 0; j < n_cpu; ++j) on_cpu_[(size_t) spare_[(size_t) j]] = 1;
+     group_.clear();
+     for (int c = 0; c < kClasses; ++c)
+         for (const int32_t e : chan_)
+@@ -5757,7 +5811,7 @@
+         stats_.cpu_ms += cpu;
+         stats_.cpu_experts += (int64_t) host_.size();
+         // the share that would have had both done at once, if each one's time grows with its share
+-        if (opt_.cpu_share < 0 && n_cpu < n_spare && !freeze_experts_) {
++        if (!bounded_cost && opt_.cpu_share < 0 && n_cpu < n_spare && !freeze_experts_) {
+             const double s = (double) n_cpu / n_spare, c = cpu / s, g = gpu / (1 - s);
+             share_[size] = std::clamp(0.5 * share_[size] + 0.5 * g / (c + g), 0.05, 0.95);
+         }
+@@ -5775,6 +5829,16 @@
+                 << "\tgroups=" << n_cpu << ':' << n_cached << ':' << n_group - n_cached << ':' << n_round
+                 << "\tms=" << trace->cpu_ms << ':' << trace->gpu_ms
+                 << "\tshare=" << trace->share_before << ':' << share_[size];
++        metrics << "\tcost_policy=" << (tape->replaying() ? "replay" : !cost_table ? "observe" :
++                                        !bounded_cost ? "outside" : fitted ? "fitted" : "quarter");
++        if (work) {
++            metrics << "\tcost_key=" << cost_key << "\tcost_work=";
++            const auto x = work->at(n_cpu);
++            if (x[b4_cost::cpu_rows] != (int64_t) host_.size() || x[b4_cost::cached_rows] != rc ||
++                x[b4_cost::staged_rows] != rg - rc || x[b4_cost::cached_groups] != (int64_t) runs_.size())
++                b4::Tape::fail("cost features do not match batched expert dispatch");
++            for (const int64_t v : x) metrics << v << ':';
++        }
+         tape->append(std::move(trace->shape) + std::move(metrics).str(), n_cpu > 0 && n_cpu < n_spare);
+     }
+ }
+diff --git a/src/poly/main.cpp b/src/poly/main.cpp
+--- a/src/poly/main.cpp
++++ b/src/poly/main.cpp
+@@ -6,6 +6,7 @@
+ // The protocol is the one `strata --serve` speaks (src/program/generate.cpp): GEN, GENI for a prompt with pictures,
+ // STOP and QUIT in, and RESUME, PP, T, DONE and ERR out.
+ #include "conversations.hpp"
++#include "b4_cost.hpp"
+ #include "b4_prefill.hpp"
+ #include "disk_sessions.hpp"
+ #include "engine.hpp"
+@@ -75,6 +76,7 @@
+ using strata::poly::KvFmt;
+ using strata::poly::Options;
+ namespace b4 = strata::poly::b4;
++namespace b4_cost = strata::poly::b4_cost;
+ using Clock = std::chrono::steady_clock;
+
+ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+@@ -1313,6 +1315,7 @@
+                     r.prompt_ms, r.decode_ms, r.finish, (long long) r.guessed_right, (long long) r.guessed,
+                     (long long) r.resume, hits, hits + misses, (long long) r.read);
+         std::fflush(stdout);
++        if (b4_cost::active) b4_cost::active->report();
+         engine.trim();
+         ss.kept.release();
+         if (admit >= 0) {
+@@ -1844,9 +1847,21 @@
+     try {
+         auto b4_tape = b4::Tape::open();
+         if (b4_tape && !want_serve) b4::Tape::fail("diagnostic requires --serve");
++        auto b4_table = b4_cost::Table::open();
++        if (b4_table && (!want_serve || !want_disk_sessions || !(o.cpu_share < 0.f) ||
++                         (b4_tape && b4_tape->replaying())))
++            b4_cost::Table::fail("need adaptive --serve --disk-sessions; placement replay cannot be combined");
+         const Clock::time_point t0 = Clock::now();
+         loaded = Engine::open(o);
+         Engine& engine = *loaded;
++#if defined(STRATA_USE_HIP) && defined(__linux__)
++        if (b4_table || b4_tape) {
++            cudaDeviceProp prop{};
++            b4_cost::phoenix = cudaGetDeviceProperties(&prop, engine.gpu_device()) == cudaSuccess && prop.integrated &&
++                               strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1103");
++        }
++#endif
++        if (b4_table && !b4_cost::phoenix) b4_cost::Table::fail("need integrated gfx1103 on Linux HIP");
+         std::fprintf(stderr, "strata-poly: loaded in %.1f s; %d of %d routed experts in VRAM (%.1f GiB), %d CPU threads\n",
+                      ms_since(t0) / 1000.0, engine.cached_experts(), engine.total_experts(), engine.cached_gib(),
+                      engine.threads());
+@@ -1942,7 +1957,11 @@
+         if (draft_max >= 0) ss.dflash2_most = 1 + std::min(draft_max, strata::spec::DraftPolicy::kMaxT - 1);
+         int rc = 0;
+         if (want_serve) {
++            if (b4_table && (engine.sequences() != 1 || engine.drafts() || engine.uses_exact_verifier() || ss.most != 1))
++                b4_cost::Table::fail("need single-sequence W1 without a drafter");
++            b4_cost::active = b4_table.get();
+             rc = serve(ss, want_disk_sessions, b4_tape.get());
++            b4_cost::active = nullptr;
+         } else if ((long long) ids.size() + max_new > engine.max_context()) {
+             throw std::runtime_error("the prompt and --max-new together exceed --max-context");
+         } else if (check > 0) {
