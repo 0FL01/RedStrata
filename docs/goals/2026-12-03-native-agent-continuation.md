@@ -1,0 +1,66 @@
+# Native agent continuation and decode acceleration on RDNA3
+
+Status: active. Started 2026-12-03. [Operator request](native-agent-continuation/request.md).
+
+## Finish line
+
+Measure whether native execution reduces time to a correct agent result against **installed adaptive D2**, not against the original pre-UMA worker. On Phoenix only: GSQ-RCO-IQ3_S, gfx1103, growing dense Q8 KV, 200,000 configured context. Keep prompts, weights, client, and model policy intact. Report regressions and unsolved tasks; shorter failed answers do not count. Use unchanged OpenCode as a consumer. Native multi-session, draft models and the approximations excluded in the request are not candidate paths.
+
+| Outcome (source) | Acceptance / primary evidence | State |
+|---|---|---|
+| R1 (P1) | Real warm appends over the specified 8–256 fresh-row grid at different depths. Price global attention, small-M MoE and dispatch; bit-check candidates against **their ordinary prefill** arithmetic; reprofile after changes. | In progress |
+| R2 (P2) | On-device no-drafter W2/W3/W4 costs and suffix admission on request histories; distinguish sampled distribution, greedy parity and RNG. Compare useful committed work and wall time vs ordinary decode, or document the measured rejection. | Pending |
+| R3 (P3) | Explain switched short-session miss with identical native tapes and threshold-only control. Evaluate public prompt ends, rollback reach, admission bytes/cost as well as saved prefill. | In progress |
+| R4 (P4 and workflow) | Price remaining W1 visits and launch gaps; qualify winners on same model/GPU/input IDs and real graded tasks. Direct cumulative pair vs D2, p50/p90, TTFT, reasoning count, time to correct result, installed gfx1103 binary receipt or explicit non-promotion. | Pending |
+
+## Initial plan (revisable)
+
+1. Verify worker and prior results. Independently replay the short miss with the existing flag while tracing the P1.1 arithmetic and studying FlashInfer. Serialize hardware experiments with the common guard/lock.
+2. Measure the installed D2 at threshold crossings, using actual prompt and committed-row counts. Prototype raw shared reads without changing global split boundaries, FP32 reductions, causal tails, packed attention output or scratch budget. Test geometry in a leaf, then in a full append; reject a leaf-only win.
+3. Use the resulting visit breakdown and routing histogram to select GU/down, mixed per-expert grouping, dispatch or exact cache lifecycle. Compare policies on identical tapes; reprice W1 and run real reasoning, coding, debugging and tool/repair tasks. Preserve adaptive placement as a separate test from fixed arithmetic witnesses.
+4. Price model-free verification with actual admissions and rejected rows, bounded cross-request consensus on completed responses, and a matched no-lookup worker. Reject guesses that are only attractive offline. Investigate remaining decode bottlenecks from the updated trace; don't repeat prior negatives without a changed premise.
+5. Commit and push qualified changes to main, build and verify the deployed worker and compare the combined result directly to D2. Preserve artifacts and ledger decisions at each checkpoint. Continue until the finish line, not just the first win.
+
+## Change envelope and handoff
+
+Native Inkling runtime, attention, routed projections/dispatch, speculative verification, exact session/cache policy and Phoenix-only qualification/configuration. Temporary prototypes, raw tapes, states, traces and executables stay private in `phoenix-nxm:~/.cache/opencode-tmp/opencode/polystrata-runs/native-agent-continuation/`. No changes to client settings or helpers which shorten requests. Use `rdna2-rnd/scripts/run_guarded.py`; production can be stopped, then restored and verified.
+
+**Current checkpoint:** R1/R3. Live process at start was `uma-0984ac4b2a83-gfx1103/strata-poly` with the expected model, reserve 3474 MiB, cache 4096/1536 MiB and 200000 context. Baseline provenance and placement warning: [D2](2026-12-02-phoenix-native-uma.md). The [verifier leaf](rdna3-exact-engine/experiments.md#p2-shared-kv-on-phoenix) is not ordinary prefill. Compare `attend_decode`'s common chunk from the **entire batch** with identical splits after row tiling; do not call `attend_verifier` on ordinary prompts. One emitted token is not necessarily a processed input row. Next: check exposure and exact partial/output bytes, then compare actual first-token latency. Record a loss rather than expanding eligibility to unrelated paths.
+
+## Installed D2: micro-prefill baseline
+
+`sweep-d2-01`: one disk RESTORE per depth, followed by cumulative GEN requests using the tail of that real chat archive as new input; 1 output until the last turn (32 outputs). No forced CPU share. These are native worker times, not OpenCode client timings. All 45 requests confirmed the expected committed prefix and fresh count on DONE. Each column starts at its stated depth; the history grows by 537 rows before the last request. One sweep, not steady-state percentiles.
+
+| Fresh IDs | 65,536 TTFT ms | 131,072 TTFT ms | 198,000 TTFT ms |
+|---:|---:|---:|---:|
+| 8 | 790 | 1151 | 1666 |
+| 16 | 1119 | 1236 | 1424 |
+| 17 | 1132 | 1338 | 1506 |
+| 24 | 1442 | 1727 | 2036 |
+| 26 | 1493 | 1845 | 2175 |
+| 29 | 1620 | 2030 | 2376 |
+| 31 | 1718 | 2110 | 2532 |
+| 32 | 1735 | 2153 | 2628 |
+| 33 | 1523 | 1565 | 1883 |
+| 37 | 1410 | 1608 | 1834 |
+| 42 | 1467 | 1634 | 1882 |
+| 50 | 1647 | 1885 | 2236 |
+| 64 | 1658 | 1949 | 2358 |
+| 128 | 2261 | 2842 | 3220 |
+| 256 | 3168 | 3978 | 6327 |
+
+Last-turn decode gap p50/p90: **63.51/64.09, 78.12/78.91, 93.82/94.68 ms**. `main.cpp` keeps the final prompt token separate for logits. Thus fresh=32 still goes through M31 slot MMVQ, fused controllers and decode attention; fresh=33 takes M32 MMQ, wide controllers and Flash H2 before W1. A blanket threshold change changes arithmetic and placement, not just occupancy.
+
+`trace-d2-01`: 65,536 restored, 17 fresh. [Per-visit breakdown](native-agent-continuation/visits.py) of the M16 phase: eight global attention visits including fold **236.26 ms**, 40 SWA **24.23**, routed slots/SiTU/sums **324.89**, projections **69.49**, other kernels **15.08**. Including terminal W1 and setup: **1061.2 ms** wire, device kernel/copy union **764.3 ms**. Six `hipHostRegister` calls summed to 142.05 ms, mostly inside one 145.9 ms idle interval; do not attribute every request's idle time to this first coverage update. The 33-fresh trace instead has 48 flash visits (184.84 ms) and 356 MMQ launches (471.92 ms) including dense projections. Eight subsequent decode intervals: 528.0 ms wall, 496.0 ms device union, 131.73 ms Q8 attention kernel sum; HIP event waits overlap the device, not 377 ms of removable host work.
+
+## Shared attention screen
+
+`leaf-run-02`: exact D2 source, stock ordinary M-row call as oracle, the **same** `q8_chunk(pos+M,512/M)` passed to each query tile. Compare the written split FP32 scratch, final FP32 and packed Q8_1; 0 differences at positions 31/8192/63488/131072/198000 and widths 2/3/4/7/8/16/24/31. Default 12 preferred chunks. HIP events including dispatch and fold, median of five interleaved samples, no flush (long backing exceeds cache). At pos=63,488 M16: stock **28.13 ms**, W2/W3/W4 (2 KV groups), W8/W16 (1 group), W4 (1 group) **18.28/21.89/18.17/17.52/20.54/17.55 ms**. At 198K M16: **88.95 → 59.62/74.76/60.74/59.43/71.06/58.56 ms**. W16 launches more waves per workgroup but doesn't buy more useful throughput; W2 also handles odd sizes with at most one stock tail row. No DDR traffic counter claim.
+
+[FlashInfer `b3ebfaa`](https://github.com/flashinfer-ai/flashinfer/tree/b3ebfaa02b87d09064aadbd7327ad9ce665dcf94): `TwoStageHolisticPlan` in `include/flashinfer/attention/scheduler.cuh` separates packed-query tile selection from causal KV range scheduling; `persistent.cuh` stages a range for several queries. Use that separation, not the CUDA persistent CTA, MMA arithmetic or normalized LSE merge. The native kernel shares **raw** K/V codes and scales; leave the row's causal/relative tail, score/shuffle tree, split buffer offsets and single final sink/gate/quantization fold intact. The verifier chooses splits from each W1 span and is not the prefill oracle.
+
+## Short cache miss
+
+`cache/{A1,B1,B2,A2,live}`: [replay](native-agent-continuation/cache.py) of rows 4–7 from D2 `phoenix-uma-native/integrated-client-01/E/native-ids.jsonl`. Same prompts, marks, output budgets, adaptive ELF/argv, no teacher forcing in any selected leg. The 923-row request emits 60 but **commits 59**; the next two title segments interrupt before the 1,012-row continuation. Min 1024/982/982/1024: whole four-request cycle **22.181 / 18.094 / 17.998 / 22.163 s**, return TTFT **5.391 / 1.334 / 1.333 / 5.422 s**; B parked 982 in 149–151 ms, restored it, zero evictions, 114,069,504 logical bytes. No-switch control (1024) reached 982 with 1.355 s TTFT. This proves admission caused this miss, not that 982 is the best general cutoff. All four emitted the same antecedents; B's return first differed at generated ID 4 (150238→150409), same visible CHECK value but the fixed 38-token budget ended before its closing markers. No blanket quality or time-to-correct claim.
+
+`cache-tip-01`: [disk-state control](native-agent-continuation/cache-tip.py). Prepare one 982-row disk SAVE, 109,974,880 bytes. RESTORE it into two new workers; one proceeds directly, one runs both intervening title requests and parks/restores. After 30 fresh rows and before feeding the output token, the entire 1,012-row SAVE is byte-identical (`d71ed978418218896c0ea06a5b9a81c08e0eda964a81f5cbf702b7cd3b9f202c`). No evidence that parking corrupted this state. Test real uncapped task completion rather than forcing identical generated length. The earlier [64K public-end result](rdna3-swa-hot-replay/experiments.md) was a different failure: a valid 66,099 mark pruned in favour of a later **ineligible** continuation mark, no eviction. Do not expect lower `park_min` to fix it.
