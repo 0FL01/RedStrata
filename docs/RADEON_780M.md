@@ -67,6 +67,14 @@ with packed prompt signs on in both arms, restoring 63,488 tokens and appending 
 prefill from **143.86 to 149.85 tok/s** in ABBA with 128 identical greedy IDs. See the
 [qualified release results](goals/rdna3-native-prefill/experiments.md#scoped-h2-release-qualification).
 
+### Short prompt continuations
+
+For short text appends with dense global Q8, `STRATA_PHOENIX_MICRO_Q8=1` shares raw K/V reads across
+ordinary prompt queries. The measured gate is gfx1103 with six reported WGPs, at least 8192 historical
+rows, and 2–31 query rows. It retains the whole batch's splits, not each query's W1 splits. W1, SWA
+and wide Flash H2 are unchanged. At 198K, 29 fresh tokens (28+1) went from **2.39 to 1.92 s wire TTFT**
+in a same-binary ABBA on the 780M. [Measurements and limitations](goals/2026-12-03-native-agent-continuation.md).
+
 ### Compact SWA and packed checkpoints
 
 Set `STRATA_INKLING_COMPACT_SWA=1` to keep 1,024 rows per local-attention visit in W1 rather than

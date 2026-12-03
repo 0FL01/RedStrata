@@ -1,6 +1,6 @@
 // Included in inkling_attend.cu. Based on rdna2-rnd/dflash2/multiq/shared.cuh.
-// One wave per (verifier row, KV head), with only raw K/V shared between rows.
-template<int Rows, int Groups, int Steps>
+// One wave per (query row, KV head), with only raw K/V shared between rows.
+template<int Rows, int Groups, int Steps, bool Tiled = false>
 __global__ void __launch_bounds__(32 * Rows * Groups, 2)
 decode_q8_shared(const float* q, const float* rel, const float* table, KvView k, KvView v,
                  int pos, int chunk, float* part) {
@@ -8,6 +8,14 @@ decode_q8_shared(const float* q, const float* rel, const float* table, KvView k,
     constexpr int tile = 4 * Steps, entries = 8 * tile;
     struct Stage { int4 k[entries], v[entries]; float2 scale[entries]; };
     __shared__ Stage stage[Groups];
+
+    if constexpr (Tiled) {
+        const int offset = blockIdx.z * Rows;
+        q += size_t(offset) * kQuery;
+        rel += size_t(offset) * kHeads * kRelative;
+        pos += offset;
+        part += size_t(offset) * kKv * gridDim.y * kChunkFloats;
+    }
 
     const int wave = threadIdx.x / 32, lane = threadIdx.x & 31;
     const int group = wave / Rows, row = wave % Rows, g = blockIdx.x * Groups + group;

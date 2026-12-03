@@ -1040,6 +1040,33 @@ void shared_verifier(const Attend& a, int r, int chunk, int chunks, float* scrat
         a.q + size_t(r) * kQuery, a.rel + size_t(r) * kHeads * kRelative, a.table, a.k, a.v,
         int(a.pos) + r, chunk, scratch);
 }
+
+bool phoenix_micro_q8() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_MICRO_Q8");
+        if (!v || std::string(v) != "1") return false;
+        int dev = 0;
+        cudaDeviceProp p{};
+        // TheRock 7.13 reports six WGPs, not twelve individual CUs, on the measured Phoenix.
+        return cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
+               p.warpSize == 32 && p.multiProcessorCount == 6 && kernels::gfx_arch_is(p.gcnArchName, "gfx1103");
+    }();
+    return enabled;
+}
+
+template<int Rows, int Groups>
+void shared_append(const Attend& a, int chunk, int chunks, float* scratch, cudaStream_t st) {
+    const int tiles = a.n / Rows;
+    decode_q8_shared<Rows, Groups, 8, true><<<dim3(kKv / Groups, chunks, tiles), 32 * Rows * Groups, 0, st>>>(
+        a.q, a.rel, a.table, a.k, a.v, int(a.pos), chunk, scratch);
+    const int r = tiles * Rows;
+    if (r != a.n) {
+        // The odd last row belongs to the original batch: do not ask for W1's chunk geometry.
+        decode_q8_kernel<><<<dim3(chunks, a.n - r), kAttThreads, 0, st>>>(
+            a.q + size_t(r) * kQuery, a.rel + size_t(r) * kHeads * kRelative, a.table, a.k, a.v,
+            a.pos + r, 0, 0, chunk, scratch + size_t(r) * kKv * chunks * kChunkFloats);
+    }
+}
 #endif
 
 void check_mixed(const Attend& a, V4View v4) {
@@ -1139,6 +1166,13 @@ void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8, b
         // took a 190K span 1.41 -> 1.24 ms (read-flushed caches), 65K 0.51 -> 0.45 ms. Other sums than 128's.
         const int chunk = q8_chunk(span, most);
         chunks = div_up(span, chunk);
+#if defined(STRATA_USE_HIP)
+        if (a.n >= 2 && a.n < 32 && !a.window && !a.ring && a.v.scales && a.pos >= 8192 && phoenix_micro_q8()) {
+            // Same split, partial layout and final combine as this ordinary prompt batch, not the verifier.
+            if (a.n % 4 == 0) shared_append<4, 1>(a, chunk, chunks, scratch, st);
+            else shared_append<2, 2>(a, chunk, chunks, scratch, st);
+        } else
+#endif
         if (group_rows && !a.window && span >= 32768 && a.n >= 2 && a.n <= 4) {
             constexpr int waves = 4;
             decode_q8_kernel<waves><<<dim3(kKv / waves, a.n, chunks), waves * 32, 0, st>>>(

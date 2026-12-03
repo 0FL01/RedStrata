@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import time
@@ -30,6 +31,10 @@ widths = list(map(int, args.widths.split(',')))
 assert min(widths) > 0 and base + sum(widths) + args.last_outputs < 200000
 suffix = ids[-sum(widths):]; assert len(suffix) == sum(widths)
 args.out.mkdir(); cmd = json.loads(os.environ['PHX_ARGV'])
+if '--expert-profile' in cmd:
+    i=cmd.index('--expert-profile')+1; original=Path(cmd[i]); private=args.out/'expert-profile'
+    if original.is_file(): shutil.copyfile(original,private)
+    cmd[i]=str(private.resolve())
 if args.bin: cmd[0] = args.bin
 if args.fixed: cmd += ['--cpu-share', '0']
 if args.trace:

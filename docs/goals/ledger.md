@@ -853,3 +853,8 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 - **E2E (worker wire):** On installed adaptive D2, replaying the same four short OpenCode native requests in ABBA, changing only `--conversation-cache-min-tokens` 1024→982 changed the return from 0 to 982 reused (1012→30 fresh). TTFT **5.391/5.422 → 1.334/1.333 s**; parking charged ~150 ms and 114,069,504 logical bytes. No-switch at 1024 already reused 982. No disk-backed approximation, no prompt edits.
 - **Qualification boundary:** the first three generated tapes matched; the return differed at ID 4 in both B legs. Both rendered `violet-41`, but the replay's fixed output limit truncated B's terminators. Starting from the **same 982-row disk state**, direct vs title-switch/restore gave byte-identical complete SAVE after 30 fresh rows. Equal input IDs and equal prefill state are different claims. [Fixture and receipts](2026-12-03-native-agent-continuation.md#short-cache-miss).
+
+### H-phoenix-micro-q8 — share historical loads, not the verifier's splits
+
+- **E2E, gfx1103:** same release off/on/on/off on adaptive D2 settings. For 29 fresh at 64K/198K, wire TTFT **1.64→1.48 / 2.39→1.92 s**. The first 28 queries keep the ordinary batch's chunk layout; one W1 still produces logits. Equal greedy outputs in the six-request tapes and equal canonical 64K SAVE under a 160-chunk stress setting. M32+ Flash H2 and SWA unchanged.
+- **Negative W1 control:** keeping splits fixed and distributing KV heads across 1/2/4 waves rather than eight did not materially cut 64K/198K single-query attention. A shared multi-query win is not a serial decode win. [Trace and leaf](2026-12-03-native-agent-continuation.md#first-integrated-results).
