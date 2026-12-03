@@ -95,6 +95,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--leaf', type=Path, help='build the real-weight parity leaf with the same private archive')
     args = parser.parse_args()
     build, out = args.build.resolve(), args.out.resolve()
     if out.is_relative_to(build):
@@ -140,6 +141,16 @@ def main():
         if arg.startswith('--dependency-file='):
             link_cmd[i] = f'--dependency-file={out / "link.d"}'
     run(link_cmd, build)
+    if args.leaf:
+        main, = (c for c in steps if operand(c, '-c').endswith('/src/poly/main.cpp'))
+        leaf = out / 'leaf.o'
+        for flag, path in (('-c', args.leaf.resolve(strict=True)), ('-o', leaf), ('-MT', leaf), ('-MF', out / 'leaf.d')):
+            if flag in main:
+                main[main.index(flag) + 1] = str(path)
+        run(main, build)
+        link_cmd = [a for a in link_cmd if not a.startswith('CMakeFiles/strata-poly.dir/')]
+        link_cmd[link_cmd.index('-o') + 1] = str(out / 'leaf')
+        run([link_cmd[0], str(leaf), *link_cmd[1:]], build)
 
 
 if __name__ == '__main__':
