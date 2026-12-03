@@ -74,9 +74,11 @@ with (args.out/'stderr').open('w') as err, (args.out/'rows.jsonl').open('w', buf
                 def sample(path, keys):
                     return {k:int(v.split()[0]) for k,v in (line.split(':',1) for line in Path(path).read_text().splitlines())
                             if k in keys}
+                stat = Path(f'/proc/{proc.pid}/stat').read_text().rsplit(')',1)[1].split()
                 with (args.out/'memory.jsonl').open('a') as mem:
                     mem.write(json.dumps(dict(history=history,host_kib=sample('/proc/meminfo',{'MemAvailable','SwapFree'}),
-                                  worker_kib=sample(f'/proc/{proc.pid}/status',{'RssAnon','RssFile','RssShmem','VmRSS','VmHWM'})))+'\n')
+                                  worker_kib=sample(f'/proc/{proc.pid}/status',{'RssAnon','RssFile','RssShmem','VmRSS','VmHWM'}),
+                                  minor_faults=int(stat[7]),major_faults=int(stat[9])))+'\n')
         if args.save:
             send(f'SAVE {(args.out/"tip.sve").resolve()}'); saved, _, _ = until('SAVED')
             assert int(saved[1]) == len(ids) + args.last_outputs - 1, saved

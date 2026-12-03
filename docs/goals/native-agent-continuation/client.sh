@@ -13,7 +13,12 @@ for arm do
 import json,os,sys
 from pathlib import Path
 c=json.loads(Path(sys.argv[1]).read_bytes()); assert c['env']['STRATA_RDNA3_UMA_LIFECYCLE']=='1'
-if sys.argv[3].startswith('B'):
+if os.getenv('PHX_CLIENT_TRIM_ONLY')=='1':
+    c['exe']=sys.argv[4]
+    c['env'].pop('PHX_TRIM_HEADROOM',None)
+    if sys.argv[3].startswith('B'):
+        c['env']['PHX_TRIM_HEADROOM']='1'
+elif sys.argv[3].startswith('B'):
     if os.getenv('PHX_CLIENT_CACHE_ONLY')=='1':
         c['args']+=['--conversation-cache-min-tokens','982']
     else:

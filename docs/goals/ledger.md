@@ -905,3 +905,7 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 ### H-phoenix-paired-w1 — share decode work between joined gate/up rows
 
 - **Keep opt-in on gfx1103:** same release ELF adaptive ABBA, GSQ-RCO-IQ3_S, 780M/TheRock 7.13, 64 outputs. **4.027→3.938 s** at 64K / **5.893→5.816 s** at 198K with equal IDs; raw FP32 for 84 shapes/mode matches for all six joined formats. Only ordinary serial W1 dispatch; no prompt prediction or verifier. A separate pilot grade passed all 20 tasks but took longer on billing repair, with adaptive control trajectories varying too. Do not equate exact leaf/serial gains with a deployment advantage. [Receipts and live gate](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
+
+### H-phoenix-clean-trim-headroom — do not advise clean mappings on every turn
+
+- **Private:** 64K + six 17-fresh appends on gfx1103 D2-derived worker, same shared Q8 flag in both arms. At ~15 GiB available, defer file-backed copies of resident experts only: next-turn TTFT medians **1079/654/651/1071 ms**, trim **169–210→1.86–2.04 ms**, equal IDs. Sampled worker RSS peak **10600→10629 MiB**, available floor **15147→15140 MiB**, swap free flat. Pagemap scanning was slower and merging removed no calls. Verify pressure fallback and exact state/real grades; do not make high available memory a permission to alter cache quotas or expert placement. [Dispatch evidence](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
