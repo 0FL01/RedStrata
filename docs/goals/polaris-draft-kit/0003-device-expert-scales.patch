@@ -1,0 +1,79 @@
+--- a/src/llama-moe-cache.h
++++ b/src/llama-moe-cache.h
+@@ -214,6 +214,7 @@
+ 
+     // the experts of w in the cache, nullptr if w is not cached
+     ggml_tensor * get_experts(const ggml_tensor * w) const;
++    ggml_tensor * device_scale_or_original(ggml_tensor * s) const;
+ 
+     // lru mode: the graph of a MoE layer, built by llm_graph_context::build_moe_ffn in two steps:
+ 
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -850,6 +850,10 @@
+     // hot spare mode: the layer whose resident experts a layer uses, itself unless it runs the expert tensors of an earlier
+     // layer (the later passes of a looped model): the passes then share one resident set, its slots and its scores
+     std::vector<int32_t> alias;
++    // Owned independently of the resizable expert banks: these immutable tables never follow a slot.
++    ggml_context_ptr scale_ctx;
++    ggml_backend_buffer_ptr scale_storage;
++    std::unordered_map<const ggml_tensor *, ggml_tensor *> scale_copies;
+     std::unordered_map<const ggml_tensor *, binding> bindings; // host experts -> cached experts
+     std::unordered_map<const ggml_tensor *, std::pair<int32_t, bool>> layer_of; // slot map -> layer, and if the graph that looks it up has a CPU part
+ 
+@@ -1331,6 +1335,31 @@
+             }
+         }
+ 
++        const char * mirror = getenv("POLARIS_SCALE_MIRROR");
++        if (mirror && strcmp(mirror, "1") == 0 && !no_alloc && devices.size() == 1 &&
++                model.arch == LLM_ARCH_INKLING2_LOOP && mode == LLAMA_MOE_CACHE_MODE_HOT_SPARE) {
++            scale_ctx = init_ctx(bindings.size() + 1);
++            for (const auto & entry : bindings) {
++                const auto * s = model.w_scales.get(entry.first);
++                if (!s || s->type != GGML_TYPE_F32 || ggml_nelements(s) != entry.first->ne[2] ||
++                        !ggml_is_contiguous(s) || !s->buffer || !ggml_backend_buffer_is_host(s->buffer) || scale_copies.count(s)) {
++                    continue;
++                }
++                auto * copy = ggml_dup_tensor(scale_ctx.get(), s);
++                ggml_format_name(copy, "mirror.%s", s->name);
++                scale_copies.emplace(s, copy);
++            }
++            if (!scale_copies.empty()) {
++                scale_storage.reset(ggml_backend_alloc_ctx_tensors_from_buft(scale_ctx.get(), devices.front().buft));
++                if (!scale_storage) throw std::runtime_error("scale mirror allocation failed");
++                ggml_backend_buffer_set_usage(scale_storage.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++                for (const auto & e : scale_copies) {
++                    ggml_backend_tensor_set(e.second, e.first->data, 0, ggml_nbytes(e.first));
++                }
++                LLAMA_LOG_INFO("hot spare: %zu immutable expert scales mirrored (%zu bytes)\n",
++                        scale_copies.size(), ggml_backend_buffer_get_size(scale_storage.get()));
++            }
++        }
+         // as weights, the ops that read the banks run on the device and the slot maps are copied with the copy callback
+         for (device & d : devices) {
+             if (d.buf) {
+@@ -3666,6 +3695,11 @@
+             std::copy(data, data + std::min(n, h.size()), h.begin());
+         }
+     }
++}
++
++ggml_tensor * llama_moe_cache::device_scale_or_original(ggml_tensor * s) const {
++    const auto it = pimpl->scale_copies.find(s);
++    return it != pimpl->scale_copies.end() ? it->second : s;
+ }
+ 
+ ggml_tensor * llama_moe_cache::get_experts(const ggml_tensor * w) const {
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1970,6 +1970,9 @@
+     // the weight scale is applied in the graph, below (upstream applies it in the op: upstream merge 6, path (a)); the
+     // input scale only sets the range in which an op-level scale quantizes the activations, the graph needs none
+     ggml_tensor * w_s = get_weight_scale(w);
++    if (slots && w_s) {
++        w_s = moe_cache->device_scale_or_original(w_s);
++    }
+     // as in build_lora_mm: the folded weight reads the transformed input, the LoRA delta reads `cur`
+     ggml_tensor * cur_mm = build_hadamard_input(w, cur);
+     // the experts in the MoE cache are selected by their slots

@@ -47,6 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [3 Dec: Polaris Draft Kit on RX 6700 XT](2026-12-03-polaris-draft-kit.md) | Ablit49: standalone Vulkan kit wins on a completed 323-ID record conversion (6.61–6.62 → 4.62 s), not mixed decode or 8K review. Retain the HIP service; the separate [lab build](polaris-draft-kit/) is opt-in. |
 | [Native Phoenix UMA execution](2026-12-02-phoenix-native-uma.md) | Complete, gfx1103: adaptive D2 deployed. Original vs D2 + opt-in title excerpt **313.01→201.09 s** on the 32K OpenCode sequence. 64K graded tasks tied 2/4; the combined pack/elastic profile lost a repeated 128K tool call and was rolled back. B1–B3 remain backlog. |
 | [2 Dec: RDNA2 transfers on Phoenix](2026-12-02-rdna2-ports-phoenix.md) | Deployed: 64K→short shrink-turn TTFT 7.21→3.53 s; exact small GEMM +1.4%/+2.8% fresh 4K/8K prefill. The 64K continuation used CPU experts at every decode position. |
 | [2 Dec: native loop-behind decode on RDNA3](2026-12-02-rdna3-loop-behind.md) | Phoenix: exact recycled P1 + compact proposals installed as a separate 8K greedy worker. Warm repair 22.88 → 21.09 s, same IDs, higher p90. The 200K API stays on W1; the 64K continuation offered zero guesses. |

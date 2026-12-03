@@ -1,0 +1,42 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index a1d8f03f..52c360d1 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -15,6 +15,7 @@
+ #include <array>
+ #include <cassert>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <iomanip>
+@@ -1421,6 +1422,14 @@ public:
+ };
+ 
+ // DSpark: a semi-autoregressive Markov head (+ Confidence head) on the block, anchor-first block layout
++static bool polaris_draw_independent_exit() {
++    static const bool enabled = [] {
++        const char * mode = std::getenv("POLARIS_DRAW_INDEPENDENT_EXIT");
++        return mode && std::strcmp(mode, "1") == 0;
++    }();
++    return enabled;
++}
++
+ struct common_speculative_impl_draft_dspark final : public common_speculative_impl_draft_dflash {
+     // bonus anchor (SpecForge exports) when false: slot 0 is a bonus token, not a prediction slot
+     bool sample_from_anchor = true;
+@@ -2179,11 +2188,11 @@ private:
+                 }
+                 if (use_exit) {
+                     r.exit_used = true;
+-                    // the exit's inputs as on a greedy draft: the top 10 candidates' logits (the row's last n_cand
+-                    // values, sorted), the drawn token's kind
++                    // The IDs and logits are sorted by logit. Use top-1's kind for a stop independent of the current draw.
+                     std::vector<double> l(row + 2 + 2 * n_cand, row + 2 + 2 * n_cand + std::min<int32_t>(10, n_cand));
+                     double q = 1.0;
+-                    if (exit_stop(r.ex, l, r.ex_top1, (int32_t) result.size(), (llama_token) row[0], dp.pos0, &q, true)) {
++                    const auto feature_id = (llama_token) row[polaris_draw_independent_exit() ? 2 : 0];
++                    if (exit_stop(r.ex, l, r.ex_top1, (int32_t) result.size(), feature_id, dp.pos0, &q, true)) {
+                         r.stopped = true;
+                         break;
+                     }

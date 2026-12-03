@@ -1,0 +1,32 @@
+--- a/src/models/inkling2.cpp
++++ b/src/models/inkling2.cpp
+@@ -1,4 +1,5 @@
+ #include "models.h"
++#include "../llama-moe-cache.h"
+ #include "../llama-memory-hybrid-iswa.h"
+ 
+ void llama_model_inkling2::load_arch_hparams(llama_model_loader & ml) {
+@@ -480,9 +481,20 @@
+         const auto & mi = static_cast<const llama_model_inkling2 &>(model);
+         mi.make_exps_alias();
+         static const int64_t alias_min = getenv("LLAMA_LOOP_EXPS_COPY_MIN") ? atoll(getenv("LLAMA_LOOP_EXPS_COPY_MIN")) : 32;
+-        if (il < (int) mi.exps_alias.size() && cparams.op_offload && n_tokens >= alias_min) {
+-            gate_up_exps = mi.exps_alias[il][0] ? mi.exps_alias[il][0] : gate_up_exps;
+-            down_exps    = mi.exps_alias[il][1] ? mi.exps_alias[il][1] : down_exps;
++        static const bool phase_alias = [] {
++            const char * flag = getenv("POLARIS_PHASE_ALIAS");
++            return flag && strcmp(flag, "1") == 0;
++        }();
++        if (il < (int) mi.exps_alias.size() && cparams.op_offload) {
++            // A released prompt needs distinct prefetch destinations, even below alias_min.
++            // With the spare present, its bindings are keyed by the original weight pointers.
++            llama_moe_cache_hot_spare_maps maps;
++            const bool use_alias = phase_alias && moe_cache && moe_cache->resizes()
++                ? !moe_cache->get_hot_spare_maps(il, n_tokens, maps) : n_tokens >= alias_min;
++            if (use_alias) {
++                gate_up_exps = mi.exps_alias[il][0] ? mi.exps_alias[il][0] : gate_up_exps;
++                down_exps    = mi.exps_alias[il][1] ? mi.exps_alias[il][1] : down_exps;
++            }
+         }
+     }
+     cur = build_moe_ffn(cur,

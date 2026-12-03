@@ -726,6 +726,13 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Revisit:** exact live verifier, then common-history proposal quality and complete-round cost before changing K or vocabulary.
 - **Evidence:** [shortlist micro/replay/engine checks](native-donor-recon/dspark.md).
 
+### H-polaris-kit — the denominator is the cost of the target round
+
+- **E2E:** RX 6700 XT / 5700X, Ablit49 IQ4_XS, same four greedy prompt ID lists. Across 337 post-first-ID steps: production HIP W1 **43.37 ID/s**, Polaris Vulkan W1 **20.90**, full Kit **29.25**. The Polaris arms used a 4600 MiB hot spare, 4K context, F16 KV and six CPU threads. Production used its installed 200K Q8 KV, live placement and cold-skip policy. Only plain vs kit isolates speculation.
+- **TRACE:** across the four greedy requests plus one sampled, the kit returned 2.67 tokens per verifier round, but spent **86.05 of 93.60 ms** in target processing. Shortening a 4.24 ms draft can't recover this gap. On sampled drafts, an exit that conditions on the current drawn ID also needs a different proposal distribution for exact rejection sampling.
+- **Retained:** a Vulkan CPU-result join and device-resident scale tables took a five-row graph from 94 destination waits to two. Patched mixed greedy **43.68 / 45.29**, production **49.00 / 48.70**. On a completed 323-ID conversion, the 6500 MiB history-only kit at K≤6 accepted 274/278: **85.69 vs 54.08–54.31 ID/s, 4.62 vs 6.61–6.62 s** on identical output. The 83-ID first request took longer than production; placement history matters.
+- **Revisit:** require live-placement verifier evidence against HIP W1 and cost on the *observed* proposal widths. A perfect-proposal W5 ceiling is not a native kit result. [Three-way comparison, memory and task receipts](2026-12-03-polaris-draft-kit.md).
+
 ### H-dflash2 — high fixed-placement acceptance did not qualify interactive serving
 
 - **Verdict:** partial.
