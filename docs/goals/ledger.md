@@ -905,6 +905,8 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 ### H-phoenix-paired-w1 — share decode work between joined gate/up rows
 
 - **Keep opt-in on gfx1103:** same release ELF adaptive ABBA, GSQ-RCO-IQ3_S, 780M/TheRock 7.13, 64 outputs. **4.027→3.938 s** at 64K / **5.893→5.816 s** at 198K with equal IDs; raw FP32 for 84 shapes/mode matches for all six joined formats. Only ordinary serial W1 dispatch; no prompt prediction or verifier. A separate pilot grade passed all 20 tasks but took longer on billing repair, with adaptive control trajectories varying too. Do not equate exact leaf/serial gains with a deployment advantage. [Receipts and live gate](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
+- **Release no-ship in service:** billing repair passed every time but ABBA **34.97/46.09/52.94/28.62 s**, with the first output matched and later trajectories varying. C++ had one miss at each flag setting, with both miss and solve streams exactly matching B4's first-turn placement replays. Retain the opt-in; production keeps adaptive D2 plus the cache threshold only.
+- **W1 attention follow-up:** direct DPP replacement is exact but flat or slower (**1.920→1.910 ms** at 64K, **5.466→5.545 ms** at 198K); separating the far loop failed exactness with or without DPP. Leave stock global W1 attention unchanged.
 
 ### H-phoenix-clean-trim-headroom — do not advise clean mappings on every turn
 
