@@ -14,10 +14,17 @@ import json,os,sys
 from pathlib import Path
 c=json.loads(Path(sys.argv[1]).read_bytes()); assert c['env']['STRATA_RDNA3_UMA_LIFECYCLE']=='1'
 if os.getenv('PHX_CLIENT_TRIM_ONLY')=='1':
-    c['exe']=sys.argv[4]
-    c['env'].pop('PHX_TRIM_HEADROOM',None)
+    release=os.getenv('PHX_CLIENT_RELEASE_TRIM')=='1'
+    flag='STRATA_PHOENIX_TRIM_HEADROOM' if release else 'PHX_TRIM_HEADROOM'
+    if not release or sys.argv[3].startswith('B'):
+        c['exe']=sys.argv[4]
+    c['env'].pop(flag,None)
     if sys.argv[3].startswith('B'):
-        c['env']['PHX_TRIM_HEADROOM']='1'
+        c['env'][flag]='1'
+    elif release and os.getenv('PHX_CLIENT_ORIGINAL_D2')=='1':
+        at=c['args'].index('--conversation-cache-min-tokens')
+        assert c['args'][at+1]=='982'
+        del c['args'][at:at+2]
 elif sys.argv[3].startswith('B'):
     if os.getenv('PHX_CLIENT_CACHE_ONLY')=='1':
         c['args']+=['--conversation-cache-min-tokens','982']

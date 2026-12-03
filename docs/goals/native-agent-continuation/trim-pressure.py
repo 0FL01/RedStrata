@@ -9,6 +9,8 @@ import sys
 out,binary,append=map(Path,sys.argv[1:4]); mib=int(sys.argv[4])
 trace=sys.argv[5:]==['--trace']
 assert len(sys.argv)==5 or trace
+flag=os.getenv('PHX_TRIM_FLAG','PHX_TRIM_HEADROOM')
+assert flag in ('PHX_TRIM_HEADROOM','STRATA_PHOENIX_TRIM_HEADROOM')
 assert 0<=mib<=4096
 
 def available():
@@ -26,9 +28,9 @@ with mmap.mmap(-1,mib<<20,flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS) if mib el
     (out/'proxy.json').write_text(json.dumps(dict(mib=mib,before_kib=before,after_kib=available()))+'\n')
     for arm in (('A1','B1') if trace else ('A1','B1','B2','A2')):
         env=dict(os.environ,PHX_TRACE_TRIM='1')
-        env.pop('PHX_TRIM_HEADROOM',None)
+        env.pop(flag,None)
         if arm.startswith('B'):
-            env['PHX_TRIM_HEADROOM']='1'
+            env[flag]='1'
         subprocess.run([sys.executable,'-B',str(append),str(out/arm),'64','--widths',
                         '17,17,17' if trace else '17,17,17,17,17,17','--last-outputs','16',
                         *(['--trace'] if trace else ['--memory','--save']),'--bin',str(binary.resolve(strict=True))],
