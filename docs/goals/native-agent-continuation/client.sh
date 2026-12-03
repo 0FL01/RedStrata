@@ -28,6 +28,7 @@ elif sys.argv[3].startswith('B'):
 Path(sys.argv[2]).write_text(json.dumps(c))
 PY
     "$py" -B "$http" "$repo/serve/server.py" "$out/$arm.cfg" "$out/$arm" --mode hot --pack 1 \
-        --l2 1536 --delta 256 --floor 6144 --budget 4096 --slots 6 --checkpoints 8 --background-mib 2048 \
+        --l2 1536 --delta 256 --floor 6144 --budget 4096 --slots 6 --checkpoints 8 \
+        --background-mib "${PHX_CLIENT_BACKGROUND_MIB:-2048}" \
         --token-trace --command bash "$fixture/client-title.sh"
 done
