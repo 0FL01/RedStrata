@@ -1,6 +1,8 @@
 # Polaris Draft Kit on RX 6700 XT
 
-Status: active. Compare decode after the first token, not prompt ingestion or model loading. Reference: installed PolyStrata, not a rebuild of `main`. Control: same Polaris binary, target, request and cache options without the kit. Candidate: the complete kit, including both exits and backend sampling. Qualify a winner on free generations and task outcomes before promoting it; a different greedy path or a burst of tokens isn't evidence of equivalent service.
+Status: active. **Retained:** a separate [seeded, structured-output worker](polaris-draft-kit/README.md#run-a-local-lab-server) on the RX 6700 XT. At 5900 MiB, from a freshly loaded worker, the same correct 323 output IDs took **5.87–5.97 s vs 7.33 s** on production. Two natural chat conversions also won in both request orders. **Not retained as a general backend:** mixed greedy, ordinary sampled text and long-context review still favour installed PolyStrata. No production config or weight change.
+
+Rates below measure decode after the first ID unless stated otherwise. The reference is the installed HIP worker, not a rebuild of `main`; the speculation control is the same Vulkan target/cache without the kit. Both learned exits and backend sampling were enabled in the full kit. Free generations and task outcomes are separate from synthetic verifier ceilings.
 
 ## Working hypothesis map
 
@@ -45,6 +47,8 @@ cmake --build "$R/build" --target llama-server -j8
 `$R/build/bin/llama-server`, SHA-256 `74ef7c2e06e242b51994105f60eea06ec4de71f7d32ae49929a067c3995f55f5` (keep the shared libraries next to it). Six kit files passed the published `SHA256SUMS` at HF revision `24624387fc5c8944dd6293d4cf929c390831efb7`. The local old-format 402 MB draft was not used. Mainline `dspark-Inkling-2-Mini-Q8_0.gguf` SHA-256 `3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0`.
 
 The live log confirms 24,576 fixed rows + 2,048 individual slots + 32 blocks of 256 family slots, 80.4 MiB on Vulkan0. Output and Markov W2 rows are copied into slot space; target verification is full-vocabulary. The 1,024 families split into 1,223 loadable units. Each exit loaded 300 trees / 33 features, threshold 0.5. At temp 1 the log explicitly selected sampled drafts and rejection sampling. The deployed config, weights and production binary were not modified.
+
+Relevant donor history: `c52c9eaf` introduced the drafting dictionary and greedy exit; `ce098958` selected sampled drafting with backend sampling and a sampled stop. `9849dc44` gave small verification batches a larger dense-attention-bias cap than large prefills. `4f723bc`, documented at `943f1de7`, made the hot-spare release wait's settle heuristic opt-in. The author's 4070 Ti numbers used UD-Q4_K_XL, F16 KV and an 8000 MiB hot spare on a minimal desktop; they weren't measured on Ablit49 or against the installed HIP worker.
 
 ## Verifier experiments
 
@@ -173,7 +177,17 @@ With/without the seed the 49 verify rounds each yielded 6.59 positions. Target `
 
 **Same natural API, same two orders, seeded worker.** All four answers passed the strict JSON checks. Against the production rows above: twenty first **17.18 → 10.58 s**, held-out second **14.33 → 10.85 s**; held-out first **14.99 → 11.99 s**, twenty second **16.34 → 12.17 s**. First nonempty SSE text after 1.52–2.24 s. The first 20-record response emitted **611** tokens vs production's **814**, with identical visible JSON; that 6.60 s win is not a same-trajectory decode speedup. The other order used 814 on both arms. Loading the seeded worker to health took **3.95–4.01 s**, vs 2.01–2.26 s for production text-only. Receipts `api-seed-e/f`. This is a separate **opt-in** recipe for short structured requests, not a 200K server.
 
+Could the seed replace production on mixed traffic? With fixed banks and **6300 MiB**, K≤4: four greedy requests **46.03 ID/s** with the v5 predictor, **42.67** without it, same-session production **48.29**. Sampled case **36.29 / 37.13 / 49.55** respectively. Tool and reasoning ID streams matched production for both candidates; first differing code and JSON IDs were 37 and 62. At K≤6 the extra cache also didn't consistently beat 5900 on the natural API: twenty first **12.20 s** (806 generated), held-out second **10.52 s** (700 generated); minimum 1789 MiB free. Retain the 5900 MiB opt-in rather than spending the extra desktop headroom. Receipts `wide-{mixed,history,pr}`, `api-seed-wide`.
+
+The seeded worker still passed a real `lookup({"key":37})` plus the two-field JSON chat request after a **2861-token** file review. But that review's TTFT was **27.72 s** vs production **3.55 s**, and decode **30.59 vs 44.48 ID/s**. First different review ID at position 10; the 96-ID cap is not a completion grade. On the direct tool prompt TTFT was 1.71 vs 1.14 s; first different ID 16, same requested call. Do not select this short-input profile as a general code-review or interactive tool worker. Receipts `seeded-context-kit`, `seeded-context-prod`.
+
+Pinning six CPU expert threads to physical cores 0–5 did not help. Before / pinned / after on the same K≤6 seeded worker: 20 records **74.16 / 70.87 / 75.36 ID/s**, reasoning **52.43 / 51.77 / 53.17**. All four output ID streams (also code and sampling) matched. Keep the system's thread placement.
+
+At the installed sampling settings (T=1, top-p=1, top-k=0; seed 42), both services also returned exactly the required JSON to both natural chat requests. Twenty records first: production **11.45 s**, seeded worker **11.25 s**, 513 vs 594 generated IDs. Held-out second: **13.45 → 10.57 s**, 652 vs 623 IDs. One seed, different trajectories, **not** evidence of distributional equivalence or a reproducible 0.20 s first-request win. Receipts `api-temp1-prod`, `api-temp1-polaris`.
+
 ### Replay
+
+The [binary build and opt-in server recipes](polaris-draft-kit/README.md) include all four source patches. The actual host build is `$R/lab-build/bin/llama-server`, not the upstream control under `build/`. The private package `$R/polaris-gfx1031-lab.tar.zst` contains its exact ELFs, SONAME links, licenses and SHA-256 manifest, no weights or profiles. If extracting elsewhere on this host, set `LD_LIBRARY_PATH` to the extracted `bin` directory (build-tree RUNPATH is absolute). Extraction, every ELF hash, and relocated `ldd -r` were checked. Not a portable static Linux release.
 
 From the engine checkout, with `$R` and the kit as above, production service inactive, run **one arm at a time**. Use fresh output names on a repeat. The [runner](polaris-draft-kit/compare.py) copies the expert profile, binds only to localhost, saves the actual input/output IDs and separates the first-token latency. It does not install a server.
 

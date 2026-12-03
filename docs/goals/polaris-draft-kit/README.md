@@ -105,4 +105,17 @@ for prompt in 'Return only a JSON object with ok=true and count=7.' \
 done
 ```
 
-The chat API renders `messages` itself and is separate from the exact raw-token structured screen. The launcher writes `argv.json`, `engine-env.json` (only explicit lab settings), and `engine.log` under `$R/serve-structured`. It uses the installed config only to select the target GGUF; it does not start or edit the production service. The external guard holds the lock for the server's lifetime and the timeout above stops it after 15 minutes.
+The chat API renders `messages` itself and is separate from the exact raw-token structured screen. The launcher writes `argv.json`, `engine-env.json` (only explicit lab settings), and `engine.log` under `$R/serve-structured`. It reads the target GGUF path and, only with `--seed-profile`, the expert-profile path from the installed config; it does not start or edit the production service. `flock` holds the lock for the server's lifetime and the timeout above stops it after 15 minutes.
+
+## Grade the running chat API
+
+Point the same client at either running text server by port. It only posts to `127.0.0.1` and leaves the server running. Use a listener that accepts unauthenticated requests; the client sends no credentials:
+
+```sh
+python3 docs/goals/polaris-draft-kit/grade-chat.py --port 17867 --output "$R/chat-lab.json"
+python3 docs/goals/polaris-draft-kit/grade-chat.py --port 8080 --output "$R/chat-prod.json"
+```
+
+The client sends the 20-record conversion and a separate 16-record CSV conversion at temperature 0, reasoning effort `none`, and a 1024-token cap. Use `--reverse` to check order effects, or `--temperature 1` for the separate sampled check (top-p=1, top-k=0, seed 42). Both requests are user-only chats with no assistant prefix or grammar. A pass requires a complete stream, a `stop` finish, and a JSON array with the exact records in order. Extra or duplicate fields, non-integer IDs, surrounding prose, and truncation fail the grade.
+
+The JSON receipt goes to stdout and, with `--output`, also to a new file. `ttft_s` is time to the first nonempty text or reasoning delta; `first_content_s` counts answer text only. `wall_s` covers the HTTP request through the end of the stream and excludes startup. The receipt includes finish reason, usage when returned by the API, raw answer content, and validation errors. The process exits nonzero if either case fails.
