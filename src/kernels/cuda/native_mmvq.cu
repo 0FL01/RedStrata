@@ -2948,14 +2948,19 @@ template<> struct KFmt<23> { static constexpr int B = 136; };
 
 // Q4_K (12), Q5_K (13), IQ4_XS (23): 1 Wave32 per row, 8 waves/block (256 threads), DPP wsum32, zero LDS.
 // Adapted from Strata rdna_mmvq.cu (8db8753).
-template<int FMT, int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2), bool Head = false>
+// Uniform (STRATA_PHOENIX_KQ_UNIFORM, one column): the same per-lane math, but the row is made wave-uniform so the
+// block's shared scale/d words load once through the scalar cache, and each lane's 8-byte quant pair is one
+// 64-bit load (8-byte aligned in every row of these formats). Measured on gfx1103: IQ4_XS 2304x3072 85 -> 51 us.
+template<int FMT, int NC, int UNR = (NC <= 2 ? 4 : NC <= 4 ? 3 : 2), bool Head = false, bool Uniform = false>
 __launch_bounds__(256)
 __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x,
                           float* __restrict__ y, int n_in, int n_out) {
     static_assert(!Head || FMT == 13);
+    static_assert(!Uniform || (NC == 1 && !Head));
     constexpr int BB = KFmt<FMT>::B;
     const int lane = int(threadIdx.x) & 31;
-    const int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    const int row = Uniform ? __builtin_amdgcn_readfirstlane(int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5))
+                            : int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
     if (row >= n_out) return;
     const int nsb = n_in / 256, xs = n_in / 32;
     const int j = lane >> 2, l0 = (lane & 3) * 8;
@@ -2968,7 +2973,16 @@ __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restr
         const uint8_t* b = wr + std::size_t(sb) * BB;
         int w0, w1;
         float f1, f2 = 0.0f;
-        if constexpr (FMT == 23) {
+        if constexpr (FMT == 23 && Uniform) {
+            const int hl = l0 >= 16 ? 4 : 0;
+            const uint2 q = *reinterpret_cast<const uint2*>(b + 8 + 16 * j + (l0 & 15));
+            w0 = int(iq4_lut4((q.x >> hl) & 0x0f0f0f0fu));
+            w1 = int(iq4_lut4((q.y >> hl) & 0x0f0f0f0fu));
+            const uint32_t hd = *reinterpret_cast<const uint32_t*>(b), sl = *reinterpret_cast<const uint32_t*>(b + 4);
+            const uint32_t sh = hd >> 16;
+            const int ls = ((int((sl >> (8 * (j / 2))) & 0xffu) >> (4 * (j & 1))) & 0xf) | (((sh >> (2 * j)) & 3) << 4);
+            f1 = __half2float(*reinterpret_cast<const __half*>(&hd)) * float(ls - 32);
+        } else if constexpr (FMT == 23) {
             const int hl = l0 >= 16 ? 4 : 0;
             const uint32_t q0 = ld32u(b + 8 + 16 * j + (l0 & 15));
             const uint32_t q1 = ld32u(b + 8 + 16 * j + (l0 & 15) + 4);
@@ -2977,6 +2991,28 @@ __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restr
             const uint16_t sh = *reinterpret_cast<const uint16_t*>(b + 2);
             const int ls = ((b[4 + j / 2] >> (4 * (j & 1))) & 0xf) | (((sh >> (2 * j)) & 3) << 4);
             f1 = __half2float(*reinterpret_cast<const __half*>(b)) * float(ls - 32);
+        } else if constexpr (Uniform) {
+            const int qo = (FMT == 12 ? 16 : 48) + (j >> 1) * 32 + l0, ns = 4 * (j & 1);
+            const uint2 q = *reinterpret_cast<const uint2*>(b + qo);
+            uint32_t v0 = (q.x >> ns) & 0x0f0f0f0fu, v1 = (q.y >> ns) & 0x0f0f0f0fu;
+            if constexpr (FMT == 13) {
+                const uint2 h = *reinterpret_cast<const uint2*>(b + 16 + l0);
+                v0 |= ((h.x >> j) & 0x01010101u) << 4;
+                v1 |= ((h.y >> j) & 0x01010101u) << 4;
+            }
+            w0 = int(v0);
+            w1 = int(v1);
+            const uint4 hs = *reinterpret_cast<const uint4*>(b);   // dm, then the 12 scale bytes
+            auto sb8 = [&](int k) -> int {
+                const uint32_t wd = k < 4 ? hs.y : (k < 8 ? hs.z : hs.w);
+                return int((wd >> (8 * (k & 3))) & 0xffu);
+            };
+            int sc, m;
+            if (j < 4) { sc = sb8(j) & 63; m = sb8(j + 4) & 63; }
+            else { sc = (sb8(j + 4) & 0xF) | ((sb8(j - 4) >> 6) << 4); m = (sb8(j + 4) >> 4) | ((sb8(j) >> 6) << 4); }
+            const float2 dm = __half22float2(*reinterpret_cast<const half2*>(&hs.x));
+            f1 = dm.x * float(sc);
+            f2 = dm.y * float(m);
         } else {
             const int qo = (FMT == 12 ? 16 : 48) + (j >> 1) * 32 + l0, ns = 4 * (j & 1);
             uint32_t v0 = (ld32u(b + qo) >> ns) & 0x0f0f0f0fu;
@@ -3038,12 +3074,14 @@ __global__ void prepare_q5_head_x(const Q81Block* x, int4* packed, int count) {
 }
 
 // Wave32 segments kernel for Q6_K (14), Q5_K (13), Q8_0 (8): 1 Wave32 per row, 8 waves/block, zero LDS.
-template<int FMT, int NC = 1>
+template<int FMT, int NC = 1, bool Uniform = false>
 __launch_bounds__(256)
 __global__ void segments_kernel(MmvqSegments s, int n_in) {
     static_assert(FMT == 8 || NC == 1);
+    static_assert(!Uniform || FMT == 13);
     const int lane = int(threadIdx.x) & 31;
-    int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    int row = Uniform ? __builtin_amdgcn_readfirstlane(int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5))
+                      : int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
     int seg = 0;
     while (seg < s.count && row >= s.rows[seg]) {
         row -= s.rows[seg];
@@ -3088,11 +3126,22 @@ __global__ void segments_kernel(MmvqSegments s, int n_in) {
 #pragma unroll 4
         for (int sb = 0; sb < nsb; ++sb) {
             const uint8_t* b = wr + std::size_t(sb) * 176;
-            uint32_t v0 = (ld32u(b + qo) >> ns) & 0x0f0f0f0fu;
-            uint32_t v1 = (ld32u(b + qo + 4) >> ns) & 0x0f0f0f0fu;
-            v0 |= ((ld32u(b + 16 + l0) >> j) & 0x01010101u) << 4;
-            v1 |= ((ld32u(b + 16 + l0 + 4) >> j) & 0x01010101u) << 4;
-            const uint32_t s0 = ld32u(b + 4), s1 = ld32u(b + 8), s2 = ld32u(b + 12);
+            uint32_t v0, v1, s0, s1, s2;
+            float2 dm;
+            if constexpr (Uniform) {   // see kq_kernel's Uniform: the same words, fewer and wider loads
+                const uint2 q = *reinterpret_cast<const uint2*>(b + qo), h = *reinterpret_cast<const uint2*>(b + 16 + l0);
+                v0 = ((q.x >> ns) & 0x0f0f0f0fu) | (((h.x >> j) & 0x01010101u) << 4);
+                v1 = ((q.y >> ns) & 0x0f0f0f0fu) | (((h.y >> j) & 0x01010101u) << 4);
+                const uint4 hs = *reinterpret_cast<const uint4*>(b);
+                s0 = hs.y; s1 = hs.z; s2 = hs.w;
+                dm = __half22float2(*reinterpret_cast<const half2*>(&hs.x));
+            } else {
+                v0 = (ld32u(b + qo) >> ns) & 0x0f0f0f0fu;
+                v1 = (ld32u(b + qo + 4) >> ns) & 0x0f0f0f0fu;
+                v0 |= ((ld32u(b + 16 + l0) >> j) & 0x01010101u) << 4;
+                v1 |= ((ld32u(b + 16 + l0 + 4) >> j) & 0x01010101u) << 4;
+                s0 = ld32u(b + 4); s1 = ld32u(b + 8); s2 = ld32u(b + 12);
+            }
             auto sb8 = [&](int k) -> int {
                 const uint32_t wd = k < 4 ? s0 : (k < 8 ? s1 : s2);
                 return int((wd >> (8 * (k & 3))) & 0xffu);
@@ -3100,7 +3149,7 @@ __global__ void segments_kernel(MmvqSegments s, int n_in) {
             int sc, m;
             if (j < 4) { sc = sb8(j) & 63; m = sb8(j + 4) & 63; }
             else { sc = (sb8(j + 4) & 0xF) | ((sb8(j - 4) >> 6) << 4); m = (sb8(j + 4) >> 4) | ((sb8(j) >> 6) << 4); }
-            const float2 dm = __half22float2(*reinterpret_cast<const half2*>(b));
+            if constexpr (!Uniform) dm = __half22float2(*reinterpret_cast<const half2*>(b));
             const Q81Block* xb8 = x + sb * 8 + j;
             const int* q = reinterpret_cast<const int*>(xb8->qs) + (l0 >> 2);
             int d1 = STRATA_DP4A(int(v0), q[0], 0);
@@ -3166,11 +3215,39 @@ bool enabled() {
     return ok[dev] == 2;
 }
 
+// STRATA_PHOENIX_KQ_UNIFORM=1: one-column Q4_K/Q5_K/IQ4_XS products and Q5_K segments with the Uniform loads.
+// Measured on the 12-CU Phoenix APU only (docs/goals/2026-12-03-rdna3-decode-speed.md).
+bool kq_uniform() {
+    static const bool asked = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_KQ_UNIFORM");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    if (!asked) return false;
+    static int ok[64] = {};   // per device: 2 the measured Phoenix part, 1 anything else
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (ok[dev] == 0) {
+        cudaDeviceProp p{};
+        ok[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1103") &&
+                          p.multiProcessorCount == 6 ? 2 : 1;
+    }
+    return ok[dev] == 2;
+}
+// Uniform's uint4 header load needs a 16-byte aligned matrix (Q4_K/Q5_K blocks of 144/176 bytes keep it); IQ4_XS
+// reads at most 8 bytes at a time. Anything else takes the ordinary kernel.
+template<int FMT> bool kq_uniform_aligned(const void* w) {
+    return reinterpret_cast<std::uintptr_t>(w) % (FMT == 23 ? 8 : 16) == 0;
+}
+
 template<int FMT>
 void launch_kq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
     const auto* wb = static_cast<const uint8_t*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+    if (ncols == 1 && kq_uniform() && kq_uniform_aligned<FMT>(weights)) {
+        kq_kernel<FMT, 1, 4, false, true><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out);
+        return;
+    }
     switch (ncols) {
     case 1: kq_kernel<FMT, 1><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
     case 2: kq_kernel<FMT, 2><<<blocks, 256, 0, s>>>(wb, x, y, n_in, n_out); break;
@@ -3941,7 +4018,13 @@ bool native_mmvq_segments(int ggml_type, const MmvqSegments& s, int n_in, void* 
         const unsigned wblocks = (blocks + 7u) / 8u;
         switch (ggml_type) {
         case 8: rdna3_mmvq::segments_kernel<8><<<wblocks, 256, 0, st>>>(s, n_in); break;
-        case 13: rdna3_mmvq::segments_kernel<13><<<wblocks, 256, 0, st>>>(s, n_in); break;
+        case 13: {
+            bool uniform = rdna3_mmvq::kq_uniform();
+            for (int g = 0; uniform && g < s.count; ++g) uniform = rdna3_mmvq::kq_uniform_aligned<13>(s.w[g]);
+            if (uniform) rdna3_mmvq::segments_kernel<13, 1, true><<<wblocks, 256, 0, st>>>(s, n_in);
+            else rdna3_mmvq::segments_kernel<13><<<wblocks, 256, 0, st>>>(s, n_in);
+            break;
+        }
         default: rdna3_mmvq::segments_kernel<14><<<wblocks, 256, 0, st>>>(s, n_in); break;
         }
         launch_check();

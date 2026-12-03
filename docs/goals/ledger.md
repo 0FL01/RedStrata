@@ -943,3 +943,26 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Revisit:** a real slower tier (host-only or disk-backed active KV), a GPU with a large last-level cache, or cold RESTORE index rebuild. Do not count K256's fewer reads as lookahead.
 - **Evidence:** [goal and measurements](2026-12-03-lookahead-kv.md).
 
+### H-phoenix-dense-uniform-loads — dense MMVQ was VMEM-issue bound, not bandwidth bound
+
+- **Verdict:** accepted opt-in (`STRATA_PHOENIX_KQ_UNIFORM=1`, 780M).
+- **Conditions:** GSQ-RCO-IQ3_S, real tensors, Radeon 780M, TheRock 7.13; one-column decode products.
+- **Result:** **MICRO** IQ4_XS 2304×3072 **85→51 µs**, Q4_K 61→56, Q5_K 68→65, Q5_K head ~4200→3940 µs; outputs bitwise equal. **E2E** 4K p50 **48.40/48.39→47.23/47.21 ms**; with the sign helpers 64K **63.98/64.08→62.85/62.73**, near-cap **92.76→91.48**; equal IDs, top-8 probabilities and 4K SAVE.
+- **Why:** each lane re-loaded the row's shared scales and split 8-byte quant pairs into dword (IQ4_XS: byte/halfword) loads; a wave-uniform row lets the header come through the scalar cache once.
+- **Revisit:** the head still reads at ~81 GB/s vs 91.6 for plain 16-byte row reads.
+- **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#dense-mmvq-l4).
+
+### H-phoenix-slot-streaming — persistent LDS streaming is too shallow on the 780M
+
+- **Verdict:** rejected for routed slots (down and gate/up) in the tested double-buffer form.
+- **Conditions:** real expert bytes and routes, exact math from LDS, persistent block counts 12–288.
+- **Result:** **MICRO** down 301–523 µs vs stock 153; IQ3_XXS 430–537 vs 273 (load-only also slower). Gate/up attribution: 255 µs exact copy, 230 without weight DRAM, ~200 L2-hot: ALU-bound. Full-rate sign helpers −2…−5% on three formats; THP-backed registration recovers gate/up's mapped penalty only.
+- **Why:** one 10–14 KB group in flight per block against a ~4 µs loaded DRAM latency; short high-occupancy waves keep more bytes in flight.
+- **Revisit:** deeper per-wave pipelines (several groups in registers) or a memory policy for mapped experts; do not repeat block-synchronous LDS double buffering.
+- **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#routed-expert-slots-l2l3).
+
+### H-phoenix-spin-route — polling the router event is slower than sleeping on it
+
+- **Verdict:** rejected. 4K ABBA p50 47.32/47.30 → 47.52/47.42 ms with `cudaEventQuery` spinning in `Engine::moe()`; equal IDs. A spinning core competes for the APU's ~30 W budget.
+- **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#host-round-trip-l6).
+

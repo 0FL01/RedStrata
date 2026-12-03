@@ -27,6 +27,11 @@ the same floats and sums. At load each tensor is checked and kept as F32 if any 
 the saved bytes out of expert placement, so experts land where they do without it; `=2` gives them to the cache,
 which can move experts and change output. Measured gains: [decode-speed goal](goals/2026-12-03-rdna3-decode-speed.md).
 
+`STRATA_PHOENIX_KQ_UNIFORM=1` (780M only) runs one-column Q4_K, Q5_K and IQ4_XS products and Q5_K segment
+products (the attention projections and the output head) with fewer, wider loads: the row's shared scales
+through the scalar cache and each lane's 8-byte quant pair in one load. Same values and sums; a matrix that is
+not 16-byte aligned (8 for IQ4_XS) takes the ordinary kernel.
+
 `STRATA_RDNA3_UMA_PACK=1` is independent: on the 780M it can gather a whole mapped round into
 the existing prefill stage on the GPU. It does not choose experts, change MMQ layout or make
 an incompletely mapped round direct. Both additional switches are off unless requested.

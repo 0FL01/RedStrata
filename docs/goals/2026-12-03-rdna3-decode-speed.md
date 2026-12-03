@@ -89,32 +89,33 @@ the token is ≥ 3 ms faster (shares shift).
 
 | # | Lever | Evidence so far | EST ms/token | First falsifiable step | Kill if |
 |---|---|---|---:|---|---|
-| L1 | BF16 storage of BF16-exact router and loop controllers (`gemv_rows*`, `control_out*`) | **Shipped opt-in** `STRATA_PHOENIX_BF16_EXACT=1`: 4K p50 50.30/50.41→48.47/48.41 ms, 64K 66.00/66.27→64.42/64.35 ms; IDs, top-8 probs and full 4K SAVE equal | 1.9 (4K) / 1.75 (64K) measured | near-cap pair | — |
-| L2 | Streaming persistent IQ4_NL down slots (contiguous expert ranges, long b128 streams, stock per-row lane/tree) | load-only 154→128 µs dev, 190→139 map | **1.2** | exact leaf vs `iq4nl_ragged_slots<1,4>` on real bytes, dev + map | leaf < 8% on dev |
-| L3 | Same streaming core for IQ2/IQ3/IQ1 gate/up, then the exact 4-row lane packing (152 vs 194 µs hot) | stock 270 vs streaming 174 vs hot ALU 194 µs; packing alone loses cold | **2–3** | IQ3_XXS first (14 calls/token) | IQ3_XXS leaf < 10% cold |
-| L4 | Dense MMVQ: IQ4_XS (43 GB/s), Q5_K (63 GB/s) incl. the 4.2 ms head | per-call bytes in trace | **~1.5** | leaf per format against streaming reads | < 0.5 ms total |
-| L5 | Fewer tiny launches: fuse the ~470 3–7 µs kernels per token where producers stay parallel | 1086 launches, ~1.8 ms untraced idle + ~2.4 ms tiny kernels | **~1** | pick the 2–3 densest chains from the trace | E2E < 0.5 ms |
-| L6 | Router round trip (46/token, ~33 µs traced) | prior device routing and HIP graphs were neutral at 56 ms/token | ≤ 1 | only after L1–L3, re-price the gap share | unchanged premise vs ledger |
-| L7 | Full-visit attention at 64K+ (76→85 GB/s) | 8 × 1.87 ms at 64K | 2 at 64K, 0 at 4K | only if R3 is at risk or R1 is met early | leaf < 8% |
+| L1 | BF16 storage of BF16-exact router and loop controllers | **Shipped opt-in** `STRATA_PHOENIX_BF16_EXACT=1` (`468607f2`): 4K −1.9, 64K −1.75, near-cap −1.9 ms; IDs, probs, SAVE equal | done | — | — |
+| L2 | Routed IQ4_NL down request locality | persistent LDS streaming **rejected** (2× slower: shallow in-flight depth); exact 2-rows×8-waves geometry −3.4% on real routes (−8% mapped) | 0.2 | integrate r2w8 as opt-in, 4K/64K ABBA | E2E < 0.1 ms |
+| L3 | IQ gate/up slots | ALU-bound (~200 µs hot, DRAM +50); persistent streaming rejected; full-rate sign helpers **shipped** (`8f89cab8`, −0.2 ms); kernel shell −6.5% IQ3_XXS only | 0.2–0.3 more | per-format shell (IQ3_XXS, IQ2_XXS) | E2E < 0.1 ms |
+| L4 | Dense MMVQ loads | **Shipped opt-in** `STRATA_PHOENIX_KQ_UNIFORM=1`: IQ4_XS 85→51 µs, Q4_K/Q5_K −4…−7%, head −6%; 4K −1.18, 64K −1.24 (with helpers), near-cap −1.29 ms | head ~0.45 more | head kernel with 16-byte row reads (load-only 91.6 GB/s) | leaf < 5% |
+| L5 | Fewer tiny launches (~12 per visit, 3–6 µs each + ~2.5 µs boundaries) | sequence mapped per visit; reductions must keep their trees | ~1 | fuse conv_add + mix + add_rms_norm chain exactly | E2E < 0.5 ms |
+| L6 | Router round trip (~26 µs traced every visit, 1.27 ms/token traced) | spin-polling the router event **rejected** (+0.15 ms: power-capped APU); device routing earlier neutral | ≤ 1 | pre-enqueued expert launches waiting on a host-written table (no launch on the critical path) | E2E < 0.3 ms |
+| L7 | Full-visit attention at 64K+ | 8 × 1.87 ms at 64K, 76 GB/s; re-chunking SWA/global changes FP32 order (out of C2) | 2 at 64K | only if R3 is at risk | — |
+| L8 | Mapped-expert penalty at long context (1/3 of experts mapped near cap) | THP copy recovers gate/up, not down; pinned copy trades reclaimable page cache | 0.5–2 near cap | needs a memory-policy decision, not a kernel | — |
 
 Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (KV growth +
 `hipHostRegister`), which is a TTFT item; the low-power profile caps the GPU at ~2.37 GHz / 30 W.
 
 ## Current Checkpoint
 
-- Closes: R4 (L1), progress on R1/R2.
-- Smallest next action: reprofile with L1 on, then L2/L3 (routed expert request locality: request geometry,
-  coalescing, TLB locality, workgroup scheduling, outstanding requests, contiguous streams, device vs registered
-  backing) on real weights and routed distributions, each against stock and the load-only ceiling.
-- Expected evidence: a slot kernel within ~10% of streaming reads on real routes, then 4K/64K ABBA.
-- Stop or replan if: no variant beats stock by ≥8% on the cold leaf for down or IQ3_XXS gate/up.
+- Closes: progress on R1 (4K p50 47.2–47.3 ms; target ≤45.0).
+- Smallest next action: L4 head (16-byte row reads, exact) and L2 r2w8 down as opt-ins, then L5/L6.
+- Expected evidence: −0.4 to −0.7 ms at 4K from the head and down kernels; IDs and SAVE equal.
+- Stop or replan if: neither leaf beats stock by ≥5% cold, or E2E < 0.3 ms combined.
 
 ## Current State
 
-- Resolved: RECON; L1 opt-in (−1.9 ms at 4K, −1.75 ms at 64K, exact). R1 needs ≤45.0 ms: ~3.4 ms to go.
-- Last relevant evidence: `runs/l1-4096-*`, `runs/l1-65536-*`, `runs/l1-save-*` on phoenix-nxm.
+- Resolved: L1, L3 sign helpers and L4 dense loads shipped opt-in and qualified (4K, 64K, near-cap, 4K SAVE).
+  4K p50 50.2–50.6 → 47.2–47.3 ms (−3.0 ms, 19.9 → 21.2 tok/s); 64K 66.0–66.3 → 62.7–62.9; near-cap
+  94.8 → 91.5 ms. R1 needs ~2.3 ms more.
+- Last relevant evidence: `runs/l3q-*`, `runs/l3nc-*`, `runs/l3-save-*`, `runs/l4v-*`; [experiments](rdna3-decode-speed/experiments.md).
 - Blocker: none.
-- Next: reprofile on L1, then L2/L3.
+- Next: L4 head, L2 down geometry, then L5/L6.
 
 ## Material Decisions
 
@@ -122,6 +123,12 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 - 2026-12-03: exact-only scope; policy levers (speculation, KV/weight precision, skipping) excluded.
 
 ## Checkpoint History
+
+- 2026-12-03: L2/L3/L4/L6 round ([experiments](rdna3-decode-speed/experiments.md)). Real routes: 13% of 4K picks
+  mapped; 1/3 of experts mapped near cap. Persistent LDS streaming loses 2× (in-flight depth); gate/up is
+  ALU-bound; THP fixes gate/up's mapped penalty but needs pinned memory. Shipped: exact full-rate sign helpers
+  (−0.2 ms) and `STRATA_PHOENIX_KQ_UNIFORM` (−1.18 ms at 4K; with helpers −1.24 at 64K, −1.29 near cap; 4K
+  SAVE byte-identical; default kernels instruction-identical). Rejected: spin-polling the router event (+0.15).
 
 - 2026-12-03: L1. Router + 96 controller tensors kept as BF16-exact halves (168 tensors, 67.5 MiB). Kernel parity
   test 60/60 bitwise (`poly_f32_halves_test`); default-path float kernels compile to identical gfx1103

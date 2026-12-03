@@ -1,0 +1,52 @@
+# Decode-speed experiments after the RECON (3 Dec 2026)
+
+Continuation of the [RECON](recon.md) for the [decode-speed goal](../2026-12-03-rdna3-decode-speed.md).
+Radeon 780M (`gfx1103`), TheRock 7.13, low-power profile (GPU ~2.37 GHz at ~30 W in decode), GSQ-RCO-IQ3_S,
+production env. Leaves warm clocks for ≥1.2 s first; "dev" is `hipMalloc` (GTT system memory, as resident
+experts), "map" is the same GGUF range registered read-only (UMA experts, 4K pages). Every exact variant is
+compared bitwise with the stock kernel on real-weight launches. Probe sources: [`probes/`](probes/).
+
+## Real routes
+
+A private probe build (not committed; `probes/route_probe_patch.py` patches a copy of `engine.cpp`) logged
+every W1 visit's picks at 4K: 3072 visits (64 IDs × 48), **86.9% resident, 13.1% mapped, no CPU**, mapped
+share 5–24% per layer (layer 6 down 16.4%, layer 8 IQ3_XXS 10.5%). Its 64 IDs are a prefix of the reference
+run. Mapped experts at load: 402; KV growth maps +333 by 64K and **+1028 (3.21 GiB) by 196K**.
+
+## Routed expert slots (L2/L3)
+
+| Experiment | Result | Verdict |
+|---|---|---|
+| Persistent blocks streaming 16-row groups through double-buffered LDS (down and gate/up), exact math from LDS | down load-only 225–429 µs, exact 301–523 vs stock 153; IQ3_XXS load 330, exact 430–537 vs 273 | **rejected**: one group in flight per block; loaded DRAM latency ≈4 µs needs ≳30 KB in flight per CU |
+| Exact IQ4_NL down geometry sweep (rows/wave × waves/block) | dev 148–170 µs (r8w4 best −3%); map: r2 174–177 vs stock 190–195; real routes r2w8 155 vs 160 | small exact win (≈0.2 ms/token), kept for later |
+| Engine's existing 2-rows down kernel (`STRATA_RDNA3_IQ4NL_SLOTS_R4` unset) | 159 dev / 201 map / 167 routes | slower than R4 and than the clean r2 copy |
+| THP-backed registered copy of the same bytes | gate/up recovers most of the 4K-page loss (IQ2_XXS 282→240 vs 229 dev, IQ3_S 333→303 vs 283); down does not (191→188 vs 153) | gate/up penalty is translation; down's is its 2-byte loads on registered pages. A copy trades reclaimable page cache for pinned memory: not done |
+| `hipMalloc` placement | +1166 MiB GTT for 1 GiB, carve-out VRAM +0 | "dev" baselines represent resident experts |
+| IQ3_XXS attribution (exact copy 255 µs cold) | without activation loads 243; without weight DRAM 230; L2-hot 195–205 | **ALU-bound (~200 µs at 2.7 GHz)**, DRAM adds ~50 µs of imperfect overlap |
+| Full-rate packed sign helpers (`v_perm` instead of 12 quarter-rate `v_mul_lo_u32` per pass) | library: IQ3_XXS 271.9→266.7, IQ2_XXS 230.6→219.8, IQ2_XS 224.6→217.7, IQ3_S 282.2→279.0; IQ2_S/IQ1_S flat; `iq_multi_parity` 0 failures | **shipped** (`8f89cab8`), E2E −0.2 ms |
+| Kernel shell with the stock `vec_dot` (constant 72 calls, `kbx`/`iqs` in the loop) | IQ3_XXS −6.5% dev / −9% map; IQ2_XXS −10% map only; IQ3_S neutral; IQ2_S/IQ2_XS/IQ1_S 0–3% worse | compiler scheduling; per-format, kept for later |
+| Dead `__vcmpne4` masks, `const int&` arguments, LDS allocation | no effect | not the cause of the shell difference |
+
+## Dense MMVQ (L4)
+
+The `rdna3_mmvq::kq_kernel` / Q5_K `segments_kernel` loaded each superblock's shared d/dmin/scales per lane
+and every 8-byte quant pair as two dword loads (IQ4_XS: byte and halfword loads for its scales). The
+`Uniform` variant makes the row wave-uniform (`readfirstlane`), takes the header as one 16-byte load and the
+quant pairs as 64-bit loads; same math, same order. Leaf, real tensors, cold: **IQ4_XS 2304×3072 85→51 µs**,
+Q4_K 61→56, Q5_K 68→65, Q5_K head 4170–4300→3940 µs; 0 differing outputs on every shape. Load-only per-row
+16-byte reads of the head reach 91.6 GB/s (3480 µs), so the head has ~0.45 ms left.
+
+## E2E receipts (untraced ABBA, same placement 2670/3072, production env + `STRATA_PHOENIX_BF16_EXACT=1`)
+
+| Change | 4K p50 (128 IDs) | 64K p50 (32 IDs) | Parity |
+|---|---|---|---|
+| L1 BF16-exact (vs `main` before) | 50.30/50.41 → 48.47/48.41 | 66.00/66.27 → 64.42/64.35 | IDs, top-8 probs, 4K SAVE |
+| L1 near-cap, 196,608 IDs, 24 IDs | 94.77 → 92.84 | | IDs, top-8 probs |
+| sign helpers (vs L1) | 48.48/48.57 → 48.25/48.39 | | IDs |
+| `STRATA_PHOENIX_KQ_UNIFORM` (vs L1+helpers) | 48.40/48.39 → 47.23/47.21 | | IDs |
+| helpers + KQ (vs L1) | | 63.98/64.08 → 62.85/62.73 | IDs, top-8 probs, 4K SAVE |
+
+## Host round trip (L6)
+
+Router → expert launch gap is a constant ~26 µs traced in every visit (7 µs in visit 0): 1.27 ms/token traced.
+The host waits in `cudaEventSynchronize` before routing on the CPU and launching the expert kernels.
