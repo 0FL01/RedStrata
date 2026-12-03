@@ -734,6 +734,17 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Revisit:** require live-placement verifier evidence against HIP W1 and cost on the *observed* proposal widths. A perfect-proposal W5 ceiling is not a native kit result. [Three-way comparison, memory and task receipts](2026-12-03-polaris-draft-kit.md).
 - **First request:** 5900 MiB, non-resizing banks, `-ub 32`, seeded from the native expert counts. The 323-ID conversion improved from **7.33 s** production and **9.46 s** unseeded/resizing to **5.87 s** from a freshly loaded worker (repeat 5.97 s). Ordinary chat with 20 records and a held-out 16 passed in both orders; not an improvement claim for other tasks.
 
+### H-native-paid-window — production-like target windows are cheaper, not a native proposer
+
+- **SIM/TRACE:** RX 6700 XT / 5700X, Ablit49, 5300 MiB experts+KV cap, Q8 growing 200K. Paying every real Polaris proposal row with a commit-only slot lease, row skip and wide mixed GPU math gave **59.00/60.51** ID/s on code and **103.57/105.51** on the 20-record tape; **54.10/55.37** and **97.44/99.16** after donor draft time. Forced IDs and donor keeps, not achieved native acceptance. Free suffix lookup was slower than W1.
+- **MICRO/E2E:** same-bit 32-slot kernels qualified opt-in for existing native exact windows. On E4 lookup, powered by **37 W4** rounds on the same correct 323 IDs, completion **9.09/8.42→8.77/8.18 s**. W1 kept its dispatch and remained faster on the tested AgentOps tool workflow. [Paid rows, rollback at SWA wrap, and free comparisons](2026-12-03-native-verifier-shadow.md#p1-lease-the-slots-keep-the-prefix).
+- **Revisit:** use accepted-prefix cost rather than rejected-suffix-free ceilings. Prior kept-row misses help predict window cost, but that did not improve admission at fixed replay anchors. A native proposer needs a credible yield signal, especially on code and mixed traffic.
+
+### H-shadow-budget — low-bit cold tiers can displace useful hot experts
+
+- **TRACE/MICRO:** same Ablit49 cap, named donor GU/original down 768 MiB held 247 shadows but lost 173 original slots, with no W1 gain. Full sign GPU pack removed most CPU expert work at 2800 MiB, but changed code/reasoning argmaxes early and reached only **50.14/50.99** forced ID/s. The guarded sign leaf itself passed. Shared rank-128 down basis + rank-32 residual saved 20.2% of full expert bytes at 88.0% median held-out local error. [Shadow controls and memory](2026-12-03-native-verifier-shadow.md#p2-gpu-shadows-displaced-useful-originals).
+- **Revisit:** require enough error reduction at the same cap, enough new offloads to repay the lost exact residency, and a reclaim/reload policy for deep KV. Do not select by codec density or GPU leaf latency alone.
+
 ### H-dflash2 — high fixed-placement acceptance did not qualify interactive serving
 
 - **Verdict:** partial.

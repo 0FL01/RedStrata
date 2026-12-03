@@ -812,6 +812,12 @@ RX 6700 XT / Ryzen 7 5700X with Ablit49, matched 4K/8K source-review decode rose
 30.35/37.84 tok/s. A restored 64K continuation rose from 30.62 to 31.00 tok/s. See the
 [controls and workload limits](goals/2026-11-28-native-mixed-w1.md).
 
+`STRATA_INKLING_MIXED_VERIFY=1` (opt-in, RDNA2 Inkling exact verifier) uses the same resident kernels
+for lists of up to 32 slots in a multi-row window. It does not enable speculation, change expert placement
+or change the W1 policy. On RX 6700 XT / 5700X, the existing E4 lookup worker with a 5000 MiB experts+KV
+cap completed the same 323-ID record conversion in 8.77/8.18 s instead of 9.09/8.42 s. It is not a
+general speedup over production W1; see the [paid-window and free-decode comparisons](goals/2026-12-03-native-verifier-shadow.md).
+
 `STRATA_INKLING_SCRATCH_ALIAS=1` (opt-in, RDNA2 Inkling) puts the head, routed MMQ and routed
 MMVQ scratch in overlapping views. `STRATA_INKLING_FIT_STAGE=1` sizes the automatic single-card
 VMM expert stage at load from the largest projected nonresident layer. It does not change an explicit

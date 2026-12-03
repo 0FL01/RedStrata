@@ -4790,9 +4790,10 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
     const size_t xq_row = kernels::native_q8_1_bytes(n_embd_);
 #if defined(STRATA_POLY_INKLING_MIXED_W1)
     const bool mixed_w1 = inkling_mixed_w1_ && n == 1 && !block_pass_ && !exact_window_;
-    const bool mixed_w1_gu = mixed_w1 && !L.mixed() && L.gu_type == GGML_TYPE_NVFP4 &&
-                             (L.d_type == GGML_TYPE_IQ4_NL || L.d_type == GGML_TYPE_Q5_1);
-    const bool mixed_w1_down = mixed_w1 && L.d_type == GGML_TYPE_IQ4_NL;
+    const bool mixed_verify = inkling_mixed_verify_ && n > 1 && exact_window_ && !block_pass_;
+    const bool mixed_gu = !L.mixed() && L.gu_type == GGML_TYPE_NVFP4 &&
+                          (L.d_type == GGML_TYPE_IQ4_NL || L.d_type == GGML_TYPE_Q5_1);
+    const bool mixed_down = L.d_type == GGML_TYPE_IQ4_NL;
 #endif
     bool any_host = false;
     // A window's tokens together: the CPU reads an expert that several of them chose once.
@@ -4983,7 +4984,9 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
 #if defined(STRATA_POLY_INKLING_MIXED_W1)
                 // At two or more CPU misses the host normally finishes last. Shortening only the resident
                 // branch there did not reliably shorten W1 on the restored 64K Ablit49 workload.
-                if (mixed_w1_gu && m > 1 && n_host <= 1)
+                // In a verifier launch n_host counts several rows, not a single visit's W1 misses.
+                const bool mixed_slots = m > 1 && (mixed_verify || (mixed_w1 && n_host <= 1));
+                if (mixed_slots && mixed_gu)
                     one = inkling_mixed_w1_slots(L.gu_type, gate_up, m, n_embd_, gu_rows, st_);
 #endif
                 one = one || launch_slots(L.gu_type, gate_up, n_embd_, gu_rows);
@@ -5008,7 +5011,7 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 }
                 bool one_d = false;
 #if defined(STRATA_POLY_INKLING_MIXED_W1)
-                if (mixed_w1_down && m > 1 && n_host <= 1)
+                if (mixed_slots && mixed_down)
                     one_d = inkling_mixed_w1_slots(L.d_type, down, m, n_ff_exp_, n_embd_, st_);
 #endif
                 if (!one_d && !launch_slots(L.d_type, down, n_ff_exp_, n_embd_))

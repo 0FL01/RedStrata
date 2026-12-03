@@ -688,6 +688,12 @@ void Inkling2::load_geometry() {
     inkling_mixed_w1_ = decode_ && rdna2 && mixed_w1 && mixed_w1[0] == '1' && mixed_w1[1] == '\0';
     if (inkling_mixed_w1_)
         std::fputs("strata-poly: STRATA_INKLING_MIXED_W1=1: mixed expert MMVQ for one token on RDNA2\n", stderr);
+    const char* mixed_verify = std::getenv("STRATA_INKLING_MIXED_VERIFY");
+    inkling_mixed_verify_ = decode_ && rdna2 && uses_exact_verifier() && mixed_verify &&
+                            std::strcmp(mixed_verify, "1") == 0;
+    if (inkling_mixed_verify_)
+        std::fputs("strata-poly: STRATA_INKLING_MIXED_VERIFY=1: mixed expert MMVQ for verified windows on RDNA2\n",
+                   stderr);
 #endif
     const char* q4_dense = std::getenv("STRATA_INKLING_Q4_0_DENSE");
     dense_q4_0_ = decode_ && rdna2 &&

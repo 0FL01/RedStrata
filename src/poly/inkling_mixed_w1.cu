@@ -152,7 +152,7 @@ __global__ __launch_bounds__(kThreads) void iq4_nl_down(MmvqSlots slots) {
 }  // namespace
 
 bool inkling_mixed_w1_slots(uint32_t type, const MmvqSlots& slots, int count, int n_in, int n_out, void* stream) {
-    if (count < 2 || count > 8 || n_out != kWidth || !stream) return false;
+    if (count < 2 || count > kernels::kMmvqSlotsMax || n_out != kWidth || !stream) return false;
     const bool gate_up = type == GGML_TYPE_NVFP4 && n_in == kWidth;
     if (!gate_up && !(type == GGML_TYPE_IQ4_NL && n_in == kHidden)) return false;
 

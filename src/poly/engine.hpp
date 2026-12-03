@@ -869,6 +869,7 @@ protected:
 #if defined(STRATA_USE_HIP)
     bool inkling_q4_0_slots_ = false;  ///< opt-in four-row expert MMVQ on RDNA2
     bool inkling_mixed_w1_ = false;   ///< opt-in joined NVFP4 gate/up and IQ4_NL down MMVQ on RDNA2
+    bool inkling_mixed_verify_ = false;  ///< use the same resident kernels for wide verifier slot lists
 #endif
     bool cols_kernels_ = false;   ///< lin(): Q6_K and Q8_0 for 2 to 8 rows a warp a row, each block read once (a guesser)
     /// per layer: what one use of its experts weighs for the expert cache (the fill and follow()), empty for 1.  A model
