@@ -915,3 +915,20 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Reprofile/client:** in a separate traced third 64K+17 run, GPU/copy union **754→727 ms**, exposed off-device span **301→25 ms**, no change to dispatch count or registration there. On the real 16K OpenCode workload with 2 GiB proxy, both B arms drop below 12 GiB after warm-up, defer **zero** graded turns, and aggregate task time stays flat. Do not equate 2 GiB proxy alone with the same available memory in the shorter native fixture.
 - **Real exposed headroom:** 16K OpenCode with a 1 GiB proxy, unchanged min982, BAAB all correct. Cumulative **101.62→100.03 s** mean; A-return alone slows **3.98→4.44 s**. Short return prefill **1.111–1.119→0.866–0.875 s**. Peak worker RSS rises **10,747→11,890 MiB** while host available floor and swap are about flat. Keep fallback and require exact-state, pressure and graded E2E gates on the actual release before enabling in service.
 - **Scoped release deployed:** `322a08ec…`, 2 GiB proxy TTFT **1156→735 ms**, 4 GiB falls back in both enabled legs, equal IDs and complete SAVEs in all eight Phoenix legs; same-ELF billing and 128K C++ **8/8** correct, variable trajectories. With min982 in the candidate against the original D2 min1024, 16K OpenCode/1 GiB proxy total **109.24→99.85 s**; long return **4.06→4.49 s**. Both pairs correct and exposed. Only this flag and ELF changed at final rollout; [receipt and rollback](2026-12-03-native-agent-continuation.md#production-and-closure).
+
+### H-phoenix-bf16-exact-controllers — store BF16-exact F32 weights at half the bytes
+
+- **Verdict:** partial; leaf-proven, E2E pending.
+- **Conditions:** GSQ-RCO-IQ3_S GGUF; Radeon 780M, TheRock 7.13, engine kernel shapes, 48 rotated weight copies.
+- **Result:** **MICRO** all 24 `ffn_gate_inp` and 96 `loop_*_ctrl_*` F32 tensors have zero low 16 bits in 100.00% of elements. BF16 storage with in-kernel widening and unchanged order: router 2304→128 **16.88→9.84 µs**, ctrl_down 4608→64 **15.34→9.36**, gain+forget 64→2304 **25.17→9.59** per stream, all bitwise equal. **EST** ~2.4 ms of a 50.2 ms token. `loop_msg_query`, `*_res_query`, `exp_probs_b` are not BF16-exact.
+- **Revisit:** check exactness per file at load; other quants of the model may store different bits.
+- **Evidence:** [decode RECON](rdna3-decode-speed/recon.md#loop-controllers-and-router-exact-bf16-storage).
+
+### H-phoenix-slot-request-locality — cold expert slots need streams, not more parallel loads
+
+- **Verdict:** accepted as a diagnosis; no kernel shipped.
+- **Conditions:** 780M, real expert bytes of one layer, eight random experts per launch, warmed clocks (sclk ramps ~1 s), device vs registered (UMA) memory.
+- **Result:** **MICRO** IQ3_XXS gate/up stock **270/329 µs** (dev/map), load-only per row 197/236, streaming persistent reads **174/187**, L2-hot stock 194. Exact 4-rows-per-wave lane packing: hot 194→152 but cold 268–276 / map 357–449; full load hoist hot 180 but cold 357 / map 532; whole-row prefetch +23–38%; codebook in LDS ≤3%. IQ4_NL down stock 154/190 vs streaming **128/139**.
+- **Why:** outstanding-request count and DRAM/TLB locality bound the cold kernels; 4K-page registered experts lose another 15–25%. ALU cuts only pay once loads stream.
+- **Revisit:** persistent blocks over contiguous expert ranges with long b128 streams and the stock per-row lane order and XOR tree; validate on dev and mapped memory and at engine clocks (~2.37 GHz, power-limited).
+- **Evidence:** [decode RECON](rdna3-decode-speed/recon.md#routed-expert-slots-what-limits-them).
