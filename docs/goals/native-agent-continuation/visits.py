@@ -2,6 +2,7 @@
 
 Startup and checkpoint transfers before the first head are not part of visit 0. Kernel sums are
 not wall time. One global visit every six, zero based. Run against append.py --widths 17,33 --trace.
+An optional zero-based request index selects a later 17-fresh request from the same receipt.
 """
 import csv
 import json
@@ -9,7 +10,8 @@ from collections import Counter
 from pathlib import Path
 import sys
 
-p=Path(sys.argv[1]); req=json.loads((p/'rows.jsonl').read_text().splitlines()[0]); assert req['fresh']==17
+p=Path(sys.argv[1]); index=int(sys.argv[2]) if len(sys.argv)>2 else 0
+req=json.loads((p/'rows.jsonl').read_text().splitlines()[index]); assert req['fresh']==17
 c=Counter(); count=Counter(); i=0; conv=0; started=False
 print('visit,attention_kind,attention_ms,experts_ms,projection_ms,other_ms,kernels')
 for v in csv.DictReader((p/'trace/run_kernel_trace.csv').open()):
