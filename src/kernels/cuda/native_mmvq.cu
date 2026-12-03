@@ -4415,6 +4415,61 @@ __global__ void __launch_bounds__(128) iq4nl_ragged_slots(MmvqSlots slots, SlotG
         }
 }
 
+// STRATA_PHOENIX_SLOTS2: iq4nl_ragged_slots<1, Rows>'s per-row math (lane l walks blocks l>>2, +8, iqs = l & 3,
+// fmaf per block, wsum32) with 2 rows a wave and 8 waves a block. Measured on gfx1103 with real routes: 160 -> 155 us
+// per 8-expert launch, 190 -> 175 us on 4K-page (UMA) experts.
+__global__ void __launch_bounds__(256) iq4nl_slots_r2w8(MmvqSlots slots, int n_in) {
+    constexpr int Rows = 2;
+    const int e = blockIdx.y, row = (int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5)) * Rows, lane = int(threadIdx.x) & 31;
+    const int nb = n_in / 32, iqs = lane & 3;
+    const auto* w = static_cast<const IQ4NLBlock*>(slots.w[e]) + size_t(row) * nb;
+    const auto* xx = static_cast<const Q81Block*>(slots.x[e]);
+    float acc[Rows]{};
+    for (int k = lane >> 2; k < nb; k += 8) {
+        int lo[Rows], hi[Rows];
+        float dw[Rows];
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const auto& b = w[r * nb + k];
+            const uint32_t v = static_cast<uint32_t>(load_int_b2(b.qs, iqs));
+            lo[r] = static_cast<int>(lut4(v & 0x0F0F0F0Fu));
+            hi[r] = static_cast<int>(lut4((v >> 4) & 0x0F0F0F0Fu));
+            dw[r] = __half2float(b.d);
+        }
+        const auto& x = xx[k];
+        const int* q = reinterpret_cast<const int*>(x.qs);
+        const int a = q[iqs], bq = q[iqs + 4];
+        const float d = __low2float(x.ds);
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const int sm = STRATA_DP4A(hi[r], bq, STRATA_DP4A(lo[r], a, 0));
+            acc[r] = fmaf(dw[r] * d, float(sm), acc[r]);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+        const float sm = wsum32(acc[r]);
+        if (lane == 0) slots.y[e][row + r] = sm;
+    }
+}
+
+bool slots2_enabled() {
+    static const bool asked = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_SLOTS2");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    if (!asked) return false;
+    static int ok[64] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (ok[dev] == 0) {
+        cudaDeviceProp p{};
+        ok[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1103") &&
+                          p.multiProcessorCount == 6 ? 2 : 1;
+    }
+    return ok[dev] == 2;
+}
+
 }  // namespace rdna3_iq4nl
 
 // K=1152 maps 16 quant blocks to the first Wave32 and two to the next in
@@ -4477,6 +4532,10 @@ void launch_slots_of(int ggml_type, const S& slots, int count, int n_in, int n_o
                     const char* v = std::getenv("STRATA_RDNA3_IQ4NL_SLOTS_R4");
                     return v && v[0] == '1' && v[1] == '\0';
                 }();
+                if (n_in == 1152 && n_out == 2304 && rdna3_iq4nl::slots2_enabled()) {
+                    rdna3_iq4nl::iq4nl_slots_r2w8<<<dim3(n_out / 16, count), 256, 0, s>>>(slots, n_in);
+                    break;
+                }
                 if (wave4 && n_in == 1152 && n_out == 2304) {
                     SlotGroups groups;
                     groups.count = count;

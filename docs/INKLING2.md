@@ -32,6 +32,9 @@ products (the attention projections and the output head) with fewer, wider loads
 through the scalar cache and each lane's 8-byte quant pair in one load. Same values and sums; a matrix that is
 not 16-byte aligned (8 for IQ4_XS) takes the ordinary kernel.
 
+`STRATA_PHOENIX_SLOTS2=1` (780M only) runs IQ3_XXS and IQ2_XXS gate/up expert slots in a loop shape the
+compiler schedules better, and IQ4_NL down slots with two rows a wave; the same per-row calls and sums.
+
 `STRATA_RDNA3_UMA_PACK=1` is independent: on the 780M it can gather a whole mapped round into
 the existing prefill stage on the GPU. It does not choose experts, change MMQ layout or make
 an incompletely mapped round direct. Both additional switches are off unless requested.

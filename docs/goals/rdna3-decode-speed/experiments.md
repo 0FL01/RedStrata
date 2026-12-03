@@ -27,6 +27,10 @@ run. Mapped experts at load: 402; KV growth maps +333 by 64K and **+1028 (3.21 G
 | Kernel shell with the stock `vec_dot` (constant 72 calls, `kbx`/`iqs` in the loop) | IQ3_XXS −6.5% dev / −9% map; IQ2_XXS −10% map only; IQ3_S neutral; IQ2_S/IQ2_XS/IQ1_S 0–3% worse | compiler scheduling; per-format, kept for later |
 | Dead `__vcmpne4` masks, `const int&` arguments, LDS allocation | no effect | not the cause of the shell difference |
 
+`STRATA_PHOENIX_SLOTS2` in the library (production kernels, 8 random real experts, warmed): IQ3_XXS dev
+266 → 250 µs, map 321 → 295; IQ2_XXS 221 → 206 / 274 → 244; IQ4_NL down 153 → 153 / 191 → 176; outputs
+bitwise equal per launch, `iq_multi_parity` 0 failures.
+
 ## Dense MMVQ (L4)
 
 The `rdna3_mmvq::kq_kernel` / Q5_K `segments_kernel` loaded each superblock's shared d/dmin/scales per lane
@@ -53,6 +57,7 @@ Packing the activations as `prepare_q5_head_x` does (one 16-byte load per lane) 
 | helpers + KQ near-cap (vs L1), 196,608 IDs | 92.76 → 91.48 | | IDs, top-8 probs |
 | staged Q5_K rows (vs KQ) | 47.23/47.30 → 47.03/47.07 | pending | IDs |
 | spin-polling the router event (vs KQ) | 47.32/47.30 → 47.52/47.42 | | rejected |
+| `STRATA_PHOENIX_SLOTS2` (vs KQ + staged Q5_K) | 47.07/47.02 → 46.48/46.50 | pending | IDs |
 
 ## Host round trip (L6)
 

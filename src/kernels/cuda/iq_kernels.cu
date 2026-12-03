@@ -3632,6 +3632,45 @@ __global__ void __launch_bounds__(128) mmvq_slots_kernel(S slots, size_t row_byt
     if (lane == 0) at.y[row] = s;
 }
 
+#if defined(__HIP_PLATFORM_AMD__)
+// STRATA_PHOENIX_SLOTS2 (gfx1103, IQ3_XXS and IQ2_XXS 2304 x 2304 packed slots): mmvq_slots_kernel's calls in the
+// same order and the same tree, in a loop with a constant trip count and the block/part split computed in the
+// loop. The compiler then issues the codebook gathers earlier: measured 271 -> 254 us (IQ3_XXS) per 8-expert launch.
+template<int TY>
+__global__ void __launch_bounds__(128) mmvq_slots_shell_kernel(MmvqSlots slots, size_t row_bytes) {
+    using F = Fmt<TY>;
+    static_assert(TY == 16 || TY == 18);
+    const int row = blockIdx.x * 4 + threadIdx.y, lane = threadIdx.x;
+    const auto* wr = (const uint8_t*) slots.w[blockIdx.y] + size_t(row) * row_bytes;
+    const auto* x = (const block_q8_1*) slots.x[blockIdx.y];
+    float acc = 0.0f;
+    for (int k = lane; k < (2304 / F::qk) * F::ipb; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        if constexpr (TY == 16) acc += vec_dot_iq2_xxs_q8_1<true>(wr, x + kbx * (F::qk / 32), kbx, iqs);
+        else acc += vec_dot_iq3_xxs_q8_1<true>(wr, x + kbx * (F::qk / 32), kbx, iqs);
+    }
+    const float o = rdna3_slot_sum(acc);
+    if (lane == 0) slots.y[blockIdx.y][row] = o;
+}
+
+bool slots2_shell_enabled() {
+    static const bool asked = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_SLOTS2");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    if (!asked) return false;
+    static int ok[64] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (ok[dev] == 0) {
+        cudaDeviceProp p{};
+        ok[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && gfx_arch_is(p.gcnArchName, "gfx1103") &&
+                          p.multiProcessorCount == 6 ? 2 : 1;
+    }
+    return ok[dev] == 2;
+}
+#endif
+
 // mmvq_slots_kernel with L lanes a row, 32 / L rows a warp: the calls k = lane, lane + L, ... and a sum over the L.
 template<int TY, int L, typename S, bool ScaleSelect = false>
 __global__ void __launch_bounds__(128) mmvq_slot_lanes_kernel(S slots, size_t row_bytes, int n_in, int n_out) {
@@ -3759,6 +3798,13 @@ void slots_of(int t, const S& slots, int count, int n_in, int n_out, void* strea
     const dim3 grid((unsigned) ((n_out + 3) / 4), (unsigned) count), block(32, 4);
 #if defined(__HIP_PLATFORM_AMD__)
     if constexpr (std::is_same_v<S, MmvqSlots>) {
+        if (iq_packed_slots_enabled() && n_in == 2304 && n_out == 2304 && (t == 16 || t == 18) &&
+            slots2_shell_enabled()) {
+            if (t == 16) mmvq_slots_shell_kernel<16><<<grid, block, 0, (cudaStream_t) stream>>>(slots, rb);
+            else mmvq_slots_shell_kernel<18><<<grid, block, 0, (cudaStream_t) stream>>>(slots, rb);
+            check("iq_mmvq_slots");
+            return;
+        }
         if (iq_packed_slots_enabled() && n_in == 2304 && n_out == 2304) {
             switch (t) {
 #define STRATA_PACKED_SIGNS(T) case T:                                                                                  \
