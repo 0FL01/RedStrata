@@ -2807,7 +2807,8 @@ void Engine::follow(int written, bool layer_join) {
         uint8_t*& given = layers_[(size_t) out.il].slot[(size_t) out.e];
         s->il = in.il;
         s->e = in.e;
-        if (uint8_t* extra = decode_stage_ && serial_decode_ ? decode_stage_slot(layers_[(size_t) in.il]) : nullptr) {
+        if (uint8_t* extra = decode_stage_ && (serial_decode_ || (draft_lease_ && exact_window_)) ?
+                                 decode_stage_slot(layers_[(size_t) in.il]) : nullptr) {
             s->slot = extra;  // keep the victim; publish the extra expert only when its usual upload arrives
             s->adds = true;
         } else {
@@ -3327,11 +3328,11 @@ void Engine::load(const Options& o) {
     if (opt_.cache_bias > 0.f) bias_rl_.assign((size_t) n_expert_, 0.f);
     start_swaps();
     decode_stage_ = decode_stage_ && fit_stage_ && stage_ && n_swap_ && !pool_ && !freeze_experts_asked_ &&
-                    !draft_ && !uses_exact_verifier() && !expert_epoch_;
+                    (!draft_ || draft_lease_) && !uses_exact_verifier() && !expert_epoch_;
     if (decode_stage_)
         std::fputs("strata-poly: STRATA_INKLING_DECODE_STAGE=1: long serial answers admit trades into the fitted stage\n", stderr);
     // An exact verifier's window must reproduce the serial step it stands for; a window computes every expert.
-    if (cold_skip_.on && (draft_ || uses_exact_verifier())) {
+    if (cold_skip_.on && ((draft_ && !draft_lease_) || uses_exact_verifier())) {
         cold_skip_.on = false;
         std::fputs("strata-poly: STRATA_INKLING_COLD_SKIP is off: an exact verifier or draft checks serial steps\n", stderr);
     }
@@ -3721,7 +3722,7 @@ void Engine::reset() {
     ck(cudaMemsetAsync(state_, 0, state_n_ * sizeof(float), cs(st_)), "reset");
     pos_ = 0;
     ahead_pos_ = -1;
-    if (uses_exact_verifier()) {
+    if (uses_exact_verifier() || draft_lease_) {
         verified_ = win_ = counted_routes_ = 0;
         prepared_decode_ = -1;
     }
@@ -4790,7 +4791,7 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
     const size_t xq_row = kernels::native_q8_1_bytes(n_embd_);
 #if defined(STRATA_POLY_INKLING_MIXED_W1)
     const bool mixed_w1 = inkling_mixed_w1_ && n == 1 && !block_pass_ && !exact_window_;
-    const bool mixed_verify = inkling_mixed_verify_ && n > 1 && exact_window_ && !block_pass_;
+    const bool mixed_verify = (inkling_mixed_verify_ || draft_lease_) && n > 1 && exact_window_ && !block_pass_;
     const bool mixed_gu = !L.mixed() && L.gu_type == GGML_TYPE_NVFP4 &&
                           (L.d_type == GGML_TYPE_IQ4_NL || L.d_type == GGML_TYPE_Q5_1);
     const bool mixed_down = L.d_type == GGML_TYPE_IQ4_NL;
@@ -4883,47 +4884,56 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
             }
             n_host = kept;
         }
-        // ColdSkip: a serial step's weakest experts outside VRAM, on a visit where several of them hold the card up.
-        // Cold means the slot table now, decode-stage lease included.  use_/recent_ above counted the full route.
-        const int cv = cold_skip_.on && n == 1 && !block_pass_ && !exact_window_ ? moe_visit() : -1;
+        // ColdSkip is per row, including when a draft leases the same slot table for several rows.
+        // Count full routes for placement above; count dropped work only for rows that actually commit.
+        const bool lease = draft_lease_ && exact_window_;
+        const int cv = cold_skip_.on && !block_pass_ && (lease || (n == 1 && !exact_window_)) ? moe_visit() : -1;
         if (cv >= 0 && cv < ColdSkip::kVisits && cold_skip_.share[cv] > 0.f && n_host >= cold_skip_.min_host[cv]) {
-            {
-                int order[kMaxUsed], c = 0;
-                for (int i = 0; i < n_host; ++i)
-                    if (host_rel[i] < cold_skip_.share[cv]) order[c++] = i;
-                std::sort(order, order + c, [&](int a, int b) {
+            int out = 0;
+            for (int first_host = 0; first_host < n_host;) {
+                const int row = host[first_host].row;
+                int end = first_host + 1;
+                while (end < n_host && host[end].row == row) ++end;
+                const int count = end - first_host;
+                int order[kMaxUsed], eligible = 0;
+                if (count >= cold_skip_.min_host[cv])
+                    for (int i = first_host; i < end; ++i)
+                        if (host_rel[i] < cold_skip_.share[cv]) order[eligible++] = i;
+                std::sort(order, order + eligible, [&](int a, int b) {
                     return host_rel[a] != host_rel[b] ? host_rel[a] < host_rel[b] : a < b;
                 });
-                bool drop[kMaxUsed] = {};
-                float dropped = 0.f;
-                int left = 0;
-                const int most = cold_skip_.heavy_host[cv] > 0 && n_host >= cold_skip_.heavy_host[cv]
-                                     ? cold_skip_.heavy_max[cv] : cold_skip_.max[cv];
-                for (int j = 0; j < c && left < most; ++j) {
-                    if (dropped + host_rel[order[j]] > cold_skip_.cap[cv]) break;
-                    dropped += host_rel[order[j]];
-                    drop[order[j]] = true;
-                    ++left;
+                const int most = cold_skip_.heavy_host[cv] > 0 && count >= cold_skip_.heavy_host[cv] ?
+                                     cold_skip_.heavy_max[cv] : cold_skip_.max[cv];
+                bool drop[kMaxUsed]{};
+                int dropped = 0;
+                float share = 0.f;
+                for (int j = 0; j < std::min(most, eligible); ++j) {
+                    const int i = order[j];
+                    if (share + host_rel[i] > cold_skip_.cap[cv]) break;
+                    share += host_rel[i];
+                    drop[i - first_host] = true;
+                    ++dropped;
                 }
-                if (left && cold_skip_.shadow) stats_.cold_shadow += left;
-                else if (left) {
-                    stats_.tail_experts += left;
-                    int kept = 0;
-                    for (int i = 0; i < n_host; ++i)
-                        if (!drop[i]) {
-                            host_e[kept] = host_e[i];
-                            host_k[kept] = host_k[i];
-                            host_rel[kept] = host_rel[i];
-                            host[kept++] = host[i];
-                        }
-                    n_host = kept;
-                    if (cold_skip_.renorm && 1.f - dropped > 1e-6f) {
-                        const float f = 1.f / (1.f - dropped);
-                        for (int i = 0; i < n_host; ++i) host[i].weight *= f;
-                        for (int i = 0; i < n_cached; ++i) cached[i].w *= f;
-                    }
+                if (lease) verify_skipped_[(size_t) (at + row)] += dropped;
+                else if (cold_skip_.shadow) stats_.cold_shadow += dropped;
+                else stats_.tail_experts += dropped;
+                if (cold_skip_.shadow) dropped = 0;
+                const float f = dropped && cold_skip_.renorm && 1.f - share > 1e-6f ? 1.f / (1.f - share) : 1.f;
+                if (f != 1.f)
+                    for (int i = 0; i < n_cached; ++i)
+                        if (cached[i].row == at + row) cached[i].w *= f;
+                for (int i = first_host; i < end; ++i) {
+                    if (dropped && drop[i - first_host]) continue;
+                    host_e[out] = host_e[i];
+                    host_k[out] = host_k[i];
+                    host_rel[out] = host_rel[i];
+                    host[out] = host[i];
+                    if (f != 1.f) host[out].weight *= f;
+                    ++out;
                 }
+                first_host = end;
             }
+            n_host = out;
         }
         if (pool_) pool_take(L, il, host, n_host);
         if (!exact_window_) {
@@ -5758,7 +5768,7 @@ void* Engine::record(F&& work) {
 void Engine::run(const int32_t* tokens, int n) try {
     if (decode_stage_) {
         if (serial_decode_) stage_decode_rows_ = std::min(stage_decode_rows_ + 1, kDecodeStageWarm);
-        else release_decode_stage();  // before any prefetch, prompt MMQ or speculative window
+        else if (!(draft_lease_ && exact_window_)) release_decode_stage();
     }
     if (expert_join_layers_) settle_swaps();
     if (n < 1 || n > rows_) throw std::logic_error("eval takes 1 to max_rows() tokens");
@@ -6635,7 +6645,7 @@ unsigned Engine::snap_tokens(int t) const {
 }
 
 int Engine::verified_width(int most) const {
-    if (!uses_exact_verifier() || win_ || pool_ || prepared_decode_ >= 0) return 1;
+    if ((!uses_exact_verifier() && !draft_lease_) || win_ || pool_ || prepared_decode_ >= 0) return 1;
     int64_t width = std::min<int64_t>({most, opt_.window, opt_.max_context - pos_});
     if (expert_epoch_) {
         // At an adaptive publication the batch size is not known yet. Four rows always fit.
@@ -6668,12 +6678,20 @@ void Engine::commit_routes(int row) {
         if (entry & 1) ++stats_.gpu_experts;
         else ++stats_.cpu_experts;
     }
+    const int skipped = verify_skipped_[(size_t) row];
+    if (cold_skip_.shadow) stats_.cold_shadow += skipped;
+    else {
+        stats_.cpu_experts -= skipped;
+        stats_.tail_experts += skipped;
+    }
 }
 
 void Engine::verified_window(const int32_t* tokens, int n) {
     if (n < 2 || n > verified_width(n))
-        throw std::logic_error(uses_lookup_epoch() ? "unsafe lookup verifier window" : "unsafe DFlash2 verifier window");
+        throw std::logic_error(draft_lease_ ? "unsafe DSpark lease window" :
+                               uses_lookup_epoch() ? "unsafe lookup verifier window" : "unsafe DFlash2 verifier window");
     for (auto& row : verify_routes_) row.clear();
+    verify_skipped_.fill(0);
     struct Scope {
         Engine& e;
         bool cols;
@@ -6682,7 +6700,7 @@ void Engine::verified_window(const int32_t* tokens, int n) {
     exact_window_ = true;
     window(tokens, n);
     counted_routes_ = 0;
-    verified_ = n_swap_ && !freeze_experts_ ? 1 : n;
+    verified_ = !draft_lease_ && n_swap_ && !freeze_experts_ ? 1 : n;
 }
 
 bool Engine::verify_next(int row) {
@@ -6807,7 +6825,11 @@ void Engine::keep(int n) {
     }
     if (verified_) {
         features_kept(n);
-        while (counted_routes_ < n) commit_routes(counted_routes_++);
+        while (counted_routes_ < n) {
+            if (draft_lease_ && counted_routes_ && n_swap_ && !freeze_experts_) decay_recent(1);
+            commit_routes(counted_routes_++);
+        }
+        if (draft_lease_ && decode_stage_) stage_decode_rows_ = std::min(kDecodeStageWarm, stage_decode_rows_ + n);
         kv_reach_ = std::max(kv_reach_, pos_ + n);
         verified_ = counted_routes_ = 0;
     }

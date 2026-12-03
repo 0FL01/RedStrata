@@ -704,6 +704,7 @@ struct Session {
             std::unique_ptr<dflash2::Shortlist> shortlist;
             int df_serial = 0, df_draft = 0, df_lookup = 0, df_replay = 0, lookup_w4 = 0;
             const bool dspark = engine.uses_dspark();
+            const bool draft_lease = engine.uses_draft_lease();
             const int block_window = engine.guesses_at_once() ? most : draft_most;
             int32_t t = pick(engine.logits());   // picked, and not shown yet
             while (show(t)) {
@@ -794,8 +795,9 @@ struct Session {
                 }
                 // There are still max_new - produced picks to make after t.  If all guesses match, the last
                 // pick is shown without feeding it, so verifying more rows cannot save a call.
-                const int width = dspark ? (int) std::min<int64_t>({most, ctx_left, max_new - r.produced})
-                                         : ctx_left >= most ? most : 1;
+                int width = dspark ? (int) std::min<int64_t>({most, ctx_left, max_new - r.produced})
+                                   : ctx_left >= most ? most : 1;
+                if (draft_lease) width = engine.verified_width(width);
                 const int draft_width = std::min(width, block_window);
                 const int offered = look && width > 1 ? repeats.propose(width - 1, w + 1) : 0;
                 const int match = repeats.last_match();
@@ -847,7 +849,8 @@ struct Session {
                 }
                 w[0] = t;
                 if (!use.lookup) std::copy(d, d + use.t - 1, w + 1);
-                engine.window(w, use.t);
+                if (draft_lease) engine.verified_window(w, use.t);
+                else engine.window(w, use.t);
                 // logits_of(i) is what follows w[i].  A guess that is what was picked has been through the model
                 // already; the token an answer ends with is shown and never fed, as without guesses.
                 int right = 0;

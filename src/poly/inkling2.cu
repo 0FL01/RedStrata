@@ -833,6 +833,16 @@ void Inkling2::load_geometry() {
         std::fputs("strata-poly: lookup-epoch verifier active (E4, W1/W2/W4, no draft model)\n", stderr);
     }
     if (drafter) {
+        const char* lease = std::getenv("STRATA_INKLING_DSPARK_LEASE");
+        if (lease && std::strcmp(lease, "1") == 0) {
+            if (!rdna2 || !decode_ || !q8() || k256_ || v4_ || expert_epoch_ || opt_.batch ||
+                opt_.ram_experts_mib != -1 || opt_.tail_skip || opt_.skip_weight > 0.f)
+                throw std::runtime_error("STRATA_INKLING_DSPARK_LEASE needs one RDNA2 Inkling DSpark sequence, "
+                                         "dense Q8 KV, --ram-experts-mib -1 and no epoch or legacy route skip");
+            draft_lease_ = true;
+            std::fputs("strata-poly: STRATA_INKLING_DSPARK_LEASE=1: publish placement between rounds; "
+                       "not the serial W1 target policy\n", stderr);
+        }
         const char* reuse_v = std::getenv("STRATA_INKLING_DSPARK_REUSE_V");
         ds_reuse_v_ = rdna2 &&
                       reuse_v && reuse_v[0] == '1' && reuse_v[1] == '\0';

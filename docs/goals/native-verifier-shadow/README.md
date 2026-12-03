@@ -47,3 +47,20 @@ Copy the production configuration only if necessary; the oracle runner writes in
 For rollback, run `policy --freeze --save --logits` with `LAB_SLOTS=1`, first with the actual tape, then add `--poison-rejected` in a fresh output directory. Compare SHA-256 of both `committed.save` files and of both `committed.logits` files. This is a fixed-width, fixed-placement causality check; it does not compare the oracle to ordinary W1. `--prepend INPUT_CSV 989` with the code case takes the first partial W3 past the 1028-row SWA boundary (35 original prompt IDs).
 
 `summarize_rounds.py` rejects padded or truncated oracle tapes for the full paid-cost table. It joins answer-level donor draft time, not measured HIP drafter time. Only `compare.py` without the oracle can measure free-running model outputs.
+
+## Free-running Release check
+
+Use the normal HIP Release target, **without** the patches above. In a private copy of the native worker config, set `exe` to the new `strata-poly` and append:
+
+```text
+--draft-model /path/to/dspark-Inkling-2-Mini-Q8_0-F16-head.gguf
+--window 7 --draft-max 6 --lookup 0 --ram-experts-mib -1
+```
+
+Keep the configured dense Q8 growing context (200000), reserve (2048 MiB), prompt batch (2048), CPU threads (8), and live swaps (64). The matched experiment used `STRATA_INKLING_EXPERT_KV_MIB=5300` in both arms. Leave the production `STRATA_INKLING_DECODE=1`, `STRATA_INKLING_MIXED_W1=1`, `STRATA_INKLING_FIT_STAGE=1`, `STRATA_INKLING_DECODE_STAGE=1`, `STRATA_INKLING_COMPACT_SWA=1`, and the tested `STRATA_INKLING_COLD_SKIP=share=0.12,visits=0-47`. Toggle only `STRATA_INKLING_DSPARK_LEASE=1` for the lease. Do not copy a running service's credentials into receipts. The scripts use private expert profiles.
+
+- Run `docs/goals/polaris-draft-kit/compare.py R prod NAME --config CFG` for the mixed short prompt set; add `--structured` on a fresh worker for the 20-record conversion.
+- Run `grade_native.py CFG OUT 2k-logic-04 2k-py-05 devops-debug billing-repair` for full outcomes (no generated commands executed).
+- Run `lease_session.py CFG OUT PREFIX_CSV MIXED_TAPE --case logic --restart-check` to round-trip the committed DSpark session after a partially accepted continuation across SWA wrap, then compare the same W1 continuation and its saved state under frozen placement. A different adaptive W1/Wn schedule can produce a different committed state even from the same input IDs.
+
+Run all paths one at a time under `rdna2-rnd/scripts/run_guarded.py`. The leasing policy is not the same target as W1: verify your workload before enabling it in a serving config.

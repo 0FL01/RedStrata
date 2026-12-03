@@ -350,6 +350,7 @@ public:
     bool uses_dflash2() const { return !opt_.dflash2_model.empty(); }
     bool uses_lookup_epoch() const { return opt_.lookup_epoch; }
     bool uses_exact_verifier() const { return uses_dflash2() || uses_lookup_epoch(); }
+    bool uses_draft_lease() const { return draft_lease_; }
     virtual bool dflash2_ready(bool /*full_window*/ = false) const { return false; }
     virtual bool dflash2_failed() const { return false; }
     virtual bool dflash2_cpu_shortlist() const { return false; }
@@ -986,6 +987,8 @@ protected:
     int counted_routes_ = 0;
     int64_t prepared_decode_ = -1;
     std::array<std::vector<size_t>, 8> verify_routes_;
+    std::array<int, 8> verify_skipped_{};   ///< committed accounting, excluding discarded guesses
+    bool draft_lease_ = false;           ///< opt-in Inkling target policy: publish placement at round anchors only
     void commit_routes(int row);
     // A window with experts on the CPU goes through the layers whole, or in two halves one behind the other
     // (run()).  Which takes less time depends on the card, on the CPU and on how many of the experts the cache

@@ -818,6 +818,16 @@ or change the W1 policy. On RX 6700 XT / 5700X, the existing E4 lookup worker wi
 cap completed the same 323-ID record conversion in 8.77/8.18 s instead of 9.09/8.42 s. It is not a
 general speedup over production W1; see the [paid-window and free-decode comparisons](goals/2026-12-03-native-verifier-shadow.md).
 
+`STRATA_INKLING_DSPARK_LEASE=1` is a separate **opt-in target policy** for a single Inkling session on
+RDNA2 with `STRATA_INKLING_DECODE=1`, dense Q8 KV, `--ram-experts-mib -1`, and the native F16-head
+DSpark `--draft-model`. It does not work with K256, V4, expert epochs, or the legacy route-skip options.
+It uses the same slot placement for a verifier window, journals routes only for retained inputs, and
+keeps the existing cold-skip and fitted-stage settings active in decode. This can change generated IDs
+even at temperature zero. It does not change the default W1 worker, the DSpark proposer, or the disk
+session layout. On RX 6700 XT / 5700X, four short greedy requests ran at 55.46–57.55 ID/s instead of
+49.86–50.58 with stock DSpark, but the correct restored 64K record conversion was still faster on W1.
+See [settings, grades and limits](goals/2026-12-03-native-verifier-shadow.md#p4-real-native-speculation-with-a-production-aware-target).
+
 `STRATA_INKLING_SCRATCH_ALIAS=1` (opt-in, RDNA2 Inkling) puts the head, routed MMQ and routed
 MMVQ scratch in overlapping views. `STRATA_INKLING_FIT_STAGE=1` sizes the automatic single-card
 VMM expert stage at load from the largest projected nonresident layer. It does not change an explicit
