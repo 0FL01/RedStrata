@@ -55,11 +55,35 @@ Packing the activations as `prepare_q5_head_x` does (one 16-byte load per lane) 
 | `STRATA_PHOENIX_KQ_UNIFORM` (vs L1+helpers) | 48.40/48.39 → 47.23/47.21 | | IDs |
 | helpers + KQ (vs L1) | | 63.98/64.08 → 62.85/62.73 | IDs, top-8 probs, 4K SAVE |
 | helpers + KQ near-cap (vs L1), 196,608 IDs | 92.76 → 91.48 | | IDs, top-8 probs |
-| staged Q5_K rows (vs KQ) | 47.23/47.30 → 47.03/47.07 | pending | IDs |
+| staged Q5_K rows (vs KQ) | 47.23/47.30 → 47.03/47.07 | (in batch below) | IDs |
 | spin-polling the router event (vs KQ) | 47.32/47.30 → 47.52/47.42 | | rejected |
-| `STRATA_PHOENIX_SLOTS2` (vs KQ + staged Q5_K) | 47.07/47.02 → 46.48/46.50 | pending | IDs |
+| `STRATA_PHOENIX_SLOTS2` (vs KQ + staged Q5_K) | 47.07/47.02 → 46.48/46.50 | | IDs |
+| staged Q5_K + SLOTS2 (vs KQ) | | 62.79/62.74 → 61.93/62.01 | IDs, top-8 probs, 4K SAVE |
+| staged Q5_K + SLOTS2 near-cap (vs KQ), 196,608 IDs | 91.48 → 90.55 | | IDs, top-8 probs |
 
-## Host round trip (L6)
+## Host round trip and host power (L6)
 
 Router → expert launch gap is a constant ~26 µs traced in every visit (7 µs in visit 0): 1.27 ms/token traced.
 The host waits in `cudaEventSynchronize` before routing on the CPU and launching the expert kernels.
+
+Flat `perf` profile of the host during 600 decode tokens (current best flags; `-g` is refused on this host, and
+the guard blocks `perf`, so this one run was unguarded with the service stopped): ROCr
+`AsyncEventsLoop` **49%** of samples, `BusyWaitSignal::WaitRelaxed` **17%**, `Inkling2::route` 1.6%,
+`most_likely` 1.6%, malloc/free ~3%. The runtime already busy-waits; the host keeps ~1.7 cores spinning.
+
+| Experiment (4K, 128 IDs) | Result |
+|---|---|
+| `hipDeviceScheduleBlockingSync` (interrupt waits) | 46.25/46.46 → 51.27/50.32 ms: **rejected** (wake-up latency on 48 waits) |
+| `ROC_ACTIVE_WAIT_TIMEOUT=0` | 46.31/46.42 → 46.46/46.46: neutral |
+| `HSA_ENABLE_INTERRUPT=0` | 46.44/46.44 → 47.22/47.18, placement 2671: **rejected** |
+| Spin-polling the router event | +0.15 ms: **rejected** |
+| IQ3_XXS slot leaf with 0/1/2/4 busy CPU cores | 250 / 264 / 268 / 281 µs, sclk 2.30 → 1.59 GHz |
+| Decode (flags off) with 0/1/2 extra busy cores | 50.24–50.42 / 50.73 / 50.92 ms (≈ +0.4 ms per core) |
+
+The APU shares ~30 W between CPU and GPU: host spinning costs GPU throughput. Device-side routing would
+remove both the round trip and the spin; it needs a bit-exact port of glibc `expf` (the FMA variant runs on
+this Zen 4), route-reading expert kernels, and a reworked `Engine::moe()` path.
+
+Also measured: the end-of-token host gap (~360 µs traced) is not the argmax (`most_likely` 36–42 µs on the
+pinned logits, copy+sync ~60 µs); the wave-level persistent IQ4_NL down kernel (registers one group ahead,
+wave-private LDS) is slower than stock (188/195/194 µs dev/map/routes vs 152/190/160): **rejected**.

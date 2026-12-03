@@ -966,3 +966,12 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Verdict:** rejected. 4K ABBA p50 47.32/47.30 → 47.52/47.42 ms with `cudaEventQuery` spinning in `Engine::moe()`; equal IDs. A spinning core competes for the APU's ~30 W budget.
 - **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#host-round-trip-l6).
 
+### H-phoenix-host-spin-power — host busy-waiting costs GPU throughput on the 780M
+
+- **Verdict:** accepted as a constraint; no shipped change.
+- **Conditions:** Radeon 780M / 7840HS, low-power profile (~30 W shared), production env, 4K W1.
+- **Result:** **TRACE** host perf: ROCr `AsyncEventsLoop` 49% and `BusyWaitSignal` 17% of samples. **MICRO** IQ3_XXS slots 250/264/268/281 µs with 0/1/2/4 busy cores (sclk 2.30→1.59 GHz). **E2E** decode +0.4 ms per extra busy core; blocking sync +4–5 ms; `HSA_ENABLE_INTERRUPT=0` +0.75; `ROC_ACTIVE_WAIT_TIMEOUT=0` neutral; spin-polling the router +0.15.
+- **Why:** the 48 router round trips need low-latency waits, and every spinning core takes power from the GPU.
+- **Revisit:** remove the host from the per-visit loop (device routing) rather than changing how it waits.
+- **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#host-round-trip-and-host-power-l6).
+
