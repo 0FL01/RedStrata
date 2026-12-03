@@ -932,3 +932,13 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Why:** outstanding-request count and DRAM/TLB locality bound the cold kernels; 4K-page registered experts lose another 15–25%. ALU cuts only pay once loads stream.
 - **Revisit:** persistent blocks over contiguous expert ranges with long b128 streams and the stock per-row lane order and XOR tree; validate on dev and mapped memory and at engine clocks (~2.37 GHz, power-limited).
 - **Evidence:** [decode RECON](rdna3-decode-speed/recon.md#routed-expert-slots-what-limits-them).
+
+### H-lookahead-kv — UMA decode has no KV delivery left to hide
+
+- **Verdict:** rejected for resident W1 on gfx1103 (dense Q8 and K256).
+- **Conditions:** Radeon 780M, GSQ-RCO-IQ3_S, production env, `2e03e4fe`; donor MiniMax-M4 two-layer index lookahead + MFlashKV (SSD/host → HBM).
+- **Result:** **TRACE** V−2 → V window **~2.0 ms** at 4K and 64K (context-independent); dense global consumer 1866 µs/visit at 64K, K256 1174 µs with 0.36 ms/token selector on V's own query. **MICRO** L2 prefetch saves ≤3.8 µs and nothing after one MoE pair; a KV stream concurrent with real MoE hides ≤150 µs per two visits but has nowhere to land; a K256-shaped page gather already reads at 85.3 GB/s; translation or data prefetch on hipMalloc/VMM changes nothing. **EST** oracle ≤0.35% (L2) to 1.8% (impossible slack case) of a 64K token vs a 5% gate.
+- **Why:** active KV already lives in GPU-visible DDR5 (VMM DEVICE); the only on-chip store that survives to V is a 2 MiB L2 that the window's ~125 MB of MoE traffic flushes.
+- **Revisit:** a real slower tier (host-only or disk-backed active KV), a GPU with a large last-level cache, or cold RESTORE index rebuild. Do not count K256's fewer reads as lookahead.
+- **Evidence:** [goal and measurements](2026-12-03-lookahead-kv.md).
+

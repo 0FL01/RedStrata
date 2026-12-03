@@ -1,0 +1,20 @@
+visit  window_us  kernel_busy_us  consumer_attn_us  kernels_in_window
+    5     1676.6         1527.0           1860.7       39
+   11     1850.6         1698.2           1859.6       41
+   17     1757.6         1620.3           1867.3       37
+   23     2190.2         2004.7           1866.3       53
+   29     2092.1         1924.2           1864.3       49
+   35     2178.5         1998.3           1861.1       53
+   41     2110.4         1935.2           1871.2       49
+   47     1913.4         1775.7           1873.6       39
+median window 1997.9 us, median global attention 1865.7 us, tokens 32
+visit  window_us  kernel_busy_us  consumer_attn_us  kernels_in_window
+    5     1663.9         1505.3            154.2       39
+   11     1817.7         1663.3            148.0       41
+   17     1760.2         1605.7            147.6       37
+   23     2148.8         1957.0            148.1       53
+   29     2078.0         1895.4            146.4       49
+   35     2146.3         1955.7            151.6       53
+   41     2086.7         1903.4            145.7       49
+   47     1767.3         1612.5            147.3       39
+median window 2030.6 us, median global attention 148.1 us, tokens 32

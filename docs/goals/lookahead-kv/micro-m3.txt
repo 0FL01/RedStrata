@@ -1,0 +1,22 @@
+hipMalloc dense-plane stream 64 MiB, 12 blocks:   783.0 us  85.7 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=none        then 0 MoE pairs:   842.3 us  85.3 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=none        then 1 MoE pairs:   841.0 us  85.4 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=none        then 2 MoE pairs:   840.6 us  85.5 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=translation then 0 MoE pairs:   839.4 us  85.6 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=translation then 1 MoE pairs:   840.6 us  85.5 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=translation then 2 MoE pairs:   841.4 us  85.4 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=data        then 0 MoE pairs:   841.6 us  85.3 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=data        then 1 MoE pairs:   841.6 us  85.3 GB/s
+hipMalloc K256-like consumer (71.8 MB) prefetch=data        then 2 MoE pairs:   840.5 us  85.5 GB/s
+VMM granularity 4096 bytes, pieces 32 MiB
+VMM granularity 4096 bytes, pieces 32 MiB
+vmm       dense-plane stream 64 MiB, 12 blocks:   777.9 us  86.3 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=none        then 0 MoE pairs:   844.1 us  85.1 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=none        then 1 MoE pairs:   840.9 us  85.4 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=none        then 2 MoE pairs:   840.6 us  85.5 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=translation then 0 MoE pairs:   841.2 us  85.4 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=translation then 1 MoE pairs:   842.9 us  85.2 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=translation then 2 MoE pairs:   842.5 us  85.3 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=data        then 0 MoE pairs:   841.9 us  85.3 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=data        then 1 MoE pairs:   842.8 us  85.2 GB/s
+vmm       K256-like consumer (71.8 MB) prefetch=data        then 2 MoE pairs:   842.3 us  85.3 GB/s

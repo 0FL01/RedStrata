@@ -1,0 +1,13 @@
+marker count 33
+tokens=32 wall/token=61.948 ms kernel-sum=57.607 union=57.607 uncovered=4.341 launches/token=1101
+gaps/token sum=4.341 ms; median=2.5us; >20us n=43.9 sum=1.647 ms; >100us n=1.4 sum=0.478
+  9.390  16.3%    8.0/tok  1173.8us  strata::poly::inkling::decode_q8_kernel<8, true, (strata::poly::inkling::Values)0>  geo=('70144', '1', '256', '1', '176', '0')
+  7.238  12.6%   45.0/tok   160.9us  strata::kernels::rdna3_iq4nl::iq4nl_ragged_slots<1, 4>  geo=('18432', '8', '128', '1', '56', '0')
+  4.710   8.2%    8.0/tok   588.7us  strata::kernels::rdna3_mmvq::kq_kernel<13, 1, 4, false>  geo=('73728', '1', '256', '1', '64', '0')+1
+== decode_q8
+  ('70144', '1', '256', '1', '176') n/tok=  8.0 med= 1173.6us min= 1083.2 max= 1240.1 ms/tok=9.390
+  ('3072', '1', '256', '1', '176') n/tok= 40.0 med=   42.5us min=   39.2 max=   50.7 ms/tok=1.705
+== k256_score
+  ('15872', '8', '128', '1', '32') n/tok=  8.0 med=   35.3us min=   33.5 max=   39.0 ms/tok=0.283
+== k256_top
+  ('2048', '1', '256', '1', '64') n/tok=  8.0 med=   10.0us min=    8.9 max=   14.3 ms/tok=0.080

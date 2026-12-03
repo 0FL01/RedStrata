@@ -47,6 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [H-lookahead-kv on Radeon 780M](2026-12-03-lookahead-kv.md) | Complete, rejected. MiniMax-M4-style two-visit KV lookahead: active KV is already GPU-resident; L2 retention, translation and DRAM-slack bounds give an oracle ceiling of ≤0.35–1.8% of a 64K token vs the 5% gate. |
 | [Exact W1 decode speedup on Radeon 780M](2026-12-03-rdna3-decode-speed.md) | Active, gfx1103. [RECON](rdna3-decode-speed/recon.md): 50.2 ms/token at 4K vs a ~35 ms byte floor (89.6 GB/s); expert slots, F32 controllers (BF16-exact, ~2.4 ms), dense MMVQ and tiny launches ranked. Next: exact BF16 controllers. |
 | [Native verifier and shadow experts on RX 6700 XT](2026-12-03-native-verifier-shadow.md) | Active. Full Polaris input/keep tapes and paid native windows; a colocated low-bit bank did not preserve quality or eliminate the CPU join. |
 | [Native agent continuations on Phoenix](2026-12-03-native-agent-continuation.md) | Complete. Short-session cache minimum and RAM-gated trim deployed on 780M; 16K OpenCode −8.6% against original D2. Micro-prefill and paired W1 remain opt-in; no client changes. |

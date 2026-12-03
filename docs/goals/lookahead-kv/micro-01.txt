@@ -1,0 +1,22 @@
+M0 consumer  12 blocks, 143 MiB cold:   1906.8 us   78.6 GB/s
+M0 consumer  96 blocks, 143 MiB cold:   1750.5 us   85.7 GB/s
+MoE proxy, 2 visits (2x[IQ3_XXS gu + IQ4_NL down]):    844.9 us
+M1 X=  256 KiB after 0 MoE launches: prefetched     8.1 us  cold     9.1 us  saved    1.0 us
+M1 X=  256 KiB after 1 MoE launches: prefetched     8.3 us  cold     8.9 us  saved    0.6 us
+M1 X=  256 KiB after 2 MoE launches: prefetched     8.6 us  cold     8.9 us  saved    0.3 us
+M1 X=  256 KiB after 4 MoE launches: prefetched     8.7 us  cold     8.7 us  saved   -0.0 us
+M1 X= 1024 KiB after 0 MoE launches: prefetched    17.4 us  cold    19.2 us  saved    1.8 us
+M1 X= 1024 KiB after 1 MoE launches: prefetched    18.4 us  cold    18.9 us  saved    0.5 us
+M1 X= 1024 KiB after 2 MoE launches: prefetched    18.4 us  cold    18.9 us  saved    0.6 us
+M1 X= 1024 KiB after 4 MoE launches: prefetched    19.0 us  cold    18.6 us  saved   -0.3 us
+M1 X= 2048 KiB after 0 MoE launches: prefetched    28.9 us  cold    31.5 us  saved    2.6 us
+M1 X= 2048 KiB after 1 MoE launches: prefetched    31.3 us  cold    30.7 us  saved   -0.6 us
+M1 X= 2048 KiB after 2 MoE launches: prefetched    32.5 us  cold    30.9 us  saved   -1.6 us
+M1 X= 2048 KiB after 4 MoE launches: prefetched    31.1 us  cold    30.9 us  saved   -0.2 us
+M1 X= 4096 KiB after 0 MoE launches: prefetched    53.5 us  cold    57.3 us  saved    3.8 us
+M1 X= 4096 KiB after 1 MoE launches: prefetched    59.1 us  cold    56.5 us  saved   -2.5 us
+M1 X= 4096 KiB after 2 MoE launches: prefetched    58.9 us  cold    57.1 us  saved   -1.8 us
+M1 X= 4096 KiB after 4 MoE launches: prefetched    57.4 us  cold    57.3 us  saved   -0.1 us
+M2 KV stream  16 MiB: MoE   831.4 + KV   213.5 = seq  1046.5 us; concurrent makespan   994.6 us; hidden   51.9 us (24.3% of KV time)
+M2 KV stream  48 MiB: MoE   828.6 + KV   615.6 = seq  1443.9 us; concurrent makespan  1304.8 us; hidden  139.1 us (22.6% of KV time)
+M2 KV stream 143 MiB: MoE   830.2 + KV  1908.4 = seq  2736.4 us; concurrent makespan  2586.7 us; hidden  149.6 us ( 7.8% of KV time)
