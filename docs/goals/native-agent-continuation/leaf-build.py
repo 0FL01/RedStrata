@@ -20,7 +20,38 @@ shader = shader.replace(mark, '''    const int offset = blockIdx.z * Rows;
     q += size_t(offset)*kQuery; rel += size_t(offset)*kHeads*kRelative; pos += offset;
     part += size_t(offset)*kKv*gridDim.y*kChunkFloats;
 ''' + mark)
-body = (here / {'tiles':'leaf.cpp','w1':'w1.cpp','dispatch':'dispatch.cpp'}[mode]).read_text()
+if mode == 'w1-far':
+    code = (src/'src/poly/inkling_attend.cu').read_text()
+    start = code.index('template <int Waves = kAttWaves, bool Paged = false, Values Backing = Values::native>')
+    end = code.index('// Build two centroids',start)
+    pilot = code[start:end].replace('Values Backing = Values::native>', 'Values Backing = Values::native, bool Dpp = false, bool Far = false>')
+    pilot = pilot.replace('decode_q8_kernel(', 'decode_q8_w1_pilot(')
+    pilot = pilot.replace('for (int i0 = first; i0 < last; i0 += 4 * kAttUnroll) {', 'auto batch = [&]<bool Near>(int i0) {')
+    pilot = pilot.replace('            if (i < last) {', '            if (!Near || i < last) {')
+    pilot = pilot.replace('            if (i >= last) continue;', '            if (Near && i >= last) continue;')
+    pilot = pilot.replace('            if (delta < kExtent) {', '            if (Near && delta < kExtent) {')
+    pilot = pilot.replace('                for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);', '''                if constexpr (Dpp) {
+                    float v = sc[r], a, b;
+                    asm("v_add_f32_dpp %0, %1, %1 dpp8:[4,5,6,7,0,1,2,3]" : "=v"(a) : "v"(v));
+                    asm("v_add_f32_dpp %0, %1, %1 dpp8:[2,3,0,1,6,7,4,5]" : "=v"(b) : "v"(a));
+                    asm("v_add_f32_dpp %0, %1, %1 dpp8:[1,0,3,2,5,4,7,6]" : "=v"(v) : "v"(b));
+                    sc[r] = v;
+                } else for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);''')
+    pilot = pilot.replace("    }\n    // the wave's four groups", '''    };
+    int i0=first;
+    constexpr int stride=4*kAttUnroll;
+    if constexpr (Far) {
+        const int stop=min(last,count-kExtent);
+        for (; i0+stride<=stop; i0+=stride) batch.template operator()<false>(i0);
+    }
+    for (; i0<last; i0+=stride) batch.template operator()<true>(i0);
+    // the wave's four groups''')
+    shader += pilot
+body = (here / {'tiles':'leaf.cpp','w1':'w1.cpp','w1-far':'w1.cpp','dispatch':'dispatch.cpp'}[mode]).read_text()
+if mode == 'w1-far':
+    body = body.replace('template<int Waves>', 'template<bool Dpp, bool Far>').replace('decode_q8_kernel<Waves><<<dim3(kKv/Waves,1,chunks),32*Waves>>>',
+        'decode_q8_w1_pilot<kKv,false,Values::native,Dpp,Far><<<chunks,kAttThreads>>>')
+    body = body.replace('split_group<4>', 'split_group<true,false>').replace('split_group<2>', 'split_group<false,true>').replace('split_group<1>', 'split_group<true,true>').replace('8>>a', 'a')
 (out/'bench.cu').write_text(base.replace('#include "shared.cuh"',shader)+body)
 commands = [shlex.split(c) for c in subprocess.check_output(['ninja','-t','commands','poly_inkling_attend_test'],cwd=build,text=True).splitlines()]
 cmd, = (c for c in commands if c[-1].endswith('/inkling_attend.cu'))

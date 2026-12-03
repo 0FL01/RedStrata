@@ -874,3 +874,11 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 - **E2E (worker):** 780M, GSQ-RCO-IQ3_S, 64K restored and fixed CPU share; 32 fresh IDs, M31+1. Down/GU/both grouping gave **1.52/1.49/1.44 s** prefill, stock **1.58 s**. All six full canonical SAVEs and emitted tapes matched. Adaptive 64K M16 trace with shared attention already on: routed GPU time **326.89→264.01 ms**. Keep unsupported shapes, W1, CPU rows and wider MMQ unchanged.
 - **Qualification boundary:** native arithmetic and a targeted latency win qualified opt-in. The first combined engine/cache trial lost a 128K tool grade and took more reasoning steps on a short repair. Do not equate exact all-GPU slot reuse with timing-independent adaptive CPU/GPU placement. [Receipts and live gate](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
+
+### H-phoenix-public-end-recheck — pressure and arithmetic are separate gates
+
+- `public-reach-01` on clean combined gfx1103 build tagged only a single public end. Branch restored **65,696→65,730**, read **51→17** with equal 16 output IDs, no eviction and TTFT **1.712→1.052 s**. This follows the earlier public mark pruning result; it is a native synthetic quota/tape witness, not a fresh 12K reuse or an HTTP grade. [New checkpoint](2026-12-03-native-agent-continuation.md#price-the-routed-and-host-work).
+
+### H-phoenix-model-free-alloc — a verifier-loaded W1 can already be different
+
+- `suffix-price-01`: no model drafter, growing Q8, adaptive D2 at 65,536+24, 96 output IDs. Loading W4 changed 2337/735 resident/mapped to 2335/737 before first decode. With zero paid rounds, greedy still matched but same-seed sampled first changed at ID 78. A matched-allocation verifier cost may still be useful, but cannot claim to preserve installed D2 merely because no guess ran. [Control and interpretation](2026-12-03-native-agent-continuation.md#no-drafter-verifier-allocation-is-a-policy-change).

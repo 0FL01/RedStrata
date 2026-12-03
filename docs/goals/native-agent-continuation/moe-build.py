@@ -18,7 +18,8 @@ change('        if (pool_) pool_take(L, il, host, n_host);', '''        if (n > 
             std::fputc('\\n',stderr);
         }
         if (pool_) pool_take(L, il, host, n_host);''')
-change('                    if (ragged && exact_window_ && n > 1 &&', '''                    static const int micro = [] { const char* v=std::getenv("PHX_MICRO_GROUP"); return v ? std::atoi(v) : 0; }();
+if len(sys.argv)==3:
+    change('                    if (ragged && exact_window_ && n > 1 &&', '''                    static const int micro = [] { const char* v=std::getenv("PHX_MICRO_GROUP"); return v ? std::atoi(v) : 0; }();
                     const bool small = micro && !exact_window_ && !block_pass_ && looped_ && n < kStageRows &&
                         ((ni == 1152 && (micro & 1)) || (ni == 2304 && (micro & 2)));
                     if (((ragged && exact_window_) || small) && n > 1 &&''')
@@ -65,6 +66,39 @@ elif len(sys.argv)>3 and sys.argv[3]=='merge':
         }
         std::fprintf(stderr,"MERGE %zu/%zu\\n",calls,spans.size());
     } else for (size_t i = 0; i < n; ++i) expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);''')
+elif len(sys.argv)>3 and sys.argv[3]=='cohort':
+    change('        d_ = fbuf((size_t) card_rows() * n_embd_);', '''        d_ = fbuf((size_t) std::max(card_rows(), phoenix_micro_moe_ ? kCpuRows * kMaxUsed : 0) * n_embd_);''')
+    change('''            ScaledRows sum{};
+            for (int i0 = 0; i0 < n_cached; i0 += per) {''', '''            const char* mode=std::getenv("PHX_EXPERT_COHORT");
+            const bool cohort=mode && *mode=='1' && phoenix_micro_moe_ && !block_pass_ && !exact_window_ &&
+                n>=16 && n<kStageRows && n_cached>per && per==kSlots;
+            int order[kCpuRows*kMaxUsed];
+            if (cohort) {
+                std::iota(order,order+n_cached,0);
+                std::stable_sort(order,order+n_cached,[&](int a,int b){return cached[a].e<cached[b].e;});
+            }
+            const auto idx = [&](int j) { return cohort ? order[j] : j; };
+            ScaledRows sum{};
+            for (int i0 = 0; i0 < n_cached; i0 += per) {''')
+    change('''                    const Cached& c = cached[i0 + j];
+                    gate_up.w[j] = c.gu;''','''                    const Cached& c = cached[idx(i0 + j)];
+                    gate_up.w[j] = c.gu;''')
+    change('''((i0 + j) % kSumRows) * e_row;''','''(cohort ? idx(i0 + j) : (i0 + j) % kSumRows) * e_row;''')
+    change('''es.e[j] = cached[i0 + j].e;''','''es.e[j] = cached[idx(i0 + j)].e;''')
+    change('''                    const Cached& c = cached[i0 + j];
+                    const int k = (i0 + j) % kSumRows;''','''                    if (cohort) break;
+                    const Cached& c = cached[i0 + j];
+                    const int k = (i0 + j) % kSumRows;''')
+    change('''#if defined(STRATA_GPU_METAL)
+            if (opt_.metal_optimize && n_host > 0)''','''            if (cohort) for(int j=0;j<n_cached;++j) {
+                const int k=j % kSumRows;
+                sum.x[k]=d_+size_t(j)*e_row;
+                sum.acc[k]=fo_+size_t(cached[j].row)*e_row;
+                sum.w[k]=cached[j].w;
+                if(k==kSumRows-1 || j==n_cached-1) add_scaled(sum,k+1,n_embd_,st_);
+            }
+#if defined(STRATA_GPU_METAL)
+            if (opt_.metal_optimize && n_host > 0)''')
 src=out/'engine.cpp'; src.write_text(s); dest=out/'engine.cpp.o'
 for k,v in [('-c',src),('-o',dest),('-MT',dest),('-MF',out/'engine.d')]: cmd[cmd.index(k)+1]=str(v)
 cmd+=['-I',str(orig.parent)]; subprocess.run(cmd,cwd=build,check=True)

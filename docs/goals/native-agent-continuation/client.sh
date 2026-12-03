@@ -10,13 +10,16 @@ mkdir "$out" "$out/project"
 export PHOENIX_STABLE_PROJECT="$out/project" PHOENIX_OC_ARCHIVE_TOKENS="$depth" PHOENIX_OC_TIMEOUT=900
 for arm do
     "$py" - "$cfg" "$out/$arm.cfg" "$arm" "$exe" <<'PY'
-import json,sys
+import json,os,sys
 from pathlib import Path
 c=json.loads(Path(sys.argv[1]).read_bytes()); assert c['env']['STRATA_RDNA3_UMA_LIFECYCLE']=='1'
 if sys.argv[3].startswith('B'):
-    c['exe']=sys.argv[4]; c['env']['STRATA_PHOENIX_MICRO_Q8']='1'
-    c['env']['STRATA_PHOENIX_MICRO_MOE']='1'
-    c['args']+=['--conversation-cache-min-tokens','768']
+    if os.getenv('PHX_CLIENT_CACHE_ONLY')=='1':
+        c['args']+=['--conversation-cache-min-tokens','982']
+    else:
+        c['exe']=sys.argv[4]; c['env']['STRATA_PHOENIX_MICRO_Q8']='1'
+        c['env']['STRATA_PHOENIX_MICRO_MOE']='1'
+        c['args']+=['--conversation-cache-min-tokens','768']
 Path(sys.argv[2]).write_text(json.dumps(c))
 PY
     "$py" -B "$http" "$repo/serve/server.py" "$out/$arm.cfg" "$out/$arm" --mode hot --pack 1 \
