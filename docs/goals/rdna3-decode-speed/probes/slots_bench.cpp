@@ -62,7 +62,16 @@ int main(int argc, char** argv) {
   char* m = (char*)mmap(0, mlen, PROT_READ, MAP_SHARED, fd, moff); if (m == MAP_FAILED) { perror("mmap"); return 1; }
   const char* src = m + (off - moff);
   char* base;
-  if (map) {
+  const bool thp = !strcmp(argv[7], "thp");
+  if (thp) {   // the same bytes in anonymous 2 MiB-THP memory, registered read-only for GPU access
+    const size_t al = size_t(2) << 20, len = (tb + al - 1) / al * al;
+    char* a = (char*) mmap(0, len + al, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    char* h = (char*) (((uintptr_t) a + al - 1) & ~(al - 1));
+    if (madvise(h, len, MADV_HUGEPAGE)) perror("madvise");
+    memcpy(h, src, tb);
+    FILE* f = fopen("/proc/self/smaps_rollup", "r"); char line[256]; while (f && fgets(line, sizeof line, f)) if (strstr(line, "AnonHugePages")) printf("thp: %s", line); if (f) fclose(f);
+    CK(hipHostRegister(h, len, hipHostRegisterMapped | hipHostRegisterReadOnly)); char* d; CK(hipHostGetDevicePointer((void**)&d, h, 0)); base = d;
+  } else if (map) {
     CK(hipHostRegister(m, mlen, hipHostRegisterMapped | hipHostRegisterReadOnly)); char* d; CK(hipHostGetDevicePointer((void**)&d, m, 0)); base = d + (off - moff);
   } else { CK(hipMalloc(&base, tb)); CK(hipMemcpy(base, src, tb, hipMemcpyHostToDevice)); }
   // activations: count columns of random floats -> q8_1
@@ -84,8 +93,13 @@ int main(int argc, char** argv) {
     for (int w = 0; w < 6; w++) { for (int it = 0; it < iters; it++) fn(it); CK(hipStreamSynchronize(st)); }
     CK(hipEventRecord(a, st)); for (int it = 0; it < iters; it++) fn(it); CK(hipEventRecord(b, st)); CK(hipEventSynchronize(b));
     float ms; CK(hipEventElapsedTime(&ms, a, b)); double us = ms * 1000 / iters; double bytes = (double)rb * n_out * count;
-    printf("%-22s type=%2d %s n_in=%d n_out=%d rb=%zu  %8.1f us/launch  %6.2f GB/s\n", name, type, map ? "map" : "dev", n_in, n_out, rb, us, bytes / us / 1e3);
+    printf("%-22s type=%2d %s n_in=%d n_out=%d rb=%zu  %8.1f us/launch  %6.2f GB/s\n", name, type, thp ? "thp" : map ? "map" : "dev", n_in, n_out, rb, us, bytes / us / 1e3);
   };
+  if (const char* dump = getenv("DUMP")) {   // one launch on picks[0], outputs to a file for flag on/off comparison
+    native_mmvq_slots(type, mk(0), count, n_in, n_out, st); CK(hipStreamSynchronize(st));
+    std::vector<float> h((size_t) n_out * count); CK(hipMemcpy(h.data(), y, h.size() * 4, hipMemcpyDeviceToHost));
+    FILE* f = fopen(dump, "wb"); fwrite(h.data(), 4, h.size(), f); fclose(f);
+  }
   if (!getenv("NOSTOCK")) timeit("stock_slots", [&](int it) { if (!native_mmvq_slots(type, mk(it), count, n_in, n_out, st)) { printf("not supported\n"); exit(1);} });
   timeit("load_rows(1wave/row)", [&](int it) { hipLaunchKernelGGL(load_rows, dim3((n_out + 3) / 4, count), dim3(32, 4), 0, st, mk(it), rb, n_out, sink); });
   timeit("load_rows16B", [&](int it) { hipLaunchKernelGGL(load_rows16, dim3((n_out + 3) / 4, count), dim3(32, 4), 0, st, mk(it), rb, n_out, sink); });

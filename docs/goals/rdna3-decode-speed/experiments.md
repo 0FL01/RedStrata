@@ -87,3 +87,14 @@ this Zen 4), route-reading expert kernels, and a reworked `Engine::moe()` path.
 Also measured: the end-of-token host gap (~360 µs traced) is not the argmax (`most_likely` 36–42 µs on the
 pinned logits, copy+sync ~60 µs); the wave-level persistent IQ4_NL down kernel (registers one group ahead,
 wave-private LDS) is slower than stock (188/195/194 µs dev/map/routes vs 152/190/160): **rejected**.
+
+## Last round (4 Dec)
+
+| Experiment | Result | Verdict |
+|---|---|---|
+| Runtime-thread probe: ~1086 tiny kernels a "token", no host waits vs a sync every 22 kernels | main thread 100% busy in both (it spins in the final sync); a runtime thread 80% of a core with no waits vs 9% with waits | device routing would not by itself quiet the host; with the RDNA2 negative it drops to "round trip only" (~0.5–0.8 ms) at large cost: **shelved** |
+| Q6_K staged through the aligned 16-byte window around each 2-byte-aligned row | 71.0 → 94.5 µs (byte LDS reads); stock already 81.7 GB/s vs 85.3 per-row ceiling | **rejected** |
+| Exact 4-row lane packing vs the shipped loop shell, under two busy CPU cores (engine-like clocks) | IQ3_XXS stock 288–294, packing 277, shell 273–276; IQ2_XXS 247 / 243 / 234–237; IQ3_S 297 / 314–316 / 292–295 | packing adds nothing over the shell: **rejected** |
+
+Leaves at an idle 2.7 GHz understate ALU-bound kernels: with two busy cores (as in decode) IQ3_XXS stock takes
+288–294 µs instead of 271.

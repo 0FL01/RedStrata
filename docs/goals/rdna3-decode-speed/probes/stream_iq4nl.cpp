@@ -152,6 +152,56 @@ __global__ void __launch_bounds__(32 * Waves) geo_down(Slots8 s) {
 #pragma unroll
     for (int r = 0; r < Rows; ++r) { const float sm = wsum32(acc[r]); if (lane == 0) s.y[e][row + r] = sm; }
 }
+
+// Wave-level persistent stream for IQ4_NL down: each wave owns a contiguous run of 4-row groups (2592 bytes, 8-byte
+// aligned), keeps the next group's bytes in registers while computing the current one from its own LDS slice, with the
+// R4 per-row math (lane l: blocks l>>2 (+8), iqs l&3, fmaf, wsum32). No block barrier.
+template<int Waves>
+__global__ void __launch_bounds__(32 * Waves) wstream_down(Slots8 s, int groups_total) {
+    constexpr int GR = 4, GB = GR * kRowB, GU = GB / 8, PER = (GU + 31) / 32;   // 324 uint2, 11 per lane
+    __shared__ uint2 slice[Waves][PER * 32];
+    const int lane = int(threadIdx.x) & 31, wv = int(threadIdx.x) >> 5, iqs = lane & 3;
+    const int wid = int(blockIdx.x) * Waves + wv, nw = int(gridDim.x) * Waves;
+    const int g0 = int((long long) wid * groups_total / nw), g1 = int((long long) (wid + 1) * groups_total / nw);
+    if (g0 >= g1) return;
+    constexpr int gpe = 2304 / GR;   // 576 groups an expert
+    uint2 reg[PER];
+    auto load = [&](int g) {
+        const uint2* src = reinterpret_cast<const uint2*>(s.w[g / gpe] + size_t(g % gpe) * GB);
+#pragma unroll
+        for (int i = 0; i < PER; ++i) { const int j = lane + 32 * i; if (j < GU) reg[i] = src[j]; }
+    };
+    load(g0);
+    for (int g = g0; g < g1; ++g) {
+#pragma unroll
+        for (int i = 0; i < PER; ++i) { const int j = lane + 32 * i; if (j < GU) slice[wv][j] = reg[i]; }
+        __builtin_amdgcn_s_waitcnt(0);
+        __builtin_amdgcn_wave_barrier();
+        if (g + 1 < g1) load(g + 1);
+        const int e = g / gpe, row = (g % gpe) * GR;
+        const auto* w = reinterpret_cast<const IQ4NLBlock*>(slice[wv]);
+        const Q81Block* xx = s.x[e];
+        float acc[GR]{};
+        for (int k = lane >> 2; k < kNb; k += 8) {
+            int lo[GR], hi[GR]; float dw[GR];
+#pragma unroll
+            for (int r = 0; r < GR; ++r) {
+                const auto& bb = w[r * kNb + k];
+                const uint32_t vv = static_cast<uint32_t>(load_int_b2(bb.qs, iqs));
+                lo[r] = static_cast<int>(lut4(vv & 0x0F0F0F0Fu)); hi[r] = static_cast<int>(lut4((vv >> 4) & 0x0F0F0F0Fu)); dw[r] = __half2float(bb.d);
+            }
+            const auto& x = xx[k];
+            const int* q = reinterpret_cast<const int*>(x.qs);
+            const int a = q[iqs], bq = q[iqs + 4];
+            const float d = __low2float(x.ds);
+#pragma unroll
+            for (int r = 0; r < GR; ++r) { const int sm = STRATA_DP4A(hi[r], bq, STRATA_DP4A(lo[r], a, 0)); acc[r] = fmaf(dw[r] * d, float(sm), acc[r]); }
+        }
+#pragma unroll
+        for (int r = 0; r < GR; ++r) { const float sm = wsum32(acc[r]); if (lane == 0) s.y[e][row + r] = sm; }
+        __builtin_amdgcn_wave_barrier();
+    }
+}
 __global__ void __launch_bounds__(256) load_flat8(Slots8 s, size_t bytes, unsigned* sink) {
     const uint4* w = (const uint4*) s.w[blockIdx.y]; size_t n = bytes / 16; unsigned acc = 0;
     for (size_t i = blockIdx.x * 256 + threadIdx.x; i < n; i += (size_t) gridDim.x * 256) { uint4 q = w[i]; acc ^= q.x ^ q.y ^ q.z ^ q.w; }
@@ -204,6 +254,19 @@ int main(int argc, char** argv) {
         }
         timeit(name, rows * 100 + waves, [&](int it, float* y) { hipLaunchKernelGGL(kern, dim3(2304 / (rows * waves), 8), dim3(32 * waves), 0, st, s8(it, y)); });
     };
+    if (getenv("WSTREAM")) {
+        for (int P : Ps) {
+            auto ws = [&](int it, float* y) { hipLaunchKernelGGL(HIP_KERNEL_NAME(v::wstream_down<8>), dim3(P), dim3(256), 0, st, s8(it, y), 8 * 576); };
+            for (int it = 0; it < 2; ++it) {
+                native_mmvq_slots(20, ms(it, y0), 8, 1152, 2304, st); ws(it, y1); CK(hipStreamSynchronize(st));
+                std::vector<float> a(2304 * 8), b(2304 * 8);
+                CK(hipMemcpy(a.data(), y0, a.size() * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(b.data(), y1, b.size() * 4, hipMemcpyDeviceToHost));
+                if (memcmp(a.data(), b.data(), a.size() * 4)) printf("PARITY FAIL wstream P=%d\n", P);
+            }
+            timeit("wstream_w8", P, ws);
+        }
+        return 0;
+    }
     if (getenv("GEO")) {
         geo("geo_r1w4", v::geo_down<1, 4>, 1, 4); geo("geo_r2w4", v::geo_down<2, 4>, 2, 4); geo("geo_r4w4", v::geo_down<4, 4>, 4, 4);
         geo("geo_r8w4", v::geo_down<8, 4>, 8, 4); geo("geo_r2w8", v::geo_down<2, 8>, 2, 8); geo("geo_r4w8", v::geo_down<4, 8>, 4, 8);

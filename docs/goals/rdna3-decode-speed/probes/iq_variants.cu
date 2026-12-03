@@ -76,10 +76,26 @@ __global__ void __launch_bounds__(128) pf1(MmvqSlots s, size_t rb, int n_in) {
     if (lane == 0) s.y[blockIdx.y][row] = (keep == 0x9e3779b9u) ? o + 1.0f : o;
 }
 
+
+// Exact integer rewrites of the packed-sign helpers without quarter-rate v_mul_lo_u32:
+// byte broadcast by v_perm, and 255 * one == (one << 8) - one (mod 2^32).
+__device__ __forceinline__ uint32_t unpack_ksigns_fast(const uint8_t v) {
+    const uint32_t p = __popc(v) & 1;
+    const uint32_t s = v ^ p << 7;
+    return __builtin_amdgcn_perm(0u, s, 0x00000000u);
+}
+__device__ __forceinline__ int negate_grid4_fast(int grid, uint32_t bits) {
+    const uint32_t one = ((bits & 15u) * 0x00204081u) & 0x01010101u;
+    // v_perm selector byte 0x0C gives 0x00 and 0x0D gives 0xFF: the byte mask 255 * one without a multiply
+    return (uint32_t(grid) ^ __builtin_amdgcn_perm(0u, 0u, 0x0C0C0C0Cu + one)) + one;
+}
 // IQ3_XXS diagnostic: Src 0 = global grid (copy of stock), 1 = grid staged in LDS (exact), 2 = no gather (NOT exact).
 template<int Src>
+__device__ __forceinline__ float dot3r(const void* vbq, const block_q8_1* bq8_1, const int& kbx, const int& iqs, const uint32_t* lgrid);
+template<int Src>
 __device__ __forceinline__ float dot3(const void* vbq, const block_q8_1* bq8_1, int kbx, int iqs, const uint32_t* lgrid) {
-    const block_iq3_xxs* bq3 = (const block_iq3_xxs*) vbq + kbx;
+    if constexpr (Src == 7) return dot3r<0>(vbq, bq8_1, kbx, iqs, lgrid);
+    const block_iq3_xxs* bq3 = Src == 5 ? (const block_iq3_xxs*) vbq + (kbx & 1) : (const block_iq3_xxs*) vbq + kbx;
     const int2 q3_packed = make_int2(get_int_b2(bq3->qs, iqs), get_int_b2(bq3->qs, iqs + 1));
     const uint8_t* q3 = (const uint8_t*) &q3_packed;
     const uint32_t aux32 = get_int_b2(bq3->qs, QK_K / 16 + iqs / 2);
@@ -87,21 +103,39 @@ __device__ __forceinline__ float dot3(const void* vbq, const block_q8_1* bq8_1, 
 #pragma unroll
     for (int l0 = 0; l0 < 8; l0 += 2) {
         int2 grid_pos;
-        if constexpr (Src == 0) grid_pos = make_int2(iq3xxs_grid[q3[l0 + 0]], iq3xxs_grid[q3[l0 + 1]]);
+        if constexpr (Src == 0 || Src == 3 || Src >= 4) grid_pos = make_int2(iq3xxs_grid[q3[l0 + 0]], iq3xxs_grid[q3[l0 + 1]]);
         else if constexpr (Src == 1) grid_pos = make_int2(lgrid[q3[l0 + 0]], lgrid[q3[l0 + 1]]);
         else grid_pos = make_int2(q3[l0] * 0x01010101u | 0x04040404u, q3[l0 + 1] * 0x01010101u | 0x04040404u);
-        const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
-        const int grid_l = negate_grid4(grid_pos.x, signs);
-        const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
-        const int grid_h = negate_grid4(grid_pos.y, signs >> 4);
-        const int u1 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
+        const uint32_t signs = Src == 6 ? unpack_ksigns_fast(aux32 >> (7 * l0 / 2)) : unpack_ksigns(aux32 >> (7 * l0 / 2));
+        int grid_l, grid_h, u0;
+        if constexpr (Src == 3) {   // the stock statement order, dead vcmpne4 masks included
+            const int signs0 = __vcmpne4(signs & 0x08040201, 0);
+            grid_l = true ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
+            u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
+            const int signs1 = __vcmpne4(signs & 0x80402010, 0);
+            grid_h = true ? negate_grid4(grid_pos.y, signs >> 4) : __vsub4(grid_pos.y ^ signs1, signs1);
+        } else if constexpr (Src == 6) {
+            grid_l = negate_grid4_fast(grid_pos.x, signs);
+            u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
+            grid_h = negate_grid4_fast(grid_pos.y, signs >> 4);
+        } else {
+            grid_l = negate_grid4(grid_pos.x, signs);
+            u0 = Src == 4 ? (0x01020304 + l0 + iqs) : get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
+            grid_h = negate_grid4(grid_pos.y, signs >> 4);
+        }
+        const int u1 = Src == 4 ? (0x05060708 + l0 + kbx) : get_int_b4(bq8_1[iqs / 2].qs, l0 + 1);
         sumi = ggml_cuda_dp4a(grid_l, u0, sumi);
         sumi = ggml_cuda_dp4a(grid_h, u1, sumi);
     }
     const int ls = aux32 >> 28;
     sumi = (ls * sumi + sumi / 2) / 2;
-    const float d = __half2float(bq3->d) * __low2float(bq8_1[iqs / 2].ds);
+    const float d = __half2float(bq3->d) * (Src == 4 ? 0.5f : __low2float(bq8_1[iqs / 2].ds));
     return d * sumi;
+}
+
+template<int Src>
+__device__ __forceinline__ float dot3r(const void* vbq, const block_q8_1* bq8_1, const int& kbx, const int& iqs, const uint32_t* lgrid) {
+    return vec_dot_iq3_xxs_q8_1<true>(vbq, bq8_1, kbx, iqs);
 }
 template<int Src>
 __global__ void __launch_bounds__(128) g3(MmvqSlots s, size_t rb) {
@@ -172,6 +206,27 @@ __global__ void __launch_bounds__(128) bal4p3(MmvqSlots s, size_t rb) {
 #pragma unroll
     for (int r = 0; r < 4; ++r) { const float o = rdna3_slot_sum(acc[r]); if (lane == 0) s.y[blockIdx.y][base + 4 * r + wave] = o; }
 }
+
+// The faster shell measured for IQ3_XXS, generic over the packed formats: same calls, same order, same tree.
+template<int TY>
+__global__ void __launch_bounds__(128) gshell(MmvqSlots s, size_t rb) {
+    using F = Fmt<TY>;
+    const int row = blockIdx.x * 4 + threadIdx.y, lane = threadIdx.x;
+    const auto* wr = (const uint8_t*) s.w[blockIdx.y] + size_t(row) * rb;
+    const auto* x = (const block_q8_1*) s.x[blockIdx.y];
+    float acc = 0.0f;
+    for (int k = lane; k < 72; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        if constexpr (TY == 16) acc += vec_dot_iq2_xxs_q8_1<true>(wr, x + kbx * 8, kbx, iqs);
+        else if constexpr (TY == 17) acc += vec_dot_iq2_xs_q8_1<true>(wr, x + kbx * 8, kbx, iqs);
+        else if constexpr (TY == 18) acc += vec_dot_iq3_xxs_q8_1<true>(wr, x + kbx * 8, kbx, iqs);
+        else if constexpr (TY == 21) acc += vec_dot_iq3_s_q8_1<true>(wr, x + kbx * 8, kbx, iqs);
+        else if constexpr (TY == 22) acc += vec_dot_iq2_s_q8_1<true>(wr, x + kbx * 8, kbx, iqs);
+        else acc += F::dot(wr, x + kbx * 8, kbx, iqs);
+    }
+    const float o = TY == 19 ? warp_sum(acc) : rdna3_slot_sum(acc);
+    if (lane == 0) s.y[blockIdx.y][row] = o;
+}
 }  // namespace v
 
 #define CK(x) do{auto e=(x); if(e!=hipSuccess){printf("err %s line %d\n",hipGetErrorString(e),__LINE__); exit(1);}}while(0)
@@ -238,10 +293,42 @@ int main(int argc, char** argv) {
         std::vector<float> a(n_out * count), b(n_out * count);
         CK(hipMemcpy(a.data(), y0, a.size() * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(b.data(), y1, b.size() * 4, hipMemcpyDeviceToHost));
         printf("spec72 parity %s\n", memcmp(a.data(), b.data(), a.size() * 4) ? "FAIL" : "ok"); }
+    if (getenv("TRIO")) {   // stock vs exact 4-row packing (interleaved) vs loop shell, same launches
+        auto b4 = [&](int it, float* y) { const dim3 grid(n_out / 16, count), block(32, 4);
+            switch (type) {
+#define K(T) case T: v::bal4<T, true><<<grid, block, 0, st>>>(mk(it, y), rb); break;
+                K(16) K(17) K(18) K(19) K(21) K(22)
+#undef K
+            } };
+        auto gs = [&](int it, float* y) { const dim3 grid(n_out / 4, count), block(32, 4);
+            switch (type) {
+#define K(T) case T: v::gshell<T><<<grid, block, 0, st>>>(mk(it, y), rb); break;
+                K(16) K(17) K(18) K(19) K(21) K(22)
+#undef K
+            } };
+        for (auto fn : {0, 1}) { stock(0, y0); if (fn) gs(0, y1); else b4(0, y1); CK(hipStreamSynchronize(st)); std::vector<float> a(n_out * count), b(n_out * count);
+            CK(hipMemcpy(a.data(), y0, a.size() * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(b.data(), y1, b.size() * 4, hipMemcpyDeviceToHost));
+            printf("%s parity %s\n", fn ? "gshell" : "bal4", memcmp(a.data(), b.data(), a.size() * 4) ? "FAIL" : "ok"); }
+        timeit("stock", stock); timeit("bal4", b4); timeit("gshell", gs); timeit("stock", stock); timeit("bal4", b4); timeit("gshell", gs);
+        return 0;
+    }
+    if (getenv("GSHELL")) {
+        auto gs = [&](int it, float* y) { const dim3 grid(n_out / 4, count), block(32, 4);
+            switch (type) {
+#define K(T) case T: v::gshell<T><<<grid, block, 0, st>>>(mk(it, y), rb); break;
+                K(16) K(17) K(18) K(19) K(21) K(22)
+#undef K
+            } };
+        for (int it = 0; it < 2; ++it) { stock(it, y0); gs(it, y1); CK(hipStreamSynchronize(st)); std::vector<float> a(n_out * count), b(n_out * count);
+            CK(hipMemcpy(a.data(), y0, a.size() * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(b.data(), y1, b.size() * 4, hipMemcpyDeviceToHost));
+            printf("gshell parity %s\n", memcmp(a.data(), b.data(), a.size() * 4) ? "FAIL" : "ok"); }
+        timeit("stock", stock); timeit("gshell", gs); timeit("stock", stock); timeit("gshell", gs);
+        return 0;
+    }
     if (type == 18) {
         auto gk = [&](int src) { return [&, src](int it, float* y) { const dim3 grid(n_out / 4, count), block(32, 4);
-            if (src == 0) v::g3<0><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 1) v::g3<1><<<grid, block, 0, st>>>(mk(it, y), rb); else v::g3<2><<<grid, block, 0, st>>>(mk(it, y), rb); }; };
-        for (int src = 0; src < 2; ++src) { stock(0, y0); gk(src)(0, y1); CK(hipStreamSynchronize(st));
+            if (src == 0) v::g3<0><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 3) v::g3<3><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 4) v::g3<4><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 5) v::g3<5><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 6) v::g3<6><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 7) v::g3<7><<<grid, block, 0, st>>>(mk(it, y), rb); else if (src == 1) v::g3<1><<<grid, block, 0, st>>>(mk(it, y), rb); else v::g3<2><<<grid, block, 0, st>>>(mk(it, y), rb); }; };
+        for (int src : {0, 1, 6, 7}) { stock(0, y0); gk(src)(0, y1); CK(hipStreamSynchronize(st));
             std::vector<float> a(n_out * count), b(n_out * count);
             CK(hipMemcpy(a.data(), y0, a.size() * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(b.data(), y1, b.size() * 4, hipMemcpyDeviceToHost));
             printf("g3<%d> parity %s\n", src, memcmp(a.data(), b.data(), a.size() * 4) ? "FAIL" : "ok"); }
@@ -249,7 +336,7 @@ int main(int argc, char** argv) {
         { stock(1, y0); bp(1, y1); CK(hipStreamSynchronize(st)); std::vector<float> a(n_out * count), b(n_out * count);
           CK(hipMemcpy(a.data(), y0, a.size() * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(b.data(), y1, b.size() * 4, hipMemcpyDeviceToHost));
           printf("bal4p3 parity %s\n", memcmp(a.data(), b.data(), a.size() * 4) ? "FAIL" : "ok"); }
-        timeit("stock", stock); timeit("g3glob", gk(0)); timeit("bal4p3", bp); timeit("stock", stock); timeit("bal4p3", bp);
+        timeit("stock", stock); timeit("g3glob", gk(0)); timeit("g3vecdot", gk(7)); timeit("stock", stock); timeit("g3glob", gk(0)); timeit("g3vecdot", gk(7));
     } else { timeit("stock", stock); timeit("spec72", pf); timeit("stock", stock); timeit("spec72", pf); }
     return 0;
 }

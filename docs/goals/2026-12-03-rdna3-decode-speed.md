@@ -94,7 +94,7 @@ the token is ≥ 3 ms faster (shares shift).
 | L3 | IQ gate/up slots | ALU-bound (~200 µs hot, DRAM +50); persistent streaming rejected; full-rate sign helpers **shipped** (`8f89cab8`, −0.2 ms); loop shell for IQ3_XXS/IQ2_XXS **shipped** in `STRATA_PHOENIX_SLOTS2` (with L2: 4K −0.55 ms) | — | — | — |
 | L4 | Dense MMVQ loads | **Shipped opt-in** `STRATA_PHOENIX_KQ_UNIFORM=1`: IQ4_XS 85→51 µs, Q4_K/Q5_K −4…−7%; 4K −1.18, 64K −1.24 (with helpers), near-cap −1.29 ms. Staged Q5_K rows (head 4318→3721 µs) 4K −0.22 ms | ~0.2 head left | — | — |
 | L5 | Fewer tiny launches (~12 per visit, 3–6 µs each + ~2.5 µs boundaries) | sequence mapped per visit; reductions must keep their trees | ~1 | fuse conv_add + mix + add_rms_norm chain exactly | E2E < 0.5 ms |
-| L6 | Router round trip + host spin power | 1.27 ms/token traced round trip; host keeps ~1.7 cores spinning; each busy core costs ~0.4 ms/token. Blocking sync (+4–5 ms), spin polling (+0.15), runtime wait env vars: rejected | ~1.5–2 | device routing (bit-exact glibc `expf` port, route-reading expert kernels, idle host) | expf parity fails, or E2E < 0.5 ms |
+| L6 | Router round trip + host spin power | 1.27 ms/token traced round trip; each busy core costs ~0.4 ms/token; blocking sync, spin polling, wait env vars rejected; a no-wait kernel chain still keeps the runtime busy (80% of a core) | ~0.5–0.8 | **shelved**: device routing (bit-exact `expf` port, route-reading expert kernels) is days of work for the round trip only, and lost on RDNA2 | needs an operator decision |
 | L7 | Full-visit attention at 64K+ | 8 × 1.87 ms at 64K, 76 GB/s; re-chunking SWA/global changes FP32 order (out of C2) | 2 at 64K | only if R3 is at risk | — |
 | L8 | Mapped-expert penalty at long context (1/3 of experts mapped near cap) | THP copy recovers gate/up, not down; pinned copy trades reclaimable page cache | 0.5–2 near cap | needs a memory-policy decision, not a kernel | — |
 
@@ -104,7 +104,7 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 ## Current Checkpoint
 
 - Closes: progress on R1 (4K p50 47.2–47.3 ms; target ≤45.0).
-- Smallest next action: L6 device routing, starting with an exhaustive bit-parity check of a device `expf` port against host glibc.
+- Smallest next action: operator decision. Cheap exact kernel levers are exhausted; remaining options are L6 device routing (large, uncertain) or production qualification of the current flags.
 - Expected evidence: −0.4 to −0.7 ms at 4K from the head and down kernels; IDs and SAVE equal.
 - Stop or replan if: neither leaf beats stock by ≥5% cold, or E2E < 0.3 ms combined.
 
@@ -123,6 +123,9 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 - 2026-12-03: exact-only scope; policy levers (speculation, KV/weight precision, skipping) excluded.
 
 ## Checkpoint History
+
+- 2026-12-04: last cheap levers closed: Q6_K staging (slower), 4-row packing (no gain over the shell under engine
+  clocks), device routing shelved (runtime keeps spinning without host waits). R1 stands at 46.3–46.5 ms vs 45.0.
 
 - 2026-12-04: staged Q5_K + SLOTS2 qualified (64K −0.8, near-cap −0.94 ms, SAVE equal). Host profile: ROCr spins
   (~1.7 cores); a busy core costs ~0.4 ms/token on this power-shared APU. Rejected: blocking sync, wait env vars,
