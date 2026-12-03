@@ -47,6 +47,18 @@ __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
     const uint32_t s = v ^ p << 7;
     return s * 0x01010101;
 }
+// unpack_ksigns() for the packed-sign paths: the same word, the byte broadcast by v_perm rather than a
+// quarter-rate v_mul_lo_u32 (selector byte 0 takes byte 0 of the second operand). Measured on gfx1103.
+template <bool Packed>
+__device__ __forceinline__ uint32_t unpack_ksigns_for(const uint8_t v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    if constexpr (Packed) {
+        const uint32_t p = __popc(v) & 1;
+        return __builtin_amdgcn_perm(0u, uint32_t(v ^ p << 7), 0x00000000u);
+    }
+#endif
+    return unpack_ksigns(v);
+}
 __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_t* table) {
 #if defined(STRATA_HIP_GFX906)
     // AMD: llama.cpp's HIP lookup (vecdotq.cuh) - v_perm_b32 takes 3-bit byte indices, so the low and high halves
@@ -80,7 +92,13 @@ __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_
 // individual ones implements packed negation without a carry between bytes.
 __device__ __forceinline__ int negate_grid4(int grid, uint32_t bits) {
     const uint32_t one = ((bits & 15u) * 0x00204081u) & 0x01010101u;
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    // 255 * one without a quarter-rate multiply: v_perm selector byte 0x0C gives 0x00 and 0x0D gives 0xFF
+    // (LLVM folds (one << 8) - one back into the multiply). The same mask, so the same result.
+    return (uint32_t(grid) ^ __builtin_amdgcn_perm(0u, 0u, 0x0C0C0C0Cu + one)) + one;
+#else
     return (uint32_t(grid) ^ (one * 255u)) + one;
+#endif
 }
 
 // ---------------------------------------------------------------- the dot products (vecdotq.cuh)
@@ -118,7 +136,7 @@ __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ v
 #pragma unroll
     for (int k0 = 0; k0 < 8; k0 += 2) {
         const uint2 grid_pos = ((const uint2*) iq2xxs_grid)[aux8[k0 / 2]];
-        const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
+        const uint32_t signs = unpack_ksigns_for<PackedSigns>(aux32 >> (7 * k0 / 2));
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
         const int grid0 = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, k0 + 0);
@@ -146,7 +164,7 @@ __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vb
 #pragma unroll
     for (int l0 = 0; l0 < 8; l0 += 2) {
         const uint2 grid_pos = ((const uint2*) iq2xs_grid)[q2[l0 / 2] & 0x1FF];
-        const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
+        const uint32_t signs = unpack_ksigns_for<PackedSigns>(q2[l0 / 2] >> 9);
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
         const int grid_l = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
@@ -212,7 +230,7 @@ __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ v
 #pragma unroll
     for (int l0 = 0; l0 < 8; l0 += 2) {
         const int2 grid_pos = make_int2(iq3xxs_grid[q3[l0 + 0]], iq3xxs_grid[q3[l0 + 1]]);
-        const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
+        const uint32_t signs = unpack_ksigns_for<PackedSigns>(aux32 >> (7 * l0 / 2));
         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
         const int grid_l = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
         const int u0 = get_int_b4(bq8_1[iqs / 2].qs, l0 + 0);
@@ -796,7 +814,7 @@ template<> struct Split<16> {   // IQ2_XXS
 #pragma unroll
         for (int k0 = 0; k0 < 8; k0 += 2) {
             const uint2 grid_pos = grid_lut[aux8[k0 / 2]];
-            const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
+            const uint32_t signs = unpack_ksigns_for<PackedSigns>(aux32 >> (7 * k0 / 2));
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
             r.g[k0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
@@ -865,7 +883,7 @@ template<> struct Split<17> : SplitLs2 {   // IQ2_XS
 #pragma unroll
         for (int l0 = 0; l0 < 8; l0 += 2) {
             const uint2 grid_pos = grid_lut[q2[l0 / 2] & 0x1FF];
-            const uint32_t signs = unpack_ksigns(q2[l0 / 2] >> 9);
+            const uint32_t signs = unpack_ksigns_for<PackedSigns>(q2[l0 / 2] >> 9);
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
             r.g[l0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
@@ -920,7 +938,7 @@ template<> struct Split<18> {   // IQ3_XXS
 #pragma unroll
         for (int l0 = 0; l0 < 8; l0 += 2) {
             const int2 grid_pos = make_int2(grid_lut[q3[l0 + 0]], grid_lut[q3[l0 + 1]]);
-            const uint32_t signs = unpack_ksigns(aux32 >> (7 * l0 / 2));
+            const uint32_t signs = unpack_ksigns_for<PackedSigns>(aux32 >> (7 * l0 / 2));
             const int signs0 = __vcmpne4(signs & 0x08040201, 0);
             r.g[l0 + 0] = PackedSigns ? negate_grid4(grid_pos.x, signs) : __vsub4(grid_pos.x ^ signs0, signs0);
             const int signs1 = __vcmpne4(signs & 0x80402010, 0);
