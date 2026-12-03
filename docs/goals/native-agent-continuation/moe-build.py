@@ -79,12 +79,39 @@ elif len(sys.argv)>3 and sys.argv[3]=='cohort':
     change('        d_ = fbuf((size_t) card_rows() * n_embd_);', '''        d_ = fbuf((size_t) std::max(card_rows(), phoenix_micro_moe_ ? kCpuRows * kMaxUsed : 0) * n_embd_);''')
     change('''            ScaledRows sum{};
             for (int i0 = 0; i0 < n_cached; i0 += per) {''', '''            const char* mode=std::getenv("PHX_EXPERT_COHORT");
-            const bool cohort=mode && *mode=='1' && phoenix_micro_moe_ && !block_pass_ && !exact_window_ &&
+            bool cohort=mode && (*mode=='1' || *mode=='2') && phoenix_micro_moe_ && !block_pass_ && !exact_window_ &&
                 n>=16 && n<kStageRows && n_cached>per && per==kSlots;
             int order[kCpuRows*kMaxUsed];
             if (cohort) {
                 std::iota(order,order+n_cached,0);
                 std::stable_sort(order,order+n_cached,[&](int a,int b){return cached[a].e<cached[b].e;});
+                if (*mode=='2') {
+                    int lo=0, hi=0;
+                    const auto end_of = [&](int start) {
+                        int end=start+1;
+                        while(end<n_cached && cached[order[end]].e==cached[order[start]].e) ++end;
+                        return end;
+                    };
+                    for(int i=0;i<n_cached;) {
+                        const int end=end_of(i), count=end-i;
+                        lo+=std::max(0,count-4); hi+=std::min(count,4); i=end;
+                    }
+                    // For the 780M's M16–31, an 8-row cohort of top-8 routes fits in at most two launches.
+                    // Fall back if four per expert cannot fill the first launch with this exact routing.
+                    if (n_cached > 2*per || lo>per || hi<per) cohort=false;
+                    else {
+                        int packed[kCpuRows*kMaxUsed], early=0, late=per, slack=per-lo;
+                        for(int i=0;i<n_cached;) {
+                            const int end=end_of(i), count=end-i, minimum=std::max(0,count-4);
+                            const int extra=std::min(slack,std::min(count,4)-minimum);
+                            slack-=extra;
+                            for(int j=i;j<end;++j) packed[j-i<minimum+extra ? early++ : late++]=order[j];
+                            i=end;
+                        }
+                        if(early!=per || late!=n_cached) throw std::logic_error("cohort packing size");
+                        std::copy_n(packed,n_cached,order);
+                    }
+                }
             }
             const auto idx = [&](int j) { return cohort ? order[j] : j; };
             ScaledRows sum{};

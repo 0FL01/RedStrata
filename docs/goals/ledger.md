@@ -889,6 +889,7 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 ### H-phoenix-cache-only-982 — qualify the short-tool return separately
 
 - 780M/ROCm 7.13, installed adaptive D2 ELF (unchanged), actual OpenCode with 16K A and 2 GiB background proxy. On threshold-only 1024/982/982/1024 ABBA all reads/long returns passed. Short return reuse **0/987/1007/0** and prefill **5.254/1.121/1.113/5.219 s**; short task **20.68→16.33 s** mean, total **107.42→102.34 s** mean. Keep host floor, quota and engine path. This authentic workload does not use a frozen prompt/answer tape; do not claim cross-policy canonical ID parity or generalize the effect to 0K, where the fixture found a different shared prefix and no benefit. [Exact cache cause and client results](2026-12-03-native-agent-continuation.md#short-cache-miss).
+- **Deployed on Phoenix only:** verified live argv min982, unchanged ELF `0984ac4b…`, loopback health at 200,000 and correct greedy HTTP. Config diff adds only the threshold flag/value. [Live receipt and rollback](2026-12-03-native-agent-continuation.md#continuation-checkpoint).
 
 ### H-phoenix-model-free-alloc — a verifier-loaded W1 can already be different
 
