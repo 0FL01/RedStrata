@@ -87,6 +87,14 @@ formats and routing unchanged. On the same release ELF, 64-ID adaptive decode fe
 **4.027 to 3.938 s** at 64K and **5.893 to 5.816 s** at 198K with identical greedy IDs.
 It is off by default; a serial decode gain does not imply a gain in time to complete a task.
 
+`STRATA_PHOENIX_TRIM_HEADROOM=1` defers advice on clean file mappings for resident experts
+on Linux Phoenix UMA only while sufficient RAM remains. It keeps normal cleanup with expert
+swaps, explicit RAM limits, locked experts or low headroom. It does not change KV, cache quotas
+or expert placement rules. At 64K + 17 fresh with 2 GiB background memory, later-turn TTFT was
+**1.156→0.735 s** in the release ABBA; at 4 GiB background, both candidate legs used stock trim.
+All eight canonical SAVEs and greedy sequences matched. This is a warm-turn result, not a bulk-prefill
+or decode-rate improvement.
+
 ### Compact SWA and packed checkpoints
 
 Set `STRATA_INKLING_COMPACT_SWA=1` to keep 1,024 rows per local-attention visit in W1 rather than

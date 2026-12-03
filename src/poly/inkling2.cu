@@ -527,6 +527,9 @@ __global__ void __launch_bounds__(256) control_out3_kernel(Control3 c, int ranks
 }  // namespace
 
 Inkling2::~Inkling2() {
+    if (phoenix_trim_headroom_)
+        std::fprintf(stderr, "strata-poly: STRATA_PHOENIX_TRIM_HEADROOM=1 deferred %llu clean expert trims\n",
+                     (unsigned long long) phoenix_deferred_trims_);
     // Report actual hits once, on normal shutdown. No log or device synchronization in the visit loop.
     if (suffix_h2_)
         std::fprintf(stderr, "SUFFIX_H2 calls=%lld rows=%lld first_pos=%lld first_rows=%d last_pos=%lld last_rows=%d\n",
@@ -557,6 +560,9 @@ void Inkling2::load_geometry() {
     const bool phoenix = rdna3 && kernels::gfx_arch_is(p.gcnArchName, "gfx1103") && p.multiProcessorCount == 6;
     phoenix_micro_moe_ = phoenix && enabled("STRATA_PHOENIX_MICRO_MOE");
     phoenix_pair_w1_ = phoenix && enabled("STRATA_PHOENIX_PAIR_W1");
+#ifdef __linux__
+    phoenix_trim_headroom_ = phoenix && enabled("STRATA_PHOENIX_TRIM_HEADROOM");
+#endif
     if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
     if (const char* lease = std::getenv("STRATA_INKLING_DECODE_STAGE")) decode_stage_ = std::strcmp(lease, "1") == 0;
     const char* scratch_alias = std::getenv("STRATA_INKLING_SCRATCH_ALIAS");

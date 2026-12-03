@@ -4092,7 +4092,14 @@ void Engine::trim() {
     std::partial_sort(held.begin(), held.begin() + (ptrdiff_t) n, held.end(), [](const Held& a, const Held& b) {
         return a.recent != b.recent ? a.recent > b.recent : a.used > b.used;
     });
-    for (size_t i = 0; i < n; ++i) expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);
+    // On the measured Phoenix UMA layout, repeatedly advising the clean GGUF mappings stalls warm appends.
+    // The kernel can reclaim them. Keep normal advice under pressure, explicit RAM constraints, or expert swapping.
+    const bool defer = n && answered && phoenix_trim_headroom_ && uma_lifecycle_ && !pool_ && !n_swap_ &&
+                       opt_.ram_experts_mib < 0 && !opt_.lock_experts &&
+                       ram_available() >= (std::max(size_t(12 * 1024), size_t(reserve_mib_) + 8 * 1024) << 20);
+    if (defer) ++phoenix_deferred_trims_;
+    else for (size_t i = 0; i < n; ++i)
+        expert_bytes(layers_[(size_t) held[i].il], held[i].e, held[i].e + 1, drop_pages);
     if (pool_)   // and the CPU's outside kept_, which come from pool_; kept_'s stay for the next answer
         for (size_t il = 0; il < layers_.size(); ++il) {
             const Layer& L = layers_[il];
