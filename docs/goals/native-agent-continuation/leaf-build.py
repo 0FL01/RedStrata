@@ -25,11 +25,6 @@ if mode == 'w1-far':
     start = code.index('template <int Waves = kAttWaves, bool Paged = false, Values Backing = Values::native>')
     end = code.index('// Build two centroids',start)
     pilot = code[start:end].replace('Values Backing = Values::native>', 'Values Backing = Values::native, bool Dpp = false, bool Far = false>')
-    pilot = pilot.replace('decode_q8_kernel(', 'decode_q8_w1_pilot(')
-    pilot = pilot.replace('for (int i0 = first; i0 < last; i0 += 4 * kAttUnroll) {', 'auto batch = [&]<bool Near>(int i0) {')
-    pilot = pilot.replace('            if (i < last) {', '            if (!Near || i < last) {')
-    pilot = pilot.replace('            if (i >= last) continue;', '            if (Near && i >= last) continue;')
-    pilot = pilot.replace('            if (delta < kExtent) {', '            if (Near && delta < kExtent) {')
     pilot = pilot.replace('''            for (int r = 0; r < kGroup; ++r)
 #pragma unroll
                 for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);''', '''            for (int r = 0; r < kGroup; ++r) {
@@ -44,6 +39,12 @@ if mode == 'w1-far':
                     for (int o = 4; o > 0; o >>= 1) sc[r] += __shfl_xor(sc[r], o, 32);
                 }
             }''')
+    shader += pilot.replace('decode_q8_kernel(', 'decode_q8_w1_dpp(')
+    pilot = pilot.replace('decode_q8_kernel(', 'decode_q8_w1_pilot(')
+    pilot = pilot.replace('for (int i0 = first; i0 < last; i0 += 4 * kAttUnroll) {', 'auto batch = [&]<bool Near>(int i0) {')
+    pilot = pilot.replace('            if (i < last) {', '            if (!Near || i < last) {')
+    pilot = pilot.replace('            if (i >= last) continue;', '            if (Near && i >= last) continue;')
+    pilot = pilot.replace('            if (delta < kExtent) {', '            if (Near && delta < kExtent) {')
     pilot = pilot.replace("    }\n    // the wave's four groups", '''    };
     int i0=first;
     constexpr int stride=4*kAttUnroll;
@@ -57,8 +58,13 @@ if mode == 'w1-far':
 body = (here / {'tiles':'leaf.cpp','w1':'w1.cpp','w1-far':'w1.cpp','dispatch':'dispatch.cpp'}[mode]).read_text()
 if mode == 'w1-far':
     body = body.replace('template<int Waves>', 'template<bool Dpp, bool Far>').replace('decode_q8_kernel<Waves><<<dim3(kKv/Waves,1,chunks),32*Waves>>>',
-        'decode_q8_w1_pilot<kKv,false,Values::native,Dpp,Far><<<chunks,kAttThreads>>>')
+        '''if constexpr (Dpp && !Far)
+        decode_q8_w1_dpp<kKv,false,Values::native,true,false><<<chunks,kAttThreads>>>(a.q,a.rel,a.table,a.k,a.v,a.pos,0,0,chunk,part);
+    else decode_q8_w1_pilot<kKv,false,Values::native,Dpp,Far><<<chunks,kAttThreads>>>''')
     body = body.replace('split_group<4>', 'split_group<true,false>').replace('split_group<2>', 'split_group<false,true>').replace('split_group<1>', 'split_group<true,true>').replace('8>>a', 'a')
+    body = body.replace('        std::vector<float> times[4];', '        std::vector<float> times[4]; bool exact[4]={true,true,true,true};')
+    body = body.replace('                throw std::runtime_error("W1 mismatch");', '                exact[a]=false;')
+    body = body.replace('%.5f,%.5f\\n",pos,a,t[7],t[13]', '%.5f,%.5f,exact=%d\\n",pos,a,t[7],t[13],exact[a]')
 (out/'bench.cu').write_text(base.replace('#include "shared.cuh"',shader)+body)
 commands = [shlex.split(c) for c in subprocess.check_output(['ninja','-t','commands','poly_inkling_attend_test'],cwd=build,text=True).splitlines()]
 cmd, = (c for c in commands if c[-1].endswith('/inkling_attend.cu'))
