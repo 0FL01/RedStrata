@@ -1074,7 +1074,17 @@ void stage_timing_report(int64_t n_layers) {
 // needs nothing from the layer it is called for beyond its index.
 static void dump_slot(float* dump, const ModelGeometry& g, int64_t layer, const float* src, uint64_t off,
                       uint64_t n, void* stream);
-bool qsa_layer(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,               const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,               std::string& err, float* dump) {    using namespace strata::kernels;    const QsaShapes s = qsa_shapes(g);    const LayerView v(tables, layer);    const int64_t n_kv = pos + 1;    /* P7 audit: RoPE reads cos/sin row pos_base + pos, and the table holds max_cells rows. */    if ((int64_t) pos_base + pos >= st.max_cells || pos_base < 0) {        err = "qsa_layer: position " + std::to_string((long long) pos_base + pos) + " is outside the RoPE table (" + std::to_string((long long) st.max_cells) + " rows)";        return false;    }    const int64_t cap = qsa_selection_width(kTopkMaxCells, s);
+static bool qsa_layer_impl(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,
+                           const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,
+                           std::string& err, float* dump, bool nextn) {
+    using namespace strata::kernels;
+    const QsaShapes s = qsa_shapes(g);
+    const LayerView v(tables, layer);
+    if (pos < 0 || pos_base < 0 || (int64_t) pos_base + pos >= st.max_cells) {
+        err = "qsa_layer: position outside the RoPE table";
+        return false;
+    }
+    const int64_t cap = qsa_selection_width(kTopkMaxCells, s);
 const auto normalize_rotate = [&](float* data, const WeightRef* norm, int rows, int cols) {
     try {
         if (native_qsa_enabled()) native_qsa_rms_norm_weighted(data, (const float*) norm->data, data, cols, rows, RMS_EPS, stream);
@@ -1118,7 +1128,13 @@ if (!w_attnk->native_data || !w_attnv->native_data || !w_attnq->native_data) {
 // ---- 3. the indexer's RAW key: appended before any norm, pooled later once per block
 project_bf16(x, b.x_bf16, (const uint16_t*) w_idxk->data, b.idx_raw, g.n_embd, g.idx_key_dim, false, stream);
 // ---- 4. K and V, in Q8_K, then norm and rotate K only
-SForm f_k, f_v, f_o, f_q;    if (!sform_of(*w_attnk, f_k, v.name("attn_k.weight"), err)) return false;    if (!sform_of(*w_attnv, f_v, v.name("attn_v.weight"), err)) return false;    if (!sform_of(*w_attno, f_o, v.name("attn_output.weight"), err)) return false;    if (!sform_of(*w_attnq, f_q, v.name("attn_q.weight"), err)) return false;    Planes p_k, p_v, p_o, p_q;    if (!plane_ptrs(*w_attnk, v.name("attn_k.weight"), p_k, err)) return false;    if (!plane_ptrs(*w_attnv, v.name("attn_v.weight"), p_v, err)) return false;    if (!plane_ptrs(*w_attno, v.name("attn_output.weight"), p_o, err)) return false;    if (!plane_ptrs(*w_attnq, v.name("attn_q.weight"), p_q, err)) return false;
+SForm f_k, f_v, f_o, f_q;
+Planes p_k, p_v, p_o, p_q;
+const auto projection = [&](const WeightRef& w, const char* name, SForm& form, Planes& planes) {
+    return (nextn && w.native_data) || (sform_of(w, form, v.name(name), err) && plane_ptrs(w, v.name(name), planes, err));
+};
+if (!projection(*w_attnk, "attn_k.weight", f_k, p_k) || !projection(*w_attnv, "attn_v.weight", f_v, p_v) ||
+    !projection(*w_attno, "attn_output.weight", f_o, p_o) || !projection(*w_attnq, "attn_q.weight", f_q, p_q)) return false;
 // k and v, with the activation THIS layer's tensors ask for.  Both are K-quants in every QSA layer of this
 // artifact, but the dispatch is here for the same reason it is in `gdn_layer`: the pack decides per tensor,
 // and "it happens to be uniform here" is the assumption that was wrong for `attn_q`.
@@ -1156,6 +1172,7 @@ if (st.kv_q4) {
     } catch (const std::exception& error) { err = v.name("native_indexer") + ": " + error.what(); return false; }
 } else indexer_key_append(b.idx_raw, st.pos_dev, pos_base, (const float*) w_ikn->data, RMS_EPS, ib, s,
                           st.cos_tab, st.sin_tab, stream);    }
+if (nextn && out == nullptr) return true;
 // ---- 6. the query projection, and the HALF-SPLIT into q and gate.
 //
 // **`attn_q` IS *NOT* ALWAYS Q2_0.**  It is Q2_0 on TWO of the twelve QSA layers, Q3_K on six and IQ4_XS on
@@ -1229,6 +1246,16 @@ try {
     s_gemv_q8k_split(b.attn_q8k, p_o.codes, p_o.scales, p_o.offset, out,
                     g.n_head * g.head_dim, g.n_embd, f_o, stream);
 }    return true;}
+bool qsa_layer(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,
+               const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,
+               std::string& err, float* dump) {
+    return qsa_layer_impl(tables, g, layer, pos, pos_base, st, b, x, out, stream, err, dump, false);
+}
+
+bool qsa_nextn(const WeightTable& tables, const ModelGeometry& g, int64_t pos,
+               const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream, std::string& err) {
+    return qsa_layer_impl(tables, g, g.n_layers, pos, 0, st, b, x, out, stream, err, nullptr, true);
+}
 // ================================ THE DOORBELL ================================
 namespace {}
 // namespace

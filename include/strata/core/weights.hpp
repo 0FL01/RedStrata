@@ -150,6 +150,7 @@ public:
 
 private:
     friend class NativeDense;
+    friend class NativeNextn;
     std::map<std::string, WeightRef> table_;
     LoadReport report_;
     std::string pack_dir_;

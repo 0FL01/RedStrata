@@ -47,6 +47,14 @@ logical state equality or the default mixed-placement policy. Local evidence:
 `run/guard-redstrata-verify-w2/command.log` and `run/verify-{w1,accept,reject}.log`.
 Fixed placement evidence: `run/verify-fixed-misses/guard/command.log`.
 
+A guarded follow-up used a **2,050-ID** code excerpt plus an arithmetic question (`--prefill 512`), again
+with the fixed miss policy. In the first corrupt W2 window, the anchor at position 2050 sees 2,051 cells and
+the discarded row sees 2,052, the first pool discard. W2 rejected all **21** offers and matched all **22**
+W1 IDs. The per-window hash covers all computed rows, not the live state, so this is a token-ID witness
+only. W1 first response took **7.41 s** with **284.34 PP tok/s**; the timing trace attributed 29.5% to expert
+gate/up GEMM, 13.0% to expert dequantization and 12.8% to HC reads. These are elapsed phase shares, not
+predicted improvements. Local files: `run/token-pool-boundary.txt`, `run/verify-pool-boundary/`.
+
 ## Isolated PLE gather
 
 On the same desktop, tokenize 4,096 source-code IDs, hash with shard 1's PLE metadata, and gather all rows of
@@ -64,3 +72,45 @@ Direct leg and 223 MiB after the first mmap leg; it is a cumulative high-water m
 Do not treat the opening passes as cold or select an inference default from this isolated run. Follow-ups
 need memory pressure, TTFT and the actual prompt and per-token access pattern. Local evidence:
 `run/ple-gather.cpp`, `run/ple-code-4096.txt`, `run/ple-gather.txt`.
+
+## Native NextN input projection preflight
+
+The original shard's `blk.40.nextn.eh_proj.weight` is Q4_K, 4,718,592 bytes. An isolated gfx1031 probe
+read that matrix as-is, used the original Q5_K embedding row for ID 198, and gave the four synthetic hidden
+streams different amplitudes and offsets. It applied per-stream RMS with the stored gammas and `[e | h]`
+column order. RedStrata's Q8_1 activation plus MMVQ had **0.4721% relative RMS** against a local scalar
+FP32-activation Q4_K dot. All **8,192** outputs of the four-row MMVQ matched four individual launches bitwise.
+HIP events measured **71.0 → 38.2 µs** for quantization plus MMVQ, 100 repeats per arm after warmup. This
+excludes norm, concatenation and the rest of the draft, and repeated weights may already be cached. Use the
+four-row call in the first native drafter; don't claim draft speed from this leaf. Local evidence:
+`run/nextn-eh-probe.cpp` and `run/guard-nextn-eh-probe/command.log`.
+
+## Native NextN W2 first runtime
+
+Add `--native-mtp --spec 2` for greedy one-shot text. The drafter reads the original `blk.40`, its own
+indexed K/V, the original token embedding and the same full Q6_K head as the trunk. W1 with the draft state
+maintained uses `--native-mtp --spec 2 --mtp-max-t 1`. For the verification oracle in this series, set
+`STRATA_IQ_MT_MIN=1`, `--pcie-frac 0`, `--adapt-every 0` and the same resident profile/slots in every arm.
+No draft candidate is written into draft state before acceptance. There is no legacy pack or requantization.
+
+On the short arithmetic prompt, all four arms had the same **18 IDs through EOS**. Native W2 took 7/9
+drafts; forced-accept took 8/8 and forced-reject took 0/16. One-shot smoke only, no SAVE/RESTORE or STOP.
+Files: `run/native-nextn-smoke/verify-*.log`.
+
+In one guarded three-arm series on Phoenix, 4,096 input IDs (code + an arithmetic question), `--prefill 512`,
+8,192 context capacity, FP16 K/V, 3,455 filled slots, unlocked mmap. All **25** generated IDs matched
+through EOS; decoded answer was **323**.
+
+| Arm | PP tok/s | TG tok/s | TTFT | Drafts kept/offered |
+|---|---:|---:|---:|---:|
+| Target W1, no draft state | 289.70 | 37.05 | 14.324 s | 0/0 |
+| W1, native draft state maintained | 271.38 | 36.65 | 15.242 s | 0/0 |
+| Native W2 | 275.19 | 45.47 | 15.035 s | 11/12 |
+
+W2 held **486.30 MiB** of additional device allocations including draft K/V. W2 kept **1.79 IDs/window**;
+proposal 2.14 ms each (13 calls, one terminal draft not offered), append/seal 8.08 ms total, verifier wait
+17.18 ms/window, CPU pool 16.38 ms/window, commit 0.030 ms/window. These timing counters can overlap;
+do not sum them as a critical path. Driver hit rate was **2,868/8,320**. The prefill callback accumulated
+884 ms of serial draft K/V ingest. Expert GEMM and dequantization were still the largest prefill phases
+(29% gate/up, 13% dequant, 8.9% down); reducing draft cost alone cannot meet a prompt target. For a cold
+short-answer task the decode gain did not make up the slower prompt. Evidence: `run/native-nextn-4k/`.

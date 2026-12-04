@@ -52,6 +52,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** use the controlled path for native W2 bring-up; require live target/draft state at a rejected QSA pool completion, not just the short IDs. Reopen mixed misses once the fixed-placement state check passes.
 - **Evidence:** [forced accept/reject check](qwen4-gfx1031/intake.md#target-only-w2-acceptreject-check).
 
+### H-qwen4-native-w2 — native Q4_K draft pays at decode, not yet at cold TTFT
+
+- **Verdict:** first fixed-placement 4K runtime witness, single short answer. Neither default promotion nor serving parity.
+- **Conditions:** gfx1031, same original shards, 4,096 input IDs and 25 greedy outputs, 8,192 capacity, 3,455 filled slots, no adaptive swaps, no PCIe offload, `STRATA_IQ_MT_MIN=1`.
+- **Result:** W2 held 11/12 drafts, all 25 IDs matched both W1 arms. W1 with native draft state→W2: 36.65→45.47 TG tok/s; target-only 37.05. Target-only→W2 TTFT 14.32→15.03 s. W2 draft prefill callback cost 884 ms; weights + state occupied 486.30 MiB, proposal ~2.14 ms/call.
+- **Revisit:** establish live-state and serving parity; then measure batched draft append and the expert GEMM/dequant path at 4K/32K. Do not extrapolate 11/12 acceptance or cold TTFT to agent workloads.
+- **Evidence:** [first native W2 runtime](qwen4-gfx1031/intake.md#native-nextn-w2-first-runtime).
+
 ## LoopCD handoff — prepared research, not a started implementation goal
 
 ### H-loopcd-hidden — a local task signal, not a qualified warm policy

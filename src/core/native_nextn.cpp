@@ -1,0 +1,313 @@
+#include "strata/core/native_nextn.hpp"
+
+#include "strata/artifact/gguf_reader.hpp"
+#include "strata/core/family_layout.hpp"
+#include "strata/core/layer.hpp"
+#include "strata/core/native_head.hpp"
+#include "strata/kernels/elementwise.hpp"
+#include "strata/kernels/gr.hpp"
+#include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/native_gr_norm.hpp"
+#include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/native_moe.hpp"
+#include "strata/kernels/sampler.hpp"
+#include "strata/kernels/shared_expert.hpp"
+#include "strata/kernels/verify_kernels.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+namespace strata::core {
+namespace {
+
+using namespace strata::kernels;
+constexpr int N = 2048, HC = 4, FF = 512, K = 8, NE = 256;
+constexpr int Q4_K = 12, BF16 = 30, F32 = 0;
+
+void checked(cudaError_t status, const char* step) {
+    if (status != cudaSuccess) throw std::runtime_error(std::string(step) + ": " + cudaGetErrorString(status));
+}
+
+struct ExpertPlan {
+    unsigned long long ptr[K];
+    int32_t starts[K + 1], count, dst[K], tok[K];
+};
+
+} // namespace
+
+struct NativeNextn::Impl {
+    ~Impl() {
+        if (cs) (void) cudaStreamSynchronize(cs);
+        if (state.host_step) (void) cudaFreeHost(state.host_step);
+        if (state.host_pos) (void) cudaFreeHost(state.host_pos);
+        for (void* b : allocations) (void) cudaFree(b);
+        if (cs) (void) cudaStreamDestroy(cs);
+    }
+
+    template <class T = uint8_t> T* alloc(size_t elems) {
+        void* p = nullptr;
+        checked(cudaMalloc(&p, elems * sizeof(T)), "allocating NextN device storage");
+        allocations.push_back(p);
+        allocated += elems * sizeof(T);
+        return static_cast<T*>(p);
+    }
+    void upload(void* dst, const void* src, size_t bytes) {
+        checked(cudaMemcpy(dst, src, bytes, cudaMemcpyHostToDevice), "uploading original NextN weights");
+    }
+    const WeightRef& w(const char* role) const {
+        const auto* ref = table.find(prefix + role);
+        if (!ref) throw std::runtime_error("missing " + prefix + role);
+        return *ref;
+    }
+    GrQuantizedProjection projection(const char* role) const {
+        const auto& ref = w(role);
+        return {ref.native_data, ref.native_type};
+    }
+    const float* gamma(const char* role) const { return static_cast<const float*>(w(role).data); }
+
+    std::vector<void*> allocations;
+    uint64_t allocated = 0;
+    const ModelGeometry* g = nullptr;
+    const WeightTable* trunk = nullptr;
+    const NativeHead* head = nullptr;
+    std::string prefix;
+    WeightTable table;
+    cudaStream_t cs = nullptr;
+    QsaState state;
+    QsaBuffers qsa;
+    MoEBuffers moe;
+    GrWorkspace gr;
+    GrShapes shape;
+    NativeExpertLayout expert_layout;
+    int64_t frontier = 0;
+    bool pending = false;
+    float *previous = nullptr, *residual = nullptr, *embedding = nullptr, *en = nullptr, *hn = nullptr,
+          *pair = nullptr, *mixed = nullptr, *inject = nullptr, *block = nullptr, *parts = nullptr, *logits = nullptr;
+    int32_t* pick = nullptr;
+    uint32_t* nonfinite = nullptr;
+    ExpertPlan* plan = nullptr;
+    ExpertPlan plan_host{};
+    uint8_t *scratch = nullptr, *experts = nullptr, *expert_scratch = nullptr, *routed_q8 = nullptr;
+};
+
+NativeNextn::NativeNextn() = default;
+NativeNextn::~NativeNextn() = default;
+uint64_t NativeNextn::bytes() const { return p_ ? p_->allocated : 0; }
+
+bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeometry& g, const WeightTable& trunk,
+                       const NativeHead& head, const QsaState& trunk_qsa, std::string& err) {
+    if (p_ || g.n_layers != 40 || g.n_mtp_layers != 1 || g.n_embd != N || g.hc != HC || g.hc_lr != 256 ||
+        g.n_expert != NE || g.n_expert_used != K || g.n_ff != FF || g.n_ff_shexp != FF || !head.loaded() ||
+        head.type() != 14 || !native_expert_supported(Q4_K, Q4_K, N, FF)) {
+        err = "native NextN requires the original Qwen4-35B-A3B Q4_K tail and Q6_K head";
+        return false;
+    }
+    try {
+        GgufModel model(shards);
+        auto d = std::make_unique<Impl>();
+        d->allocations.reserve(64);
+        d->g = &g;
+        d->trunk = &trunk;
+        d->head = &head;
+        d->prefix = "blk." + std::to_string(g.n_layers) + '.';
+        d->shape = {N, HC, g.hc_lr};
+        checked(cudaStreamCreateWithFlags(&d->cs, cudaStreamNonBlocking), "creating NextN stream");
+        d->scratch = d->alloc(native_q8_1_bytes(N * HC)); // one HC read, separate from the four [e | h] columns
+        auto* eh_scratch = d->alloc(native_q8_1_bytes(2 * N, HC));
+
+        std::map<std::string, std::pair<TensorInfo, size_t>> views;
+        for (const char* role : {"hc_attn_down_inject.weight", "hc_ffn_down_inject.weight"}) {
+            size_t shard = 0;
+            if (const auto* t = model.find(d->prefix + role, &shard)) {
+                if (!model.in_bounds(*t, shard)) throw std::runtime_error("truncated " + t->name);
+                for (auto& part : qwen4_split_rows(*t, g)) {
+                    const std::string name = part.name;
+                    views.emplace(name, std::make_pair(std::move(part), shard));
+                }
+            }
+        }
+        d->expert_layout = native_expert_layout(Q4_K, Q4_K, N, FF);
+        d->experts = d->alloc(NE * d->expert_layout.bytes);
+        for (const TensorWant& want : layer_tensors(g, g.n_layers)) {
+            const auto name = d->prefix + want.name;
+            size_t shard = 0;
+            const TensorInfo* t = model.find(name, &shard);
+            if (!t) {
+                const auto it = views.find(name);
+                if (it != views.end()) { t = &it->second.first; shard = it->second.second; }
+            }
+            if (!t || !model.in_bounds(*t, shard) || t->shape.size() != want.shape.size() ||
+                !std::equal(t->shape.begin(), t->shape.end(), want.shape.begin()))
+                throw std::runtime_error("missing or malformed " + name);
+            const size_t bytes = tensor_payload_bytes(*t);
+            const auto* raw = model.shard(shard).tensor_data(*t);
+            if (t->shape.size() == 3) {
+                if (t->type != Q4_K) throw std::runtime_error("expected Q4_K expert rows: " + name);
+                size_t offset = 0;
+                if (want.name == "ffn_up_exps.weight") offset = d->expert_layout.up_off;
+                else if (want.name == "ffn_down_exps.weight") offset = d->expert_layout.down_off;
+                else if (want.name != "ffn_gate_exps.weight") throw std::runtime_error("unknown NextN expert tensor " + name);
+                for (int e = 0; e < NE; ++e)
+                    d->upload(d->experts + e * d->expert_layout.bytes + offset, raw + e * (bytes / NE), bytes / NE);
+                continue;
+            }
+
+            WeightRef ref;
+            ref.ne0 = (int64_t) t->shape.front();
+            ref.ne1 = t->shape.size() == 2 ? (int64_t) t->shape[1] : 1;
+            const bool router = want.name == "ffn_gate_inp.weight" || want.name == "ffn_gate_inp_shexp.weight";
+            const bool norm = want.name.ends_with("norm.weight");
+            const bool index = want.name.starts_with("indexer.") && want.name.ends_with("proj.weight");
+            const int type = router || norm ? F32 : index ? BF16 : Q4_K;
+            if ((int) t->type != type) throw std::runtime_error("unexpected NextN storage type for " + name);
+            if (router) {
+                // Every F32 coefficient of the model's routers must fit BF16 without any rounding.
+                std::vector<uint16_t> exact(bytes / 4);
+                for (size_t i = 0; i < exact.size(); ++i) {
+                    uint32_t bits;
+                    std::memcpy(&bits, raw + i * 4, 4);
+                    if (bits & 0xffffu) throw std::runtime_error("router requires rounding: " + name);
+                    exact[i] = (uint16_t) (bits >> 16);
+                }
+                auto* ptr = d->alloc<uint16_t>(exact.size());
+                d->upload(ptr, exact.data(), exact.size() * 2);
+                ref.kind = WeightKind::Bf16InF32;
+                ref.data = ptr;
+            } else {
+                auto* ptr = d->alloc(bytes);
+                d->upload(ptr, raw, bytes);
+                if (type == Q4_K) {
+                    ref.native_type = type;
+                    ref.native_data = ptr;
+                    ref.native_q8_1 = want.name == "nextn.eh_proj.weight" ? eh_scratch : d->scratch;
+                } else {
+                    ref.kind = type == F32 ? WeightKind::F32 : WeightKind::Bf16InF32;
+                    ref.data = ptr;
+                }
+            }
+            d->table.table_.emplace(name, ref);
+        }
+
+        const auto cells = trunk_qsa.max_cells;
+        auto* state = d->alloc(qsa_state_bytes(g, cells, false, -1));
+        if (!qsa_state_init(g, cells, state, d->state, &trunk_qsa, -1) || d->state.kv_mode != 0 || d->state.kv_elastic >= 0)
+            throw std::runtime_error("could not initialize the resident NextN QSA state");
+        qsa_state_zero(d->state, g, d->cs);
+        checked(cudaMemsetAsync(d->state.idx_block_pos, 0, sizeof(int32_t), d->cs), "resetting NextN index");
+        qsa_buffers_init(g, cells, d->alloc(qsa_buffers_bytes(g, cells)), d->qsa);
+        moe_buffers_init(g, K, d->alloc(moe_buffers_bytes(g, K)), d->moe);
+        gr_workspace_init(d->shape, d->alloc(gr_workspace_bytes(d->shape)), d->gr);
+        d->expert_scratch = d->alloc(native_expert_scratch_bytes(K, FF));
+        d->routed_q8 = d->alloc(native_q8_1_bytes(N));
+        d->previous = d->alloc<float>(HC * N);
+        d->residual = d->alloc<float>(HC * N);
+        d->embedding = d->alloc<float>(N);
+        d->en = d->alloc<float>(N);
+        d->hn = d->alloc<float>(HC * N);
+        d->pair = d->alloc<float>(HC * 2 * N);
+        d->mixed = d->alloc<float>(N);
+        d->inject = d->alloc<float>(HC);
+        d->block = d->alloc<float>(N);
+        d->parts = d->alloc<float>(K * N);
+        d->logits = d->alloc<float>((size_t) g.n_vocab);
+        d->pick = d->alloc<int32_t>(1);
+        d->nonfinite = d->alloc<uint32_t>(kNonfiniteBlocks);
+        d->plan = d->alloc<ExpertPlan>(1);
+        checked(cudaMemsetAsync(d->previous, 0, HC * N * 4, d->cs), "resetting NextN hidden state");
+        checked(cudaStreamSynchronize(d->cs), "initializing NextN");
+        p_ = std::move(d);
+        return true;
+    } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
+}
+
+bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::string& err) {
+    auto& d = *p_;
+    const auto& g = *d.g;
+    if (pos != d.frontier || pos >= d.state.max_cells || d.pending || token < 0 || token >= g.n_vocab) {
+        err = "native NextN: append does not match the sealed frontier";
+        return false;
+    }
+    const auto cs = d.cs;
+    try {
+        if (!embed_row(*d.trunk, g, token, d.embedding, cs, err)) return false;
+        native_gr_rms_norm_weighted(d.embedding, d.gamma("nextn.enorm.weight"), d.en, N, 1, g.rms_eps, cs);
+        native_gr_rms_norm_weighted(d.previous, d.gamma("nextn.hnorm.weight"), d.hn, N, HC, g.rms_eps, cs);
+        for (int h = 0; h < HC; ++h) {
+            checked(cudaMemcpyAsync(d.pair + h * 2 * N, d.en, N * 4, cudaMemcpyDeviceToDevice, cs), "staging NextN embedding");
+            checked(cudaMemcpyAsync(d.pair + (h * 2 + 1) * N, d.hn + h * N, N * 4, cudaMemcpyDeviceToDevice, cs), "staging NextN residual");
+        }
+        const auto& eh = d.w("nextn.eh_proj.weight");
+        native_quantize_q8_1(d.pair, eh.native_q8_1, 2 * N, HC, cs);
+        native_mmvq(eh.native_type, eh.native_data, eh.native_q8_1, d.residual, 2 * N, N, HC, cs);
+        gr_read_quantized(d.residual, d.gamma("hc_attn_norm.weight"), d.projection("hc_attn_down.weight"),
+                          d.projection("hc_attn_up.weight"), d.projection("hc_attn_inject.weight"), g.rms_eps,
+                          d.shape, d.gr, d.scratch, d.mixed, d.inject, cs);
+        if (!qsa_nextn(d.table, g, pos, d.state, d.qsa, d.mixed, proposal ? d.block : nullptr, cs, err)) return false;
+        if (proposal) {
+            gr_write(d.residual, d.block, d.inject, d.shape, d.residual, cs);
+            gr_read_quantized(d.residual, d.gamma("hc_ffn_norm.weight"), d.projection("hc_ffn_down.weight"),
+                              d.projection("hc_ffn_up.weight"), d.projection("hc_ffn_inject.weight"), g.rms_eps,
+                              d.shape, d.gr, d.scratch, d.mixed, d.inject, cs);
+            if (!moe_route(d.table, g, g.n_layers, K, d.moe, d.mixed, cs, err)) return false;
+            native_quantize_q8_1(d.mixed, d.routed_q8, N, 1, cs);
+            const NativeSharedWeights sw{Q4_K, Q4_K, Q4_K, d.projection("ffn_gate_shexp.weight").weights,
+                                         d.projection("ffn_up_shexp.weight").weights, d.projection("ffn_down_shexp.weight").weights,
+                                         d.scratch, nullptr};
+            f32_to_bf16_bulk(d.mixed, d.moe.x_bf16, N, cs);
+            shared_expert_multi(1, d.mixed, d.moe.x_bf16, sw, (const uint16_t*) d.w("ffn_gate_inp_shexp.weight").data,
+                                d.moe.sh_scratch, d.moe.sh_scratch + FF, d.moe.sh_scratch + 2 * FF, d.moe.shared,
+                                N, FF, cs, d.routed_q8);
+            std::array<int32_t, K> ids;
+            checked(cudaMemcpyAsync(ids.data(), d.moe.ids, K * 4, cudaMemcpyDeviceToHost, cs), "reading NextN expert IDs");
+            checked(cudaStreamSynchronize(cs), "routing NextN experts");
+            ExpertPlan& plan = d.plan_host;
+            plan.count = K;
+            for (int i = 0; i < K; ++i) {
+                if (ids[i] < 0 || ids[i] >= NE) throw std::runtime_error("NextN router emitted an invalid expert ID");
+                plan.ptr[i] = (unsigned long long) (d.experts + ids[i] * d.expert_layout.bytes);
+                plan.starts[i] = plan.dst[i] = i;
+            }
+            plan.starts[K] = K;
+            checked(cudaMemcpyAsync(d.plan, &plan, sizeof plan, cudaMemcpyHostToDevice, cs), "staging NextN expert plan");
+            native_expert_grouped(d.expert_layout, d.plan->ptr, d.plan->starts, &d.plan->count, d.plan->dst, d.plan->tok,
+                                  K, K, d.routed_q8, d.expert_scratch, d.parts, cs);
+            native_moe_combine(d.parts, d.moe.weights, d.moe.shared, d.block, N, K, cs);
+            gr_write(d.residual, d.block, d.inject, d.shape, d.residual, cs);
+            gr_read_quantized(d.residual, d.gamma("nextn.hc_head_norm.weight"), d.projection("nextn.hc_head_down.weight"),
+                              d.projection("nextn.hc_head_up.weight"), {}, g.rms_eps, d.shape, d.gr, d.scratch, d.mixed,
+                              nullptr, cs);
+            native_quantize_q8_1(d.mixed, d.scratch, N, 1, cs);
+            native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, (int) g.n_vocab, 1, cs);
+            SamplerParams greedy;
+            greedy.greedy = true;
+            sample_tokens(d.logits, 1, (int) g.n_vocab, nullptr, 0, greedy, d.pick, cs);
+            logits_nonfinite_rows(d.logits, 1, (int) g.n_vocab, d.nonfinite, cs);
+            std::array<uint32_t, kNonfiniteBlocks> flags;
+            checked(cudaMemcpyAsync(proposal, d.pick, sizeof(*proposal), cudaMemcpyDeviceToHost, cs), "reading NextN greedy draft");
+            checked(cudaMemcpyAsync(flags.data(), d.nonfinite, sizeof flags, cudaMemcpyDeviceToHost, cs), "checking NextN logits");
+            // The async expert plan's host storage also remains alive through this fence.
+            checked(cudaStreamSynchronize(cs), "finishing NextN proposal");
+            if (std::any_of(flags.begin(), flags.end(), [](uint32_t flag) { return flag != 0; }))
+                throw std::runtime_error("nonfinite draft logits");
+        } else checked(cudaStreamSynchronize(cs), "appending NextN K/V and index");
+        ++d.frontier;
+        d.pending = true;
+        return true;
+    } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
+}
+
+bool NativeNextn::seal(const float* target_residual, std::string& err) {
+    auto& d = *p_;
+    if (!d.pending || !target_residual) { err = "native NextN: no committed target row to seal"; return false; }
+    try {
+        checked(cudaMemcpyAsync(d.previous, target_residual, HC * N * 4, cudaMemcpyDeviceToDevice, d.cs), "saving NextN hidden state");
+        checked(cudaStreamSynchronize(d.cs), "sealing NextN state");
+        d.pending = false;
+        return true;
+    } catch (const std::exception& e) { err = e.what(); return false; }
+}
+
+} // namespace strata::core
