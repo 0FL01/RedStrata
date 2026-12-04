@@ -384,3 +384,28 @@ same-path comparison above is the valid one.
 | 16K review, 384 IDs | 43.1 → 38.1 (−12%) | 22.2 → 25.1 | 989 → 879 (−11%) |
 
 About +2.5 ms a token (p1 with the separate head: +4 ms). Quality at the production settings is measured next.
+
+### Production rollout (2026-12-04)
+
+Production on the RX 6700 XT now runs `strata-poly-39e499af` with `STRATA_INKLING_LOOPCD=adaptive,omega=0.5`,
+template effort 0.7 and temperature 0.8 (user settings; reasoning effort as a number since `77c445a2`), slot
+directory `slots-ablit49-loopcd` (54-slot images). Smoke: tool call → tool reply → answer, prefix reuse, streaming.
+
+### Q4 (paused by the user after seed 1): production settings, stock vs adaptive ω 0.5
+
+`agent4.py`, suites 1 + 2 (42 tasks), template effort 0.7, T 0.8, top-p 1, live placement, lookup 3, one seed so far.
+A first stock attempt silently ran with LoopCD on: `rdna2-rnd/kvq-v3/worker.py` reads the **live** production config
+by default, which now carries the LoopCD env. Discarded; `agent4.py` now pins `worker.CONFIG` to a frozen copy.
+
+| Arm (seed 1) | solved | lost / gained vs stock | generated | reasoning | wall | solved ≤40 s / ≤80 s | decode tok/s |
+|---|---:|---|---:|---:|---:|---|---:|
+| stock | 37/42 | — | 46,774 | 39,467 | 982 s | 32 / 37 | 49.9 |
+| adaptive ω .5 | 37/42 | 3 / 3 | 44,600 (−4.6%) | 37,460 | 1,060 s (+8%) | 29 / 34 | 44.3 |
+
+Adaptive lost `code-duration`, `code-roman` (edge cases) and `billing-repair` (answer not the tested expression)
+and gained `code-topo`, `code-wildcard`, `c2-dijkstra`. One seed: no quality difference shown; the 11% slower decode
+costs more wall time than the 4.6% fewer tokens save. Not the Q2 picture at T 1 (−22% tokens), as expected if part of
+that cut was sharpening that T 0.8 already provides.
+
+Resume: `systemd-run --user --unit=loopcd-q4 ... q4.sh` with seed 1 removed (seeds 2–3 for both arms), then
+`python3 tools/q4sum.py q4-stock q4-ad`. Run directory `polystrata-runs/loopcd-20261204/`.
