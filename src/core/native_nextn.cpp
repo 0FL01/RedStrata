@@ -325,4 +325,11 @@ bool NativeNextn::seal(const float* target_residual, std::string& err) {
     } catch (const std::exception& e) { err = e.what(); return false; }
 }
 
+bool NativeNextn::sealed_at(int64_t cells) const {
+    return p_ && !p_->pending && p_->frontier == cells;
+}
+
+const QsaState* NativeNextn::kv_state() const { return p_ ? &p_->state : nullptr; }
+const float* NativeNextn::previous_residual() const { return p_ ? p_->previous : nullptr; }
+
 } // namespace strata::core

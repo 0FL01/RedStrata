@@ -915,8 +915,8 @@ void usage() {
                  "                       then release prompt buffers and reload it before decode\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
-                 "  --native-mtp        original Qwen4-35B-A3B blk.40; --spec 2 on one GPU. With --serve use\n"
-                 "                       --prompt-cache 0. The target sampler still decides every emitted token.\n"
+                 "  --native-mtp        original Qwen4-35B-A3B blk.40; --spec 2 on one GPU. With --serve,\n"
+                 "                       --prompt-cache > 0 reuses only the complete live prefix.\n"
                  "  --mtp-max-t M        cap the MTP's windows at M tokens (0 = --spec; longer ones come from suffixes)\n"
                  "  --spec N             the MTP drafter's verify window: how many tokens it proposes per check (setup\n"
                  "                       writes 4; --suffix-draft lets it grow by 2, up to 8, where a repeat is likely)\n"
@@ -2990,12 +2990,15 @@ int main(int argc, char** argv) {
         return 2;
     }
     strata::core::qsa_set_kv_resident(o.kv_resident);
+    const bool native_live_prefix = o.native_mtp && o.serve && o.prompt_cache > 0;
     if (o.native_mtp) {
         if (!strata::core::NativeNextn::available || o.native_flash_attn_short) {
             std::fprintf(stderr, "strata generate: --native-mtp needs a q4_lite HIP build and does not support --native-flash-attn-short\n");
             return 2;
         }
         o.suffix_draft = 0;
+        // A live pair already holds both frontiers. None of the legacy rewind/park paths has indexed draft state.
+        if (o.serve) o.prompt_cache = 0;
     }
     // Prompt lookup (the suffix drafter, on by default): the MTP keeps its --spec windows and a lookup window may be
     // up to 2 tokens longer; the draft policy (strata/spec/draft_policy.hpp) takes one only where it pays. Code
@@ -5329,10 +5332,13 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: --native-mtp requires --native, --spec 2, batched prefill, and no KV grow, lookup chain or probability floor (one-shot mode is greedy only)\n");
             return 2;
         }
-        if (o.serve && (o.prompt_cache != 0 || o.batch > 0 || o.peer_device >= 1 || o.pipeline_windows > 0)) {
-            std::fprintf(stderr, "strata generate: native MTP serve currently needs --prompt-cache 0, one slot and no peer or pipelined windows\n");
+        if (o.serve && (o.batch > 0 || o.peer_device >= 1 || o.pipeline_windows > 0 ||
+            (native_live_prefix && o.conversation_cache_mib > 0 && o.conversation_cache_slots > 0))) {
+            std::fprintf(stderr, "strata generate: native MTP serve needs one slot and no parked, peer or pipelined windows\n");
             return 2;
         }
+        if (native_live_prefix)
+            std::fprintf(stderr, "strata generate: native MTP reuses only the complete live prefix; no checkpoint rewind or SAVE/RESTORE\n");
         const auto start = Clock::now();
         if (!native_nextn.load(o.native_shards, g, wt, native_head, ss.qsa_states[ss.qsa_primary()], err)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
@@ -10403,6 +10409,7 @@ int main(int argc, char** argv) {
             std::mutex mu;
             std::condition_variable cv;
             std::deque<std::string> lines;
+            bool native_active = false, native_queued_stop = false;  // protected by mu
             bool eof = false;
         };
         const auto in_shared = std::make_shared<StdinShared>();
@@ -10411,7 +10418,8 @@ int main(int argc, char** argv) {
         std::condition_variable& in_cv = in_shared->cv;
         std::deque<std::string>& in_lines = in_shared->lines;
         bool& in_eof = in_shared->eof;
-        std::thread([st = in_shared] {
+        const auto is_gen = [](const std::string& line) { return line.rfind("GEN ", 0) == 0 || line.rfind("GENI ", 0) == 0; };
+        std::thread([st = in_shared, native = o.native_mtp, is_gen] {
             strata::aux_cpus::pin_current_thread();
             // read(2) on the descriptor, not std::cin: glibc's exit() flushes every stdio stream and waits for
             // stdin's lock, which getline holds while it waits for input - an engine ending on an error (every
@@ -10443,7 +10451,15 @@ int main(int argc, char** argv) {
             };
             while (getline_fd(l)) {
                 if (!l.empty() && l.back() == '\r') l.pop_back();
-                if (l == "STOP") { st->stop_req.store(true); continue; }
+                if (l == "STOP") {
+                    if (!native) st->stop_req.store(true);
+                    else {
+                        std::lock_guard<std::mutex> lk(st->mu);
+                        if (st->native_active) st->stop_req.store(true);
+                        else if (std::any_of(st->lines.begin(), st->lines.end(), is_gen)) st->native_queued_stop = true;
+                    }
+                    continue;
+                }
                 std::lock_guard<std::mutex> lk(st->mu);
                 st->lines.push_back(l);
                 st->cv.notify_one();
@@ -10458,6 +10474,11 @@ int main(int argc, char** argv) {
             if (in_lines.empty()) return false;
             out = std::move(in_lines.front());
             in_lines.pop_front();
+            if (o.native_mtp && is_gen(out)) {
+                in_shared->native_active = true;
+                stop_req.store(in_shared->native_queued_stop);
+                in_shared->native_queued_stop = false;
+            }
             return true;
         };
         sp.should_stop = [&] { return stop_req.load(); };
@@ -11396,6 +11417,14 @@ int main(int argc, char** argv) {
             } else if (!next_line(line)) {
                 break;
             }
+            struct NativeStopScope {
+                StdinShared* st;
+                ~NativeStopScope() {
+                    if (!st) return;
+                    std::lock_guard<std::mutex> lk(st->mu);
+                    st->native_active = false;
+                }
+            } native_stop_scope{o.native_mtp && is_gen(line) ? in_shared.get() : nullptr};
             // --batch: BSTOP <slot> ends that slot at its next batch window; BGEN <slot> <max_new> ... reads the
             // request's prompt and first token as a GEN 1, then continues it in that slot
             if (line.rfind("BSTOP ", 0) == 0) {
@@ -11476,7 +11505,7 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            stop_req.store(false);   // a STOP that arrived between requests is stale
+            if (!o.native_mtp) stop_req.store(false);   // native STOP was assigned when its request left the queue
             err.clear();
             // Disk sessions: SAVE <path> | RESTORE <path>, between requests (the path runs to the end of the line,
             // UTF-8).  The file holds what a parked conversation holds (conversation_file.hpp).  Answers: SAVED /
@@ -11861,7 +11890,7 @@ int main(int argc, char** argv) {
                         {   // what the conversation cache compares: a picture is its grid and its embeddings
                             const int64_t grid[3] = {im.n, im.nx, im.ny};
                             uint64_t h = fnv1a(grid, sizeof grid);
-                            if (req_img_keys.size() == imgs.size())   // #2228: the server's key for picture k
+                            if (!o.native_mtp && req_img_keys.size() == imgs.size())   // #2228: the server's key for picture k
                                 h = fnv1a(&req_img_keys[k - 1], sizeof(uint64_t), h);
                             else
                                 h = fnv1a(img_rows.data() + im.off, (size_t) im.n * (size_t) g.n_embd * sizeof(float), h);
@@ -12011,6 +12040,11 @@ int main(int argc, char** argv) {
             }
             int64_t resume = 0;
             bool from_live = false;
+            if (native_live_prefix && live_ok && want_cvec == cvec_cached &&
+                native_nextn.sealed_at((int64_t) live.size()) && starts_with(live, live_imgs)) {
+                resume = (int64_t) live.size();
+                from_live = true;
+            }
             if (o.prompt_cache > 0 && want_cvec == cvec_cached) {
                 if (live_ok && starts_with(live, live_imgs)) { resume = (int64_t) live.size(); from_live = true; }
                 for (const ConvCheckpoint& c : checks)
@@ -14625,6 +14659,8 @@ int main(int argc, char** argv) {
                 live.swap(consumed);
                 live_imgs = imgs_below(req_imgs, (int64_t) live.size());
                 live_ok = o.prompt_cache > 0 && req_ckpt;   // ckpt=0: nothing to continue or park (#830)
+                if (native_live_prefix)
+                    live_ok = req_ckpt && std::strcmp(finish, "cancel") != 0 && native_nextn.sealed_at((int64_t) live.size());
                 if (nf_hit) live_ok = false;   // #879 (the next request's start drops the rest)
             } else if (!nf_hit && pp_exact && pp_reached > 0 && o.prompt_cache > 0 && req_ckpt &&
                        pp_reached <= (int64_t) cur.size()) {
@@ -14638,7 +14674,9 @@ int main(int argc, char** argv) {
                              (long long) pp_reached);
             }
             static const bool state_hash = std::getenv("STRATA_STATE_HASH") != nullptr;
-            if (state_hash && !cancelled && o.prompt_cache > 0) {   // every finished request, ckpt=0 too (parity gates)
+            const bool native_hash = state_hash && o.native_mtp && !nf_hit && std::strcmp(finish, "cancel") != 0 &&
+                                     native_nextn.sealed_at((int64_t) live.size());
+            if (state_hash && !cancelled && (o.prompt_cache > 0 || native_hash)) {   // successful requests, ckpt=0 too
                 // DEBUG: a fingerprint of every part of the session over the positions it holds ([0, L)), and
                 // separately of what lies past them in the last KV page (stale cells, fine unless something reads them)
                 if (cudaDeviceSynchronize() != cudaSuccess) {
@@ -14733,6 +14771,19 @@ int main(int argc, char** argv) {
                     const int64_t mL = std::min<int64_t>(L, ms.max_cells);
                     for (const auto& [pool, w] : kv_arrays(ms))
                         if (pool != nullptr) h_mtp = hash_cells(pool, w, 0, mL, h_mtp);
+                }
+                if (native_hash) {
+                    constexpr uint64_t origin = 1469598103934665603ull;
+                    const auto& ms = *native_nextn.kv_state();
+                    for (const auto& [pool, w] : kv_arrays(ms)) h_mtp = hash_cells(pool, w, 0, L, h_mtp);
+                    uint64_t index = hash_dev(ms.idx_tail, z.tail, origin);
+                    index = hash_dev(ms.idx_dead, z.dead, index);
+                    index = hash_dev(ms.idx_pooled, (size_t) (L / qs.idx_block + 1) * qs.idx_dim * 4, index);
+                    index = hash_dev(ms.idx_block_pos, sizeof(int32_t), index);
+                    const uint64_t hidden = hash_dev(native_nextn.previous_residual(), (size_t) g.hc_dim() * 4, origin);
+                    if (hash_ok)
+                        std::fprintf(stderr, "strata serve: STATE_HASH_NEXTN L=%lld kv=%016llx index=%016llx residual=%016llx\n",
+                                     (long long) L, (unsigned long long) h_mtp, (unsigned long long) index, (unsigned long long) hidden);
                 }
                 if (!hash_ok) {
                     std::printf("ERR reading state fingerprint\n");
