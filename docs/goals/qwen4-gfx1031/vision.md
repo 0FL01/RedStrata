@@ -29,8 +29,10 @@ Thinking requests default to temperature **1.0**, `top_p` **0.95**, `top_k` **20
 presence penalty **0.0**, and repetition penalty **1.0**. Explicit request settings (including greedy
 `temperature: 0`) still override defaults. This does not change Flash-Next or non-thinking requests.
 Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the vision section adds
-`--vision` to engine args. Keep `--native-mtp` out of this server config until its transactional state is
-supported there. You can run the worker directly with `ENC image.png output.sve` and `QUIT` on stdin.
+`--vision` to engine args. For the cold-replay MTP path on one GPU use `--native-mtp --spec 2 --prompt-cache 0`
+and `temperature: 0`; `--mtp-max-t 1` is the matched serial control. Sampled and biased requests still
+use the target sampler at W1. Native MTP checkpoints, disk sessions and batch slots are not supported in
+this path yet. You can run the worker directly with `ENC image.png output.sve` and `QUIT` on stdin.
 For new engine runs use `--kv q8_0 --ple-io direct` in the engine's `args`; the original vision result below
 predates that scope update.
 
@@ -48,3 +50,19 @@ predates that scope update.
 
 Local evidence: `run/vision-native/{asym.sve,projector.log,http-proof.py,responses.json,engine.log}` and
 `run/vision-native/guard-strata/`. No alternate weights or runtime were used.
+
+## Native W2 with projected rows (Q8_0 and direct SSD)
+
+Guarded `GEN`/`GENI` on Phoenix with Q8_0, original engram via direct I/O, 4,096 context capacity,
+fixed expert placement and 32-row prefill (forced batched prompt path). The original projector encoded
+both 320×192 swatches as 60 rows on a non-square grid. Each 91-ID prompt split the image over chunk
+boundaries. The draft uses the actual projected rows at those cells, not the image placeholder's token
+embedding, with the same M-RoPE table as the trunk. W1 and W2 matched all **17** green and **40** red
+output IDs. W2 accepted **6/9** and **16/22** proposals respectively. Green stopped at EOS; the red reply
+hit its 40-token cap. The same image-pad tape with changed pixels produced a different color response.
+
+Text and an edited arithmetic prompt also matched their W1 IDs. The server accepted in-flight STOP after
+prefill progress and after the first decoded token; the next request's IDs matched the original control.
+A seeded sampled request matched its W1 control with no draft offers. This cold-replay check deliberately
+does not claim warm prefix reuse, native restore, sampled W2 or the 200,000-token production fit.
+Local evidence: `run/native-nextn-serve/{guard,w1-protocol.log,w2-protocol.log,result.json,projector.log}`.

@@ -223,7 +223,20 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
     } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
 }
 
-bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::string& err) {
+bool NativeNextn::reset(std::string& err) {
+    auto& d = *p_;
+    try {
+        qsa_state_zero(d.state, *d.g, d.cs);
+        checked(cudaMemsetAsync(d.state.idx_block_pos, 0, sizeof(int32_t), d.cs), "resetting NextN index");
+        checked(cudaMemsetAsync(d.previous, 0, HC * N * sizeof(float), d.cs), "resetting NextN hidden state");
+        checked(cudaStreamSynchronize(d.cs), "resetting NextN");
+        d.pending = false;
+        d.frontier = 0;
+        return true;
+    } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
+}
+
+bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::string& err, const float* image_row) {
     auto& d = *p_;
     const auto& g = *d.g;
     if (pos != d.frontier || pos >= d.state.max_cells || d.pending || token < 0 || token >= g.n_vocab) {
@@ -232,7 +245,9 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
     }
     const auto cs = d.cs;
     try {
-        if (!embed_row(*d.trunk, g, token, d.embedding, cs, err)) return false;
+        if (image_row) {
+            checked(cudaMemcpyAsync(d.embedding, image_row, N * sizeof(float), cudaMemcpyHostToDevice, cs), "staging NextN image row");
+        } else if (!embed_row(*d.trunk, g, token, d.embedding, cs, err)) return false;
         native_gr_rms_norm_weighted(d.embedding, d.gamma("nextn.enorm.weight"), d.en, N, 1, g.rms_eps, cs);
         native_gr_rms_norm_weighted(d.previous, d.gamma("nextn.hnorm.weight"), d.hn, N, HC, g.rms_eps, cs);
         for (int h = 0; h < HC; ++h) {
@@ -291,7 +306,7 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
             // The async expert plan's host storage also remains alive through this fence.
             checked(cudaStreamSynchronize(cs), "finishing NextN proposal");
             if (std::any_of(flags.begin(), flags.end(), [](uint32_t flag) { return flag != 0; }))
-                throw std::runtime_error("nonfinite draft logits");
+                *proposal = -1;   // already appended the anchor; no speculative row to send to the target
         } else checked(cudaStreamSynchronize(cs), "appending NextN K/V and index");
         ++d.frontier;
         d.pending = true;
