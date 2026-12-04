@@ -113,6 +113,16 @@ void gr_read(const float* R, const float* w_norm, const uint16_t* w_down, const 
              const uint16_t* w_inject, float eps, const GrShapes& s, const GrWorkspace& ws, float* mixed,
              float* inject, void* stream);
 
+struct GrQuantizedProjection {
+    const void* weights = nullptr;
+    int ggml_type = -1;
+};
+
+/// Same HC read with original GGUF matrices (their types may differ). `q8_1` must fit hc*n_embd activations.
+void gr_read_quantized(const float* R, const float* w_norm, GrQuantizedProjection down, GrQuantizedProjection up,
+                       GrQuantizedProjection injection, float eps, const GrShapes& s, const GrWorkspace& ws,
+                       void* q8_1, float* mixed, float* inject, void* stream);
+
 void gr_read_multi(const float* R, const float* w_norm, const uint16_t* w_down, const uint16_t* w_up,
                    const uint16_t* w_inject, float eps, const GrShapes& s, const GrWorkspace& ws,
                    float* xn_multi, float* lo_multi, float* gated_multi, float* mixed, float* inject,

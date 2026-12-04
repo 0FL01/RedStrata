@@ -695,6 +695,18 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
     for (const Key& k : keys)
         if (!read_int(k.key, g.*k.field, k.required)) return err;
 
+    // The periodic layer pattern belongs to the trunk, not to an embedded NextN tail.
+    const int64_t n_blocks = g.n_layers;
+    g.n_mtp_layers = 0;
+    if (const MetaValue* v = f.get(p + "nextn_predict_layers")) {
+        if (!v->is_num() || v->type == MetaType::F32 || v->type == MetaType::F64 || v->type == MetaType::BOOL)
+            return p + "nextn_predict_layers is not an integer";
+        if (v->u >= (uint64_t) n_blocks)
+            return p + "nextn_predict_layers must be nonnegative and smaller than block_count";
+        g.n_mtp_layers = (int64_t) v->u;
+        g.n_layers -= g.n_mtp_layers;
+    }
+
     int64_t value_length = g.head_dim, ff_shexp = g.n_ff;
     if (!read_int("attention.value_length", value_length, false) ||
         !read_int("expert_shared_feed_forward_length", ff_shexp, false))
@@ -706,6 +718,7 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
         return p + "expert_shared_feed_forward_length = " + std::to_string(ff_shexp) +
                " and expert_feed_forward_length = " + std::to_string(g.n_ff) +
                ": the shared expert is read with the routed experts' width";
+    g.n_ff_shexp = ff_shexp;
     if (const MetaValue* v = f.get(p + "attention.layer_norm_rms_epsilon")) {
         if (!v->is_num() || !(v->num() > 0)) return p + "attention.layer_norm_rms_epsilon must be a positive number";
         g.rms_eps = v->num();
@@ -732,7 +745,9 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
     // The layer split, twice over: the interval, and a ratio per layer that is non-zero (the indexer's pooling
     // block) exactly on the full-attention layers.
     if (const MetaValue* v = f.get(p + "attention.compress_ratios")) {
-        if (v->type != MetaType::ARRAY || v->count != (uint64_t) g.n_layers || v->items.size() != v->count)
+        // The array may include the NextN block; only the trunk follows full_attention_interval.
+        if (v->type != MetaType::ARRAY || (v->count != (uint64_t) g.n_layers && v->count != (uint64_t) n_blocks) ||
+            v->items.size() != v->count)
             return p + "attention.compress_ratios must list one entry for each of the " + std::to_string(g.n_layers) +
                    " layers";
         // A list of zeros only is a converter's placeholder, not a layer split (#2396: orcarouter's
@@ -807,6 +822,46 @@ inline std::string geometry_unsupported(const core::ModelGeometry& g) {
         return buf;
     }
     return {};
+}
+
+/// Byte-exact logical views of the fused qwen4exp trunk tensors. The owning file still has one tensor at this
+/// offset; validate its physical directory before using the views. The caller must handle the NextN block separately.
+inline std::vector<TensorInfo> qwen4_split_rows(const TensorInfo& t, const core::ModelGeometry& g) {
+    if (!t.name.starts_with("blk.")) return {};
+    const auto suffix = t.name.find('.', 4);
+    if (suffix == std::string::npos) return {};
+    const auto part = t.name.substr(suffix + 1);
+    const auto prefix = t.name.substr(0, suffix + 1);
+    const char* first = nullptr;
+    const char* second = nullptr;
+    uint64_t cols = 0, rows_a = 0, rows_b = 0;
+    if (part == "attn_qkv_gate.weight") {
+        first = "attn_qkv.weight";
+        second = "attn_gate.weight";
+        cols = g.n_embd; rows_a = g.ssm_conv_channels; rows_b = g.ssm_value_dim;
+    } else if (part == "ssm_beta_alpha.weight") {
+        first = "ssm_beta.weight";
+        second = "ssm_alpha.weight";
+        cols = g.n_embd; rows_a = rows_b = g.ssm_v_heads;
+    } else if (part == "hc_attn_down_inject.weight" || part == "hc_ffn_down_inject.weight") {
+        first = part == "hc_attn_down_inject.weight" ? "hc_attn_down.weight" : "hc_ffn_down.weight";
+        second = part == "hc_attn_down_inject.weight" ? "hc_attn_inject.weight" : "hc_ffn_inject.weight";
+        cols = g.hc_dim(); rows_a = g.hc_lr; rows_b = g.hc;
+    } else {
+        return {};
+    }
+    int be = 0, bb = 0;
+    if (t.shape.size() != 2 || t.shape[0] != cols || t.shape[1] != rows_a + rows_b ||
+        !block_geometry(t.type, be, bb) || cols % (uint64_t) be)
+        throw std::runtime_error("GGUF: invalid fused matrix shape or type for " + t.name);
+    const uint64_t blocks = cols / (uint64_t) be;
+    if (!cols || !rows_a || !rows_b || blocks > (std::numeric_limits<uint64_t>::max() - t.offset) / (uint64_t) bb / rows_a)
+        throw std::runtime_error("GGUF: fused matrix offset overflow for " + t.name);
+    TensorInfo a = t, b = t;
+    a.name = prefix + first; a.shape[1] = rows_a;
+    b.name = prefix + second; b.shape[1] = rows_b;
+    b.offset += rows_a * blocks * (uint64_t) bb;
+    return {std::move(a), std::move(b)};
 }
 
 /// The architecture guard: "" when the engine can read the model whose metadata shard is `f`.  Qwen3.8-Flash-Next

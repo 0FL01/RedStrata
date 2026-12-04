@@ -137,19 +137,49 @@ std::vector<uint8_t> q8_0_of_bf16(const uint16_t* x, uint64_t n) {
     for (auto& th : pool) th.join();
     return out;
 }
-bool eligible(const strata::TensorInfo& tensor, bool include_ple_key) {
+bool eligible(const strata::TensorInfo& tensor, bool include_ple_key, bool embedded_nextn = false) {
     const auto& name = tensor.name;
+    if (embedded_nextn && (name == "output_hc_down.weight" || name == "output_hc_up.weight")) return true;
     if (name.rfind("blk.", 0) != 0) return false;
     // Match the native PLE kernel: Q2_0, IQ3_XXS, IQ4_XS and Q8_0 (UD-Q4_K_XL). Other keys retain the packed BF16
     // fallback.
     if (name == "blk.1.ple_key.weight")
         return include_ple_key && (tensor.type == 42 || tensor.type == 18 || tensor.type == 23 || tensor.type == 8);
+    if (embedded_nextn && (hc_q8_name(name) || name.ends_with(".ssm_beta.weight") || name.ends_with(".ssm_alpha.weight")))
+        return true;
     static const char* suffixes[] = {".attn_qkv.weight", ".attn_gate.weight", ".ssm_out.weight",
         ".attn_q.weight", ".attn_k.weight", ".attn_v.weight", ".attn_output.weight",
         ".ffn_gate_shexp.weight", ".ffn_up_shexp.weight", ".ffn_down_shexp.weight"};
     for (const char* suffix : suffixes) if (name.ends_with(suffix)) return true;
     return false;
 }
+
+// For the original split Qwen4 file, the metadata on shard 1 describes the trunk of every shard. Keep physical
+// directory validation in load(), and use the same logical names and offsets for sizing, skipping and uploading.
+class DenseTensorViews {
+public:
+    bool embedded_nextn() const { return g_.n_mtp_layers != 0; }
+    const std::vector<strata::TensorInfo>& get(const strata::GgufFile& gguf) {
+        if (strata::model_family(gguf) == strata::ModelFamily::Qwen4Exp && gguf.get("qwen4exp.nextn_predict_layers")) {
+            const auto err = strata::read_geometry(gguf, g_);
+            if (!err.empty()) throw std::runtime_error(err);
+        }
+        if (!embedded_nextn()) return gguf.tensors();
+        views_.clear();
+        for (const auto& t : gguf.tensors()) {
+            if (t.name.rfind("blk.", 0) == 0 && std::strtol(t.name.c_str() + 4, nullptr, 10) >= g_.n_layers) continue;
+            auto parts = strata::qwen4_split_rows(t, g_);
+            if (parts.empty()) views_.push_back(t);
+            else for (auto& part : parts) views_.push_back(std::move(part));
+        }
+        return views_;
+    }
+
+private:
+    ModelGeometry g_{};
+    std::vector<strata::TensorInfo> views_;
+};
+
 struct DeviceFree { void operator()(void* p) const { if (p) cudaFree(p); } };
 using DevicePtr = std::unique_ptr<void, DeviceFree>;
 struct Pending {
@@ -164,10 +194,11 @@ struct Pending {
 bool NativeDense::served_names(const std::vector<std::string>& shards, bool include_ple_key,
                                std::set<std::string>& out, std::string& err) {
     try {
+        DenseTensorViews views;
         for (const auto& path : shards) {
             strata::GgufFile gguf(path);
-            for (const auto& tensor : gguf.tensors())
-                if (eligible(tensor, include_ple_key) && strata::kernels::native_mmvq_supported(tensor.type) &&
+            for (const auto& tensor : views.get(gguf))
+                if (eligible(tensor, include_ple_key, views.embedded_nextn()) && strata::kernels::native_mmvq_supported(tensor.type) &&
                     tensor.shape.size() == 2)
                     out.insert(tensor.name);
         }
@@ -189,10 +220,11 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
     try {
         std::set<std::string> seen;
         uint64_t total = 0;
+        DenseTensorViews views;
         for (const auto& path : shards) {
             strata::GgufFile gguf(path);
-            for (const auto& tensor : gguf.tensors()) {
-                if (!eligible(tensor, include_ple_key)) continue;
+            for (const auto& tensor : views.get(gguf)) {
+                if (!eligible(tensor, include_ple_key, views.embedded_nextn())) continue;
                 if (tensor.name.rfind("blk.", 0) == 0) {
                     const long l = std::strtol(tensor.name.c_str() + 4, nullptr, 10);
                     if (l < lb || l >= le) continue;
@@ -265,6 +297,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         uint64_t split_count = 0, split_tensors = 0;
         std::set<uint64_t> split_numbers;
         bool have_architecture = false;
+        DenseTensorViews views;
         for (const auto& path : shards) {
             strata::GgufFile gguf(path);
             const auto* count = gguf.get("split.count");
@@ -327,8 +360,8 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     strata::kernels::native_mmvq_supported(tensor.type))
                     strata::platform::advise_willneed(gguf.tensor_data(tensor), bytes);
             }
-            for (const auto& tensor : gguf.tensors()) {
-                if (!eligible(tensor, include_ple_key) || outside(tensor.name)) continue;
+            for (const auto& tensor : views.get(gguf)) {
+                if (!eligible(tensor, include_ple_key, views.embedded_nextn()) || outside(tensor.name)) continue;
                 if (!in_range(tensor.name) && tensor.name.find("ple") == std::string::npos) continue;
                 if (!seen.insert(tensor.name).second) {
                     err = "native dense: duplicate tensor " + tensor.name; return false;
@@ -381,7 +414,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 }
                 pending.push_back(Pending{&ref, (int) tensor.type, bytes, std::move(data), std::move(packed)});
             }
-            if (hc_q8_env())
+            if (!views.embedded_nextn() && hc_q8_env())
                 for (const auto& tensor : gguf.tensors()) {
                     // S25: the F32 inject rows hold BF16-exact values: the read takes the pack's BF16 rows unless
                     // STRATA_HC_Q8_INJECT=1 asks for a Q8_0 copy
@@ -408,7 +441,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     hc_q8_bytes += bytes;
                 }
         }
-        if (hc_q8_env()) {
+        if (!views.embedded_nextn() && hc_q8_env()) {
             // a bf16 pack stores no Q8_0 copy: quantize the layers' down / up projections. A row the arena kept
             // (--keep-canonical, a layer split) is quantized on the GPU from the arena's bf16; a skipped row (the
             // single-GPU default: add_hc_skip) from the pack file on the host, and has no bf16 copy at all. The
@@ -445,7 +478,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 err = "native dense (STRATA_HC_Q8): quantizing the projections failed"; return false;
             }
         }
-        if (hc_q8_env()) {   // the scratches of hc_bf16_view (rows without a bf16 copy), here and not on first use
+        if (!views.embedded_nextn() && hc_q8_env()) {   // the scratches of hc_bf16_view (rows without a bf16 copy), here and not on first use
             uint64_t elems = 0;
             for (const auto& [name, ref] : table.table_)
                 if (ref.hc_q8 != nullptr && ref.data == nullptr) elems = (std::max)(elems, (uint64_t) ref.elements);
@@ -493,7 +526,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         scratch_ = scratch.release();
         bytes_ = total + hc_q8_bytes;
         allocated_ = allocated;
-        if (hc_q8_env())
+        if (!views.embedded_nextn() && hc_q8_env())
             std::fprintf(stderr, "strata: STRATA_HC_Q8=1: %.2f GiB of Q8_0 hyper-connection projections for the verify read\n",
                          (double) hc_q8_bytes / 1073741824.0);
         return true;

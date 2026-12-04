@@ -40,6 +40,7 @@ table stay unchanged.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -92,6 +93,49 @@ KIND = {"BF16": "4", "F16": "5", "F32": "2"}
 
 def form_of(name: str):
     return FORM.get(re.sub(r"^blk\.\d+\.", "", name))
+
+
+def qwen4_trunk_layers(md) -> int | None:
+    if md.get("general.architecture") != "qwen4exp" or "qwen4exp.nextn_predict_layers" not in md:
+        return None
+    blocks, nextn = md.get("qwen4exp.block_count"), md["qwen4exp.nextn_predict_layers"]
+    if type(blocks) is not int or type(nextn) is not int or not 0 <= nextn < blocks:
+        raise ValueError("qwen4exp.nextn_predict_layers must be an integer smaller than block_count")
+    return blocks - nextn if nextn else None
+
+
+def qwen4_trunk_views(model, n_layers):
+    """Logical dense names and extents; quantized views only record shape, not bytes in the pack."""
+    p = "qwen4exp."
+    md = model.files[0].metadata
+    n = md[p + "embedding_length"]
+    v = md[p + "ssm.time_step_rank"]
+    value = md[p + "ssm.inner_size"]
+    qkv = 2 * md[p + "ssm.state_size"] * md[p + "ssm.group_count"] + value
+    hc, rank = md[p + "hyper_connection.count"], md[p + "hyper_connection.low_rank"]
+    splits = {"attn_qkv_gate.weight": (n, "attn_qkv.weight", qkv, "attn_gate.weight", value),
+              "ssm_beta_alpha.weight": (n, "ssm_beta.weight", v, "ssm_alpha.weight", v)}
+    for role in ("attn", "ffn"):
+        splits[f"hc_{role}_down_inject.weight"] = (n * hc, f"hc_{role}_down.weight", rank,
+                                                   f"hc_{role}_inject.weight", hc)
+    for name, (g, t, mm, path) in model.where.items():
+        match = re.fullmatch(r"(blk\.(\d+)\.)(.+)", name)
+        if match and int(match[2]) >= n_layers:
+            continue
+        spec = splits.get(match[3]) if match else None
+        if spec is None:
+            yield name, (g, t, mm, path)
+            continue
+        cols, first, left, second, right = spec
+        block_elems, block_bytes = G.BLOCK_GEOMETRY[t.type_name]
+        if t.shape != [cols, left + right] or cols % block_elems:
+            raise ValueError(f"{name}: invalid fused matrix shape or type")
+        for suffix, start, rows in ((first, 0, left), (second, left, right)):
+            logical = match[1] + suffix
+            if logical in model.where:
+                raise ValueError(f"{name}: also contains logical tensor {logical}")
+            offset = t.offset + start * (cols // block_elems) * block_bytes
+            yield logical, (g, replace(t, name=logical, shape=[cols, rows], offset=offset), mm, path)
 
 
 def needs_bf16(name: str, type_name: str) -> bool:
@@ -276,7 +320,9 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
     """Every non-expert tensor of the model: the floats the engine reads from the pack into dense.bin in the form it
     reads them (FORM; converted when stored otherwise, see above), quantized ones served natively from the GGUF."""
     todo, problems = [], []
-    for name, (g, t, mm, p) in model.where.items():
+    n_layers = qwen4_trunk_layers(model.files[0].metadata)
+    views = model.where.items() if n_layers is None else qwen4_trunk_views(model, n_layers)
+    for name, (g, t, mm, p) in views:
         if is_expert(t.name) or t.name in NOT_IN_PACK:
             continue
         if len(t.shape) > 2:
@@ -284,12 +330,15 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
             return 1
         # quantized: served from the GGUF unless the engine reads it from the pack (FORM), which takes
         # --compat-bf16 to dequantize - except the native PLE key encodings
-        form = form_of(name)
+        role = re.sub(r"^blk\.\d+\.", "", name)
+        qwen4_exact = n_layers is not None and (role.startswith("ssm_beta.") or
+            role.startswith("ssm_alpha.") or (role.startswith(("hc_", "output_hc_")) and not role.endswith("_norm.weight")))
+        form = None if qwen4_exact else form_of(name)
         native = t.type_name not in FLOAT and (form is None or (
             name == "blk.1.ple_key.weight" and t.type_name in NATIVE_PLE_KEY))
         if t.type_name not in FLOAT and not native and not compat_bf16:
             problems.append(f"{name} is {t.type_name}, but the engine requires {form}; use --compat-bf16")
-        todo.append((name, g, t, mm, p, native))
+        todo.append((name, g, t, mm, p, native, qwen4_exact))
     # refused before anything is written: the previous pack stays as it was
     if problems:
         for m in problems[:8]:
@@ -301,7 +350,7 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
     served = 0
     converted, records = [], []
     with open(out / "dense.bin.tmp", "wb") as fo:
-        for name, g, t, mm, p, native in todo:
+        for name, g, t, mm, p, native, qwen4_exact in todo:
             ne0 = int(t.shape[0])
             ne1 = int(t.shape[1]) if len(t.shape) > 1 else 0
             if native:
@@ -310,7 +359,9 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
                 continue
             raw = tensor_bytes(mm, g, t)
             try:
-                got = convert(name, t.type_name, raw, compat_bf16)
+                # The original router values are representable in BF16. Refuse any rounding on this path.
+                compat = compat_bf16 and not (n_layers is not None and form_of(name) == "BF16")
+                got = (KIND[t.type_name], raw.tobytes(), raw.nbytes, None) if qwen4_exact else convert(name, t.type_name, raw, compat)
             except ValueError as e:
                 got = str(e)
             if isinstance(got, str):
@@ -434,9 +485,13 @@ def expert_layout(model: Model, src: pathlib.Path):
     another's (per-role data_start as in #255, gopinath87607)."""
     T = {n: w[1] for n, w in model.where.items()}
     exps = [n for n in T if n.startswith("blk.") and n.endswith("_exps.weight")]
+    n_layers = qwen4_trunk_layers(model.files[0].metadata)
+    if n_layers is not None:
+        exps = [n for n in exps if int(n.split(".")[1]) < n_layers]
     if not exps:
         return "the model has no expert tensors (blk.N.ffn_{gate,up,down}_exps.weight)"
-    n_layers = 1 + max(int(n.split(".")[1]) for n in exps)
+    if n_layers is None:
+        n_layers = 1 + max(int(n.split(".")[1]) for n in exps)
     n_expert = int(T["blk.0.ffn_gate_inp.weight"].shape[1])   # router rows = experts kept (pruned models ship < 512)
     if any(int(T["blk.%d.ffn_gate_inp.weight" % l].shape[1]) != n_expert for l in range(n_layers)):
         return "the routers disagree on the expert count; a per-layer pruned model cannot be packed"

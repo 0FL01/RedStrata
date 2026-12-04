@@ -36,6 +36,22 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** use the unchanged shards, RedStrata W1 and forced replay for the first W2; instrument real PP/TG before reopening MI50's rejected staging, CPU refinement or placement work. No external runtime or comparison is in scope.
 - **Evidence:** [real intake and checkpoint](2026-12-04-qwen4-gfx1031.md#current-state), [donor qualifications and native state contract](qwen4-gfx1031/recon.md).
 
+### H-qwen4-ple-io — real 128-wide shard, isolated 4K gather
+
+- **Verdict:** both paths return the same rows; no inference default selected.
+- **Conditions:** Phoenix Ryzen 5700X, original 10.73 GiB IQ4_NL shard, fixed 4,096 source-code IDs, 32,768 Direct row slots, unlocked mmap, D-M-M-D, no cache flush.
+- **Result:** Direct 219–303 ms on new handles, 38–41 ms on immediate repeats. mmap 101–374 ms on new handles, 54–56 ms on repeats. No major faults; 31–33K minor faults on mmap's opening passes. All output rows bit-identical.
+- **Revisit:** do not call the opening passes cold; measure E2E and page pressure with live expert residency and real prompts before picking an I/O mode. No full-table pinning.
+- **Evidence:** [conditions and artifact names](qwen4-gfx1031/intake.md#isolated-ple-gather).
+
+### H-qwen4-target-w2 — resident table alone does not give a serial oracle
+
+- **Verdict:** default mixed placement failed the short forced-reject ID check; stronger placement control passed it. Native MTP not active.
+- **Conditions:** gfx1031, original UD-IQ3_S trunk, 4,096 context capacity, short arithmetic prompt, 3,455 filled slots, greedy, adaptive swaps off.
+- **Result:** default PCIe share 0.55: forced accept matched W1, corrupt replay first differed at output index 14. With `--pcie-frac 0` and `STRATA_IQ_MT_MIN=1`, W1, W2 accept (9/9) and W2 reject (0/17) gave identical 18 IDs through EOS. The joint change does not isolate a single cause.
+- **Revisit:** use the controlled path for native W2 bring-up; require live target/draft state at a rejected QSA pool completion, not just the short IDs. Reopen mixed misses once the fixed-placement state check passes.
+- **Evidence:** [forced accept/reject check](qwen4-gfx1031/intake.md#target-only-w2-acceptreject-check).
+
 ## LoopCD handoff — prepared research, not a started implementation goal
 
 ### H-loopcd-hidden — a local task signal, not a qualified warm policy

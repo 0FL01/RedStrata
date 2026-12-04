@@ -374,8 +374,9 @@ if (!native_bf16_projections) f32_to_bf16_bulk(x, b.x_bf16, g.n_embd, stream);
 project_bf16(x, b.x_bf16, (const uint16_t*) w_router->data, b.logits, g.n_embd, g.n_expert, true, stream);
 // ---- routing: softmax over ALL experts, stable descending argsort with ties by index, gather, renormalise
 // the native fused router is canonical-512x10 only; anything else takes the generic top-k kernel
-if (native_router_enabled() && g.n_expert == 512 && k == 10) {
-    try { native_router_top10(b.logits, b.ids, b.weights, stream); }
+if (native_router_enabled() && ((g.n_expert == 512 && k == 10) ||
+                               (g.n_mtp_layers && g.n_expert == 256 && k == 8))) {
+    try { native_router_topk(b.logits, b.ids, b.weights, (int) g.n_expert, (int) k, 1, stream); }
     catch (const std::exception& error) { err = v.name("router") + ": " + error.what(); return false; }
 } else router_top10(b.logits, 1, (int) g.n_expert, (int) k, b.ids, b.weights, stream);
 // ---- THE DOORBELL, AND IT IS THE WHOLE POINT OF THE PROTOCOL.  The routed experts' INPUT (`x`) and the
@@ -1305,12 +1306,20 @@ bool lm_head_mix(const WeightTable& tables, const ModelGeometry& g, const BlockB
         err = "lm_head: an output_hc_* weight is missing";
         return false;
     }
+    const strata::kernels::GrShapes gs{g.n_embd, g.hc, g.hc_lr};
+    if (wd->native_data || wu->native_data) {
+        try {
+            strata::kernels::gr_read_quantized(bb.R, (const float*) wn->data, {wd->native_data, wd->native_type},
+                                             {wu->native_data, wu->native_type}, {}, RMS_EPS, gs, bb.gr,
+                                             wd->native_q8_1, bb.mixed, bb.inject, stream);
+        } catch (const std::exception& e) { err = std::string("lm_head: ") + e.what(); return false; }
+        return true;
+    }
     if (wn->kind != WeightKind::F32 || wd->kind != WeightKind::Bf16InF32 ||
         wu->kind != WeightKind::Bf16InF32) {
         err = "lm_head: the output_hc_* weights have the wrong engine forms";
         return false;
     }
-    const strata::kernels::GrShapes gs{g.n_embd, g.hc, g.hc_lr};
     strata::kernels::gr_read(bb.R, (const float*) wn->data, (const uint16_t*) wd->data,
                             (const uint16_t*) wu->data, nullptr, RMS_EPS, gs, bb.gr,
                             bb.mixed, bb.inject, stream);

@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -29,9 +30,16 @@ namespace strata::core {
 /// Fills `g` (and `top_k`, the experts per token) from the metadata shard `meta`.  False with `err` when the
 /// architecture guard refuses the file or a key has an impossible value.
 inline bool geometry_from_gguf(const strata::GgufFile& meta, ModelGeometry& g, int64_t& top_k, std::string& err) {
+    const strata::ModelFamily family = strata::model_family(meta);
+    if (family == strata::ModelFamily::Qwen4Exp) {
+        err = strata::read_geometry(meta, g);
+        if (err.empty()) err = strata::geometry_unsupported(g);
+        if (!err.empty()) return false;
+        top_k = g.n_expert_used;
+        return true;
+    }
     err = strata::check_architecture(meta);
     if (!err.empty()) return false;
-    const strata::ModelFamily family = strata::model_family(meta);
     const std::string p = std::string(strata::model_family_arch(family)) + ".";
     g = ModelGeometry{};
     g.family = family;
@@ -97,7 +105,7 @@ inline bool geometry_from_gguf(const strata::GgufFile& meta, ModelGeometry& g, i
 /// defaults, Flash-Next's), as "<what> is <got>, this engine's kernels are built for <want>"; empty when none.
 /// n_expert and top-k are run-time sizes (the Coder ships 256 experts) and n_vocab is the embedding's business.
 inline std::string compiled_geometry_mismatch(const ModelGeometry& g) {
-    const ModelGeometry c;
+    const ModelGeometry& c = kCompiledGeometry;
     if (g.family != c.family)
         return std::string("the model is ") + strata::model_family_title(g.family) + ", this engine's kernels are built "
                "for " + strata::model_family_title(c.family);
@@ -124,7 +132,6 @@ inline std::string compiled_geometry_mismatch(const ModelGeometry& g) {
         {"hyper_connection.low_rank", g.hc_lr, c.hc_lr},
         {"expert_feed_forward_length", g.n_ff, c.n_ff},
         {"expert_shared_feed_forward_length", g.n_ff_shexp, c.n_ff_shexp},
-        {"the in-file MTP layers", g.n_mtp_layers, c.n_mtp_layers},
     };
     for (const F& f : fields)
         if (f.got != f.want) {
@@ -199,7 +206,7 @@ inline std::vector<TensorWant> layer_tensors(const ModelGeometry& g, int64_t lay
         add("attn_output.weight", {g.n_head * g.head_dim, N});
         add("attn_q_norm.weight", {g.head_dim});
         add("attn_k_norm.weight", {g.head_dim});
-        if (g.has_indexer() && kind == LayerKind::Attention) {
+        if (g.has_indexer()) {
             // `q_proj` is the QUERY count, `k_proj` the KEY width (round 194: they are different numbers)
             add("indexer.q_proj.weight", {N, g.idx_q_heads * g.idx_key_dim});
             add("indexer.k_proj.weight", {N, g.idx_key_dim});
@@ -211,8 +218,15 @@ inline std::vector<TensorWant> layer_tensors(const ModelGeometry& g, int64_t lay
         // the GGUF-native MTP block: eh_proj over concat(enorm(embedding), hnorm(hidden))
         add("nextn.eh_proj.weight", {2 * N, N});
         add("nextn.enorm.weight", {N});
-        add("nextn.hnorm.weight", {N});
-        add("nextn.shared_head_norm.weight", {N});
+        if (g.has_hyper_connections()) {
+            add("nextn.hnorm.weight", {g.hc_dim()});
+            add("nextn.hc_head_norm.weight", {g.hc_dim()});
+            add("nextn.hc_head_down.weight", {g.hc_dim(), g.hc_lr});
+            add("nextn.hc_head_up.weight", {g.hc_lr, g.hc_dim()});
+        } else {
+            add("nextn.hnorm.weight", {N});
+            add("nextn.shared_head_norm.weight", {N});
+        }
     }
     return t;
 }
@@ -239,12 +253,34 @@ inline bool layout_table_complete(const ModelGeometry& g) { return g.family == s
 /// Checks the model `m` (all shards) against the layout table of `g`.  `checked` counts the tensors found.
 inline bool check_gguf_layout(const strata::GgufModel& m, const ModelGeometry& g, std::string& err,
                               size_t* checked = nullptr) {
+    std::map<std::string, std::pair<strata::TensorInfo, size_t>> views;
+    if (g.family == strata::ModelFamily::Qwen4Exp && g.n_mtp_layers != 0) {
+        try {
+            for (size_t s = 0; s < m.size(); ++s) {
+                for (const auto& t : m.shard(s).tensors()) {
+                    auto parts = strata::qwen4_split_rows(t, g);
+                    if (!parts.empty() && !m.in_bounds(t, s)) { err = "truncated fused matrix " + t.name; return false; }
+                    for (auto& part : parts) {
+                        const std::string name = part.name;
+                        if (m.find(name) || !views.emplace(name, std::make_pair(std::move(part), s)).second) {
+                            err = "duplicate logical matrix " + name;
+                            return false;
+                        }
+                    }
+                }
+            }
+        } catch (const std::exception& e) { err = e.what(); return false; }
+    }
     std::set<std::string> named;
     size_t n = 0;
     auto check = [&](const std::string& name, const std::vector<int64_t>& shape) {
         named.insert(name);
         size_t s = 0;
         const strata::TensorInfo* t = m.find(name, &s);
+        if (!t && !views.empty()) {
+            const auto v = views.find(name);
+            if (v != views.end()) { t = &v->second.first; s = v->second.second; }
+        }
         if (!t) {
             err = "missing " + name;
             return false;
