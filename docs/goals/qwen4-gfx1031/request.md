@@ -98,3 +98,13 @@ Latest scope override (supersedes the previous external reference instructions):
 > выкинуть нахуй из scope, использвании llama.cpp
 >
 > немедленно и актуализация планов и продолжай
+
+## Follow-up: KV storage and engram I/O
+
+> Вноси правки в план работ
+>
+> KV должен в Q8_0 работать (int8)
+>
+> а engram, читать с диска, в ОЗУ его полностью не загружать
+>
+> и продолжить

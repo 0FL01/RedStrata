@@ -61,6 +61,11 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** establish live-state and serving parity; then measure batched draft append and the expert GEMM/dequant path at 4K/32K. Do not extrapolate 11/12 acceptance or cold TTFT to agent workloads.
 - **Evidence:** [first native W2 runtime](qwen4-gfx1031/intake.md#native-nextn-w2-first-runtime).
 
+### H-qwen4-q8-ssd — current qualification requires Q8_0 KV and bounded SSD engram reads
+
+- **Boundary:** the operator requires Q8_0 for both trunk/draft K/V and disk reads from the original engram shard, without loading the complete table into RAM. Prior FP16/mmap timings remain historical only.
+- **Starting point:** inherited `--kv int8` uses 64 codes per FP16 scale. It is not the 32-code Q8_0 layout. Use the existing direct reader and measure its bounded cache/SSD traffic rather than adding another in-memory table.
+
 ## LoopCD handoff — prepared research, not a started implementation goal
 
 ### H-loopcd-hidden — a local task signal, not a qualified warm policy
