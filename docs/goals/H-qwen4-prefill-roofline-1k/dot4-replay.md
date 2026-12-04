@@ -63,6 +63,31 @@ replacement. Resolve the stall before a repeat; the historical [KFD pressure inv
 is a lead, not attribution of this outlier. The earlier product wins excluded indexed source
 access, so a separate indexed-vs-contiguous replay remains necessary even if the stall is external.
 
+### KFD/HIP attribution replay
+
+All three 64K T512 serving arms completed on the same RX 6700 XT and binary, with the same
+2,303 resident slots, 261 lent slots, 850,390 copies, 36 generated IDs, W2 16/18, live hashes
+and v2 SAVE bytes (`c214e7f8…`). DOT4 still dispatched on only the 24 original IQ MMQ layers.
+The third arm sets `GPU_PINNED_MIN_XFER_SIZE=1048576` and `HSA_USERPTR_FOR_PAGED_MEM=0`
+before HIP initialization; the watchdog and guard thresholds were unchanged.
+
+| Diagnostic arm | PP tok/s | USERPTR allocations (process lifetime) | KFD SVM / USERPTR evictions in request | KFD restore retries | Longest in-request HIP wait / overlapped eviction |
+|---|---:|---:|---:|---:|---:|
+| Pinned MMQ, stock memory policy | 241.90 | 148 (535 MB) | 108 / 104 | 408 | 1,926 / 1,869 ms |
+| IQ DOT4, stock memory policy | 246.72 | 145 (534 MB) | 114 / 122 | 519 | 2,860 / 2,503 ms |
+| IQ DOT4, reclaim mitigation | 263.40 | 0 | 80 / 0 | 202 | 1,194 / 1,136 ms |
+
+KFD emits boot-time timestamps, HIP waits and protocol use monotonic. The single suspend on this
+boot preceded the series; the measured offset was **23,995 s**. Correcting it exposes queue
+eviction/restore overlap in **both** stock compute backends. Process VmSwap was zero at the
+250 ms samples in all three reruns, unlike the earlier abort. System PSI, swap and major-fault
+counters were still active; the mitigation does not prevent SVM evictions. The historical 60 s
+watchdog did not recur, so its specific trigger remains unknown. Traced, serial, unrepeated PP
+under changing reclaim pressure is not a DOT4 or runtime-policy speed qualification. A fair
+compute retry would use the same host-memory policy in both arms, without the interposers.
+
+Receipt: `p2-dot4-kfd/{report.txt,*/{clock.jsonl,pressure.jsonl,engine.log,result.json,guard}}`.
+
 ## Q4_K/Q5_K affine correction isolated from dispatch
 
 Guarded gfx1031 replay, same original weight bytes, captured activations, grouping and DOT4

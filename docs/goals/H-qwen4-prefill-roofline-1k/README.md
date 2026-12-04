@@ -87,9 +87,11 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   All 36 IDs, live hashes and SAVE bytes match *within each lane*. Combined MMQ remains
   approximate against production. The bank-off control prices retention, not pure traversal:
   this prototype repeats setup and fences, and lacks PLE lookahead. Exact span 2,048 was slower.
-- The IQ-only DOT4 64K arm did not complete (watchdog after 54,784 cells); no E2E claim.
-  Instrument KFD events, HIP waits and process/system pressure before assigning a cause.
-  Independently price the compact ragged worklist with unchanged K accumulation.
+- The first IQ-only DOT4 64K arm stopped at the watchdog, but all subsequent KFD/HIP diagnostic
+  arms completed with identical IDs and state. Long waits overlap queue evictions on both
+  products; reclaim mitigation removes USERPTR and leaves SVM evictions. It does not explain
+  the old unreproduced stall or establish a clean speed delta. Independently price the compact
+  ragged worklist with unchanged K accumulation.
 - The next private scheduler is a single `run_impl` submission loop with one QSA step upload
   per span, restored PLE read-ahead, and a compute-to-copy bank release event at each layer/span
   boundary. Run the same engagement/byte smoke before measuring it at 64K; the slice numbers
