@@ -88,6 +88,25 @@ compute retry would use the same host-memory policy in both arms, without the in
 
 Receipt: `p2-dot4-kfd/{report.txt,*/{clock.jsonl,pressure.jsonl,engine.log,result.json,guard}}`.
 
+### Reclaim policy on the deployed ELF, cold 64K ABBA
+
+Production `96e246b9` binary (SHA `265a2078…`) on the RX 6700 XT, untraced, cold 64K, order
+stock → mitigation → mitigation → stock. The mitigation is the same pre-HIP environment as
+above (`GPU_PINNED_MIN_XFER_SIZE=1048576 HSA_USERPTR_FOR_PAGED_MEM=0`). The guard and watchdog
+were unchanged and the guard did not stop.
+
+| Arm | PP tok/s |
+|---|---:|
+| Stock | 283.31 |
+| Mitigation | 283.37 |
+| Mitigation, repeat | 280.40 |
+| Stock, repeat | 284.06 |
+
+All four arms make 850,390 copies and produce the same 36 IDs, W2 16/18, live hashes and v2 SAVE bytes
+(`c214e7f8…`). The policy is exact on this tape and gives no throughput gain (stock mean
+283.69, mitigation 281.89). Keep it as a stability option only if a stall recurs; do not
+claim speed from it. Receipt: `p0-reclaim-qualification/{pair.json,worker.sha256,guard}`.
+
 ## Q4_K/Q5_K affine correction isolated from dispatch
 
 Guarded gfx1031 replay, same original weight bytes, captured activations, grouping and DOT4

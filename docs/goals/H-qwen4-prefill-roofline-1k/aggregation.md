@@ -114,6 +114,35 @@ staging ring and group scratch, then applies stock combine and HC write twice at
 uses the original path. Its smoke uses the same no-bank traversal in both arms. Engine parity
 and scheduling wall are not inferred from the resident leaf.
 
+### Layer-8 engine proof on gfx1031
+
+RX 6700 XT `gfx1031`, ROCm 7.13 SDK of the `96e246b9` deployment, original split UD-IQ3_S,
+Q8_0 KV, direct SSD Engram, native W2, 200,000 cells, `--prompt-cache-every 0`. Both arms run
+the same private build and the same layer-major span-1,024 traversal with bank off
+(`STRATA_ROOFLINE_RETAIN_MIB=0`) and stock J chooser and combine; only
+`STRATA_ROOFLINE_AGGREGATE` differs. Guard: no stop, only the historical boot-time page faults.
+
+- **Smoke, 1,029 input IDs** (one merged span plus a 4-row stock tail): the first layer-8
+  span drops **292→168** copies, exactly as the route tape predicted (124 copies, 180.8 MB).
+  The scheduler's dispatch log, group count, peak group rows (2,178) and resident/DMA split
+  match a host recomputation from the control's captured routes. The 8 IDs, W2 counts, live
+  hashes, placement (2,303 slots, 261 lent) and v2 SAVE bytes (`b7b4397c…`) match. In the merge
+  arm, STOP during a 3,067-ID prompt cancels it and the following SAVE is refused with no
+  file left behind; RESTORE of the control session then re-SAVEs to identical bytes.
+- **64K, 65,536 input IDs, one pass per arm:** all 36 IDs, W2 16/18, live hashes, placement and
+  v2 SAVE bytes match control. Layer 8 runs 63 merged spans and a 1,023-row stock tail.
+  Copies **850,390→841,543** (−8,847, **12.90 GB** H2D). PP **284.79→286.15 tok/s**
+  (230.12→229.03 s). With one of 40 layers merged, this pair is within noise; it is a parity
+  result, not a speed result.
+
+The prototype's merged path stages each group's misses and waits for them before the
+products, with no cross-group or cross-layer lookahead, and still did not lose time on layer 8.
+Next: the same proof on all original IQ MMQ layers except the last (`STRATA_ROOFLINE_AGG_LAYERS=all`,
+23 layers: 0–15 and 32–38). Layer 39 is excluded because its deferred first-microbatch write
+would land after the chunk outputs read that residual. That build compiles but has not run
+on the GPU. Receipts: `p1-aggregate-engine-{smoke,64k}/{case/results.json,guard}`; the
+prototype diff is kept locally as `aggregate-engine-all-layers.patch`.
+
 ## Ragged worklist, independently measured
 
 Wave32 compact dispatch kept the original K tile body and actual J choice. After fixing a host

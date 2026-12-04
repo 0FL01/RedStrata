@@ -107,5 +107,12 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   Use 64 MiB total Dm for the one-layer 1,024 engine proof and the stock router-K combine, then
   consider a bounded ordered pool for larger spans. Qualify reclaim policy independently on
   the deployed ELF; run NextN and dense arithmetic leaves independently.
+- [Layer-8 engine proof](aggregation.md#layer-8-engine-proof-on-gfx1031): merging two T512
+  microbatches into one expert-major span inside the engine is exact at 64K (36 IDs, W2, live
+  hashes, v2 SAVE) and removes 8,847 copies (12.90 GB); PP 284.79→286.15 tok/s on one pair,
+  inside noise. STOP, refused SAVE and RESTORE pass in the smoke. Next: the all-IQ-layer build
+  (23 layers, compiled, not run), then same-build 64K A/B, then the fast combined lane separately.
+- [Reclaim policy ABBA](dot4-replay.md#reclaim-policy-on-the-deployed-elf-cold-64k-abba): exact
+  on the deployed ELF, no throughput gain (stock 283.31/284.06, mitigation 283.37/280.40 tok/s).
 - No production path has been replaced yet. Preserve the active `96e246b9` binary and only
   publish a replacement after the corresponding full-model state and quality gates pass.
