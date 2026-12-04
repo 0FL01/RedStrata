@@ -35,6 +35,11 @@ bank simply to retain weights for the same layer's subsequent smaller products.
    T512 MMQ in the original slot, then separately permits the pin's J chooser. The layer-16
    leaf uses pinned MMQ on those captured inputs, not the production FP16/FP32 fallback. Its
    first capture is on production routes; the follow-up captures combined-lane ranks and inputs.
+   Offline review fixed the packed-gather arguments and split the controls: rectangular T512
+   J32 vs rectangular merged J32, ragged vs rectangular at the same span and J32, then the auto
+   J chooser vs fixed J32 at the same layout. Archived `Context::run` remains the bit oracle.
+   The test separately checks activation bytes against original T512 `quantize_scatter`.
+   The corrected gfx1031 probe builds offline; no GPU parity or timings yet.
 3. Keep GU/H and associated quantized/group buffers bounded, independent of span. The first
    replay caps them at 4,096 routed rows; its full FP32 contribution buffer is shared with the
    correctness oracle, not a proposal to allocate full-span GU/H in the engine. Without ordered
@@ -42,6 +47,10 @@ bank simply to retain weights for the same layer's subsequent smaller products.
    over a T512 slab, but it is still real storage. A rank-aware lifetime simulation of the actual
    router order will price how many non-prefix contributions remain pending before the unchanged
    K-order reduction; do not infer this from counts or replace FP32 partials with low precision.
+   Applying this exact group cut to the full 64K combined routes changes 0/0/4/280 span-layer
+   groupings at span 512/1,024/2,048/4,096 and rejects none. At 8,192, **89 span-layer pairs**
+   contain **131** individually oversized experts (max **7,180** rows), requiring a bounded
+   split or another plan. Union traffic at 8,192 remains a payload bound, not a launch plan.
 4. Choose spans only after exact-output checks and guarded GPU timings, then measure copies and
    whole-model wall on the 64K tape with separate exact and fast arithmetic controls. Out-of-order
    layer progress must not publish a reusable prefix. Validate STOP, cross-arm SAVE/RESTORE,
@@ -82,7 +91,10 @@ behavior. Do not copy GSU1 order to GSU3, which uses three rotated K16 partials 
 First bit-check the ordered FMA against **two full-K output tiles of the original full shape**,
 then fuse weight decode without changing the order. Treat hardware DOT2 as a separate arm;
 its offline pair-sum models do not match sequential FMA, and the instruction has not run here.
-The disassemblies and CPU replay are under `dense-dot2-probe/`.
+The disassemblies and CPU replay are under `dense-dot2-probe/`. `compile-order-offline.sh`
+also compiles and disassembles the two-output-tile discriminator (`order.cu`), which emits
+the intended `v_fma_mix_f32` and `v_dot2_f32_f16` arms. The admission comparison and the
+single-accumulator rounding witness remain unrun on the device.
 
 ## Independent NextN projection replay
 
