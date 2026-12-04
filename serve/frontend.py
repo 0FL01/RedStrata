@@ -69,6 +69,8 @@ class ChatTemplate:
         env.globals["raise_exception"] = raise_exception
         self.source = Path(path).read_text(encoding="utf-8")
         self.inkling = all(tag in self.source for tag in (INKLING_MODEL, INKLING_THINK, INKLING_INVOKE))
+        self.qwen4 = ("Supported efforts are xhigh, high, low and off." in self.source and
+                      "Do not reorder media independently of the processor" in self.source)
         # transformers' {% generation %} (LFM2's template) marks the assistant's text for training; here it is a
         # block that always renders
         source = re.sub(r"({%-?\s*)endgeneration(\s*-?%})", r"\1endif\2", self.source)
@@ -171,7 +173,7 @@ EFFORT = {"none": None, "off": None, "minimal": None, "disabled": None, "false":
           "low": "low", "medium": "medium", "high": "xhigh", "xhigh": "xhigh", "max": "xhigh", "maximum": "xhigh"}
 
 
-def effort_kwargs(value) -> dict:
+def effort_kwargs(value, *, qwen4: bool = False) -> dict:
     """A reasoning effort as given by a client -> the template's kwargs.  Unknown values are a 400, not a crash."""
     if value is None or value == "":
         return {}
@@ -180,7 +182,7 @@ def effort_kwargs(value) -> dict:
     key = str(value).strip().lower()
     if key not in EFFORT:
         raise ValueError(f"unknown reasoning effort {value!r}: use none, low, medium or high")
-    level = EFFORT[key]
+    level = "high" if qwen4 and key in ("medium", "high") else EFFORT[key]
     return {"enable_thinking": False} if level is None else {"reasoning_effort": level}
 
 
@@ -598,7 +600,7 @@ def tool_arguments(raw) -> dict:
     return {"arguments": json.dumps(raw, ensure_ascii=False)}
 
 
-def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
+def openai_to_messages(req: dict, *, qwen4: bool = False) -> tuple[list[dict], list[dict] | None, dict]:
     """OpenAI Chat Completions -> (template messages, template tools, template kwargs)."""
     messages = []
     for i, m in enumerate(_object_list(req.get("messages"), "messages")):
@@ -631,18 +633,20 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
     reasoning = req.get("reasoning") if isinstance(req.get("reasoning"), dict) else {}
     given = req.get("reasoning_effort")
     # `false` is a level (thinking off, effort_kwargs): an `or` between the two fields dropped it
-    kwargs.update(effort_kwargs(given if given is not None and given != "" else reasoning.get("effort")))
+    kwargs.update(effort_kwargs(given if given is not None and given != "" else reasoning.get("effort"), qwen4=qwen4))
     # the vLLM / llama.cpp convention: {"chat_template_kwargs": {"enable_thinking": false, "reasoning_effort": "low"}}
     ctk = req.get("chat_template_kwargs") or {}
     for k, v in ctk.items():
         if k == "enable_thinking" and not v:
             kwargs = {"enable_thinking": False}
         elif k == "reasoning_effort" and "enable_thinking" not in kwargs:
-            kwargs.update(effort_kwargs(v))
+            kwargs.update(effort_kwargs(v, qwen4=qwen4))
     # #25: earlier turns keep their thinking (Qwen3.6's template), as llama.cpp's --chat-template-kwargs passes it
     if isinstance(ctk.get("preserve_thinking"), bool):
         kwargs["preserve_thinking"] = ctk["preserve_thinking"]
-    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages))), tools, kwargs
+    messages = _env_to_user(_late_system_to_user(messages))
+    # Qwen4's own template resolves text-only tool results and preserves runs that contain media.
+    return (messages if qwen4 else _answers_in_call_order(messages)), tools, kwargs
 
 
 BILLING_HEADER = "x-anthropic-billing-header:"
@@ -674,7 +678,8 @@ def pin_billing_stamp(system: str) -> str:
     return "".join(s)
 
 
-def anthropic_to_messages(req: dict, think_unasked: bool = True) -> tuple[list[dict], list[dict] | None, dict]:
+def anthropic_to_messages(req: dict, think_unasked: bool = True, *,
+                          qwen4: bool = False) -> tuple[list[dict], list[dict] | None, dict]:
     """Anthropic Messages -> (template messages, template tools, template kwargs).  `think_unasked`: a request
     without "thinking", an effort or a budget gets the template's default (it thinks), as through 0.1.31; False
     renders a request without "thinking" or a budget without thinking, whatever its effort (#278, the config's
@@ -744,10 +749,13 @@ def anthropic_to_messages(req: dict, think_unasked: bool = True) -> tuple[list[d
         # reasoning_budget_tokens (#123) asks for thinking, so it thinks as before.
         kwargs["enable_thinking"] = False
     elif effort:
-        kwargs.update(effort_kwargs(effort))
+        kwargs.update(effort_kwargs(effort, qwen4=qwen4))
     elif isinstance(thinking, dict) and thinking.get("budget_tokens"):
         kwargs.update(budget_effort(thinking["budget_tokens"]))
-    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages))), tools, kwargs
+        if qwen4 and kwargs.get("reasoning_effort") == "medium":
+            kwargs["reasoning_effort"] = "high"
+    messages = _env_to_user(_late_system_to_user(messages))
+    return (messages if qwen4 else _answers_in_call_order(messages)), tools, kwargs
 
 
 # ------------------------------------------------------------------------------------------------ output parser

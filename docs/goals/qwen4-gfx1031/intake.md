@@ -114,3 +114,23 @@ do not sum them as a critical path. Driver hit rate was **2,868/8,320**. The pre
 884 ms of serial draft K/V ingest. Expert GEMM and dequantization were still the largest prefill phases
 (29% gate/up, 13% dequant, 8.9% down); reducing draft cost alone cannot meet a prompt target. For a cold
 short-answer task the decode gain did not make up the slower prompt. Evidence: `run/native-nextn-4k/`.
+
+## 32K W1/W2 at matched draft residency
+
+One guarded pair on Phoenix with 32,768 input IDs (code plus arithmetic), 36,864 capacity, `--prefill 512`,
+the same FP16 K/V, fixed 3,455-slot cache and CPU miss path as the 4K series. Both arms maintained native
+draft state. The preceding 4K W2 leg on the updated build matched the earlier 25 IDs. The 32K legs
+matched all **36 greedy IDs** through EOS and gave **323**.
+
+| Arm | PP tok/s | TG tok/s | TTFT | Window p50/p90 | Kept/window | Drafts kept/offered |
+|---|---:|---:|---:|---:|---:|---:|
+| W1, draft state maintained | 270.05 | 38.03 | 121.50 s | 25.50 / 26.80 ms | 1.00 | 0/0 |
+| Native W2 | 269.90 | 44.40 | 121.57 s | 40.15 / 43.34 ms | 1.80 | 16/18 |
+
+W2: 19 proposal calls (42.0 ms total); 12.1 ms append/seal; 4,091/12,160 resident expert lookups.
+The draft uses 545.94 MiB, total sampled minimum free GPU memory across the series was 2,266 MiB, and
+the W2 process peaked at 16.03 GiB RSS (96 major faults, no process swaps). System-wide memory PSI full
+increased 2.58 s across the entire series, not a per-arm measurement. W2 prompt callback used 6.94 s;
+GPU timeline phases include 28.6% expert gate/up GEMM, 13.3% dequantization, 8.7% expert down GEMM and
+1.1% QSA selection. No cold disk cache was imposed. These measurements do not establish warm agent
+latency or a budget for 128K+. Evidence: `run/native-nextn-32k/{guard,time-*.txt,verify-*.log,pressure-*.txt}`.

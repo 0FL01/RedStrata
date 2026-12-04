@@ -22,6 +22,9 @@ Point the existing server configuration's `vision` section at the executable scr
 ```
 
 Use the tokenizer directory with `chat_template.jinja` exported by `tools/iq_pack.py` from that same model.
+For this template, the API keeps its `high` and `xhigh` distinct, maps `medium` to `high` (the template has
+no medium), and lets the template order text-only tool results while preserving the original order of
+image-bearing tool results. The same template is used by Chat Completions, Messages and Responses.
 Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the vision section adds
 `--vision` to engine args. Keep `--native-mtp` out of this server config until its transactional state is
 supported there. You can run the worker directly with `ENC image.png output.sve` and `QUIT` on stdin.

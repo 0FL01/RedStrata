@@ -6671,7 +6671,7 @@ def make_handler(svc: Service):
         def _openai(self, req):
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
-            messages, tools, kw = openai_to_messages(req)
+            messages, tools, kw = openai_to_messages(req, qwen4=svc.template.qwen4)
             self._no_local_images(messages)
             no_tools = tool_choice_of(req.get("tool_choice"))[0] == "none"
             if no_tools:                                              # as the Responses route: no tools are offered
@@ -6848,7 +6848,7 @@ def make_handler(svc: Service):
         def _responses_prepare(self, req, cancel=None):
             responses_api.check_request(req)
             inkling = svc.call_format == "inkling"
-            messages = responses_api.input_messages(req, keep_tool_ids=inkling)
+            messages = responses_api.input_messages(req, keep_tool_ids=inkling, qwen4=svc.template.qwen4)
             tools, names, skipped = responses_api.request_tools(req)
             no_tools = False
             if inkling:
@@ -6859,7 +6859,7 @@ def make_handler(svc: Service):
                 no_tools = tool_choice_of(req.get("tool_choice"))[0] == "none"
                 if no_tools:
                     tools = None
-            kw = responses_api.template_kwargs(req, {"reasoning_effort": svc.effort_default()})
+            kw = responses_api.template_kwargs(req, {"reasoning_effort": svc.effort_default()}, qwen4=svc.template.qwen4)
             try:
                 self._no_local_images(messages)              # as on the chat route: no file read for a foreign page
             except ValueError as e:
@@ -6921,7 +6921,7 @@ def make_handler(svc: Service):
             read for the same request, rendered and tokenized - the model does not run."""
             counter = svc.counter_for(req.get("model"))     # #38: another installed model's, its engine not started
             req = counter.with_shared(req, "anthropic")
-            messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked)
+            messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked, qwen4=counter.template.qwen4)
             if counter.call_format == "inkling":
                 forced_call(req.get("tool_choice"), tools, counter.call_format)
                 if tool_choice_of(req.get("tool_choice"))[0] == "none":
@@ -6933,7 +6933,7 @@ def make_handler(svc: Service):
         def _anthropic(self, req):
             svc.load()
             req = svc.with_shared(req, "anthropic")
-            messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
+            messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked, qwen4=svc.template.qwen4)
             self._no_local_images(messages)
             if tool_choice_of(req.get("tool_choice"))[0] == "none":   # Anthropic's {"type": "none"}: no tools offered
                 tools = None
