@@ -75,3 +75,10 @@ trailers, normalized with the original gamma and paired with real token embeddin
 FP32 values match; quantize+product **75.4–76.0→61.1–61.2 µs per two cells**. This prices one leaf, not
 cache append or whole-model speed. T8 buys about 7 µs/cell there; move the whole path only if that can
 pay for the extra input/KV staging and complexity. `run/prefill-p4-nextn-pack/eh-width.log`.
+
+**Writer-only budget.** Using the same float inputs for both paths, the existing grouped Q8_0 and
+indexer writes match the scalar cache codes, scales, pools, tail, dead and cursor bytes at 8, 32 and 64
+cells starting at 0 and 2,048. Inputs are slices of captured real layer activations, not projected
+draft K/V or complete draft state. At 64 cells, **495–496→86–97 µs** with the ordered index writer
+and **14–18 µs** with the parallel index writer. This excludes projections and any new scratch or
+copying; it does not qualify an end-to-end change. `run/prefill-p4-nextn-pack/kv-write.log`.

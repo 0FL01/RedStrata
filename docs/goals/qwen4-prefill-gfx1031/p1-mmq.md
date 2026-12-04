@@ -113,3 +113,12 @@ for some of the long samples. Do not select a default from these times. If this 
 the next cheapest discriminator is a fixed-512 32K pair with the full module's arithmetic unchanged,
 greedy tape parity, and context pressure unchanged. No paired expert code was integrated.
 `run/prefill-p1-f16-pair/{trial.patch,guard,hash-*,4k-*}`.
+
+**Final exact leaves.** The FP16-in/FP32-out rocBLAS solution search used original layer-24 weights and
+captured routed input rows at T1/2/4/6/8/16. The reported `-552` choice matches the baseline gate/up
+bytes for 2–4 experts per width, **133–135→67–68 µs** per expert. The down product has no similar
+gain. This is a leaf on one SDK/card; it does not qualify a solution table for service. The second
+leaf merged the IQ4_XS gate/up and Q4_K down dequant launches with the same two scratch slots. All
+16 input blobs give exact FP16 destination slabs, but dequant plus unchanged T1 GEMMs is slower:
+**218.5–218.6→221.9–222.0 µs** per expert. Do not follow up that launch merger. Results in
+`run/prefill-p2-dense/{expert-f32o-solution,iq-triple-probe}.log`.
