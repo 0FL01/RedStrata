@@ -1,0 +1,72 @@
+# Goal: Qwen4 UD-IQ3_S prefill on Phoenix RX 6700 XT
+
+Status: active
+
+Source: [operator request](qwen4-prefill-gfx1031/request.md)
+
+Last updated: 2026-12-04
+
+## Objective
+
+Improve actual Qwen4 prefill and time to a correct agent response on RX 6700 XT, then deploy the qualified
+build to the existing Phoenix user service. The [bring-up](2026-12-04-qwen4-gfx1031.md) is closed in
+`bc33e5d3`; the starting production binary is `6a5bbf49` with native W2 and 200,000 cells.
+
+## Required outcomes
+
+| Outcome | Acceptance and primary evidence | Status |
+|---|---|---|
+| R1: Reproduce and localize the original bottlenecks (source: P1–P5 and profiling request) | Profile actual routed shapes and real quantized weights, identify which dispatch and fallback ran, and use GPU microbenchmarks to justify or reject P1–P5 hypotheses in measured order. | In progress: P1 starts with per-role eligibility, realized dispatch and selected routed groups. |
+| R2: Integrate only reproducible improvements (source: GPS loop and integration request) | Guarded matched cold, warm append and real AgentOps tool-return evidence at 4K/32K/64K/128K/198K; compare same-settings greedy IDs, correct task, and actual memory and timing. For each accepted change, commit and push to RedStrata `main`, and reprofile the new baseline. Record failed trials and limits as well. | Pending |
+| R3: Deploy the final qualified build (source: final rollout request) | Existing Phoenix `strata.service` stays local and authenticated on port 8080, runs original weights with 200,000 cells, Q8_0/direct SSD PLE, native W2 and original projector at default `high`. Verify end to end including a real image with accepted native drafts, and preserve rollback. | Pending |
+
+Complete the outcomes with the smallest measurable experiment that changes the next decision. Keep this plan
+as a map of hypotheses; stop a direction when the measured cost or correctness falsifies it. Never silently
+substitute a different model, output, or engine to show a gain. Only end the goal when its outcomes are resolved
+or there is a proven blocker with a minimal unlock.
+
+## Boundaries
+
+- Original split UD-IQ3_S, embedded `blk.40`, original `mmproj-F16`, no requant/replacement. Use true Q8_0 K/V,
+  SSD direct Engram with bounded caching, native W2 and vision. No standalone external language engine.
+- Phoenix only: RX 6700 XT gfx1031 Wave32, Ryzen 5700X, 32 GB RAM, working desktop HIP. Other ROCm agent's
+  RX 780M host, files, users' dirty checkout and processes are out of scope. Use our separate worktree and
+  build/run paths. Keep Flash-Next default behavior. GPU runs use `rdna2-rnd/scripts/run_guarded.py`; maintain
+  and restart the validated service around mutually exclusive maintenance runs. `general` reviews independently,
+  at most two concurrently.
+- Envelope: native prompt expert, dense and QSA kernel dispatch, prefill scheduling/KV and draft append,
+  their actual loaders and residency consumers, minimal reproductions and validation. No new backend, weight
+  transformation or dependency/toolchain migration. Raw profiles/probes stay outside source, findings go to the ledger.
+
+## Hypothesis map (reroute on evidence)
+
+1. **P1: mixed-quant native MMQ.** Trace `src/prefill/{prefill.cpp,moe_mmq.cu}` from `fits()` and plan admission
+   to launched products. The real types are 8× (IQ3_XXS/IQ3_S), 16× (IQ3_S/IQ4_XS), 16× (IQ4_XS/Q4_K).
+   A/B the runtime `STRATA_MMQ_KQ=1` gate at fixed placement. Capture expert multiplicities and actual grouped
+   launches, then replay representative hot and staged gate/up and down shapes in kernel benchmarks. Test tile
+   costs, registers, LDS, occupancy and ISA; use donor direct resident pointers and role views only if they fit.
+2. **P2: dense RDNA2.** Screen `STRATA_DENSE_MMQ`, `STRATA_RDNA2_SGEMM`, `STRATA_HIP_PROMPT_F16` and
+   `tools/hip/tune_rocblas.cpp` on real HC/GDN shapes. Separate native MMQ, dequant/GEMM, FP32 and FP16 costs
+   and accumulation differences. Require a reproducible engine gain and compare output IDs.
+3. **P3: scheduling and memory.** Measure chunk size from 512, expert multiplicities, ring depth, copying/compute
+   overlap, reuse and resident-direct execution. Price removing duplicated CPU/GPU weights against stalls and
+   residency hit rates before spending any reclaimed memory.
+4. **P4: cached prompt draft ingestion.** Compare grouped writes to serial NextN append using the same residual
+   and ID tape; audit the parked `run/chunk-append-fp16-unqualified.patch`. Preserve Q8_0 codes/scales,
+   pools/tail, position and pending target residual, including vision and chunk boundaries.
+5. **P5: long QSA.** Reprofile once the larger costs move. Try GCN's exact long scorer, tiled FP32 or TopK
+   only at measured shapes that justify it; require same selection and greedy IDs on gfx1031.
+
+## Current checkpoint
+
+- **Closes:** a first falsifiable P1 dispatch/cost screen (R1). Start from the deployed binary, real weights and
+  recorded placement, with only `STRATA_MMQ_KQ` changed. Observe per-layer/role fallback reasons, routed group
+  sizes, PP and output IDs. If the flag does not change dispatched work, do not benchmark other knobs blindly:
+  trace the next rejected admission condition; if IDs diverge, isolate its arithmetic before any rollout.
+- **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
+  capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
+  5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
+  expert GEMM/dequant combined, 5.0% QSA select, 42.47 s callback. These are not optimization results.
+- **Donors fetched by SSH:** Strata `781d7d55`, GCNStrata `aa2da68d`, MI50 `185c1440`. The [initial RECON](qwen4-gfx1031/recon.md)
+  already covers the earlier MI50 ledger and relevant negative results. Re-read only the relevant technique
+  and new evidence for P1 before porting it.
