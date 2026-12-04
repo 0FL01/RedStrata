@@ -5338,7 +5338,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (native_live_prefix)
-            std::fprintf(stderr, "strata generate: native MTP reuses only the complete live prefix; no checkpoint rewind or SAVE/RESTORE\n");
+            std::fprintf(stderr, "strata generate: native MTP reuses and saves only the complete live prefix; no checkpoint rewind\n");
         const auto start = Clock::now();
         if (!native_nextn.load(o.native_shards, g, wt, native_head, ss.qsa_states[ss.qsa_primary()], err)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
@@ -8949,6 +8949,12 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}, {"vision", o.vision}};
+#if defined(STRATA_NATIVE_NEXTN)
+                if (o.native_mtp) {
+                    c.switches.emplace_back("indexed_native_nextn", 1);
+                    c.switches.emplace_back("nextn_rope_table", strata::kernels::rope_table_for(rope_cfg).cos != nullptr);
+                }
+#endif
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;
@@ -11549,16 +11555,16 @@ int main(int argc, char** argv) {
                 };
                 strata::core::progress_at(save ? "saving a session" : "restoring a session");
                 if (path.empty()) { refuse("missing path"); continue; }
-                if (o.native_mtp) { refuse("session files do not yet support native MTP"); continue; }
                 if (!stages.empty() || multi_gpu) { refuse("session files do not support --layer-split"); continue; }
                 if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
                 if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
-                if (o.prompt_cache <= 0) { refuse("session files need --prompt-cache > 0"); continue; }
+                if (o.prompt_cache <= 0 && !native_live_prefix) { refuse("session files need --prompt-cache > 0"); continue; }
                 if (!ver.wait_commit(err)) {
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
                 }
-                const strata::core::QsaState* disk_draft = use_mtp ? &mtp.kv_state() : nullptr;
+                const strata::core::QsaState* disk_draft = o.native_mtp ? native_nextn.kv_state() : (use_mtp ? &mtp.kv_state() : nullptr);
+                const size_t native_state_bytes = native_nextn.snapshot_state_bytes();
                 strata::core::SessionFileIdentity id;
                 try {
                     if (!session_identity(id, err, [&] { blocking("fingerprint", 2u << 20); })) {
@@ -11573,7 +11579,9 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (save) {
-                    if (!live_ok || live.empty()) { refuse("no complete session to save"); continue; }
+                    if (!live_ok || live.empty() || (o.native_mtp && !native_nextn.sealed_at((int64_t) live.size()))) {
+                        refuse("no complete session to save"); continue;
+                    }
                     size_t bytes = 0, kept = 0;
                     double capture_ms = 0;
                     try {
@@ -11593,7 +11601,7 @@ int main(int argc, char** argv) {
                                 const uint64_t per = (uint64_t) z.tail + z.dead + z.block_pos;
                                 if (q == 0 || per <= (UINT64_MAX - z.gdn - z.ple) / q) state = z.gdn + z.ple + q * per;
                             }
-                            sl.state_bytes = state;
+                            sl.state_bytes = native_state_bytes <= UINT64_MAX - state ? state + native_state_bytes : UINT64_MAX;
                             sl.tokens = live.size();
                             sl.images = live_imgs.size();
                             sl.kv_layers = (uint64_t) std::max<int64_t>(ss.qsa_alloc, 0) + (disk_draft ? 1 : 0);
@@ -11634,8 +11642,8 @@ int main(int argc, char** argv) {
                         std::vector<strata::core::SessionKvSource> sources;
                         // the live running state comes off the device in one synchronous copy
                         blocking("capture", sl.state_bytes == UINT64_MAX ? 0 : sl.state_bytes);
-                        if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, disk_draft,
-                                                                         err)) {
+                        if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, disk_draft, err, o.native_mtp) ||
+                            (o.native_mtp && !native_nextn.snapshot_state_save((int64_t) live.size(), meta.native_draft, err))) {
                             refuse(err, strata::core::SessionError::io);
                             continue;
                         }
@@ -11669,6 +11677,7 @@ int main(int argc, char** argv) {
                         // file size follows from them.  The RAM the parse needs at its peak is asked first.
                         strata::core::SessionReadLimits limits;
                         limits.progress = moving;
+                        limits.native_draft_bytes = native_state_bytes;
                         const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
                         limits.admit = [floor, &o](uint64_t need, std::string& why) {
                             const auto mem = strata::core::sample_host_memory();
@@ -11681,7 +11690,7 @@ int main(int argc, char** argv) {
                         };
                         if (!strata::core::conversation_session_read_limits(
                                 limits, ss, g, disk_draft, (uint64_t) o.max_context,
-                                (uint64_t) std::max(o.prompt_cache, 1), err)) {
+                                o.native_mtp ? 0 : (uint64_t) std::max(o.prompt_cache, 1), err)) {
                             refuse(err, strata::core::SessionError::io);
                             continue;
                         }
@@ -11697,8 +11706,13 @@ int main(int argc, char** argv) {
                     const double read_ms = ms();
                     // the whole image against this engine, still without any device write
                     blocking("validate", bytes);
-                    if (!strata::core::conversation_snapshot_validate(image, ss, g, disk_draft, err)) {
+                    if (!strata::core::conversation_snapshot_validate(image, ss, g, disk_draft, err, o.native_mtp)) {
                         refuse(err);
+                        continue;
+                    }
+                    if (o.native_mtp && std::any_of(image.live.ids.begin(), image.live.ids.end(),
+                            [&](int32_t id) { return id < 0 || id >= g.n_vocab; })) {
+                        refuse("saved live prefix contains an ID outside the vocabulary");
                         continue;
                     }
                     // the elastic K/V (--kv-grow) maps only the cells it has grown to: make room for the file's cells
@@ -11710,8 +11724,9 @@ int main(int argc, char** argv) {
                     live_ok = false;
                     // host -> device in synchronous copies of the whole state: one bounded allowance
                     blocking("transfer", bytes);
-                    if (strata::core::conversation_snapshot_restore(image, ss, g, disk_draft, err) !=
-                        strata::core::ConversationRestore::restored) {
+                    if (strata::core::conversation_snapshot_restore(image, ss, g, disk_draft, err, o.native_mtp) !=
+                            strata::core::ConversationRestore::restored ||
+                        (o.native_mtp && !native_nextn.snapshot_state_restore((int64_t) image.live.ids.size(), image.native_draft, err))) {
                         // validated above: a failure here is a transfer failure, after device writes began - never
                         // decode from a partial state; the server starts the engine again
                         std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n", path.c_str(),
