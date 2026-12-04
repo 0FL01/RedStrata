@@ -169,3 +169,35 @@ The 4K W2 engram report counted 44,377 direct reads (184.9 MB), 21.3% row hits a
 its capped cache held 31,404 rows. Draft prefill callback remained 879 ms. This is one guarded pair;
 the FP16/mmap runs are not an isolated comparison with either Q8_0 or direct I/O. Local evidence:
 `run/q8-ssd-short/{guard-parity-final,guard-parity-bounds,guard}` and `run/q8-ssd-contexts/`.
+
+At **32,768 input IDs** with **36,864 capacity** and 512-row prefill chunks, both arms again emitted the
+same **36 IDs** and answered **323**. Native W2 took **16/18** proposals (1.80 kept/window).
+
+| 32K arm | PP tok/s | TG tok/s | TTFT | Window p50/p90 |
+|---|---:|---:|---:|---:|
+| W1, draft state maintained | 268.69 | 37.50 | 122.123 s | 26.06 / 27.00 ms |
+| Native W2 | 271.36 | 45.33 | 120.914 s | 39.65 / 41.33 ms |
+
+One guarded pair in W1→W2 order, not enough to claim a prefill or TTFT gain. W2 used 512.19 MiB for the
+draft, 15.31 GiB peak process RSS, no process swap, and 88 major faults. The guard sampled **2,666 MiB**
+minimum free VRAM over the full 4K/32K series. Whole-host memory-stall PSI `full` rose by 2.51 s over
+that series; it is not attributable exclusively to the engine. W2 read **1,025.5 MB** directly from the
+engram (246,400 reads, 41.8% row-cache hits, 1.51 s blocked). Target expert cache hit rate during decode
+was 33.8%; draft prompt append took **6.83 s**. Proposal and append/seal in decode took 42.0 and 11.6 ms
+total. Evidence: `run/q8-ssd-contexts/{guard,verify-32k-*.log,time-32k-*.txt,pressure-*.txt}`.
+
+### Target-only disk continuation with Q8_0
+
+The first `SAVE` without a draft failed with `conversation snapshot: invalid K/V extent`: the disk
+path addressed the unloaded Flash-Next draft as if it were present. The writer, read limits and restore
+now agree that the draft slot is optional, as in the RAM snapshot path. The file format and behavior for
+the existing Flash-Next draft did not change. Both gfx1031 builds passed snapshot/validation (2/2 each).
+
+Guarded original Qwen4, 2,050 input IDs, `--max-context 4096`, target-only W1, Q8_0/direct PLE:
+saved a **2,071-token** live prefix to a **157,571,568-byte** file in **202 ms**, ran a continuation, then
+detoured by editing ID 32 and restored in **146 ms**. Both continuations reused 2,071 IDs and ingested
+24 more. Both produced all **18 identical continuation IDs** through EOS and had the same live GDN,
+PLE, QSA tail/completed pools/spare/dead and Q8_0 KV hashes. This run covers trunk state only, not a
+server restart or native draft persistence. At readiness and after restore, Linux `/proc` showed the
+original shard 2 held by an `O_DIRECT` descriptor, no retained mapping of it, no locked RAM and no swap
+for the process. Evidence: `run/q8-ssd-serve/{guard,guard-fixed,protocol.log,engine.log,result.json}`.
