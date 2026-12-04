@@ -80,6 +80,12 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Width ceiling, not a native win:** a 4K integer-list request matched 121/121 target IDs for W2/W3/W4/W6 with perfect free proposals (48.02/52.18/55.89/63.35 TG tok/s). Real W2 was 45.53. Measure native proposal, rollback and canonical replay on both easy and ordinary prompts before selecting a width. [Evidence](qwen4-gfx1031/decode-width.md).
 - **Retain native W2:** actual W3/W4/W6 matched W1 IDs but lost on ordinary code/math (43.48 W2 vs 40.28/36.16/28.87 tok/s). W3 gained only in the single easy list run (43.09→45.75); W6 kept no more than W4 there and offered 169 vs 102. Do not widen on first-draft acceptance alone; revisit only with a signal for deeper acceptance or cheaper row sharing. [Evidence](qwen4-gfx1031/decode-width.md#real-native-width-screen).
 
+### H-qwen4-p1-kq-gate — Q4_K down can disable a whole expert layer
+
+- **Result:** 4K real UD-IQ3_S, RX 6700 XT, fixed 2,303-slot concurrent placement, native W2 Q8_0/direct at 200,000 cells. `STRATA_MMQ_KQ=0/1` ABBA **258.65→392.53 PP tok/s** median; 36/36 output IDs on every arm. Wait-copy bucket grew ~0.4 s while gate/up, down and dequant/gather fell. No default or deployment change yet.
+- **Why:** the planner requires both products to fit MMQ, so rejecting Q4_K down also deprives IQ4_XS gate/up of MMQ. The donor resident pointer-table paths are not a drop-in gfx103x kernel. The time bucket called dequant includes weight gather; price it separately before replacing it.
+- **Revisit:** exact layer and row capture, 32K evidence and real-weight measurement before rollout. [Evidence](qwen4-prefill-gfx1031/p1-mmq.md).
+
 ## LoopCD handoff — prepared research, not a started implementation goal
 
 ### H-loopcd-hidden — a local task signal, not a qualified warm policy
