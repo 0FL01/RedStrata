@@ -66,9 +66,10 @@ remaining in-scope action has a falsifiable expected result; record the exact ev
   - Evidence: production env, matched placement, IDs (and top-8 probabilities where recorded) equal in every leg.
     W1 decode p50: 4K **50.3 → 49.0 ms** (−2.6%), 8K **51.8 → 50.4** (−2.7%), 64K **63.8 → 62.7** (−1.7%); cold
     prefill 4K and 64K flat, 8K +0.8%. Compiler × runtime 2×2 at 4K (labeled cross runs, one SDK per process):
-    the effects add, **compiler −1.22 ms, runtime −0.11 ms**; libraries do not enter decode, and rocBLAS
-    SGEMM gains 1–3% of its prefill kernel time. Kernel traces place the compiler gain in IQ4_XS, IQ3_XXS,
-    IQ4_NL, Q5_K and IQ2_XXS GEMVs.
+    the effects add, **build side −1.22 ms** (clang 24 plus the 10.2 HIP headers and device libraries, which
+    a build with the other SDK also swaps), **runtime stack −0.11 ms**; rocBLAS does not enter decode and its
+    SGEMM gains 1–3% of its traced prefill kernel time. Kernel traces place the build-side gain in IQ4_XS,
+    IQ3_XXS, IQ4_NL, Q5_K and IQ2_XXS GEMVs.
 - R4: RECON P1–P5 with measurements
   - Source: request items P1 (ROCr wait/spin, launch overhead, power), P2 (LLVM 24 ISA differential), P3
     (prefill paths; reopen rejected hypotheses only on a changed premise shown by ISA or MICRO), P4 (host-NUMA
@@ -156,14 +157,14 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
 
 | # | Lever | Evidence (this goal) | Ceiling / result | Decision |
 |---|---|---|---|---|
-| M1 | Switch SDK 7.13 → 10.2 (same commit) | 2×2, ABBA 4K/8K/64K, traces | −1.3…−1.4 ms clean (compiler −1.22, runtime −0.11); −0.09 ms on top of the flags | qualify (R6) as the release vehicle |
+| M1 | Switch SDK 7.13 → 10.2 (same commit) | 2×2, ABBA 4K/8K/64K, traces | 4K/8K −1.3…−1.4 ms, 64K −1.1 ms clean (build side −1.22, runtime −0.11 at 4K); −0.09 ms at 4K on top of all three flags | qualify (R6) as the release vehicle |
 | M2 | Decode-speed flags on 10.2 | trace per flag, c6 | BF16_EXACT and KQ_UNIFORM (incl. staged Q5_K) still pay; SLOTS2 neutral E2E (46.21/46.33 vs 46.23/46.29) | candidate = BF16_EXACT + KQ_UNIFORM |
-| M3 | Device routing (sync-free token) | P1 runtime spin gone on 10.2; route-tape oracle | ceiling −0.60 ms (10.2), −0.39 (7.13); old attempt cost +1.15 ms | shelved: <1.3% ceiling, days of exact-routing work |
+| M3 | Device routing (sync-free token) | P1 runtime spin gone on 10.2; route-tape oracle | replay delta −0.60 ms (10.2), −0.39 (7.13) | shelved: expected gain well under 1.3%, days of exact-routing work |
 | M4 | HIP Graphs | P5 leaf on both runtimes | graph ≥ stream per kernel; visit graph no gain | rejected (unchanged) |
 | M5 | Host wait modes | waitmode leaf | no effect on wake or CPU | rejected |
 | M6 | Host-NUMA VMM (new in 10.2) | P4 | same as device VMM/hipMalloc; not file-backed | no use found for experts or KV |
 | M7 | LLVM 24 ISA openings (VOPD, new spills) | P2 | no VOPD pairing in integer loops; the only new spill is off the W1 path | none found |
-| M8 | Prefill on 10.2 | P3 traces + clocks | power-bound at ~2.3 GHz / 31–33 W; +0…2% and −1.5% J/prompt token | no reopened hypothesis |
+| M8 | Prefill on 10.2 | P3 traces + clocks | ~2.3 GHz at 31–33 W (consistent with the power cap); +0…2% and −1.5% J/prompt token | no reopened hypothesis |
 
 ## Current Checkpoint
 
@@ -180,6 +181,32 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
 - Last relevant evidence: `runs/c1-*`, `c2-*`, `c3-*`, `traces/t4k-*`, `t64k-*`, `ctest-*.log`, `p1/`, `p4/`, `p5/`.
 - Blocker: none.
 - Next: flags on 10.2, P2 slots ISA, P3 prefill gap, then the route.
+
+## Qualification (R6): production worker vs 10.2 candidate
+
+Baseline A: installed production worker `trim-322a08ec5c2d` (TheRock 7.13, production env). Candidate B:
+`build-102` of `8172af6e` (ROCm 10.2), production env + `STRATA_PHOENIX_BF16_EXACT=1 STRATA_PHOENIX_KQ_UNIFORM=1`,
+`--vram-reserve-mib 3462` (3060 under the native probe's 3072) for equal placement. Same day, guarded, ABBA.
+
+| Check | A (production) | B (candidate) | Note |
+|---|---|---|---|
+| 4K W1, 128 IDs: p50 / p90 ms | 50.38/50.52 / 50.79/50.94 | **46.24/46.31 / 46.50/46.71** | −8.3%, IDs equal, 2670/2670 |
+| 4K decode J/token | 1.51/1.53 | **1.40/1.42** | harness before the energy fix: both ~0.8% high |
+| 4K cold prefill tok/s (first token s) | 309.0/304.5 (13.26/13.45) | 309.5/307.3 (13.23/13.33) | flat |
+| 8K W1, 128 IDs: p50 / p90 ms | 51.64/51.68 / 52.19/52.13 | **47.50/47.55 / 47.79/47.76** | −8.0%, IDs equal |
+| 8K decode J/token | 1.55/1.54 | **1.41/1.41** | |
+| 8K cold prefill tok/s (first token s) | 290.9/290.8 (28.16/28.17) | 293.3/292.2 (27.93/28.04) | +0.6% |
+| 64K W1, 32 IDs: p50 / p90 ms | 63.79/63.99 / 65.66/65.22 | **59.84/60.07 / 60.91/60.87** | −6.2%, IDs equal |
+| 64K decode J/token | 2.06/2.01 | **1.88/1.88** | both ~3% high before the fix |
+| 64K cold prefill tok/s (first token s) | 205.4/204.6 (319.1/320.3) | 205.5/205.2 (318.9/319.4) | flat |
+| Canonical SAVE, 4K + 64 IDs (native protocol) | `80421619d7ff03c5…`, 165,293,092 B | **byte-identical** | IDs equal, 2805/2805 |
+| Graded tasks (RESTORE 128K/198K SAVE + warm append; 3 short), ABBA | 11/14 correct | **13/14** | misses only `cpp-debug` (known placement-dependent first turn, varies A1 vs A2 too) |
+
+Graded time to correct where both arms produced equal-length trajectories: `2k-logic-04` (68 IDs) 4.49/4.50 →
+4.02/3.99 s, `2k-py-05` (184 IDs) 9.73/9.72 → 8.96 s. Other trajectories differ in length within each arm
+(billing 504–848 generated IDs; devops 349–445), so their times are not paired: devops-128 33.49/32.36 vs
+34.78/30.87 s, devops-198 40.44/48.28 vs 43.12/38.68 s, cpp-128 26.90 (A2) vs 25.42 (B2), cpp-198 — vs
+24.88/23.68 s. First-turn prompt SHAs are equal across arms for every task.
 
 ## Material Decisions
 
@@ -208,6 +235,13 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
   (318–320 s, ~146 mJ/prompt token both), decode 2.16/2.20 vs 1.97/2.14 J/token. IDs and top-8 probability
   hashes equal at 4K and 64K in all four legs. The gain shrinks from −1.4 ms at 4K to −0.4 ms at 64K: some
   context-dependent part (attention?) is slower on 10.2. Traced per-kernel comparison next.
+- 2026-12-04: independent review (`general`) of tools, probes, oracle and claims: no SDK mixing found. Fixed
+  after it: `engine.py` decode energy used N/rate and divided by N while the engine's rate is (N−1)/decode time
+  (one interval too long; J/token biased by ~1/N, equally in both arms of every series, so A/B comparisons
+  stand; absolute J/token before the fix is ~1–3% high); the profiler-wrapped maps lookup now picks the process
+  by `exe`; the client maps watcher takes this arm's worker after ROCr loads; claims above narrowed (build side
+  vs compiler, replay delta vs ceiling, power cap "consistent with", SLOTS2 4K only). Trace token windows skip
+  the first decode interval (`softcap` 0→1), not a prefill tail.
 - 2026-12-04: kernel traces (rocprofv3 of each SDK, kernel trace, 33 IDs at 4K and 17 at 64K, no
   `--top-probs`, matched placement; [`trace_diff.py`](rocm102-migration/tools/trace_diff.py)):
   - 4K decode per token: wall 52.71 → 50.75 ms, kernel sum **47.91 → 46.07** (−1.84), gaps 4.80 → 4.67.
@@ -229,12 +263,13 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
   7.13), IQ2_XXS shell 1681 vs 1669, IQ3_XXS shell 3508 vs 3540 (−33, it was −307 on 7.13). LLVM 24 already
   schedules the stock slot loops well; SLOTS2 should be off (or IQ3_XXS-only) on a 10.2 build. Not yet E2E-checked.
 - 2026-12-04: SLOTS2 on 10.2 E2E (`c6`, 4K, 128 IDs, BF16_EXACT + KQ_UNIFORM both arms): with SLOTS2
-  46.21/46.33, without 46.23/46.29 ms; IDs equal. Neutral (the trace's +0.08 ms is below E2E resolution); the
+  46.21/46.33, without 46.23/46.29 ms; IDs equal. No resolved gain at 4K (other contexts not measured); the
   candidate drops it.
 - 2026-12-04: P3 prefill under the power limit (`c5`, 16 IDs, sclk sampled from hwmon `freq1_input`): 4K first
   token 13.23/13.43 → 13.24/13.29 s, 8K 28.56/28.25 → 27.95/27.92 s (+1.9%); prefill sclk 2252–2361 MHz on both
-  SDKs (max 2700) at 30.5–33.1 W PPT; energy 106.1–106.8 → 103.9–105.6 mJ per prompt token. Prefill is
-  power-limited on the low-power profile; the traced −3.5% MMQ time is inflated by the profiler's idle gaps.
+  SDKs (max 2700) at 30.5–33.1 W PPT; energy 106.1–106.8 → 103.9–105.6 mJ per prompt token. Sub-maximum clocks at
+  package power near the profile limit are consistent with a power cap, but this does not exclude memory stalls;
+  untraced prefill moved 0–2% while traced MMQ kernel sums moved 3–9%, so the codegen gain is diluted by the rest.
   Earlier rejected prefill hypotheses (packed IQ4_NL staging, fused WMMA QK, Q6_K centering, wider H2) depended on
   issue/latency, not on these codegen deltas; none is reopened.
 - 2026-12-04: router round-trip oracle ([`oracle/route_tape_patch.py`](rocm102-migration/oracle/route_tape_patch.py),
@@ -243,8 +278,11 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
   thread jumps **0.12 → 0.93 cores** once the waits are gone; 10.2: **46.35/46.37 → 45.72/45.79** (**−0.60 ms**,
   −1.3%), ROCr thread stays at 0.03. The changed runtime premise is real, but the ceiling of device routing is
   0.6 ms/token with the router kernels still on the GPU, below the +1.15 ms the earlier `MmvqIds` attempt added.
-  Device routing stays shelved: it would need top-8 fused into an existing launch and free indirection to win a
-  fraction of 0.6 ms.
+  The replay delta is an estimate, not a strict ceiling: replay also drops the host sigmoid/top-8 and keeps the
+  router's D2H copies and events, which a device path could remove, while a device path adds GPU top-8 and
+  indirection (the earlier `MmvqIds` attempt on 7.13 cost +1.15 ms; that is not a 10.2 cost floor). At 4K all
+  experts are on the GPU, so the unwaited host buffers (`h_x_`, `h_cpu_`) had no CPU consumer. Device routing stays
+  shelved on this evidence: an expected gain well under 1.3% for days of exact-routing work.
 - 2026-12-04: P2 opcode mix of the hot loops ([`isa_fn.py`](rocm102-migration/tools/isa_fn.py)): the stock IQ
   slot kernels (IQ2_XXS/IQ3_XXS/IQ3_S/IQ2_S, IQ4_NL R4) keep the same instruction classes under LLVM 24 (dot 8,
   VMEM 9–16, quarter-rate multiplies 7, VOPD dual-issue 2–5 per kernel with both compilers); their 8–11%
@@ -257,10 +295,14 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
   No wait-mode lever on either runtime.
 - 2026-12-04: `poly_f32_halves_test` (not registered in ctest): 60/60 bitwise on both SDKs.
 - 2026-12-04: compiler × runtime 2×2 (`c3`, 4K, 128 IDs, production env, order ABCDDCBA, 2670 everywhere, IDs
-  equal in all 8): p50 clang 23 + ROCr 7.13 **50.17/50.46**, clang 24 + 7.13 **49.03/49.15**, clang 23 + 10.2
-  **50.18/50.22**, clang 24 + 10.2 **48.98/48.99** ms. Compiler −1.22 ms under either runtime, runtime −0.11
-  under either compiler. Both cross binaries load only the runtime's SDK (maps) and run; code objects are ABI v4
-  from both compilers. The 12 MiB placement shift follows the 10.2 runtime.
+  equal in all 8; "clang" below means the whole build SDK): p50 clang 23 + ROCr 7.13 **50.17/50.46**, clang 24 + 7.13 **49.03/49.15**, clang 23 + 10.2
+  **50.18/50.22**, clang 24 + 10.2 **48.98/48.99** ms. Build side −1.22 ms under either runtime, runtime stack
+  −0.11 under either build. Both cross binaries load only the runtime's SDK (full maps: 21 ROCm libraries from
+  7.13 or 23 from 10.2, none from the other); code objects are ABI v4 from both compilers. The 12 MiB placement
+  shift follows the 10.2 runtime. Note: 10.2's clang writes a **RUNPATH** to the 10.2 SDK (`lib`, `llvm/lib`)
+  into the ELF, 7.13 builds and the production worker have none. `LD_LIBRARY_PATH` wins over RUNPATH, so the
+  cross run still resolved every library from 7.13 (maps above), but a 10.2 worker must be deployed with 10.2
+  `lib_dirs`.
 - 2026-12-04: untraced ABBA without `--top-probs` (`c2`, production env, matched 2670/2670):
   - 64K, 32 IDs: p50 **63.73/63.91 → 62.54/62.93 ms** (−1.09, −1.7%), p90 65.06/65.07 → 63.93/63.80; prefill
     206.4/204.1 vs 204.8/204.9 tok/s (flat); decode 2.02/2.17 vs 1.98/2.01 J/token; IDs equal.

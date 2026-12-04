@@ -59,8 +59,10 @@ with open(prompt, "rb") as fin, open(f"{out}/ids.txt", "wb") as fids:
         if not maps_done and "loaded in" in line:
             if prefix:  # the engine is a grandchild under a profiler: find it by path
                 try:
-                    eng = subprocess.run(["pgrep", "-f", binp], capture_output=True, text=True).stdout.split()
-                    child["pid"] = int(eng[-1]) if eng else p.pid
+                    real = os.path.realpath(binp)
+                    eng = [int(q) for q in os.listdir("/proc") if q.isdigit() and
+                           os.path.realpath(f"/proc/{q}/exe") == real]
+                    child["pid"] = eng[0] if len(eng) == 1 else p.pid
                 except (OSError, ValueError):
                     pass
             try:
@@ -74,6 +76,8 @@ with open(prompt, "rb") as fin, open(f"{out}/ids.txt", "wb") as fids:
 stop.set(); th.join()
 with open(f"{out}/stderr.txt", "w") as f:
     f.writelines(l for _, l in lines)
+with open(f"{out}/stderr.ts", "w") as f:   # monotonic arrival times, to recompute windows from power.csv
+    f.writelines(f"{t:.3f} {l}" for t, l in lines)
 with open(f"{out}/power.csv", "w") as f:
     f.writelines(f"{t:.3f},{w:.3f}\n" for t, w in samples)
 
@@ -94,9 +98,10 @@ for t, l in lines:
     if m:
         n_p, n_g, g = int(m.group(1)), int(m.group(3)), float(m.group(4))
         ft = next((float(x.group(1)) / 1e3 for _, x in ((t2, re.search(r"first ([\d.]+) ms", l2)) for t2, l2 in lines) if x), None)
-        dec = n_g / g
+        steps = max(n_g - 1, 1)
+        dec = steps / g   # the engine's rate is (N-1) / decode time
         ed, wd = energy(t - dec, t)
-        rep.append(f"decode {n_g} tokens {dec:.2f} s {ed:.1f} J {wd:.2f} W {ed / n_g:.3f} J/token sclk {sclk(t - dec, t):.0f} MHz")
+        rep.append(f"decode {n_g} tokens {dec:.2f} s {ed:.1f} J {wd:.2f} W {ed / steps:.3f} J/token sclk {sclk(t - dec, t):.0f} MHz")
         win = [(tc, c) for tc, c in cpus if t - dec <= tc <= t]
         if len(win) >= 2:
             (ta, ca), (tb, cb) = win[0], win[-1]
