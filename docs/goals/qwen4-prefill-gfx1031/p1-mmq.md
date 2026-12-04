@@ -109,9 +109,8 @@ hashes on the first 512 real rows. Both paired products submitted successfully a
 on that chunk, 5,939 per 4K run). The 4K ABBA and sort-only control emit the same 36 IDs.
 Gate/up **4.245/4.391→3.692/3.688 s**; sort alone **4.299 s**. Total prefill **278.84/244.52→
 283.43/263.21 tok/s**; the whole-run intervals overlap, and different unrelated stage buckets account
-for some of the long samples. Do not select a default from these times. If this path is revisited,
-the next cheapest discriminator is a fixed-512 32K pair with the full module's arithmetic unchanged,
-greedy tape parity, and context pressure unchanged. No paired expert code was integrated.
+for some of the long samples. Do not select a default from these times. The 64K follow-up below uses
+the same 512-row partition, arithmetic and placement. No paired expert code was integrated.
 `run/prefill-p1-f16-pair/{trial.patch,guard,hash-*,4k-*}`.
 
 **Final exact leaves.** The FP16-in/FP32-out rocBLAS solution search used original layer-24 weights and
@@ -122,3 +121,22 @@ leaf merged the IQ4_XS gate/up and Q4_K down dequant launches with the same two 
 16 input blobs give exact FP16 destination slabs, but dequant plus unchanged T1 GEMMs is slower:
 **218.5–218.6→221.9–222.0 µs** per expert. Do not follow up that launch merger. Results in
 `run/prefill-p2-dense/{expert-f32o-solution,iq-triple-probe}.log`.
+
+**64K closeout.** One pair on gfx1031, same private executable and the deployed NextN/QSA flags in
+both arms, 65,536 cold inputs at 200,000-cell capacity, T512, 2,303 resident slots, Q8_0 and direct
+SSD Engram. All **36/18/2** cold, warm and vision-tool IDs match; answers are correct; prefix hits
+and MTP acceptance (16/18, 8/8, 0/1) match. All **98,655** GU pairs and as many down pairs ran.
+
+| Step | PP tok/s, control → paired | First native ID s | Complete engine answer s |
+|---|---:|---:|---:|
+| Cold 65,536 IDs | 269.21→281.58 | 243.485→232.796 | 244.310→233.616 |
+| Warm 491 fresh IDs | 254.10→268.76 | 1.966→1.859 | 2.344→2.232 |
+| Vision tool 121 fresh IDs | 126.78→139.18 | 0.990→0.903 | 1.035→0.947 |
+
+Cold gate/up **70.641→59.949 s**, down **21.809→20.336 s**, dequant bucket **31.316→33.752 s**,
+and decode **41.38→41.46 tok/s**. The vision turn including CPU projection was **2.708→2.938 s**;
+the engine gain alone did not make that entire turn faster. Minimum sampled free VRAM **2,046 MiB**,
+about **15.4 GiB** peak engine RSS, no process swap or guard stop. This is a promising **+4.6%**
+cold PP observation, not a repeatable service gain: 4K wall intervals overlap, and 64K was one pair.
+Round closed on the operator's instruction. The trial and harness remain outside source; it is
+neither merged nor enabled in the service. `run/prefill-p1-f16-pair/{guard-follow-up-64k,expert-pair/64k.json}`.
