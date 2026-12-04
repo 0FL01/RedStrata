@@ -102,3 +102,14 @@ repeated hot calls, gate/up **~396→193 / 268→160 / 269→162 µs** respectiv
 **~99→62 / 68→47 / 67→47 µs**. It excludes dequant, layout/sort and staging. Check the pipeline
 with contiguous scratch only, then sort only, then batch at fixed placement; do not infer an engine
 gain from the leaf. `run/prefill-p2-dense/expert-batched.log`.
+
+**Private pipeline trial.** On gfx1031, same 512-row partition and 261 lent slots, packed scratch,
+sorted placement within scratch and the paired call all match the control's 16 combined output
+hashes on the first 512 real rows. Both paired products submitted successfully at T1–8 (695 pairs
+on that chunk, 5,939 per 4K run). The 4K ABBA and sort-only control emit the same 36 IDs.
+Gate/up **4.245/4.391→3.692/3.688 s**; sort alone **4.299 s**. Total prefill **278.84/244.52→
+283.43/263.21 tok/s**; the whole-run intervals overlap, and different unrelated stage buckets account
+for some of the long samples. Do not select a default from these times. If this path is revisited,
+the next cheapest discriminator is a fixed-512 32K pair with the full module's arithmetic unchanged,
+greedy tape parity, and context pressure unchanged. No paired expert code was integrated.
+`run/prefill-p1-f16-pair/{trial.patch,guard,hash-*,4k-*}`.

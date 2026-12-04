@@ -86,11 +86,13 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Why:** the planner requires both products to fit MMQ, so rejecting Q4_K down also deprives IQ4_XS gate/up of MMQ. The donor resident pointer-table paths are not a drop-in gfx103x kernel. The time bucket called dequant includes weight gather; price it separately before replacing it.
 - **32K:** **262.88→385.74 PP tok/s**, but first greedy difference at index 12 (`2942→23985`), both answered 323. Actual capture confirms 24→40 layers on MMQ; earliest changed residual, mixed input and routed IDs at layer 17 immediately follow first mixed-path layer 16. Hashes reproduce within each mode and with scratch carve held fixed. Do not enable by default; neither changed product has been isolated from the other.
 - **Micro:** real IQ4_XS/Q4_K group, 273 routed rows (max 99 per expert): GU 264.85 vs 2,864.32 µs, down 172.84 vs 705.60 µs (MMQ vs dequant+GEMM); Q4_K down rel RMS 2.13% against FP16, 68 µs packed gather. Selected Wave32 kernels have 200–256 VGPRs; measure skew, copy exposure and occupancy before claiming resident MMQ gain. [Evidence](qwen4-prefill-gfx1031/p1-mmq.md).
+- **FP32-out fallback pairs:** first chunk hashes exact for scratch, permutation and two-expert BLAS changes; real 4K IDs 36/36. Gate/up bucket **4.25–4.39→3.69 s**, E2E spread overlaps. Keep private until a longer run proves that reduced GEMM time pays for scheduling.
 
 ### H-qwen4-p2-dense — globally changing prompt GEMM arithmetic does not qualify
 
 - **Result:** 4K RX 6700 XT UD-IQ3_S, baseline 245.55–268.58 PP tok/s; SGEMM 249.46, dense MMQ 270.21, FP16-out 317.72. All three differ from the matching control IDs (first index 30/23/23, respectively). Keep defaults.
 - **Micro:** actual HC/GDN shapes with synthetic inputs, FP16-in/out tuner on rocBLAS `5.4.0.ad84daa81c`: HC down/inject/up **0.754→0.223 / 0.746→0.063 / 1.049→0.134 ms** at T512. Production FP32-out parity is unproven, so tuning the rounded route is not an exact replacement. [Evidence](qwen4-prefill-gfx1031/p2-dense.md).
+- **Native HC norm/cast fusion:** two tiled target residuals give exact leaf outputs and **129–139→70 µs**, but the full 4K request differs first at output index 30 in both candidates. Small timing budget and insufficient exactness; leave off.
 
 ### H-qwen4-p3-prefill-credits — deeper routed staging did not improve prefill
 
