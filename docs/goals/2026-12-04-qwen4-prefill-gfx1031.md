@@ -59,10 +59,10 @@ or there is a proven blocker with a minimal unlock.
 
 ## Current checkpoint
 
-- **Closes:** a first falsifiable P1 dispatch/cost screen (R1). Start from the deployed binary, real weights and
-  recorded placement, with only `STRATA_MMQ_KQ` changed. Observe per-layer/role fallback reasons, routed group
-  sizes, PP and output IDs. If the flag does not change dispatched work, do not benchmark other knobs blindly:
-  trace the next rejected admission condition; if IDs diverge, isolate its arithmetic before any rollout.
+- **Closes:** localize the [first P1 win](qwen4-prefill-gfx1031/p1-mmq.md) (R1/R2). The 4K ABBA changed
+  median PP from 258.65 to 392.53, 36/36 IDs across all four legs. Capture actual per-layer/role fallback
+  and routed groups without using the capture runs as timings. Compare 32K without capture and replay
+  a real group for kernel cost and numerical error. If IDs diverge, isolate the arithmetic before rollout.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
