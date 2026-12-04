@@ -1059,3 +1059,27 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Why:** the 48 router round trips need low-latency waits, and every spinning core takes power from the GPU.
 - **Revisit:** remove the host from the per-visit loop (device routing) rather than changing how it waits.
 - **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#host-round-trip-and-host-power-l6).
+
+### H-rocm102-phoenix — the ROCm 10.2 switch speeds 780M W1 decode through codegen
+- **Verdict:** accepted; release candidate qualified (10.2 + `BF16_EXACT` + `KQ_UNIFORM`), deployment pending the operator.
+- **Conditions:** phoenix-nxm (7840HS / Radeon 780M, gfx1103), low-power profile, `8172af6e` built with TheRock 7.13.0a20260515 and ROCm 10.2.0 wheels (identical CMake flags), production env, Inkling GSQ-RCO-IQ3_S, Q8_0 KV, equal placement (10.2 needs `--vram-reserve-mib` 12 lower).
+- **Result:** **E2E** same commit: W1 p50 4K 50.3→49.0, 8K 51.8→50.4, 64K 63.8→62.7 ms, IDs equal; 2×2 build side −1.22 ms, runtime stack −0.11. With the decode-speed flags the SDK adds only −0.09 ms (LLVM 24 overlaps the hand-shaped kernels; SLOTS2 no gain on 10.2). Candidate vs production worker: 4K −8.3%, 8K −8.0%, 64K −6.2%, near-cap −5.0%, decode J/token −7…−9%, canonical SAVE byte-identical, graded tasks 13/14 vs 11/14, real OpenCode −3.0%. Cold prefill flat to 64K, **+1.4% at 128K, +3.2% near cap**.
+- **Why:** LLVM 24 shortens the quantized GEMVs (IQ4_XS/Q5_K SALU and `s_delay_alu`, IQ slot scheduling); see H-llvm24-h2-vopd for the prefill cost.
+- **Revisit:** diff per-kernel ISA and re-check each opt-in flag on every new SDK; keep `lib_dirs` and the ELF RUNPATH on one SDK.
+- **Evidence:** [ROCm 10.2 goal](2026-12-04-rocm102-migration.md#qualification-r6-production-worker-vs-102-candidate).
+
+### H-rocm102-runtime-spin — ROCr 1.21 stops spinning on wait-free chains; device routing stays small
+- **Verdict:** premise changed, lever still shelved.
+- **Conditions:** same host; leaves on both runtimes; private route-tape oracle build (flags on, 4K).
+- **Result:** **MICRO** W1-shaped chain without host waits: ROCr thread 0.88→0.08 cores, PPT 20.0→16.6 W; event wake 16.6→11.9 µs; launch 2.4 µs both; wait modes inert; HIP Graphs still ≥ stream per kernel; host-NUMA VMM new but equal to device VMM. **E2E** replaying routes without the 48 waits: −0.39 ms (7.13, ROCr then spins 0.93 cores) vs **−0.60 ms** (10.2), IDs equal.
+- **Why:** the 10.2 runtime no longer burns a core on a long chain, but the round trips themselves are only ~1.3% of a 4K token.
+- **Revisit:** device routing only with top-8 fused into an existing launch and no extra indirection.
+- **Evidence:** [ROCm 10.2 goal, P1/P5 and oracle](2026-12-04-rocm102-migration.md#checkpoint-history).
+
+### H-llvm24-h2-vopd — LLVM 24 loses dual-issue in prefill flash attention
+- **Verdict:** regression accepted; source and scheduler fixes rejected.
+- **Conditions:** `flash_h2_kernel` (Q8 K/V, packed halves) on gfx1103, clang 23 (7.13) vs clang 24 (10.2).
+- **Result:** **MICRO** flash H2 +1.6…+2.4% (window 8K, full 4K/32K × 512), decode attention flat. ISA 8631→8840 instructions, VOPD 547→467. Exact packed-f16 K/V staging: VOPD 467→473, no fix. Per-TU `max-ilp`: 2× slower (both compilers); `max-memory-clause`: no gain.
+- **Why:** the scheduler pairs fewer `v_dot2acc`/`fmac` ops into VOPD; under the low-power cap the extra issue time shows as long-prefill time.
+- **Revisit:** with a newer LLVM, or a hand-paired dot loop if long cold prefill becomes the priority.
+- **Evidence:** [long-prefill regression](2026-12-04-rocm102-migration.md#long-prefill-regression-far-h2-attention-under-llvm-24).
