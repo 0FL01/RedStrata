@@ -26,6 +26,7 @@
 #include "strata/kernels/bf16_gemv.hpp"
 #include "strata/kernels/native_gr_norm.hpp"
 #include "strata/kernels/native_gr_postops.hpp"
+#include "strata/kernels/native_mmvq.hpp"
 
 #include <cuda_runtime.h>
 
@@ -409,6 +410,24 @@ void gr_read(const float* R, const float* w_norm, const uint16_t* w_down, const 
             std::exit(1);
         }
     }
+}
+
+void gr_read_quantized(const float* R, const float* w_norm, GrQuantizedProjection down, GrQuantizedProjection up,
+                       GrQuantizedProjection injection, float eps, const GrShapes& s, const GrWorkspace& ws,
+                       void* q8_1, float* mixed, float* inject, void* stream) {
+    if (!R || !w_norm || !down.weights || !up.weights || !q8_1 || !mixed || !ws.xn || !ws.lo || !ws.gated ||
+        (injection.weights && !inject))
+        throw std::invalid_argument("gr_read_quantized: incomplete HC inputs or scratch");
+    const int n = (int) s.n_embd, hc = (int) s.hc, rank = (int) s.hc_lr, width = n * hc;
+    native_gr_rms_norm_weighted(R, w_norm, ws.xn, n, hc, eps, stream);
+    native_quantize_q8_1(ws.xn, q8_1, width, 1, stream);
+    native_mmvq(down.ggml_type, down.weights, q8_1, ws.lo, width, rank, 1, stream);
+    if (injection.weights)
+        native_mmvq(injection.ggml_type, injection.weights, q8_1, inject, width, hc, 1, stream);
+    native_gr_down_silu(ws.lo, rank, hc, stream);
+    native_quantize_q8_1(ws.lo, q8_1, rank, 1, stream);
+    native_mmvq(up.ggml_type, up.weights, q8_1, ws.gated, rank, width, 1, stream);
+    native_gr_pre_gated(ws.xn, ws.gated, mixed, n, hc, injection.weights != nullptr, stream);
 }
 
 static bool no_multi_gr() {

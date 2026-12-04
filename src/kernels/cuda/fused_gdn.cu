@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 
 namespace strata::kernels {
 namespace {
@@ -129,6 +130,22 @@ __global__ void __launch_bounds__(256) gdn_ab_kernel(const float* __restrict__ x
 }
 
 }  // namespace
+
+__global__ void gdn_activate_ab_kernel(float* alpha, float* beta, const float* dt, const float* ssm_a, int h_v, int n) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const int h = i % h_v;
+    const float v = alpha[i] + dt[h];
+    alpha[i] = (v > 20.0f ? v : log1pf(__expf(v))) * ssm_a[h];
+    beta[i] = 1.0f / (1.0f + __expf(-beta[i]));
+}
+
+void gdn_activate_ab(float* alpha, float* beta, const float* dt, const float* ssm_a, int h_v, int n_tok, void* stream) {
+    const int n = n_tok * h_v;
+    gdn_activate_ab_kernel<<<(n + 127) / 128, 128, 0, (cudaStream_t) stream>>>(alpha, beta, dt, ssm_a, h_v, n);
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e));
+}
 
 void fused_gdn_conv_l2(float* history, const float* qkv, const float* conv_w, float* h, int channels, int qk_heads,
                        float eps, void* stream) {
