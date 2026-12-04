@@ -13,6 +13,7 @@ import sys
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve.frontend import ChatTemplate  # noqa: E402
@@ -72,6 +73,19 @@ class ModelCardSampling(unittest.TestCase):
         self.assertIn("top_p=0.95", k)
         self.assertIn("top_k=20", k)
         self.assertNotIn("penalty_present", k)
+
+    def test_qwen4_thinking_defaults_are_explicit_and_scoped(self):
+        expected = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                    "presence_penalty": 0.0, "repetition_penalty": 1.0}
+        with patch.object(self.svc.template, "qwen4", True):
+            self.keys()
+            self.assertEqual({k: self.engine.sampling.get(k) for k in expected}, expected)
+            with urllib.request.urlopen(self.base + "/props", timeout=10) as response:
+                params = json.load(response)["default_generation_settings"]["params"]
+            self.assertEqual({k: params.get("repeat_penalty" if k == "repetition_penalty" else k)
+                              for k in expected}, expected)
+            self.assertNotIn("temperature", self.keys(temperature=0))
+            self.assertIn("penalty_present=1.5", self.keys(reasoning_effort="none"))
 
     def test_non_thinking_default(self):
         k = self.keys(reasoning_effort="none")

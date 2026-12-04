@@ -108,3 +108,12 @@ Latest scope override (supersedes the previous external reference instructions):
 > а engram, читать с диска, в ОЗУ его полностью не загружать
 >
 > и продолжить
+
+## Follow-up: Qwen4 thinking sampling
+
+> зафиксируй эти параметры для квена 4
+>
+> продолжить
+
+The attached table specifies Thinking Mode: `temperature=1.0`, `top_p=0.95`, `top_k=20`,
+`min_p=0.0`, `presence_penalty=0.0` (off), `repetition_penalty=1.0` (off).
