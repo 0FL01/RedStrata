@@ -26,6 +26,14 @@ combined. This is not a copy-credit gain or a proven long-context default. Requi
 prompts, warm append and tool-return evidence because the resize changes batching and borrowed residency.
 `run/prefill-p3-staging/4k-1024.log`.
 
+At 32K the larger chunk again sped up cold prefill, **270.23→367.40 tok/s**, first-ID time
+**121.308→89.240 s**, wait-copy bucket **6.072→0.657 s**. Warm append (491 fresh) and tool return
+(121 fresh) already fit one 512-row chunk, and were essentially flat. All three tasks still answered
+correctly. The cold tape differs first at index **12**, **2942→23985**, and at indices 30 and 34;
+the warm and vision outputs match. Do not select 1024 for the exact production rollout. The next
+separate scheduler question is whether more overlap at **fixed T512 and fixed placement** can save
+wall time without changing batching/rounding. `run/prefill-qualification/screen/32k.json`.
+
 ## Remove pinned duplicates without changing prefill placement
 
 `--resident-experts` builds a page-locked CPU complement rather than a copy of every original expert.
