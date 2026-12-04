@@ -915,7 +915,8 @@ void usage() {
                  "                       then release prompt buffers and reload it before decode\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
-                 "  --native-mtp        original Qwen4-35B-A3B blk.40; single-GPU greedy CLI, --spec 2\n"
+                 "  --native-mtp        original Qwen4-35B-A3B blk.40; --spec 2 on one GPU. With --serve use\n"
+                 "                       --prompt-cache 0. Sampled/biased requests keep the target-only sampler.\n"
                  "  --mtp-max-t M        cap the MTP's windows at M tokens (0 = --spec; longer ones come from suffixes)\n"
                  "  --spec N             the MTP drafter's verify window: how many tokens it proposes per check (setup\n"
                  "                       writes 4; --suffix-draft lets it grow by 2, up to 8, where a repeat is likely)\n"
@@ -5322,10 +5323,14 @@ int main(int argc, char** argv) {
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - head_t0).count());
     }
     if (o.native_mtp) {
-        if (!g.n_mtp_layers || !native_pack || o.serve || multi_gpu || o.spec != 2 || o.mtp_max_t > 2 ||
-            (!o.greedy && o.temperature > 0) || o.prefill_chunk <= 0 || o.prefill_until || o.lookup_chain > 0 ||
+        if (!g.n_mtp_layers || !native_pack || multi_gpu || o.spec != 2 || o.mtp_max_t > 2 ||
+            (!o.serve && !o.greedy && o.temperature > 0) || o.prefill_chunk <= 0 || o.prefill_until || o.lookup_chain > 0 ||
             o.spec_min_p > 0 || o.kv_grow || ss.qsa_states[ss.qsa_primary()].kv_elastic >= 0) {
-            std::fprintf(stderr, "strata generate: --native-mtp requires --native, --spec 2, greedy one-shot text, batched prefill, and no KV grow, lookup chain or probability floor\n");
+            std::fprintf(stderr, "strata generate: --native-mtp requires --native, --spec 2, batched prefill, and no KV grow, lookup chain or probability floor (one-shot mode is greedy only)\n");
+            return 2;
+        }
+        if (o.serve && (o.prompt_cache != 0 || o.batch > 0 || o.peer_device >= 1 || o.pipeline_windows > 0)) {
+            std::fprintf(stderr, "strata generate: native MTP serve currently needs --prompt-cache 0, one slot and no peer or pipelined windows\n");
             return 2;
         }
         const auto start = Clock::now();
@@ -9346,6 +9351,12 @@ int main(int argc, char** argv) {
         // come from Q8_1 x Q8_0 MMQ rather than mmvq: drafts may differ, the target's tokens never.
         static const bool split_mtp_batch = strata::program::draft_kv::split_env_on(std::getenv("STRATA_SPLIT_MTP_BATCH"));
         sp.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
+            if (o.native_mtp) for (int64_t t = 0; t < T; ++t) {
+                const int64_t cell = p0 + t;
+                const float* image = sp.embd_rows ? sp.embd_rows[cell] : nullptr;
+                if (!native_nextn.append((int32_t) cur[(size_t) cell], cell, nullptr, e, image) ||
+                    !native_nextn.seal(R_rows + t * g.hc_dim(), e)) return false;
+            }
             std::vector<int32_t> nxt((size_t) T);
             for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) cur[(size_t) (p0 + t + 1)];
             // E-9: batched through the prompt path when it can (a layer split: only with STRATA_SPLIT_MTP_BATCH=1)
@@ -11509,6 +11520,7 @@ int main(int argc, char** argv) {
                 };
                 strata::core::progress_at(save ? "saving a session" : "restoring a session");
                 if (path.empty()) { refuse("missing path"); continue; }
+                if (o.native_mtp) { refuse("session files do not yet support native MTP"); continue; }
                 if (!stages.empty() || multi_gpu) { refuse("session files do not support --layer-split"); continue; }
                 if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
                 if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
@@ -12363,7 +12375,19 @@ int main(int argc, char** argv) {
             int64_t reread_to = -1;   // STRATA_CKPT_REREAD only: read [0, reread_to) again instead of restoring
             if (resume == 0) {
                 strata::core::session_zero(ss, g, nullptr, main_cs);
-                cudaStreamSynchronize(main_stream);
+                if (o.native_mtp) for (int64_t j = 0; j < ss.qsa_alloc; ++j) {
+                    if (cudaMemsetAsync(ss.qsa_states[ss.qsa_ord0 + j].idx_block_pos, 0, sizeof(int32_t), main_stream) != cudaSuccess) {
+                        std::printf("ERR resetting Qwen4 index state\n");
+                        return 1;
+                    }
+                }
+                const auto zeroed = cudaStreamSynchronize(main_stream);
+                if (o.native_mtp) {
+                    if (zeroed != cudaSuccess || !native_nextn.reset(err)) {
+                        std::printf("ERR %s\n", zeroed != cudaSuccess ? cudaGetErrorString(zeroed) : err.c_str());
+                        return 1;
+                    }
+                }
                 for (auto& st : stages) {
                     const strata::core::OnDevice on(st->dev);
                     strata::core::session_zero(st->ss, g, nullptr, (void*) st->stream);
@@ -12646,6 +12670,9 @@ int main(int argc, char** argv) {
                     if (logpos != nullptr && !ver.window_logprobs(nxt.data(), T, q, logpos_extra, logpos, e))
                         return false;
                     if (!ver.commit(T, e) || (use_mtp && !mtp.prefill(ver.final_R_all(), nxt.data(), T, q, e))) return false;
+                    if (o.native_mtp) for (int t = 0; t < T; ++t)
+                        if (!native_nextn.append(win[(size_t) t], q + t, nullptr, e) ||
+                            !native_nextn.seal(ver.final_R(t), e)) return false;
                     q += T;
                     pp_reached = q;   // #471
                     pp_exact = true;
@@ -14279,7 +14306,9 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "strata pipeline calibration (p_on decile: on/scored):%s\n", cal.c_str());
                 }
             }
+            bool native_retry_t1 = false;
             while (!pl_ran && !cancelled && produced_n < max_new) {
+                if (o.native_mtp && stop_req.load()) { finish = "cancel"; break; }
                 int T = use_mtp ? S_mtp : 1;   // no --mtp: one token a round unless a lookup draft fires
                 if (use_mtp && req_spec_min_p > 0.0) {
                     T = 1;
@@ -14287,6 +14316,22 @@ int main(int argc, char** argv) {
                 }
                 if (first_window) T = merge_T > 0 ? merge_T : 1;
                 const bool merged = first_window && merge_T > 0;   // the prompt's last tokens and the first token
+                bool native_anchor_appended = false;
+                int32_t native_proposal = -1;
+                auto native_eos = [&](int32_t id) {
+                    return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) id) != o.eos_ids.end();
+                };
+                // Sampled or biased requests keep the normal target sampler and run T1; there is no native
+                // Q-distribution/rejection sampler yet. Retain the same ingest and commit contract in either arm.
+                if (o.native_mtp && !first_window && !native_retry_t1 && S_mtp > 1 && p + 2 <= o.max_context && produced_n + 2 <= max_new &&
+                    req_temperature <= 0.0f && !req_bias_present && hist_n == 0 && req_spec_min_p == 0.0) {
+                    if (!native_nextn.append(x, p, &native_proposal, err)) {
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
+                    }
+                    native_anchor_appended = true;
+                    if (native_proposal >= 0 && !native_eos(native_proposal)) T = 2;
+                }
                 // a repeat of earlier context (prompt lookup) where the MTP's own first guess agrees: the policy takes it
                 // when its expected tokens per ms, from the measured acceptance and window costs, beat the MTP window's
                 bool from_sfx = false;
@@ -14323,6 +14368,7 @@ int main(int argc, char** argv) {
                 for (int i = 1; i < T_mtp; ++i)
                     window[(size_t) i] = merged     ? (int32_t) ids[(size_t) (p + i)]
                                          : from_sfx ? sbuf[(size_t) i - 1]
+                                         : o.native_mtp ? native_proposal
                                                     : drafts[(size_t) i - 1];
                 for (int i = 0; i < chain_n; ++i) window[(size_t) (T_mtp + i)] = cbuf[(size_t) i];
                 drive.d.layers = 0;
@@ -14432,15 +14478,23 @@ int main(int argc, char** argv) {
                 }
                 int a = merged ? T - 1 : 0;   // a merged window commits every row, as the prompt windows do
                 while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
+                if (o.native_mtp && native_eos(outv[0])) a = 0;
+                native_retry_t1 = o.native_mtp && a > 0 && ver.nonfinite_in(1);
+                if (native_retry_t1) a = 0;   // row 0 still predicts a valid token; retry its consumption at T1
                 if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
                 if (chain_n > 0) { ++chain_windows; chain_drafts += chain_n; chain_ok += std::max(0, a - (T_mtp - 1)); }
                 if (!from_sfx && !first_window)
                     for (int d = 0; d < T_mtp - 1 && d < 8 && d <= a; ++d) { ++dp_tested[d]; dp_ok[d] += d < a; }
-                if (strata::core::MtpDrafter::top2_env() && !from_sfx && !first_window && a < T_mtp - 1 && a < 8) {
+                if (!o.native_mtp && strata::core::MtpDrafter::top2_env() && !from_sfx && !first_window && a < T_mtp - 1 && a < 8) {
                     ++t2_rej[a];
                     if (mtp.top2(a) == outv[(size_t) a]) ++t2_hit[a];
                 }
                 const Clock::time_point tw1 = Clock::now();
+                if (o.native_mtp && ver.nonfinite_in(0)) {
+                    (void) nonfinite_hit(ver, first_window ? "first decode" : "decode");
+                    finish = "nonfinite";
+                    break;
+                }
                 std::thread adapt_thr;   // the adaptive tier beside the commit and the draft (as in generate)
                 bool adapt_ok = true;
                 // (--adapt-async 1: the asynchronous tier above instead, ticked before the window)
@@ -14451,7 +14505,7 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
                 }
-                if (nonfinite_hit(ver, first_window ? "first decode" : "decode")) {   // #879: none of its tokens goes out
+                if (!o.native_mtp && nonfinite_hit(ver, first_window ? "first decode" : "decode")) {   // #879: none of its tokens goes out
                     if (adapt_thr.joinable()) adapt_thr.join();
                     if (!adapt_ok) {
                         std::printf("ERR an adaptive refill failed\n");
@@ -14459,6 +14513,17 @@ int main(int argc, char** argv) {
                     }
                     finish = "nonfinite";
                     break;
+                }
+                if (o.native_mtp) {
+                    bool ok = (native_anchor_appended || native_nextn.append(x, p, nullptr, err)) &&
+                              native_nextn.seal(ver.final_R(0), err);
+                    if (ok && a == 1)
+                        ok = native_nextn.append(window[1], p + 1, nullptr, err) && native_nextn.seal(ver.final_R(1), err);
+                    if (!ok || !ver.wait_commit(err)) {   // both frontiers must be sealed before publishing tokens
+                        if (adapt_thr.joinable()) adapt_thr.join();
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
+                    }
                 }
                 // a merged window: the drafter's rows of the prompt tokens in it, as the prompt windows give them
                 if (merged && use_mtp && !mtp.prefill(ver.final_R_all(), window.data() + 1, T - 1, p, err)) {
@@ -15660,6 +15725,7 @@ int main(int argc, char** argv) {
         }
         const double pool_ms0 = drive.cpu_ms;
         const int64_t misses0 = drive.d.multi_misses, entries0 = drive.d.multi_entries;
+        bool native_retry_t1 = false;
         while ((int64_t) produced.size() < max_new) {
             const Clock::time_point t0 = Clock::now();
             int T = S_mtp;
@@ -15668,6 +15734,7 @@ int main(int argc, char** argv) {
                 while (T < S_mtp && dprob[(size_t) T - 1] >= (float) o.spec_min_p) ++T;
             }
             if (first_window) T = 1;
+            if (native_retry_t1) T = 1;
             bool from_sfx = false;
             int sfx_match = 0;
             if (o.suffix_draft > 0 && !first_window) {
@@ -15700,10 +15767,10 @@ int main(int argc, char** argv) {
                     ++native_proposals;
                     anchor_appended = true;
                     if (at < (int64_t) oracle.size()) embedded_draft = (int32_t) oracle[(size_t) at];
-                    if (o.spec_corrupt > 0 && (++corrupt_counter % o.spec_corrupt) == 0)
+                    if (embedded_draft >= 0 && o.spec_corrupt > 0 && (++corrupt_counter % o.spec_corrupt) == 0)
                         embedded_draft = (embedded_draft + 1) % (int32_t) n_vocab;
                     // The serial target never consumes an EOS it emits. A T1 window still seals the known anchor.
-                    if (eos_id(embedded_draft)) T = 1;
+                    if (embedded_draft < 0 || eos_id(embedded_draft)) T = 1;
                 }
             }
             // --lookup-chain: what followed an earlier occurrence of the context + the MTP's drafts, after them
@@ -15756,6 +15823,10 @@ int main(int argc, char** argv) {
                              drive.d.fail ? drive.d.fail : "(no message)");
                 return 1;
             }
+            if (o.native_mtp && ver.nonfinite_in(0)) {
+                std::fprintf(stderr, "strata generate: nonfinite target logits at position %lld\n", (long long) p);
+                return 1;
+            }
             if (hashes != nullptr) {   // FNV-1a over the window's final residual rows (a test path: a plain copy)
                 const size_t n_floats = (size_t) T * (size_t) (g.hc * g.n_embd);
                 hash_rows.resize(n_floats);
@@ -15777,6 +15848,8 @@ int main(int argc, char** argv) {
             int a = 0;
             while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
             if (o.native_mtp && eos_id(outv[0])) a = 0;
+            native_retry_t1 = o.native_mtp && a > 0 && ver.nonfinite_in(1);
+            if (native_retry_t1) a = 0;
             if (first_window) {
                 first_window = false;
                 ttft_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
