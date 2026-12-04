@@ -20,6 +20,21 @@ The operator removed the external runtime and reference comparison from scope. U
 - Verify short forced text at two chunk boundaries, including first/next IDs and K/V, per-stream norm, router, HC and logits where needed. Then force accept/reject at a pool boundary; compare live target and draft state, rebuilt index pools, pending hidden row and next logits to serial replay. Check 2051/2052 and one non-square image across a chunk boundary. For SAVE/RESTORE/edited-prefix/STOP, compare only committed live state (exclude padding and speculative scratch), as in the [MI50 V7 state witness](https://github.com/0FL01/strata-mi50-lain/blob/b51e414850e80dbf1a3e389d1d0b7b93557407f1/artifacts/qwen38-v7-20261128/state/README.md).
 - Match the live extent and store the native draft's `dead`/tail/complete pools and pending target residual, not the legacy draft snapshot's `index=false` view. Test a rejected candidate at zero-based target position 2050: the kept anchor sees 2,051 cells, and the rejected row would complete a pool and see 2,052. Require real `T=2`, `keep=1`; don't use a tool that overwrites verifier picks. The spare pooled row is not authoritative (`dead` is); compare `idx_block_pos` only after defining how commit restores or derives it.
 
+## Vision without an external runtime
+
+The existing server encoder worker contract can stay: `READY`, `ENC <image> <out>`, `OK <n>` / `ERR`,
+`QUIT`. Preserve `SVE1` (`magic, n, nx, ny, 2048` then FP32 rows), `GENI`, merged-grid row order and
+image-pad ID 248056 for PLE. Both text and image retain the original chat template. RedStrata's existing
+`strata-vision` worker links the excluded runtime and is not the path for this goal.
+
+The original F16 projector declares 27 vision blocks, width 1152, 16 heads × 72, FFN 4304, LayerNorm 1e-6,
+two patch kernels `[16,16,3,1152]`, F32 learned 48×48 positions, 2×2 spatial merge and a 4608→4608→2048
+merger. It has no DeepStack. Start with a CPU worker using the existing Pillow and NumPy dependencies and
+read-only original GGUF, then validate the exact resize, patch-plane, image-RoPE and merge semantics before
+measuring. The header alone does **not** specify those details. A 96×64 asymmetric post-resize fixture must
+give 24 patches, a 3×2 merged grid, six 2048-wide rows and a 49,172-byte SVE1 record. In-engine follow-up:
+match direct GENI and server output on the same IDs and record, then verify changed image/cache behavior.
+
 ## What to price, and what not to repeat
 
 The independent MI50 review read the [full ledger at `b51e4148`](https://github.com/0FL01/strata-mi50-lain/blob/b51e414850e80dbf1a3e389d1d0b7b93557407f1/docs/goals/ledger.md), the goal map and linked qwen4exp experiments. Those measurements are Flash-Next/B3 on MI50, not released Qwen4 on RDNA2.
