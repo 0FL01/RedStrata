@@ -39,14 +39,13 @@ bank simply to retain weights for the same layer's subsequent smaller products.
    J32 vs rectangular merged J32, ragged vs rectangular at the same span and J32, then the auto
    J chooser vs fixed J32 at the same layout. Archived `Context::run` remains the bit oracle.
    The test separately checks activation bytes against original T512 `quantize_scatter`.
-   The corrected gfx1031 probe builds offline; no GPU parity or timings yet.
+   The test passes on gfx1031; see the independent controls below.
 3. Keep GU/H and associated quantized/group buffers bounded, independent of span. The first
    replay caps them at 4,096 routed rows; its full FP32 contribution buffer is shared with the
    correctness oracle, not a proposal to allocate full-span GU/H in the engine. Without ordered
    prefix retirement a 4,096-token × 8 × 2,048 FP32 down slab is 256 MiB; only 224 MiB is extra
-   over a T512 slab, but it is still real storage. A rank-aware lifetime simulation of the actual
-   router order will price how many non-prefix contributions remain pending before the unchanged
-   K-order reduction; do not infer this from counts or replace FP32 partials with low precision.
+   over a T512 slab, but it is still real storage. The actual-rank replay below prices how many
+   non-prefix contributions remain pending; do not replace FP32 contributions with low precision.
    Applying this exact group cut to the full 64K combined routes changes 0/0/4/280 span-layer
    groupings at span 512/1,024/2,048/4,096 and rejects none. At 8,192, **89 span-layer pairs**
    contain **131** individually oversized experts (max **7,180** rows), requiring a bounded
@@ -55,6 +54,51 @@ bank simply to retain weights for the same layer's subsequent smaller products.
    whole-model wall on the 64K tape with separate exact and fast arithmetic controls. Out-of-order
    layer progress must not publish a reusable prefix. Validate STOP, cross-arm SAVE/RESTORE,
    QSA boundary/tail, short warm/tool, a warm append with multiple microbatches, and vision.
+
+## Guarded merged-row replay on gfx1031
+
+Eight consecutive real T512 microbatches, per-group GU/H/Hq up to 4,096 routed rows. For each
+layer and candidate all **67,108,864** FP32 down words matched archived T512 MMQ in the original
+expert-sorted slots. Gathered Q8 activation bytes also matched the original T512
+`quantize_scatter`. All four GPU guard runs passed. Each row averages two event timings and
+includes device weight/Q8 gather, GU, SwiGLU, down quantization and down; all weights are already
+in VRAM, descriptor tables are preuploaded, and router, PCIe, combine and phase-cut costs are
+not included. Layer 16 runs MMQ on real production inputs, **not** legacy FP16/FP32 fallback.
+
+| Fixed J32 rectangular | T512 control, ms | Span 1,024, ms | Span 2,048, ms | Span 4,096, ms |
+|---|---:|---:|---:|---:|
+| Layer 8 IQ3_S → IQ4_XS | 48.61 | 34.00 | 26.19 | 22.15 |
+| Layer 16 IQ4_XS → Q4_K | 45.67 | 31.41 | 24.51 | 20.44 |
+
+At span 4,096, keeping J32 and turning on ragged alone gives **22.17→21.66 ms** and
+**20.63→19.98 ms** on the two layers (separate controls). The pin's automatic J64 at span
+4,096 buys more than ragged: rectangular **22.15→19.34 ms** / **20.49→19.04 ms**.
+The same auto policy at T512 loses vs fixed J32. Choose J with measured shape-local wins; do
+not use the number of skipped workgroups as a speed claim. Start the engine split on layer 8
+and span 1,024 with ordered combine and no retention bank. See `aggregation-probe/{8,16}-{rect,ragged}-guard/`.
+
+## Bounded contribution storage with real router ranks
+
+A guarded 64K combined-MMQ capture reproduced the saved histogram **byte for byte** and recorded
+the original eight expert IDs per token. For ascending experts cut into the same ≤16-expert,
+≤4,096-row groups, the CPU planner releases only a token's newly available **consecutive**
+K ranks after each group. Its pool also has to hold *all* rows of the arriving group until
+the first reduction of that group. A scalar `fmaf` witness produces `1.0` with the stock and
+pooled order and `0.0` in expert order. This validates the planner rule, not a GPU reduce path.
+
+| Span | Peak pending rows p50/p90/max | Max FP32 Dm MiB | Span/layer pairs that fit the existing 32 MiB pool |
+|---|---:|---:|---:|
+| 512 | 2,194 / 2,590 / 3,576 | 27.9 | 5,120 / 5,120 |
+| 1,024 | 4,329 / 5,060 / 6,543 | 51.1 | 732 / 2,560 |
+| 2,048 | 8,598 / 10,061 / 12,504 | 97.7 | 0 / 1,280 |
+| 4,096 | 17,080 / 19,430 / 22,611 | 176.6 | 0 / 640 |
+
+At span 1,024 a fixed **64 MiB total Dm** fits even without prefix retirement: use it for the
+first engine proof and call unmodified combine. Later, at 4,096, a preflight capped **192 MiB**
+pool covers all recorded pairs; it needs the ordered prefix reduction and an admission/fallback
+plan for other prompts. Reuse 32 MiB from the existing region only after verifying its aliases.
+These are Dm-only bytes, not total VRAM. Ranked capture includes real route-slot maps, FP32
+weights, shared buffers and combined outputs for two layers (`p1-aggregate-64k-capture/`).
 
 ## Ragged worklist, independently measured
 

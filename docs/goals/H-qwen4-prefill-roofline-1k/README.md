@@ -78,11 +78,9 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
 
 ## Current checkpoint
 
-- **GPU work paused by the operator.** Cancelled the GPU queue without restarting `strata`;
-  the shared GPU lock was verified free. Continue with CPU/offline research only until the
-  operator explicitly resumes GPU work. The Q4_K down ABBA was interrupted before its final
-  stock arm finished; it is not a complete repeat. Aggregation, ranked routing capture,
-  native span validation and production reclaim qualification were dequeued before testing.
+- **GPU work resumed by the operator.** The Q4_K down ABBA interrupted before its final stock
+  arm is not a complete repeat. Keep new runs in the guarded serial queue and preserve the
+  prior service state around each benchmark.
 - The first `general` review led to per-layer, fixed-T512 replay instead of porting either donor
   scheduler. On the private model prototype the follow-up review found an unpinned-stager deadlock
   and a legacy checkpoint hazard. The probe now admits native W2 serving with fully pinned experts
@@ -102,11 +100,12 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   per span, restored PLE read-ahead, and a compute-to-copy bank release event at each layer/span
   boundary. Run the same engagement/byte smoke before measuring it at 64K; the slice numbers
   alone cannot reject that architecture.
-- [Expert-major checkpoint](aggregation.md): replay merged rows with fixed J first and exact
-  original-slot FP32 outputs, then allow tile selection and compare rectangular vs ragged.
-  The independent ragged leaf matches all bits but loses with fresh synchronous descriptor
-  upload. Capture actual router-K ranks to size pending contributions. Qualify the reclaim
-  policy independently on the deployed ELF. Separate CPU/offline reviews cover NextN exact
-  multi-row MMVQ and the shipped rocBLAS ISA before attempting dense DOT2.
+- [Expert-major checkpoint](aggregation.md#guarded-merged-row-replay-on-gfx1031): fixed J32
+  aggregation more than halves device leaf time at span 4,096 on two real inputs, with exact
+  activation and down bytes. Unguarded CPU simulation does not substitute for GPU timing.
+  The combined 64K ranked tape shows 32 MiB is insufficient at 1,024 for most span/layer pairs.
+  Use 64 MiB total Dm for the one-layer 1,024 engine proof and the stock router-K combine, then
+  consider a bounded ordered pool for larger spans. Qualify reclaim policy independently on
+  the deployed ELF; run NextN and dense arithmetic leaves independently.
 - No production path has been replaced yet. Preserve the active `96e246b9` binary and only
   publish a replacement after the corresponding full-model state and quality gates pass.
