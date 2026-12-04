@@ -186,6 +186,21 @@ engram (246,400 reads, 41.8% row-cache hits, 1.51 s blocked). Target expert cach
 was 33.8%; draft prompt append took **6.83 s**. Proposal and append/seal in decode took 42.0 and 11.6 ms
 total. Evidence: `run/q8-ssd-contexts/{guard,verify-32k-*.log,time-32k-*.txt,pressure-*.txt}`.
 
+At **65,536 input IDs**, 69,632 capacity, same fixed expert profile and 512-row chunks, W1 and W2
+matched all **36 IDs** including EOS and the answer 323. W2 accepted **16/18** (1.80 kept/window).
+
+| 64K arm | PP tok/s | TG tok/s | TTFT | Window p50/p90 |
+|---|---:|---:|---:|---:|
+| W1, draft state maintained | 266.22 | 37.03 | 246.332 s | 26.55 / 27.05 ms |
+| Native W2 | 262.21 | 44.70 | 250.094 s | 40.08 / 42.26 ms |
+
+This was one guarded sequential pair; W2 had 15.33 GiB peak RSS, 766 major faults and no process swap.
+Minimum sampled free VRAM over both arms: **2,070 MiB**. W2 used 550.34 MiB for the draft, 14.13 s in
+its prompt callback, and 2,032 MB of direct engram reads (3.13 s blocked, 42.5% row hits). The guard's
+1,536 MiB floor leaves only 534 MiB above it at 64K. The nominal 11-layer K/V plus pooled index growth
+alone is about 13,376 B/cell, so keeping the same placement at 200,000 adds about 1,663 MiB; re-budget
+expert residency before a large-context run rather than dialing up the limit. Evidence: `run/q8-ssd-64k/`.
+
 ### Target-only disk continuation with Q8_0
 
 The first `SAVE` without a draft failed with `conversation snapshot: invalid K/V extent`: the disk

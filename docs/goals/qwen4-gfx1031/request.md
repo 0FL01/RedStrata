@@ -117,3 +117,14 @@ Latest scope override (supersedes the previous external reference instructions):
 
 The attached table specifies Thinking Mode: `temperature=1.0`, `top_p=0.95`, `top_k=20`,
 `min_p=0.0`, `presence_penalty=0.0` (off), `repetition_penalty=1.0` (off).
+
+## Follow-up: Phoenix production cutover
+
+> меняй там inklin 2 mini на новый квен в проде потом и шо бы контекст был такой же как и текущего inkling 2 mini и vision был так же с MTP
+>
+> это в план работ вноси
+
+> прод это systemd status --user strata
+
+Existing unit: `systemctl --user status strata`. Read-only preflight resolved the Inkling config to a
+200,000-token context. Switch only after Qwen4 is qualified at that capacity with working vision and native MTP.
