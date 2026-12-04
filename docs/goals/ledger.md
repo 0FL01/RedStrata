@@ -1065,10 +1065,10 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#host-round-trip-and-host-power-l6).
 
 ### H-rocm102-phoenix — the ROCm 10.2 switch speeds 780M W1 decode through codegen
-- **Verdict:** accepted; release candidate qualified (10.2 + `BF16_EXACT` + `KQ_UNIFORM`), deployment pending the operator.
+- **Verdict:** accepted and deployed on phoenix-nxm 2026-12-04 (10.2 + `BF16_EXACT` + `KQ_UNIFORM`, SHA `c95ed25b…`), rollback to 7.13 kept.
 - **Conditions:** phoenix-nxm (7840HS / Radeon 780M, gfx1103), low-power profile, `8172af6e` built with TheRock 7.13.0a20260515 and ROCm 10.2.0 wheels (identical CMake flags), production env, Inkling GSQ-RCO-IQ3_S, Q8_0 KV, equal placement (10.2 needs `--vram-reserve-mib` 12 lower).
-- **Result:** **E2E** same commit: W1 p50 4K 50.3→49.0, 8K 51.8→50.4, 64K 63.8→62.7 ms, IDs equal; 2×2 build side −1.22 ms, runtime stack −0.11. With the decode-speed flags the SDK adds only −0.09 ms (LLVM 24 overlaps the hand-shaped kernels; SLOTS2 no gain on 10.2). Candidate vs production worker: 4K −8.3%, 8K −8.0%, 64K −6.2%, near-cap −5.0%, decode J/token −7…−9%, canonical SAVE byte-identical, graded tasks 13/14 vs 11/14, real OpenCode −3.0%. Cold prefill flat to 64K, **+1.4% at 128K, +3.2% near cap**.
-- **Why:** LLVM 24 shortens the quantized GEMVs (IQ4_XS/Q5_K SALU and `s_delay_alu`, IQ slot scheduling); see H-llvm24-h2-vopd for the prefill cost.
+- **Result:** **E2E** same commit: W1 p50 4K 50.3→49.0, 8K 51.8→50.4, 64K 63.8→62.7 ms, IDs equal; 2×2 build side −1.22 ms, runtime stack −0.11. With the decode-speed flags the SDK adds only −0.09 ms (LLVM 24 overlaps the hand-shaped kernels; SLOTS2 no gain on 10.2). Candidate vs production worker: 4K −8.3%, 8K −8.0%, 64K −6.2%, near-cap −5.0%, decode J/token −7…−9%, canonical SAVE byte-identical, graded tasks 13/14 vs 11/14, real OpenCode −3.0%. Cold prefill of the candidate flat to 64K, **+1.77% at 128K** (10.2 build alone +1.38%), **+3.2% near cap** (one pair).
+- **Why:** LLVM 24 shortens the quantized GEMVs (IQ4_XS/Q5_K SALU and `s_delay_alu`, IQ slot scheduling); the long-prefill cost points at far H2 attention (H-llvm24-h2-vopd), attribution incomplete.
 - **Revisit:** diff per-kernel ISA and re-check each opt-in flag on every new SDK; keep `lib_dirs` and the ELF RUNPATH on one SDK.
 - **Evidence:** [ROCm 10.2 goal](2026-12-04-rocm102-migration.md#qualification-r6-production-worker-vs-102-candidate).
 
