@@ -92,3 +92,9 @@ Follow-up:
 > продолжить
 >
 > в конце работ важно что бы правки оказались в main ветке, репо RedStrata
+
+Latest scope override (supersedes the previous external reference instructions):
+
+> выкинуть нахуй из scope, использвании llama.cpp
+>
+> немедленно и актуализация планов и продолжай
