@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from serve.frontend import ChatTemplate  # noqa: E402
-from serve.server import ByteTokenizer, MockEngine, Service, serve  # noqa: E402
+from serve.frontend import ChatTemplate, effort_kwargs  # noqa: E402
+from serve.server import ByteTokenizer, MockEngine, Service, clean_shared_defaults, serve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MSG = [{"role": "user", "content": "hello"}]
@@ -167,6 +168,40 @@ class EffortPaths(unittest.TestCase):
         for given, want in (("low", "low"), ("medium", "medium"), ("none", "none")):
             with self.subTest(given=given):
                 self.assertEqual(self.level("/v1/chat/completions", {"messages": history, "reasoning_effort": given}), want)
+
+
+class NumericInklingLevel(unittest.TestCase):
+    """Inkling's template takes the level as a number in [0, 0.99] (its map: medium 0.7, high 0.9, xhigh 0.99); a config
+    or request may give one (e.g. 0.8).  Other templates know only the named levels and refuse a number."""
+    TEMPLATE = ('<|message_model|><|content_thinking|><|content_invoke_tool_json|>'
+                '{%- set eff = reasoning_effort if reasoning_effort is defined and reasoning_effort is not none else 0.9 -%}'
+                'level {{ eff }}{% for m in messages %} {{ m.content }}{% endfor %}')
+
+    def test_effort_kwargs_passes_a_number_through(self):
+        self.assertEqual(effort_kwargs(0.8), {"reasoning_effort": 0.8})
+        self.assertEqual(effort_kwargs(0), {"reasoning_effort": 0.0})
+        self.assertEqual(effort_kwargs("high"), {"reasoning_effort": "xhigh"})       # the named levels as before
+        for bad in (1.0, -0.1, 2):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                effort_kwargs(bad)
+        with self.assertRaises(ValueError):
+            effort_kwargs(0.8, qwen4=True)
+
+    def test_the_config_and_shared_settings_accept_a_number(self):
+        self.assertEqual(clean_shared_defaults({"reasoning_effort": 0.8}), {"reasoning_effort": 0.8})
+        for bad in (1.5, -1, "0.8"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                clean_shared_defaults({"reasoning_effort": bad})
+
+    def test_inkling_renders_the_number_and_other_templates_refuse_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "inkling.jinja"
+            path.write_text(self.TEMPLATE, encoding="utf-8")
+            inkling = ChatTemplate(path)
+        self.assertTrue(inkling.inkling)
+        self.assertIn("level 0.8 hello", inkling.render(MSG, reasoning_effort=0.8))
+        with self.assertRaises(ValueError):
+            ChatTemplate(ROOT / "serve/chat_template.jinja").render(MSG, reasoning_effort=0.8)
 
 
 if __name__ == "__main__":

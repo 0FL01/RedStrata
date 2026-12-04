@@ -87,6 +87,8 @@ class ChatTemplate:
                                                       and not _has_image(m.get("content")) and not m.get("tool_calls"))]
         if self.inkling and kwargs.get("enable_thinking") is False:
             kwargs["reasoning_effort"] = "none"   # Inkling's own template uses a numeric effort, not enable_thinking
+        if not self.inkling and isinstance(kwargs.get("reasoning_effort"), float):
+            raise TemplateRequestError("a numeric reasoning effort needs Inkling's template; use none, low, medium or high")
         return self.template.render(messages=messages, tools=tools, add_generation_prompt=add_generation_prompt,
                                     **kwargs)
 
@@ -179,6 +181,11 @@ def effort_kwargs(value, *, qwen4: bool = False) -> dict:
         return {}
     if value is False:
         return {"enable_thinking": False}
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        # Inkling's template takes the level as a number in [0, 0.99] (high = 0.9, xhigh = 0.99); passed as given
+        if qwen4 or not 0 <= value <= 0.99:
+            raise ValueError(f"a numeric reasoning effort must be in [0, 0.99] (Inkling only), not {value!r}")
+        return {"reasoning_effort": float(value)}
     key = str(value).strip().lower()
     if key not in EFFORT:
         raise ValueError(f"unknown reasoning effort {value!r}: use none, low, medium or high")

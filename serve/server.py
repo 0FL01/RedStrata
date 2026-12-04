@@ -7288,8 +7288,12 @@ def clean_shared_defaults(d) -> dict:
             continue
         number = isinstance(value, (int, float)) and not isinstance(value, bool)
         if key == "reasoning_effort":
-            if value not in ("none", "low", "medium", "high"):
-                raise ValueError("reasoning_effort: none, low, medium or high")
+            if number:                                   # Inkling's template level, e.g. 0.8 (high = 0.9)
+                if not 0 <= value <= 0.99:
+                    raise ValueError("reasoning_effort: none, low, medium, high or a number in [0, 0.99]")
+                value = float(value)
+            elif value not in ("none", "low", "medium", "high"):
+                raise ValueError("reasoning_effort: none, low, medium, high or a number in [0, 0.99]")
         elif key == "temperature":
             if not number or not 0 <= value <= 2:
                 raise ValueError("temperature: 0..2")
