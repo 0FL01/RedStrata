@@ -41,6 +41,8 @@ if(_strata_geo_header)
   include_directories(BEFORE "${_strata_geo_out}")
   if(_strata_geo_label STREQUAL "q4_lite")
     set_property(SOURCE src/kernels/cuda/iq_kernels.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_Q4_LITE=1)
+    # The cache layout is shared by HIP kernels, arena sizing, snapshot code and tests.
+    add_compile_definitions(STRATA_KV_Q8_0=1)
   endif()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_strata_geo_header}")
   message(STATUS "strata: compiled geometry ${_strata_geo_label} (${_strata_geo_header})")

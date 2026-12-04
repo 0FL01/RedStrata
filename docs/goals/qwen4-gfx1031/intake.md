@@ -1,5 +1,10 @@
 # Original-shard intake on Phoenix, 2026-12-04
 
+The original intake and 4K/32K timings below used FP16 K/V and mmap for PLE. They are historical after the
+[operator's Q8_0 and direct SSD requirement](request.md#follow-up-kv-storage-and-engram-io). To repeat the
+original FP16 smoke use the original `fb1eb432` build. On the new build pass `--kv q8_0 --ple-io direct`
+and compare W1 and W2 on that same storage configuration.
+
 ## Text smoke and how to repeat it
 
 Build `strata` with `-DSTRATA_GEOMETRY=q4_lite -DSTRATA_ENABLE_HIP=ON -DCMAKE_HIP_ARCHITECTURES=gfx1031`
@@ -134,3 +139,33 @@ increased 2.58 s across the entire series, not a per-arm measurement. W2 prompt 
 GPU timeline phases include 28.6% expert gate/up GEMM, 13.3% dequantization, 8.7% expert down GEMM and
 1.1% QSA selection. No cold disk cache was imposed. These measurements do not establish warm agent
 latency or a budget for 128K+. Evidence: `run/native-nextn-32k/{guard,time-*.txt,verify-*.log,pressure-*.txt}`.
+
+## Q8_0 and direct SSD baseline
+
+The `q4_lite` build uses `--kv q8_0` (`--kv int8` is an alias on this build). Each 32-value group stores
+signed int8 codes and an FP16 delta in separate planes. Codes round against the pre-FP16 delta, on both
+the prompt writer and decode/MTP writer. One layer uses **1,088 B/cell**, before the indexer and paging
+metadata. Flash-Next keeps the old 64-value int8 groups and its old default. The inherited matrix prompt
+readers that assume 64 values per scale do not consume Q8_0; gfx1031 uses the existing FP32 attention.
+
+Embedded NextN requires `--ple-io direct`, with a ceiling of 1,048,576 cached rows. A 32,768-row cache
+holds at most **2.25 MiB** of 72-byte row payload (plus small cache metadata). At 256 in-flight reads the
+I/O slab is **2 MiB**. The reader unmaps its header reader before opening the direct file and does not
+preload, lock or retain a mapping of the full 10.73 GiB table.
+
+On gfx1031 both HIP builds passed the checked KV writer, gather, streamed-window, batched-attention,
+QSA/TopK and conversation snapshot/validation tests (10 per build). In a short real-model four-arm run,
+all **20 IDs** matched W1 through EOS. Native W2 took 8/10 drafts, forced accept 9/9, forced reject 0/19.
+On a 4,096-ID code prompt, 8,192 capacity, fixed 3,455-slot cache, `STRATA_IQ_MT_MIN=1`, `--pcie-frac 0`,
+matched loaded draft state: W1/W2 gave **36 identical IDs**. W2 accepted **16/18**, 1.80 kept/window.
+
+| 4K arm | PP tok/s | TG tok/s | TTFT | Window p50/p90 |
+|---|---:|---:|---:|---:|
+| W1, draft state maintained | 273.05 | 39.78 | 15.155 s | 24.67 / 25.16 ms |
+| Native W2 | 265.84 | 45.65 | 15.561 s | 39.31 / 43.07 ms |
+
+W2 used 478.80 MiB for native draft weights/scratch/attention state and peaked at 15.29 GiB process RSS.
+The 4K W2 engram report counted 44,377 direct reads (184.9 MB), 21.3% row hits and 279.3 ms blocked;
+its capped cache held 31,404 rows. Draft prefill callback remained 879 ms. This is one guarded pair;
+the FP16/mmap runs are not an isolated comparison with either Q8_0 or direct I/O. Local evidence:
+`run/q8-ssd-short/{guard-parity-final,guard-parity-bounds,guard}` and `run/q8-ssd-contexts/`.

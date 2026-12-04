@@ -2,6 +2,7 @@
 // invalid restores must return before the first CUDA call or destination write.
 #include "strata/core/conversation_snapshot.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_q8.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -55,7 +56,7 @@ struct Pools {
         const size_t per = format == 2 ? strata::kernels::kv_q4_bytes_per_head((int) g.head_dim)
                                       : g.head_dim * (format == 1 ? 1 : 2);
         data[0].resize(96 * g.n_head_kv * per, 0xa5); data[1] = data[0];
-        data[2].resize(format == 1 ? 96 * g.n_head_kv * (g.head_dim / 64) * 2 : 0, 0xa5); data[3] = data[2];
+        data[2].resize(format == 1 ? 96 * g.n_head_kv * (g.head_dim / strata::kernels::KV_Q8_GROUP) * 2 : 0, 0xa5); data[3] = data[2];
         data[4].resize(26 * g.idx_key_dim * 4, 0xa5);
         data[5].resize(3 * g.idx_key_dim * 4, 0xa5);
         data[6].resize(g.idx_key_dim * 4, 0xa5); data[7].resize(4, 0xa5);

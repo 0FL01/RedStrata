@@ -1,6 +1,7 @@
 #include "strata/core/conversation_snapshot.hpp"
 #include "strata/core/conversation_file.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_q8.hpp"
 #include <cuda_runtime.h>
 
 #include <array>
@@ -53,10 +54,10 @@ struct Fixture {
         st.max_cells = st.n_pages * 4; st.idx_pooled_rows = mode==2 ? 2 : st.max_cells/4+2;
         const size_t per = fmt==kKvQ4 ? kv_q4_bytes_per_head((int)g.head_dim) : g.head_dim*((st.kv_int8 || st.kv_hybrid) ? 1:2);
         const size_t rows = st.max_cells*g.n_head_kv, slot_rows = st.n_slots*4*g.n_head_kv;
-        sizes = {rows*per, rows*per, fmt==kKvInt8 ? rows*(g.head_dim/64)*2:0,
-                 fmt==kKvInt8 ? rows*(g.head_dim/64)*2:0, (size_t)st.idx_pooled_rows*g.idx_key_dim*4};
+        sizes = {rows*per, rows*per, fmt==kKvInt8 ? rows*(g.head_dim/KV_Q8_GROUP)*2:0,
+                 fmt==kKvInt8 ? rows*(g.head_dim/KV_Q8_GROUP)*2:0, (size_t)st.idx_pooled_rows*g.idx_key_dim*4};
         if (fmt==3) {
-            sizes = {rows*per, rows*kv_q4_bytes_per_head((int)g.head_dim), rows*(g.head_dim/64)*2, 0,
+            sizes = {rows*per, rows*kv_q4_bytes_per_head((int)g.head_dim), rows*(g.head_dim/KV_Q8_GROUP)*2, 0,
                      (size_t)st.idx_pooled_rows*g.idx_key_dim*4};
             alloc(st.k_q,sizes[0]); alloc(st.v_q4,sizes[1]); alloc(st.k_scale,sizes[2]);
             sources[0]=st.k_q; sources[1]=st.v_q4; sources[2]=st.k_scale;
@@ -66,7 +67,7 @@ struct Fixture {
             sources[0]=mode?st.host.k_q4:st.k_q4; sources[1]=mode?st.host.v_q4:st.v_q4;
         } else if (fmt==kKvInt8) {
             alloc(st.k_q,slot_rows*per); alloc(st.v_q,slot_rows*per);
-            alloc(st.k_scale,slot_rows*(g.head_dim/64)*2); alloc(st.v_scale,slot_rows*(g.head_dim/64)*2);
+            alloc(st.k_scale,slot_rows*(g.head_dim/KV_Q8_GROUP)*2); alloc(st.v_scale,slot_rows*(g.head_dim/KV_Q8_GROUP)*2);
             if (mode) {
                 alloc(st.host.k_q,sizes[0],true); alloc(st.host.v_q,sizes[1],true);
                 alloc(st.host.k_scale,sizes[2],true); alloc(st.host.v_scale,sizes[3],true);

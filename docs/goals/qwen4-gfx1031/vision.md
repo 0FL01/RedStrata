@@ -25,9 +25,14 @@ Use the tokenizer directory with `chat_template.jinja` exported by `tools/iq_pac
 For this template, the API keeps its `high` and `xhigh` distinct, maps `medium` to `high` (the template has
 no medium), and lets the template order text-only tool results while preserving the original order of
 image-bearing tool results. The same template is used by Chat Completions, Messages and Responses.
+Thinking requests default to temperature **1.0**, `top_p` **0.95**, `top_k` **20**, `min_p` **0.0**,
+presence penalty **0.0**, and repetition penalty **1.0**. Explicit request settings (including greedy
+`temperature: 0`) still override defaults. This does not change Flash-Next or non-thinking requests.
 Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the vision section adds
 `--vision` to engine args. Keep `--native-mtp` out of this server config until its transactional state is
 supported there. You can run the worker directly with `ENC image.png output.sve` and `QUIT` on stdin.
+For new engine runs use `--kv q8_0 --ple-io direct` in the engine's `args`; the original vision result below
+predates that scope update.
 
 ## Checked on Phoenix
 

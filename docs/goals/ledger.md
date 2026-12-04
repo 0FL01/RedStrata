@@ -65,6 +65,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Boundary:** the operator requires Q8_0 for both trunk/draft K/V and disk reads from the original engram shard, without loading the complete table into RAM. Prior FP16/mmap timings remain historical only.
 - **Starting point:** inherited `--kv int8` uses 64 codes per FP16 scale. It is not the 32-code Q8_0 layout. Use the existing direct reader and measure its bounded cache/SSD traffic rather than adding another in-memory table.
+- **4K result:** Q8_0 writers match scalar and each other; real W1/W2 all 36 IDs match. With 32,768-row engram cache W2 saw 44,377 direct reads (184.9 MB), 21.3% hits, 279 ms blocked, while draft prompt callback was 879 ms. Price both paths in the same configuration; do not attribute former FP16/mmap deltas to one change. [Evidence](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline).
 
 ## LoopCD handoff — prepared research, not a started implementation goal
 
