@@ -76,15 +76,18 @@ remaining in-scope action has a falsifiable expected result; record the exact ev
     oracle/leaf first, then decide).
   - Acceptance: each P item has a measured answer recorded here.
   - Primary evidence: probe outputs under the Phoenix run dir `rocm102-migration/`.
-  - Status: in_progress
-  - Evidence:
+  - Status: verified
+  - Evidence: P1 runtime (launch 2.4 µs both; event wake 16.6 → 11.9 µs; ROCr spin on sync-free chains 0.88 →
+    0.08 cores; wait modes inert), P2 ISA (3038 kernels diffed; GEMV codegen gains, no VOPD, one off-path spill),
+    P3 prefill (power-bound, +0…2%), P4 (host-NUMA VMM new but equivalent; registration unchanged), P5 (graphs
+    still no gain). Details in Checkpoint History.
 - R5: plan from measured leaks; confirmed optimizations integrated
   - Source: "После первичного RECON сформируй план на основе измеренных утечек нового baseline."
     "Подтверждённые оптимизации интегрируй в main, сохраняй совместимость старого SDK, перепрофилируй".
   - Acceptance: route table below rebuilt from the 10.2 baseline; each lever shipped (opt-in, builds and runs
     on 7.13 and 10.2) or rejected with evidence.
   - Primary evidence: this file's route table, commits on `origin/main`.
-  - Status: pending
+  - Status: in_progress (route table M1–M8 decided; no new engine change has passed a falsifiable screen yet)
   - Evidence:
 - R6: qualification of anything shipped and of the SDK switch
   - Source: "Qualification: same-day ABBA, matched placement, 4K/8K/64K/near-cap W1, cold prefill, warm append,
@@ -146,18 +149,30 @@ only the SDK root differs; source = `git archive 8172af6e`.
 
 ## Route (GPS, reshaped by evidence)
 
-Filled after the clean migration baseline (R3). Starting points from earlier goals:
-[decode-speed](2026-12-03-rdna3-decode-speed.md) (4K 46.3–46.5 ms with three opt-in flags; host spin costs
-~0.4 ms per busy core; L6 device routing shelved), [native prefill](2026-12-02-rdna3-native-prefill.md),
-[UMA lifecycle](2026-12-02-phoenix-native-uma.md), [lookahead-kv](2026-12-03-lookahead-kv.md) (closed).
+Baseline for the route: 10.2 + `BF16_EXACT` + `KQ_UNIFORM`, 4K p50 46.2–46.3 ms; traced kernel sum 43.4 ms,
+gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.md),
+[native prefill](2026-12-02-rdna3-native-prefill.md), [UMA lifecycle](2026-12-02-phoenix-native-uma.md),
+[lookahead-kv](2026-12-03-lookahead-kv.md) (closed).
+
+| # | Lever | Evidence (this goal) | Ceiling / result | Decision |
+|---|---|---|---|---|
+| M1 | Switch SDK 7.13 → 10.2 (same commit) | 2×2, ABBA 4K/8K/64K, traces | −1.3…−1.4 ms clean (compiler −1.22, runtime −0.11); −0.09 ms on top of the flags | qualify (R6) as the release vehicle |
+| M2 | Decode-speed flags on 10.2 | trace per flag, c6 | BF16_EXACT and KQ_UNIFORM (incl. staged Q5_K) still pay; SLOTS2 neutral E2E (46.21/46.33 vs 46.23/46.29) | candidate = BF16_EXACT + KQ_UNIFORM |
+| M3 | Device routing (sync-free token) | P1 runtime spin gone on 10.2; route-tape oracle | ceiling −0.60 ms (10.2), −0.39 (7.13); old attempt cost +1.15 ms | shelved: <1.3% ceiling, days of exact-routing work |
+| M4 | HIP Graphs | P5 leaf on both runtimes | graph ≥ stream per kernel; visit graph no gain | rejected (unchanged) |
+| M5 | Host wait modes | waitmode leaf | no effect on wake or CPU | rejected |
+| M6 | Host-NUMA VMM (new in 10.2) | P4 | same as device VMM/hipMalloc; not file-backed | no use found for experts or KV |
+| M7 | LLVM 24 ISA openings (VOPD, new spills) | P2 | no VOPD pairing in integer loops; the only new spill is off the W1 path | none found |
+| M8 | Prefill on 10.2 | P3 traces + clocks | power-bound at ~2.3 GHz / 31–33 W; +0…2% and −1.5% J/prompt token | no reopened hypothesis |
 
 ## Current Checkpoint
 
-- Closes: R4 (P2 dynamic, P3), R5 route.
-- Smallest next action: decode-speed flags (`BF16_EXACT`, `KQ_UNIFORM`, `SLOTS2`) on both SDKs at 4K: do the
-  LLVM 24 gains and the hand-shaped kernels overlap?
-- Expected evidence: 4K ABBA 7.13+flags vs 10.2+flags, IDs equal.
-- Stop or replan if: the flags lose on 10.2 (then the flag gating needs the toolchain).
+- Closes: R6.
+- Smallest next action: qualification block 1 (`q1`): production worker `trim-322a08ec5c2d` (7.13, production env)
+  vs candidate `build-102` (10.2, + BF16_EXACT + KQ_UNIFORM, reserve 3462): W1 ABBA 4K/8K/64K, canonical 4K SAVE.
+  Then near-cap, graded deep tasks (RESTORE + warm append), real OpenCode client.
+- Expected evidence: equal IDs/SAVE, lower p50/p90 and J/token, prefill not slower.
+- Stop or replan if: any ID/SAVE difference, or a grade lost.
 
 ## Current State
 
@@ -205,6 +220,42 @@ Filled after the clean migration baseline (R3). Starting points from earlier goa
     −1…−3%, H2 flash ±1%. Untraced 4K/64K prefill tok/s did not move within spread; checked again in the 8K ABBA.
   - The untraced 64K ABBA's small p50 delta (−0.36) came with `--top-probs 8` (a CPU softmax over the vocabulary
     per token); the traced runs' own timing lines give 66.48 → 64.39 ms. Rerun without it: `c2`.
+- 2026-12-04: decode-speed flags (`BF16_EXACT=1 KQ_UNIFORM=1 SLOTS2=1`) on both SDKs (`c4`, 4K, 128 IDs):
+  p50 **46.41/46.37 → 46.31/46.30 ms**, IDs equal. LLVM 24's gains overlap the hand-shaped kernels: on top
+  of the flags 10.2 adds −0.09 ms. Traced (`t4kf-*`, 31 tokens): kernel sum 43.73 → 43.38, gaps 4.43 → 4.48.
+  Per flag on 10.2 (stock 10.2 vs 10.2 + flags): Q5_K head staging 4617 → 3800 µs, Q5_K segments
+  staging 1812 → 1685, uniform Q4_K 1570 → 1464 and IQ4_XS 672 → 639, BF16 controllers −2.4 ms of F32 GEMV,
+  all still paying. SLOTS2 does not pay on 10.2: IQ4_NL `r2w8` 6958 vs stock R4 6861 µs (+97, it was −94 on
+  7.13), IQ2_XXS shell 1681 vs 1669, IQ3_XXS shell 3508 vs 3540 (−33, it was −307 on 7.13). LLVM 24 already
+  schedules the stock slot loops well; SLOTS2 should be off (or IQ3_XXS-only) on a 10.2 build. Not yet E2E-checked.
+- 2026-12-04: SLOTS2 on 10.2 E2E (`c6`, 4K, 128 IDs, BF16_EXACT + KQ_UNIFORM both arms): with SLOTS2
+  46.21/46.33, without 46.23/46.29 ms; IDs equal. Neutral (the trace's +0.08 ms is below E2E resolution); the
+  candidate drops it.
+- 2026-12-04: P3 prefill under the power limit (`c5`, 16 IDs, sclk sampled from hwmon `freq1_input`): 4K first
+  token 13.23/13.43 → 13.24/13.29 s, 8K 28.56/28.25 → 27.95/27.92 s (+1.9%); prefill sclk 2252–2361 MHz on both
+  SDKs (max 2700) at 30.5–33.1 W PPT; energy 106.1–106.8 → 103.9–105.6 mJ per prompt token. Prefill is
+  power-limited on the low-power profile; the traced −3.5% MMQ time is inflated by the profiler's idle gaps.
+  Earlier rejected prefill hypotheses (packed IQ4_NL staging, fused WMMA QK, Q6_K centering, wider H2) depended on
+  issue/latency, not on these codegen deltas; none is reopened.
+- 2026-12-04: router round-trip oracle ([`oracle/route_tape_patch.py`](rocm102-migration/oracle/route_tape_patch.py),
+  private build: record each W1 visit's `(il, ids, w)`, then replay them without `cudaEventSynchronize`; flags on,
+  4K, 128 IDs, `o1`). IDs equal in every leg. 7.13: p50 **46.44/46.44 → 46.03/46.08** (−0.39 ms) and the ROCr
+  thread jumps **0.12 → 0.93 cores** once the waits are gone; 10.2: **46.35/46.37 → 45.72/45.79** (**−0.60 ms**,
+  −1.3%), ROCr thread stays at 0.03. The changed runtime premise is real, but the ceiling of device routing is
+  0.6 ms/token with the router kernels still on the GPU, below the +1.15 ms the earlier `MmvqIds` attempt added.
+  Device routing stays shelved: it would need top-8 fused into an existing launch and free indirection to win a
+  fraction of 0.6 ms.
+- 2026-12-04: P2 opcode mix of the hot loops ([`isa_fn.py`](rocm102-migration/tools/isa_fn.py)): the stock IQ
+  slot kernels (IQ2_XXS/IQ3_XXS/IQ3_S/IQ2_S, IQ4_NL R4) keep the same instruction classes under LLVM 24 (dot 8,
+  VMEM 9–16, quarter-rate multiplies 7, VOPD dual-issue 2–5 per kernel with both compilers); their 8–11%
+  speedup is ordering (`s_delay_alu`/waitcnt placement), not new instructions. Dense IQ4_XS/Q5_K shrink mostly in
+  SALU (119 → 63, 160 → 140) and `s_delay_alu` (67 → 21). Neither compiler pairs VOPD in these integer loops;
+  no hand-tuning premise found without a MICRO.
+- 2026-12-04: host wait modes ([`waitmode.hip`](rocm102-migration/probes/waitmode.hip), two runs per SDK):
+  `hipDeviceScheduleSpin/Yield/BlockingSync/Auto` change neither the wake latency (7.13 15.4–16.6 µs, 10.2
+  10.7–11.9 µs p50) nor the host CPU (1.04–1.10 cores) in a W1-shaped visit loop; blocking raises PPT by ~1 W.
+  No wait-mode lever on either runtime.
+- 2026-12-04: `poly_f32_halves_test` (not registered in ctest): 60/60 bitwise on both SDKs.
 - 2026-12-04: compiler × runtime 2×2 (`c3`, 4K, 128 IDs, production env, order ABCDDCBA, 2670 everywhere, IDs
   equal in all 8): p50 clang 23 + ROCr 7.13 **50.17/50.46**, clang 24 + 7.13 **49.03/49.15**, clang 23 + 10.2
   **50.18/50.22**, clang 24 + 10.2 **48.98/48.99** ms. Compiler −1.22 ms under either runtime, runtime −0.11

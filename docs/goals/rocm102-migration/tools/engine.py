@@ -13,7 +13,7 @@ extra = sys.argv[6:]
 os.makedirs(out, exist_ok=True)
 hw = next(f"/sys/class/hwmon/{h}" for h in os.listdir("/sys/class/hwmon")
           if open(f"/sys/class/hwmon/{h}/name").read().strip() == "amdgpu")
-samples, cpus, stop = [], [], threading.Event()
+samples, cpus, clocks, stop = [], [], [], threading.Event()
 child = {"pid": None}
 
 def thread_cpu(pid):
@@ -37,6 +37,7 @@ def sampler():
         t = time.monotonic()
         try:
             samples.append((t, int(open(f"{hw}/power1_input").read()) / 1e6))
+            clocks.append((t, int(open(f"{hw}/freq1_input").read()) / 1e6))
         except OSError:
             pass
         if child["pid"]:
@@ -76,6 +77,10 @@ with open(f"{out}/stderr.txt", "w") as f:
 with open(f"{out}/power.csv", "w") as f:
     f.writelines(f"{t:.3f},{w:.3f}\n" for t, w in samples)
 
+def sclk(t0, t1):
+    v = [c for t, c in clocks if t0 <= t <= t1]
+    return sum(v) / len(v) if v else float("nan")
+
 def energy(t0, t1):
     pts = [(t, w) for t, w in samples if t0 <= t <= t1]
     if len(pts) < 2:
@@ -91,7 +96,7 @@ for t, l in lines:
         ft = next((float(x.group(1)) / 1e3 for _, x in ((t2, re.search(r"first ([\d.]+) ms", l2)) for t2, l2 in lines) if x), None)
         dec = n_g / g
         ed, wd = energy(t - dec, t)
-        rep.append(f"decode {n_g} tokens {dec:.2f} s {ed:.1f} J {wd:.2f} W {ed / n_g:.3f} J/token")
+        rep.append(f"decode {n_g} tokens {dec:.2f} s {ed:.1f} J {wd:.2f} W {ed / n_g:.3f} J/token sclk {sclk(t - dec, t):.0f} MHz")
         win = [(tc, c) for tc, c in cpus if t - dec <= tc <= t]
         if len(win) >= 2:
             (ta, ca), (tb, cb) = win[0], win[-1]
@@ -99,7 +104,7 @@ for t, l in lines:
             rep.append(f"decode cpu {sum(per.values()):.2f} cores: " + ", ".join(f"{k} {v:.2f}" for k, v in sorted(per.items(), key=lambda x: -x[1]) if v >= 0.02))
         if ft:
             ep, wp = energy(t - dec - ft, t - dec)
-            rep.append(f"prefill {n_p} tokens {ft:.2f} s {ep:.1f} J {wp:.2f} W {ep / n_p * 1e3:.2f} mJ/token")
+            rep.append(f"prefill {n_p} tokens {ft:.2f} s {ep:.1f} J {wp:.2f} W {ep / n_p * 1e3:.2f} mJ/token sclk {sclk(t - dec - ft, t - dec):.0f} MHz")
 rep.append(f"rc {rc}")
 open(f"{out}/energy.txt", "w").write("\n".join(rep) + "\n")
 sys.exit(rc)
