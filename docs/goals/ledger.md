@@ -1095,3 +1095,19 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Why:** the scheduler pairs fewer `v_dot2acc`/`fmac` ops into VOPD; under the low-power cap the extra issue time shows as long-prefill time.
 - **Revisit:** with a newer LLVM, or a hand-paired dot loop if long cold prefill becomes the priority.
 - **Evidence:** [long-prefill regression](2026-12-04-rocm102-migration.md#long-prefill-regression-far-h2-attention-under-llvm-24).
+
+### H-phoenix-unmap-wait — the 780M VRAM wait after an expert-cache shrink always timed out
+- **Verdict:** accepted; opt-in `STRATA_PHOENIX_UNMAP_BASE=1` (not deployed: rare in serving).
+- **Conditions:** phoenix-nxm, ROCm 7.13 and 10.2, Inkling UMA lifecycle, `shrink_cache()` → `vmm_unmap()` on KV growth.
+- **Result:** **MICRO** `hipMemGetInfo` shows unmapped/released VMM pages as free at once; the post-unmap target was not reached within 300 ms, a pre-unmap one at the first check. **TRACE** decode-entry growth at 4K: shrink 120 ms (107 ms polling); real OpenCode task 128.8 → 19–20 ms with the flag. **E2E** 4K IDs and placement equal on the same ELF; client ABBA all passed. Production log: three shrink refreshes after load (lower bound).
+- **Why:** the wait was written for discrete cards whose accounting lags 2–5 ms; on the UMA APU the baseline already contained the returned bytes.
+- **Revisit:** deploy with the next qualified release; external VRAM activity can end the wait at a different time.
+- **Evidence:** [memory-lifecycle goal](2026-12-04-phoenix-memory-lifecycle.md#h1-results).
+
+### H-phoenix-thp-tier — huge pages remove the mapped-expert penalty, but a THP copy tier does not pay here
+- **Verdict:** rejected for now (RECON only, no tier built).
+- **Conditions:** phoenix-nxm, ROCm 10.2 production configuration, THP `madvise`/`madvise`, GGUF on Btrfs `compress=zstd`, tests ≤64K.
+- **Result:** **MICRO** real expert bytes: file 4K = anonymous 4K (+2…14% vs device), host memory verified fully huge = device. **TRACE** 13–18% of picks mapped, reuse distance p50 1 token, 128/256-expert tier covers 65–83% / 78–98%. **E2E** all-mapped THP oracle −0.33 ms (4K) / −0.53 ms (64K) with only 0–65% of the arenas huge; decode-entry copy 1.6–2.2 s at 64K; IDs equal. File mapping: `MADV_COLLAPSE` EINVAL, `FilePmdMapped` 0.
+- **Why:** a ~1.5% decode ceiling against 0.4–0.8 GiB pinned RAM, copy cost (0.24 ms/MiB huge, 1–2 ms/MiB not) and a huge-page supply the kernel did not reliably grant.
+- **Revisit:** boot-time hugetlbfs reserve, read-only file THP / large page-cache folios for the GGUF, or a much larger mapped share; a small early-allocated tier was not built and is not ruled out.
+- **Evidence:** [memory-lifecycle goal](2026-12-04-phoenix-memory-lifecycle.md#h2-results).
