@@ -1,10 +1,10 @@
 # Goal: exact W1 decode speedup on Radeon 780M
 
-Status: active
+Status: unmet (closed 2026-12-04: the 45.0 ms threshold was not reached)
 Source: operator request, 3 Dec 2026: a decode acceleration plan for RDNA3 on the RX 780M, built from
 kernel-level profiling and leak measurements of the current implementation; the agent writes the goal and
 work; the plan is a route that is reshaped by evidence, not a fixed sequence.
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## Objective
 
@@ -30,28 +30,32 @@ remaining in-scope action has a falsifiable expected result; record the exact ev
   - Acceptance: same-day ABBA, fresh processes, production env + candidate flags, 4,096-ID prompt
     (`621b3709`), 128 greedy IDs: candidate p50 gap ≤ 45.0 ms, or ≥ 10% below that day's baseline p50.
   - Primary evidence: `probes/decode.sh` `token timing` lines in `runs/` (untraced).
-  - Status: pending
-  - Evidence:
+  - Status: unmet
+  - Evidence: best exact result 4K p50 **46.3–46.5 ms** (TheRock 7.13 + `BF16_EXACT` + `KQ_UNIFORM` + `SLOTS2`) vs
+    50.2–50.6 ms baseline (−7.6…−8.0%, 1.3–1.5 ms above the 45.0 ms threshold). The deployed ROCm 10.2 worker with
+    `BF16_EXACT` + `KQ_UNIFORM` measures 46.27/46.31 ms ([ROCm 10.2 goal](2026-12-04-rocm102-migration.md#release-receipt)).
+    The remaining levers were measured below their cost (device routing ceiling −0.6 ms on 10.2); not forced.
 - R2: exactness on the optimized paths
   - Source: AGENTS.md (compare generated token IDs before/after on the same GPU, model, prompts, greedy).
   - Acceptance: each shipped kernel change is bitwise equal to the stock kernel on real-weight leaf shapes,
     and the candidate's IDs equal the baseline on 4K (128), 8K (128) and 64K (32).
   - Primary evidence: leaf parity line + `ids.txt` comparison; first differing index if any.
-  - Status: pending
-  - Evidence:
+  - Status: verified
+  - Evidence: every shipped kernel bitwise equal on real-weight leaves; IDs equal at 4K/64K/near cap, 4K SAVE
+    byte-identical; 8K IDs checked in the ROCm 10.2 qualification (`q1-8k`, equal).
 - R3: no long-context regression
   - Source: same request (decode on the 780M service runs to 200K); bound chosen by the agent.
   - Acceptance: 64K, 32 IDs, untraced ABBA: candidate p50 ≤ baseline p50.
   - Primary evidence: `runs/*64k*` token timing.
-  - Status: pending
-  - Evidence:
+  - Status: verified
+  - Evidence: 64K 66.0–66.3 → 61.9–62.0 ms (7.13 + flags); deployed 10.2 candidate 59.72/59.74 vs 63.77/64.00 ms.
 - R4: every lever decided and recorded
   - Source: AGENTS.md research findings (update the ledger when a finding changes future decisions).
   - Acceptance: each lever in the route below is marked shipped opt-in (with numbers) or rejected (with
     the leaf/E2E evidence) in this document; reusable findings in the [ledger](ledger.md).
   - Primary evidence: this file's route table and ledger entries.
-  - Status: in_progress
-  - Evidence: RECON and two ledger entries written 2026-12-03.
+  - Status: verified
+  - Evidence: route L1–L8 below each shipped or rejected/shelved with evidence; ledger entries H-phoenix-*.
 
 ### Constraints
 
@@ -104,7 +108,7 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 ## Current Checkpoint
 
 - Closes: progress on R1 (4K p50 47.2–47.3 ms; target ≤45.0).
-- Smallest next action: operator decision. Cheap exact kernel levers are exhausted; remaining options are L6 device routing (large, uncertain) or production qualification of the current flags.
+- None: closed unmet (see Completion). Production qualification happened in the ROCm 10.2 goal.
 - Expected evidence: −0.4 to −0.7 ms at 4K from the head and down kernels; IDs and SAVE equal.
 - Stop or replan if: neither leaf beats stock by ≥5% cold, or E2E < 0.3 ms combined.
 
@@ -153,7 +157,10 @@ Out of route (recorded, not goal work): ~150 ms decode-entry stall per request (
 
 ## Completion
 
-- Resolved outcomes:
-- Commands and artifacts:
-- Constraint and diff-scope check:
-- Final status:
+- Resolved outcomes: R2, R3, R4 verified; **R1 unmet** (best 46.3–46.5 ms vs the 45.0 ms threshold).
+- Commands and artifacts: [experiments](rdna3-decode-speed/experiments.md), [probes](rdna3-decode-speed/probes/);
+  shipped opt-ins `STRATA_PHOENIX_BF16_EXACT`, `STRATA_PHOENIX_KQ_UNIFORM`, `STRATA_PHOENIX_SLOTS2`, sign helpers.
+- Constraint and diff-scope check: opt-in, gfx1103-gated, default kernels instruction-identical; low-power profile.
+- Final status: unmet, closed. Production (phoenix-nxm) now runs `BF16_EXACT` + `KQ_UNIFORM` on ROCm 10.2 after the
+  [ROCm 10.2 qualification](2026-12-04-rocm102-migration.md); SLOTS2 is not used there (no gain under LLVM 24).
+  The threshold is left unmet rather than chased with levers whose measured ceilings do not pay.

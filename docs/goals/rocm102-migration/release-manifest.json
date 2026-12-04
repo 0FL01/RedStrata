@@ -1,0 +1,134 @@
+{
+ "release": "rocm102-c95ed25b4d44-gfx1103",
+ "host": "phoenix-nxm (Ryzen 7 7840HS / Radeon 780M, gfx1103)",
+ "elf": {
+  "path": "/home/stfu/.local/libexec/strata/rocm102-c95ed25b4d44-gfx1103/strata-poly",
+  "sha256": "c95ed25b4d4480489496c5e1a073715b2ec664fb10de06147681598eba664489",
+  "built_from": "rocm102-migration/build-102 (mtime 2026-12-04 11:35 +0300)",
+  "runpath": [
+   "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm102/lib/python3.13/site-packages/_rocm_sdk_devel/lib/llvm/lib/clang/24/lib/x86_64-unknown-linux-gnu",
+   "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm102/lib/python3.13/site-packages/_rocm_sdk_devel/lib/llvm/lib/x86_64-unknown-linux-gnu",
+   "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm102/lib/python3.13/site-packages/_rocm_sdk_devel/lib"
+  ]
+ },
+ "source": {
+  "commit": "8172af6e",
+  "tree": "git archive of 8172af6e (rocm102-migration/src/.commit)"
+ },
+ "sdk": {
+  "venv": "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm102",
+  "packages": {
+   "rocm": "10.2.0",
+   "rocm-sdk-core": "10.2.0",
+   "rocm-sdk-devel": "10.2.0",
+   "rocm-sdk-device-gfx1103": "10.2.0",
+   "rocm-sdk-libraries": "10.2.0"
+  },
+  "compiler": "AMD clang version 24.0.0git (https://github.com/ROCm/llvm-project.git bdc35841c97ff51400273b91d7bc05c96e19c2d9)",
+  "libraries": [
+   "libamdhip64.so.7.17.26434-0000000",
+   "libhipblas.so.3.8",
+   "libhsa-runtime64.so.1.21.0",
+   "librocblas.so.5.8"
+  ]
+ },
+ "build": {
+  "script": "docs/goals/rocm102-migration/tools/build.sh 102 src build-102",
+  "cmake_cache": {
+   "CMAKE_BUILD_TYPE": "Release",
+   "CMAKE_HIP_ARCHITECTURES": "gfx1103",
+   "CMAKE_HIP_FLAGS": "",
+   "CMAKE_HIP_FLAGS_RELEASE": "-O3 -DNDEBUG",
+   "GPU_TARGETS": "gfx1103",
+   "STRATA_BUILD_TESTS": "ON",
+   "STRATA_ENABLE_CUDA": "OFF",
+   "STRATA_ENABLE_HIP": "ON",
+   "STRATA_GGML_DIR": "/home/stfu/.cache/redstrata-deps/llama-engine-3cf03257",
+   "STRATA_MMQ_KQUANTS": "ON",
+   "STRATA_NATIVE_EXPERTS": "ON"
+  }
+ },
+ "runtime": {
+  "lib_dirs": [
+   "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm102/lib/python3.13/site-packages/_rocm_sdk_devel/lib"
+  ],
+  "env_added": {
+   "STRATA_PHOENIX_BF16_EXACT": "1",
+   "STRATA_PHOENIX_KQ_UNIFORM": "1"
+  },
+  "env_absent": [
+   "STRATA_PHOENIX_SLOTS2"
+  ],
+  "env": {
+   "DEBUG_HIP_DYNAMIC_QUEUES": "0",
+   "STRATA_INKLING_FLASH": "1",
+   "STRATA_INKLING_DECODE": "1",
+   "STRATA_RDNA3_UMA_EXPERTS": "1",
+   "STRATA_INKLING_NORM_Q8": "1",
+   "STRATA_INKLING_TAIL_MOE": "1",
+   "STRATA_INKLING_ROUTE_DUAL": "1",
+   "STRATA_RDNA3_Q2_0_MMQ": "1",
+   "STRATA_RDNA3_MMQ_ADAPTIVE": "1",
+   "STRATA_INKLING_LANE_PROB": "1",
+   "STRATA_INKLING_FLASH_H2": "1",
+   "STRATA_RDNA3_IQ_PACKED_SIGNS": "1",
+   "STRATA_RDNA3_Q2_SLOTS": "1",
+   "STRATA_RDNA3_IQ4NL_SLOTS_R4": "1",
+   "STRATA_RDNA3_MMQ_IQ_SIGNS": "1",
+   "STRATA_RDNA3_H2_PRESTAGE": "1",
+   "STRATA_INKLING_COMPACT_SWA": "1",
+   "STRATA_INKLING_STATE_PACK": "1",
+   "STRATA_POLY_DIRECT_STAGE": "1",
+   "STRATA_INKLING_SCRATCH_ALIAS": "1",
+   "STRATA_INKLING_BATCH_KV_RELEASE": "1",
+   "STRATA_HIP_SMALL_GEMM_2X2": "1",
+   "STRATA_RDNA3_UMA_LIFECYCLE": "1",
+   "STRATA_PHOENIX_TRIM_HEADROOM": "1",
+   "STRATA_PHOENIX_BF16_EXACT": "1",
+   "STRATA_PHOENIX_KQ_UNIFORM": "1"
+  },
+  "args": [
+   "--model",
+   "/home/stfu/.lmstudio/models/unsloth/Inkling-2-Mini/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+   "--kv",
+   "q8_0",
+   "--max-context",
+   "200000",
+   "--prompt-batch",
+   "2048",
+   "--threads",
+   "8",
+   "--vram-reserve-mib",
+   "3462",
+   "--expert-swaps",
+   "0",
+   "--conversation-cache-mib",
+   "4096",
+   "--disk-sessions",
+   "--conversation-cache-slots",
+   "6",
+   "--conversation-cache-l2-mib",
+   "1536",
+   "--conversation-cache-min-free-mib",
+   "6144",
+   "--swa-delta-every",
+   "256",
+   "--prompt-cache",
+   "8",
+   "--hot-cache",
+   "--conversation-cache-min-tokens",
+   "982"
+  ],
+  "max_context": "200000",
+  "power_profile": "low-power"
+ },
+ "rollback": {
+  "elf": "/home/stfu/.local/libexec/strata/trim-322a08ec5c2d-gfx1103/strata-poly",
+  "lib_dirs": [
+   "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm713/lib/python3.13/site-packages/_rocm_sdk_libraries_gfx110X_all/lib",
+   "/home/stfu/ai/agent-frameworks/RedStrata/.venv-rocm713/lib/python3.13/site-packages/_rocm_sdk_devel/lib"
+  ],
+  "reserve": "3474",
+  "sdk": "TheRock 7.13.0a20260515 (.venv-rocm713)"
+ }
+}

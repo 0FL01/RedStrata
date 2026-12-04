@@ -1,6 +1,6 @@
 # Goal: ROCm 10.2 stable on the Radeon 780M and a RECON under the new toolchain
 
-Status: active
+Status: complete
 Source: operator request, 4 Dec 2026: migrate RedStrata (the Phoenix checkout of this repo) from TheRock
 7.13.0a20260515 (AMD clang 23 git) to ROCm 10.2 stable (published 18 Nov 2026; LLVM 24, HIP 7.17, ROCr 1.21),
 installed in isolation next to `.venv-rocm713`; measure the clean migration effect; RECON prefill and decode
@@ -88,7 +88,7 @@ remaining in-scope action has a falsifiable expected result; record the exact ev
   - Acceptance: route table below rebuilt from the 10.2 baseline; each lever shipped (opt-in, builds and runs
     on 7.13 and 10.2) or rejected with evidence.
   - Primary evidence: this file's route table, commits on `origin/main`.
-  - Status: in_progress (route table M1–M8 decided; no new engine change has passed a falsifiable screen yet)
+  - Status: verified (route M1–M8 decided; no new engine change passed a screen; the H2 VOPD fixes were rejected)
   - Evidence:
 - R6: qualification of anything shipped and of the SDK switch
   - Source: "Qualification: same-day ABBA, matched placement, 4K/8K/64K/near-cap W1, cold prefill, warm append,
@@ -100,15 +100,17 @@ remaining in-scope action has a falsifiable expected result; record the exact ev
   - Status: verified, with one recorded regression
   - Evidence: [qualification table](#qualification-r6-production-worker-vs-102-candidate): IDs equal at 4K/8K/64K and near
     cap, canonical SAVE byte-identical, grades 13/14 vs 11/14, OpenCode both arms passing and −3%, decode −5…−8%,
-    J/token −7…−9%, cold prefill flat to 64K; long cold prefill +1.4% (128K) / +3.2% (near cap), traced to LLVM 24
+    J/token −7…−9%, cold prefill flat to 64K; long cold prefill of the candidate +1.77% (128K, means of two) / +3.2%
+    (near cap, one pair); the direction points at LLVM 24
     in far H2 attention, no exact fix found.
 - R7: production release with rollback
   - Source: "При успешной квалификации подготовь production release с rollback на 7.13."
   - Acceptance: if R6 passes, the service runs the 10.2 worker (live `/proc/$pid/exe` SHA, loaded libraries,
     HTTP inference) and the 7.13 config/worker remain for rollback; if R6 fails, recorded as not released.
   - Primary evidence: deploy receipt.
-  - Status: pending
-  - Evidence:
+  - Status: verified
+  - Evidence: [release receipt](#release-receipt): live `rocm102-c95ed25b4d44-gfx1103` on phoenix-nxm since
+    2026-12-04 17:34, 7.13 config kept as rollback.
 - R8: records
   - Source: "записывай удачи/неудачи в ledger", "документируй в цель и коммиты пуши делать", independent review by `general`.
   - Acceptance: ledger entries for findings that change future decisions; this goal updated; commits pushed.
@@ -171,16 +173,11 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
 
 ## Current Checkpoint
 
-- Closes: R7.
-- Smallest next action: operator decision on activating the qualified candidate on phoenix-nxm with
-  `tools/install-rocm102.py` (rollback `tools/rollback-rocm102.sh`), given the long cold-prefill regression (+1.4%
-  at 128K, +3.2% near cap) against −5…−8% decode, −7…−9% J/token and −3% OpenCode time.
-- Expected evidence: live worker SHA, flags, 10.2-only maps, health 200,000, HTTP smoke.
-- Stop or replan if: the operator keeps 7.13 (then record "not released").
+- None: the goal is complete. Follow-up research: Phoenix memory lifecycle (new goal).
 
 ## Current State
 
-- Resolved: R1–R4, R6; R5 route decided (no new engine change shipped); R7 awaits the operator.
+- Resolved: R1–R8.
 - Last relevant evidence: `runs/c1-*`, `c2-*`, `c3-*`, `traces/t4k-*`, `t64k-*`, `ctest-*.log`, `p1/`, `p4/`, `p5/`.
 - Blocker: none.
 - Next: flags on 10.2, P2 slots ISA, P3 prefill gap, then the route.
@@ -207,7 +204,7 @@ Baseline A: installed production worker `trim-322a08ec5c2d` (TheRock 7.13, produ
 | Near-cap W1, 196,608-ID prompt, 24 IDs (single A, B): p50 / p90 ms | 92.70 / 93.35 | **88.02 / 89.96** | −5.0%, IDs equal, 2670/2670 |
 | Near-cap decode J/token (fixed harness) | 3.07 | **2.84** | |
 | Near-cap cold prefill | 1631.0 s, 120.5 tok/s, 249 mJ/token | **1682.6 s, 116.9 tok/s, 257 mJ/token** | **+3.2% slower** (see the 128K split below) |
-| 128K cold prefill, P/S/C order PSCCSP (S = 10.2 build without flags) | P 861.1/863.2 s, 197.3/197.8 mJ/token | S 871.8/876.4 (+1.4%); C 878.7/876.2 (+1.8%) | build side +1.4%, flags +0.4%; IDs equal, 2670 all |
+| 128K cold prefill, P/S/C order PSCCSP (S = 10.2 build without flags) | P 861.1/863.2 s, 197.3/197.8 mJ/token | S 871.8/876.4 (+1.38%); C 878.7/876.2 (**+1.77%**) | means: P 862.2, S 874.1, C 877.4 s; 10.2 build without flags +1.38%, the two flags +0.38% on top; the released candidate is C; IDs equal, 2670 all |
 | Real OpenCode client (16K attachment + short + return, 1 GiB proxy), ABBA | 100.55 / 101.23 s total, all passed | **97.56 / 98.22 s**, all passed | −3.0%; short 16.19/16.32 → 15.22/15.18 s; return 4.59/4.65 → 4.22/4.39 s; worker maps one SDK each |
 
 Graded time to correct where both arms produced equal-length trajectories: `2k-logic-04` (68 IDs) 4.49/4.50 →
@@ -218,7 +215,10 @@ Graded time to correct where both arms produced equal-length trajectories: `2k-l
 
 ### Long-prefill regression: far H2 attention under LLVM 24
 
-64K flat, 128K +1.4%, 196K +3.2%: the regression grows with the far-attention share. Leaf
+Candidate: 64K flat, 128K +1.77% (10.2 build alone +1.38%), 196K +3.2% (one pair). The regression grows with
+context, as the far-attention share does; the leaf below confirms the direction of the cause, but the attribution
+is incomplete: the 128K split separates build and flags, not attention from the other prefill kernels, and the
+near-cap number is a single pair without a kernel trace. Leaf
 (`poly_inkling_attend_test`, two runs per SDK, identical numerics): flash H2 window 8K×512 3.55/3.63 → 3.63/3.66 ms,
 full 4K×512 13.10/13.14 → 13.45/13.37, full 32K×512 106.3/107.7 → 109.1/109.0 (+1.6…+2.4%); decode attention flat.
 ISA of `flash_h2_kernel<true,false,false>` (`isa_ops.py`): 8631 → 8840 instructions; Q8→half staging moved from
@@ -231,8 +231,42 @@ bit-identical by construction) changes only the staging: 8840 → 8796 instructi
 438, iterative-ilp 246; 7.13: max-ilp 867, max-memory-clause 659). Timed with only this TU changed (two rounds):
 flash H2 full 32K×512 10.2 default 109.3/109.1 ms, `max-memory-clause` 110.0/110.7, `max-ilp` 217.4/216.4; 7.13
 default 105.3/106.3, `max-ilp` 234.3/241.3 (more pairs, but registers and occupancy lost). **Rejected.** The ~2%
-prefill-attention cost of LLVM 24 is recorded as a known regression; it is invisible up to 64K and is +1.4% at 128K
-and +3.2% near the cap in cold prefill (warm append after RESTORE was not slower in the graded tasks).
+prefill-attention cost of LLVM 24 is recorded as a known regression and the likely main cause of the long cold-prefill
+regression (candidate flat up to 64K, +1.77% at 128K, +3.2% near the cap; not fully attributed) (warm append after RESTORE was not slower in the graded tasks).
+
+## Release receipt
+
+Operator approval 2026-12-04, accepting the long cold-prefill regression (candidate +1.77% at 128K, +3.2% near cap).
+[Release manifest](rocm102-migration/release-manifest.json): ELF `rocm102-c95ed25b4d44-gfx1103/strata-poly`, SHA-256
+`c95ed25b4d4480489496c5e1a073715b2ec664fb10de06147681598eba664489`, source `8172af6e`, ROCm 10.2.0 wheels (clang
+24.0.0git `bdc35841`, HIP 7.17.26434, ROCr 1.21.0, rocBLAS 5.8, hipBLAS 3.8), Release gfx1103, RUNPATH to the 10.2 SDK;
+production env + `STRATA_PHOENIX_BF16_EXACT=1 STRATA_PHOENIX_KQ_UNIFORM=1`, no SLOTS2, `lib_dirs` = 10.2 `_rocm_sdk_devel/lib`,
+`--vram-reserve-mib 3462`, `--max-context 200000`, low-power profile, other settings unchanged.
+
+- **Provenance.** The ELF was built 11:35 and every q-series run came after, but those receipts did not record the
+  binary's SHA. The exact artifact was therefore copied read-only to its release path and re-qualified with the
+  SHA in every leg (`r1`): 4K p50 50.36/50.45 → **46.27/46.31 ms**, 64K 63.77/64.00 → **59.72/59.74 ms**, IDs equal,
+  2670/2670, one SDK per arm, decode J/token 1.55/1.53 → 1.42/1.41 (4K) and 2.07/2.11 → 1.95/1.81 (64K, fixed
+  harness); canonical SAVE `80421619d7ff03c5…` byte-identical from both SHAs.
+- **Installer** ([`install-rocm102.py`](rocm102-migration/tools/install-rocm102.py), driven by
+  [`deploy-rocm102.sh`](rocm102-migration/tools/deploy-rocm102.sh) under the GPU lock and `run_guarded.py`) takes the
+  ELF and config only from the manifest, refuses any other SHA, and requires complete `r1` ABBA/SAVE receipts and the
+  OpenCode client receipts. Attempts `deploy-01`/`02` stopped before installing (the guard monitor's health probe
+  lacked `POLYSTRATA_HIPCC`, then its library path); production stayed on 7.13. `deploy-03` installed.
+- **Live** (PID 2433436): `/proc/PID/exe` SHA `c95ed25b…`; maps: 23 ROCm libraries, all `.venv-rocm102`, none from 7.13;
+  environment `STRATA_PHOENIX_BF16_EXACT=1`, `STRATA_PHOENIX_KQ_UNIFORM=1` (plus the existing `TRIM_HEADROOM=1`), no
+  SLOTS2; argv reserve 3462, context 200,000; `/health` loaded, `max_context` 200000; HTTP answer "Lima".
+- **Session checks** ([`http_session.py`](rocm102-migration/tools/http_session.py), synthetic public prompt): on 7.13
+  before the switch, turn 1 (3729 prompt tokens), slot SAVE (3824 tokens, 159 MB, 341 ms), turn 2 reused 3728. After the
+  switch, the 10.2 worker RESTOREd that 7.13-made file (3824 tokens, 277 ms) and turn 2 was **bit-identical** to the
+  7.13 answer; warm continuation turn 3 reused 3795 tokens (prompt 1339 ms); a fresh two-turn conversation reused 2458
+  (1780 ms). Turn 2 right after a slot RESTORE does not reuse the restored prefix (`cache_n` 0, 13.4 s); a fresh-server
+  comparison (`rc-01`) shows the **same on 7.13** (0, 13.5 s), so this is existing slot-restore behaviour, not the
+  switch. No existing sessions or caches were removed: the production slot directory was empty (parked conversations
+  live in the service's PrivateTmp and do not survive restarts); the check added three 159 MB `rocm102-check-*.sve`
+  files there (two from the stopped attempts).
+- **Rollback:** `rollback-rocm102.sh deploy-03/install` restores `original.json` (7.13 worker `trim-322a08ec5c2d`,
+  7.13 `lib_dirs`, reserve 3474) under the GPU lock and prints the live SHA.
 
 ## Material Decisions
 
@@ -364,7 +398,11 @@ and +3.2% near the cap in cold prefill (warm append after RESTORE was not slower
 
 ## Completion
 
-- Resolved outcomes:
-- Commands and artifacts:
-- Constraint and diff-scope check:
-- Final status:
+- Resolved outcomes: R1–R8 (R6 with the recorded long cold-prefill regression).
+- Commands and artifacts: [`tools/`](rocm102-migration/tools/), [`probes/`](rocm102-migration/probes/),
+  [`oracle/`](rocm102-migration/oracle/), [manifest](rocm102-migration/release-manifest.json); Phoenix run dir
+  `polystrata-runs/rocm102-migration/` (c0–c6, t*, o1, q1–q5, r1, deploy-03, rc-01).
+- Constraint and diff-scope check: power profile low-power throughout; all hardware runs guarded; one SDK per process
+  (maps); engine source unchanged, so `main` still builds and runs on 7.13; production changed only via the qualified
+  installer, rollback kept.
+- Final status: complete. Production phoenix-nxm: ROCm 10.2, 4K W1 p50 ~46.3 ms (was 50.4), 64K ~59.7 ms (was 63.9).
