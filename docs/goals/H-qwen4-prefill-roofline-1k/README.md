@@ -10,7 +10,7 @@ Identify and replace the fundamental Qwen4 prefill bottlenecks on Phoenix (RX 67
 | Outcome | Acceptance and primary evidence | Status |
 |---|---|---|
 | R1 — P0 baseline | Production-binary profile on original weights separates useful arithmetic, actual dispatch, GPU resources, transfers/overlap, and exposed stalls. Report measured ceilings and the gap to 500/750/1,000. | In progress |
-| R2 — P1 scheduler | Fixed T512 replay separates reuse span, arithmetic and placement; price staging, host spill and stream-all separately. An integrated replacement must preserve greedy IDs and live state across serving, vision, STOP and SAVE/RESTORE. | Pending |
+| R2 — P1 scheduler | Fixed T512 attention replay separates expert row batch, weight lifetime, arithmetic and placement; price retained weights, expert-major aggregation, host spill and stream-all separately. An integrated replacement must preserve greedy IDs and live state across serving, vision, STOP and SAVE/RESTORE. | In progress |
 | R3 — P2/P3 compute | Capture real inputs/routes and replay original expert and dense weights; compare actual product dispatch/time/error against the existing arithmetic. Qualify changes on logits, routes, greedy IDs and graded work; report approximate trade-offs separately. | Pending |
 | R4 — P4 integration | Commit qualified replacements to RedStrata `main`, remove superseded Qwen4-only paths, build production binary and measure the combined 64K E2E workload and new roofline. Record misses, remaining limits and binary receipt. | Pending |
 
@@ -97,5 +97,11 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   per span, restored PLE read-ahead, and a compute-to-copy bank release event at each layer/span
   boundary. Run the same engagement/byte smoke before measuring it at 64K; the slice numbers
   alone cannot reject that architecture.
+- [Expert-major checkpoint](aggregation.md): replay merged rows with fixed J first and exact
+  original-slot FP32 outputs, then allow tile selection and compare rectangular vs ragged.
+  The independent ragged leaf matches all bits but loses with fresh synchronous descriptor
+  upload. Capture actual router-K ranks to size pending contributions. Qualify the reclaim
+  policy independently on the deployed ELF. Separate CPU/offline reviews cover NextN exact
+  multi-row MMVQ and the shipped rocBLAS ISA before attempting dense DOT2.
 - No production path has been replaced yet. Preserve the active `96e246b9` binary and only
   publish a replacement after the corresponding full-model state and quality gates pass.

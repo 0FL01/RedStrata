@@ -231,3 +231,23 @@ reason before prefill. The old span-control was chunk-major, not a scheduler res
 
 Continue RECON → implementation → E2E → commit/push → reprofile. Replace only after qualification;
 do not accumulate legacy branches or change the production quality gate.
+
+## Следующая гипотеза: expert-major aggregation
+
+After fixed-T512 retention, try merged expert rows within a layer-major span. Use the
+[Strata donor at `067c61cde`](https://github.com/Niko1221/Strata/blob/067c61cde981cb20703cad2961608107b644a8a5/engine/src/prefill/prefill.cpp#L8452)
+for the causal attention/GDN/HC/router boundary, not its expert-group sum. Separate T512
+attention microbatches, expert compute batches, and weight lifetime. Preserve original route
+slots, router-K reduction order, activation quantization and combine arithmetic; test J/tile
+changes independently. Use bounded per-group work buffers rather than full-span GU/H/Dm
+when possible. Combine with the ragged worklist after independent microbenchmarks.
+
+The operator's combined-route SIM shows tile32 valid share 47.81/79.33/88.80/94.17% for
+T512/span2048/span4096/span8192, with union H2D 1,288.553/366.528/188.671/95.938 GB.
+It is not a GPU throughput result. Qualify reclaim policy independently to stabilize the
+baseline; do not assign driver stalls to kernel regressions. Independently investigate exact
+multi-row NextN MMVQ first (`draft_input_q4`, `block_rows`, `draft_rows`), with chronological
+index and KV commit, and fused FP16 tile decode with FP32-output DOT2 after inspecting real
+rocBLAS ISA. DOT2 is not presumed exact. Keep original UD-IQ3_S; the donor's Compact/Balanced/Ultra
+and standalone WMMA route are not hardware/model substitutions. Use `general`, qualify before
+REPLACE, commit/push and reprofile; the production quality gate is unchanged.
