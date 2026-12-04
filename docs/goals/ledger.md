@@ -84,7 +84,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Result:** 4K real UD-IQ3_S, RX 6700 XT, fixed 2,303-slot concurrent placement, native W2 Q8_0/direct at 200,000 cells. `STRATA_MMQ_KQ=0/1` ABBA **258.65→392.53 PP tok/s** median; 36/36 output IDs on every arm. Wait-copy bucket grew ~0.4 s while gate/up, down and dequant/gather fell. No default or deployment change yet.
 - **Why:** the planner requires both products to fit MMQ, so rejecting Q4_K down also deprives IQ4_XS gate/up of MMQ. The donor resident pointer-table paths are not a drop-in gfx103x kernel. The time bucket called dequant includes weight gather; price it separately before replacing it.
-- **Revisit:** exact layer and row capture, 32K evidence and real-weight measurement before rollout. [Evidence](qwen4-prefill-gfx1031/p1-mmq.md).
+- **32K:** **262.88→385.74 PP tok/s**, but first greedy difference at index 12 (`2942→23985`), both answered 323. Actual capture confirms 24→40 layers on MMQ; earliest changed residual, mixed input and routed IDs at layer 17 immediately follow first mixed-path layer 16. Hashes reproduce within each mode and with scratch carve held fixed. Do not enable by default; neither changed product has been isolated from the other.
+- **Micro:** real IQ4_XS/Q4_K group, 273 routed rows (max 99 per expert): GU 264.85 vs 2,864.32 µs, down 172.84 vs 705.60 µs (MMQ vs dequant+GEMM); Q4_K down rel RMS 2.13% against FP16, 68 µs packed gather. Selected Wave32 kernels have 200–256 VGPRs; measure skew, copy exposure and occupancy before claiming resident MMQ gain. [Evidence](qwen4-prefill-gfx1031/p1-mmq.md).
 
 ## LoopCD handoff — prepared research, not a started implementation goal
 

@@ -59,10 +59,13 @@ or there is a proven blocker with a minimal unlock.
 
 ## Current checkpoint
 
-- **Closes:** localize the [first P1 win](qwen4-prefill-gfx1031/p1-mmq.md) (R1/R2). The 4K ABBA changed
-  median PP from 258.65 to 392.53, 36/36 IDs across all four legs. Capture actual per-layer/role fallback
-  and routed groups without using the capture runs as timings. Compare 32K without capture and replay
-  a real group for kernel cost and numerical error. If IDs diverge, isolate the arithmetic before rollout.
+- **P1 result:** [localized speed/ID trade-off](qwen4-prefill-gfx1031/p1-mmq.md). The 4K ABBA changed
+  median PP 258.65→392.53 with 36/36 IDs; 32K PP rose 262.88→385.74 but differs at ID index 12.
+  Captured all 40 layer routes and ran real-weight micros; layer 17 first differs after the first changed
+  layer, 16, even with scratch carve held fixed. Keep the production flag off.
+- **Next (R1/R2):** P2 dense paths on the same baseline. Screen each flag separately with a matched 4K
+  prompt, and tune actual native HC/GDN shapes on the installed rocBLAS. In parallel audit a byte-exact
+  draft-ingest prototype (P4); move it ahead of deeper P1 tile work if dense switches fail the ID gate.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
