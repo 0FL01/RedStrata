@@ -1,0 +1,249 @@
+# Goal: ROCm 10.2 stable on the Radeon 780M and a RECON under the new toolchain
+
+Status: active
+Source: operator request, 4 Dec 2026: migrate RedStrata (the Phoenix checkout of this repo) from TheRock
+7.13.0a20260515 (AMD clang 23 git) to ROCm 10.2 stable (published 18 Nov 2026; LLVM 24, HIP 7.17, ROCr 1.21),
+installed in isolation next to `.venv-rocm713`; measure the clean migration effect; RECON prefill and decode
+under the new toolchain/runtime on gfx1103 (P1–P5); integrate confirmed wins; release with rollback to 7.13
+if qualification passes.
+Last updated: 2026-12-04
+
+## Objective
+
+Phoenix runs a 10.2 build of the same commit with a measured, attributed migration effect (SDK, compiler,
+runtime, engine kept apart), P1–P5 answered with low-level measurements, and every confirmed optimization
+either qualified into `main` (still building and running on 7.13) or recorded as a negative. Production
+moves to 10.2 only after the qualification set below, with a 7.13 rollback kept.
+
+## Execution Directive
+
+Complete the frozen Required Outcomes using the listed Change Envelope and Primary Evidence. Work on the
+smallest unresolved outcome. Do not add requirements from reviews, tests, tools, speculative risks, or
+optional source text. Finish when every required outcome is resolved and affected constraints remain
+satisfied. Stop substantive work at a proven external blocker, an approved budget boundary, or when no
+remaining in-scope action has a falsifiable expected result; record the exact evidence and smallest unlock.
+
+## Frozen Contract
+
+### Required Outcomes
+
+- R1: isolated 10.2 install
+  - Source: "Установи 10.2 изолированно, рядом с .venv-rocm713. Старый SDK, production и системный драйвер сохрани."
+  - Acceptance: `.venv-rocm102` holds `rocm[libraries,devel,device-gfx1103]==10.2.0` from the stable index;
+    `.venv-rocm713`, the production worker/config and the kernel driver are unchanged.
+  - Primary evidence: install log, `pip list` of both venvs, service config and `uname -r` before/after.
+  - Status: verified
+  - Evidence: `rocm102-migration/pip-install.log`, `init.log`; 10.2.0 core/devel/libraries/device-gfx1103
+    wheels, `rocm-sdk init` expanded the devel tree (6.6 GB). clang 24.0.0git (`bdc35841`), HIP 7.17.26434,
+    ROCr 1.21.0, rocBLAS 5.8, hipBLAS 3.8, hipBLASLt 1.5; 150 rocBLAS gfx1103 files. All libraries are
+    hardlinked into `_rocm_sdk_devel/lib`. `.venv-rocm713` (7.13.0a20260515) untouched; no system ROCm;
+    kernel 7.3.6, service still on `trim-322a08ec5c2d` with the 7.13 `lib_dirs`.
+- R2: gfx1103 smoke and no SDK mixing
+  - Source: "Сначала smoke tests gfx1103, HIP, rocBLAS, VMM, host registration, native parity tests. Проверь
+    фактически загруженные библиотеки и device targets".
+  - Acceptance: HIP device query, rocBLAS/hipBLAS call, VMM, `hipHostRegister` and the native parity tests
+    pass on the 10.2 build; `/proc/<pid>/maps` of each 10.2 process shows only 10.2 libraries; code objects
+    contain gfx1103.
+  - Primary evidence: `rocm102-migration/smoke/` logs (maps, offload bundles, ctest).
+  - Status: verified
+  - Evidence: [`probes/smoke.hip`](rocm102-migration/probes/smoke.hip) on both SDKs: device gfx1103 (runtime
+    71326193 vs 71726434), kernel, hipBLAS SGEMM 256³ (0 mismatches), VMM (granularity 4096), read-only mapped
+    `hipHostRegister` all PASS; maps list only the run's own SDK. Engine runs record `maps.txt`: only
+    `rocm102` (or only `rocm713`) libraries. Both engine ELFs: 37 offload bundles, each with a gfx1103 code
+    object. Full `ctest` (same commit, `-E poly_fattn_test`, guarded, each SDK's own libraries): **130/135 on both**,
+    identical failures and skips. Failures are host fixtures (Qwen PLE GGUF, `pack/full/experts.bin` ×2), the
+    `mlock` limit (`platform_memory_test`) and `hip_gdn_chunked` (HSA hardware exception in the Qwen GDN path on
+    both SDKs, pre-existing, out of scope). Parity tests pass: `iq_multi_parity`, `poly_mmvq_segments_test`,
+    `poly_mmq_tiles_test`, `poly_inkling_attend_test`, `vmm_test`. `poly_fattn_test` does not compile on either
+    SDK (`CUBLAS_TENSOR_OP_MATH` missing from the HIP compat header), pre-existing.
+- R3: clean migration effect, attributed
+  - Source: "Собери один и тот же commit … с одинаковыми flags под 7.13 и 10.2. Сначала измерь чистый эффект
+    миграции без новых оптимизаций и при неизменном power profile." "Разделяй gains SDK, компилятора, runtime и движка."
+  - Acceptance: same commit, same CMake flags and runtime env, both SDKs: same-day ABBA W1 decode (4K, 64K)
+    and cold prefill (4K/8K); IDs compared; the difference split into compiler (ISA) and runtime/library parts.
+  - Primary evidence: `runs/` token timing and prefill lines, ISA diff, ids comparison.
+  - Status: verified for decode and cold prefill (TTFT/append/near-cap belong to R6)
+  - Evidence: production env, matched placement, IDs (and top-8 probabilities where recorded) equal in every leg.
+    W1 decode p50: 4K **50.3 → 49.0 ms** (−2.6%), 8K **51.8 → 50.4** (−2.7%), 64K **63.8 → 62.7** (−1.7%); cold
+    prefill 4K and 64K flat, 8K +0.8%. Compiler × runtime 2×2 at 4K (labeled cross runs, one SDK per process):
+    the effects add, **compiler −1.22 ms, runtime −0.11 ms**; libraries do not enter decode, and rocBLAS
+    SGEMM gains 1–3% of its prefill kernel time. Kernel traces place the compiler gain in IQ4_XS, IQ3_XXS,
+    IQ4_NL, Q5_K and IQ2_XXS GEMVs.
+- R4: RECON P1–P5 with measurements
+  - Source: request items P1 (ROCr wait/spin, launch overhead, power), P2 (LLVM 24 ISA differential), P3
+    (prefill paths; reopen rejected hypotheses only on a changed premise shown by ISA or MICRO), P4 (host-NUMA
+    VMM, UMA lifecycle, mapped experts, allocation/registration stalls), P5 (HIP Graphs: reproduce the old
+    oracle/leaf first, then decide).
+  - Acceptance: each P item has a measured answer recorded here.
+  - Primary evidence: probe outputs under the Phoenix run dir `rocm102-migration/`.
+  - Status: in_progress
+  - Evidence:
+- R5: plan from measured leaks; confirmed optimizations integrated
+  - Source: "После первичного RECON сформируй план на основе измеренных утечек нового baseline."
+    "Подтверждённые оптимизации интегрируй в main, сохраняй совместимость старого SDK, перепрофилируй".
+  - Acceptance: route table below rebuilt from the 10.2 baseline; each lever shipped (opt-in, builds and runs
+    on 7.13 and 10.2) or rejected with evidence.
+  - Primary evidence: this file's route table, commits on `origin/main`.
+  - Status: pending
+  - Evidence:
+- R6: qualification of anything shipped and of the SDK switch
+  - Source: "Qualification: same-day ABBA, matched placement, 4K/8K/64K/near-cap W1, cold prefill, warm append,
+    p50/p90, TTFT, J/token, canonical SAVE/RESTORE, real OpenCode time-to-correct." "Проверяй все изменения
+    численной семантики."
+  - Acceptance: those measurements for the release candidate vs the 7.13 production build; any numeric
+    semantics change (IDs, probabilities, SAVE bytes) explained or the candidate rejected.
+  - Primary evidence: qualification table here.
+  - Status: pending
+  - Evidence:
+- R7: production release with rollback
+  - Source: "При успешной квалификации подготовь production release с rollback на 7.13."
+  - Acceptance: if R6 passes, the service runs the 10.2 worker (live `/proc/$pid/exe` SHA, loaded libraries,
+    HTTP inference) and the 7.13 config/worker remain for rollback; if R6 fails, recorded as not released.
+  - Primary evidence: deploy receipt.
+  - Status: pending
+  - Evidence:
+- R8: records
+  - Source: "записывай удачи/неудачи в ledger", "документируй в цель и коммиты пуши делать", independent review by `general`.
+  - Acceptance: ledger entries for findings that change future decisions; this goal updated; commits pushed.
+  - Primary evidence: `git log origin/main`, ledger.
+  - Status: in_progress
+  - Evidence:
+
+### Constraints
+
+- C1: Power profile stays `low-power` for all comparisons.
+- C2: Every hardware run goes through the guard (`guard-v2.sh` / `run_guarded.py`); child processes are
+  cleaned up and the service is restored.
+- C3: No SDK mixing: each binary runs with exactly one SDK's libraries (no RPATH/LD_LIBRARY_PATH cross-loading),
+  verified from the loaded maps. The guard sources `paths.sh`, which exports the 7.13 `LD_LIBRARY_PATH`;
+  every run goes through `sdkrun.sh SDK`, which replaces it with one SDK's directories.
+- C4: `main` keeps building and running on TheRock 7.13; optimizations are opt-in and gated on the measured device.
+- C5: W1 arithmetic, routing, placement and KV format are unchanged unless a change is separately qualified (R6).
+
+### Non-goals
+
+- Changing the power profile, the model, speculation/drafters or W1 policy.
+- The kernel driver or a system-wide ROCm install.
+
+## Change Envelope
+
+- Target: Phoenix (7840HS / Radeon 780M, gfx1103) RedStrata builds and their engine paths.
+- Expected paths: `CMakeLists.txt`/`cmake/` (SDK compatibility only if 10.2 needs it), `src/poly/`, `src/kernels/`,
+  Phoenix run dir `~/.cache/opencode-tmp/opencode/polystrata-runs/rocm102-migration/`, docs under `docs/goals/`.
+- Allowed: an isolated SDK venv, private probes, opt-in kernels/flags, a new worker dir under `~/.local/libexec/strata/`
+  and a new config only after R6. Forbidden: removing `.venv-rocm713`, touching the driver, default-on changes,
+  new runtime dependencies in the engine.
+- Budget: none given.
+
+## Harness
+
+[`tools/`](rocm102-migration/tools/): `run.sh NAME SDK BIN PLEN NEW [args]` (guard → `sdkrun.sh` → `engine.py`:
+greedy W1 with the production engine args and the live worker's `STRATA_*` env, loaded-library capture, APU
+PPT power every 100 ms, decode/prefill energy, per-thread CPU in the decode window, optional `TRACE_PREFIX`),
+`abba.sh` (EA/EB env, XA/XB args per arm), `isa_dump.py` / `isa_diff.py` (per-kernel metadata and
+instruction classes from the ELF's offload bundles). Builds: `build.sh SDK SRC BUILD`, identical CMake flags,
+only the SDK root differs; source = `git archive 8172af6e`.
+
+## Route (GPS, reshaped by evidence)
+
+Filled after the clean migration baseline (R3). Starting points from earlier goals:
+[decode-speed](2026-12-03-rdna3-decode-speed.md) (4K 46.3–46.5 ms with three opt-in flags; host spin costs
+~0.4 ms per busy core; L6 device routing shelved), [native prefill](2026-12-02-rdna3-native-prefill.md),
+[UMA lifecycle](2026-12-02-phoenix-native-uma.md), [lookahead-kv](2026-12-03-lookahead-kv.md) (closed).
+
+## Current Checkpoint
+
+- Closes: R4 (P2 dynamic, P3), R5 route.
+- Smallest next action: decode-speed flags (`BF16_EXACT`, `KQ_UNIFORM`, `SLOTS2`) on both SDKs at 4K: do the
+  LLVM 24 gains and the hand-shaped kernels overlap?
+- Expected evidence: 4K ABBA 7.13+flags vs 10.2+flags, IDs equal.
+- Stop or replan if: the flags lose on 10.2 (then the flag gating needs the toolchain).
+
+## Current State
+
+- Resolved: R1, R2, R3 (decode/cold prefill). P1, P4, P5 first answers recorded.
+- Last relevant evidence: `runs/c1-*`, `c2-*`, `c3-*`, `traces/t4k-*`, `t64k-*`, `ctest-*.log`, `p1/`, `p4/`, `p5/`.
+- Blocker: none.
+- Next: flags on 10.2, P2 slots ISA, P3 prefill gap, then the route.
+
+## Material Decisions
+
+- 2026-12-04: install route: official wheels (`whl-next`, `rocm[libraries,devel,device-gfx1103]==10.2.0`)
+  into `.venv-rocm102` with the same Python as `.venv-rocm713`, mirroring the existing layout.
+- 2026-12-04: the decode-speed goal pauses at its operator decision; its flags are part of a later
+  "current best" arm, not the clean baseline.
+- 2026-12-04: matched placement for the 10.2 arm uses `--vram-reserve-mib 3462` (vs 3474): 10.2 leaves the
+  engine ~12 MiB less free memory, which otherwise places 2664 instead of 2670 experts.
+
+## Checkpoint History
+
+- 2026-12-04: R1 verified, R2 smoke verified (above). The 7.14 nightly had crashed in ROCr init on this host
+  ([RADEON_780M](../RADEON_780M.md)); 10.2 stable initializes. Clean 4K ABBA (production env, no new flags,
+  128 IDs, `c0`): 7.13 p50 **50.28/50.42 ms**, 10.2 **49.03/48.97**, IDs equal, but placement 2670 vs 2664.
+  Runtime footprint after init/hipBLAS/alloc is equal within 1 MiB (`probes/meminfo.hip`), and 10.2's
+  fatbin is smaller (24.5 vs 26.4 MB), so the extra ~12 MiB is engine-side (open: scratch of new spills?).
+  Matched placement (`c1`, `--top-probs 8` both arms, 2670/2670): p50 **53.63/53.79 → 52.36/52.23 ms**
+  (−1.4 ms, −2.6%), p90 54.12/54.10 → 52.82/52.82, 4K prefill 309.1/304.4 vs 308.0/308.5 tok/s (flat),
+  decode 1.67/1.63 → 1.61/1.63 J/token; IDs and probabilities equal. ISA (3038 kernels): VALU +4.7%, VMEM
+  −0.4%; hot dense MMVQ shorter under LLVM 24 (Q4_K segments 397→339 instructions, Q6_K 339→287, Q5_K
+  516→465, IQ4_XS 402→317, same VMEM), IQ slots ±3%; `inkling::decode_kernel<false>` (F32 KV, not on the
+  Q8 W1 path) gained 78 VGPR spills / 316 B scratch; several prompt `mul_mat_q` instances lost spills, two gained.
+- 2026-12-04: 64K matched ABBA (`c1-65536`, 32 IDs, `--top-probs 8`, 2670/2670): p50 **66.01/66.48 →
+  65.89/65.89 ms** (−0.36 ms), p90 **68.22/68.58 → 66.67/66.80**, prefill 206.0/204.5 vs 205.7/205.0 tok/s
+  (318–320 s, ~146 mJ/prompt token both), decode 2.16/2.20 vs 1.97/2.14 J/token. IDs and top-8 probability
+  hashes equal at 4K and 64K in all four legs. The gain shrinks from −1.4 ms at 4K to −0.4 ms at 64K: some
+  context-dependent part (attention?) is slower on 10.2. Traced per-kernel comparison next.
+- 2026-12-04: kernel traces (rocprofv3 of each SDK, kernel trace, 33 IDs at 4K and 17 at 64K, no
+  `--top-probs`, matched placement; [`trace_diff.py`](rocm102-migration/tools/trace_diff.py)):
+  - 4K decode per token: wall 52.71 → 50.75 ms, kernel sum **47.91 → 46.07** (−1.84), gaps 4.80 → 4.67.
+  - 64K: wall 66.37 → 64.47, kernel sum **62.20 → 60.02** (−2.18); attention `decode_q8_kernel` 16.65 → 16.60 ms
+    (not slower). The saving is context-independent quantized GEMV code: IQ4_XS `kq<23>` 1.17 → 0.67 ms,
+    IQ3_XXS slots 3.88 → 3.54, IQ4_NL down 7.13 → 6.86, Q5_K segments 2.08 → 1.81, IQ2_XXS slots 1.88 → 1.67,
+    IQ3_S slots −0.07…−0.10; Q4_K/Q6_K/float kernels flat (±0.01). This follows the static ISA diff
+    (IQ4_XS 402 → 317 instructions, Q5_K 516 → 465), plus the IQ slots, whose instruction totals barely moved.
+  - Prefill kernel sums 13.80 → 13.32 s (4K) and 319.1 → 314.3 s (64K): MMQ families −3…−9%, rocBLAS SGEMM
+    −1…−3%, H2 flash ±1%. Untraced 4K/64K prefill tok/s did not move within spread; checked again in the 8K ABBA.
+  - The untraced 64K ABBA's small p50 delta (−0.36) came with `--top-probs 8` (a CPU softmax over the vocabulary
+    per token); the traced runs' own timing lines give 66.48 → 64.39 ms. Rerun without it: `c2`.
+- 2026-12-04: compiler × runtime 2×2 (`c3`, 4K, 128 IDs, production env, order ABCDDCBA, 2670 everywhere, IDs
+  equal in all 8): p50 clang 23 + ROCr 7.13 **50.17/50.46**, clang 24 + 7.13 **49.03/49.15**, clang 23 + 10.2
+  **50.18/50.22**, clang 24 + 10.2 **48.98/48.99** ms. Compiler −1.22 ms under either runtime, runtime −0.11
+  under either compiler. Both cross binaries load only the runtime's SDK (maps) and run; code objects are ABI v4
+  from both compilers. The 12 MiB placement shift follows the 10.2 runtime.
+- 2026-12-04: untraced ABBA without `--top-probs` (`c2`, production env, matched 2670/2670):
+  - 64K, 32 IDs: p50 **63.73/63.91 → 62.54/62.93 ms** (−1.09, −1.7%), p90 65.06/65.07 → 63.93/63.80; prefill
+    206.4/204.1 vs 204.8/204.9 tok/s (flat); decode 2.02/2.17 vs 1.98/2.01 J/token; IDs equal.
+  - 8K (first 8192 IDs of `prompt-65536`, SHA `ceaa0f76…`), 128 IDs: p50 **51.86/51.74 → 50.38/50.40 ms**
+    (−1.42, −2.7%), p90 52.24/52.21 → 50.65/50.67; prefill **287.8/287.5 → 289.4/290.4 tok/s** (first token
+    28.46/28.49 → 28.30/28.21 s, +0.8%); decode 1.56/1.55 → 1.53/1.49 J/token; IDs equal.
+  - Engine CPU in the decode window: main thread 1.00 core on both SDKs (it spins in the 48 router syncs);
+    the runtime's second thread 0.10–0.12 cores on 7.13 vs 0.02–0.03 on 10.2.
+- 2026-12-04: P4 ([`p4probe.hip`](rocm102-migration/probes/p4probe.hip), 1 GiB, two runs per SDK): host-NUMA VMM
+  (`hipMemLocationTypeHostNuma`) is **new in 10.2** (7.13: `invalid argument`), granularity 4 KiB / 2 MiB, create+map
+  38.8–39.4 ms, read 90.2–90.4 GB/s, i.e. the same as device VMM (31–40 ms, 90.1–90.7) and `hipMalloc`
+  (26–38 ms, 90.5–90.9). Registration is SDK-independent: read-only registered GGUF file pages 69–71 ms/GiB
+  (unregister 0.1 ms), streaming read 86.5–86.9 GB/s; registered THP anonymous memory 22–23 ms/GiB, 89.4–90.4 GB/s.
+  Host-NUMA VMM gives pinned anonymous host memory under VMM control, not file-backed experts; it does not
+  change the mapped-expert (L8) trade-off, which needs a copy either way.
+- 2026-12-04: P1 and P5 leaves ([`rtprobe.hip`](rocm102-migration/probes/rtprobe.hip),
+  [`graphprobe.hip`](rocm102-migration/probes/graphprobe.hip), same source, two runs per SDK, guarded):
+  - Launch cost unchanged: empty kernel 2.3–2.4 µs (7.13) vs 2.4–2.5 µs (10.2) host and drain.
+  - Wake latency: kernel + `hipEventSynchronize` p50 **16.6 → 11.9 µs** (p90 19–20 → 13.1); kernel + 4-byte
+    pinned D2H + event 17.8 → 15.4; `hipStreamSynchronize` unchanged 15.4. ×48 router syncs ≈ 0.2 ms/token.
+  - Runtime spin: a W1-shaped chain (150 × 1086 small kernels) **with no host waits** keeps the ROCr thread at
+    **0.88 cores on 7.13 but 0.08 on 10.2**; APU PPT **20.0/19.4 → 16.6/16.3 W** at equal wall time. With a sync
+    every 22 kernels both SDKs show 0.06–0.08 cores and ~15.5 W. The main thread spins at 1.0 core in both.
+    This removes the premise that shelved device routing in the decode-speed goal ("a no-wait chain still
+    keeps a runtime thread at 80%"): under 10.2 a sync-free token would quiet the runtime thread.
+  - HIP Graphs: chain of 1086 empty kernels 1.67 (stream) vs 1.63 µs (graph) per kernel on both SDKs; ~10 µs
+    kernels 4.78 vs 4.80. A 22-kernel visit + sync: stream 48–49 / graph 55 / graph + 8 node updates 60 µs on
+    7.13; 52 / 52 / 59 µs on 10.2. Graphs alone do not pay on either runtime (old leaf reproduced:
+    graph ≥ stream per kernel); only a sync-free token could use them, and then they save host launch time
+    that already overlaps the GPU.
+
+## Completion
+
+- Resolved outcomes:
+- Commands and artifacts:
+- Constraint and diff-scope check:
+- Final status:

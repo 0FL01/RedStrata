@@ -47,8 +47,9 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [ROCm 10.2 migration and RECON on Radeon 780M](2026-12-04-rocm102-migration.md) | Active, gfx1103. Isolated `.venv-rocm102` (LLVM 24, HIP 7.17, ROCr 1.21) runs the same commit with equal IDs: W1 decode −1.7…−2.7% (4K 50.3→49.0 ms), ~92% from LLVM 24 GEMV codegen, ~8% runtime; ROCr no longer spins on sync-free chains (0.88→0.08 cores); HIP Graphs alone still do not pay. |
+| [Exact W1 decode speedup on Radeon 780M](2026-12-03-rdna3-decode-speed.md) | Paused at an operator decision (4K 46.3–46.5 ms with three opt-in flags; continued under the ROCm 10.2 goal). |
 | [H-lookahead-kv on Radeon 780M](2026-12-03-lookahead-kv.md) | Complete, rejected. MiniMax-M4-style two-visit KV lookahead: active KV is already GPU-resident; L2 retention, translation and DRAM-slack bounds give an oracle ceiling of ≤0.35–1.8% of a 64K token vs the 5% gate. |
-| [Exact W1 decode speedup on Radeon 780M](2026-12-03-rdna3-decode-speed.md) | Active, gfx1103. [RECON](rdna3-decode-speed/recon.md): 50.2 ms/token at 4K vs a ~35 ms byte floor (89.6 GB/s); expert slots, F32 controllers (BF16-exact, ~2.4 ms), dense MMVQ and tiny launches ranked. Next: exact BF16 controllers. |
 | [Native verifier and shadow experts on RX 6700 XT](2026-12-03-native-verifier-shadow.md) | Active. Full Polaris input/keep tapes and paid native windows; a colocated low-bit bank did not preserve quality or eliminate the CPU join. |
 | [Native agent continuations on Phoenix](2026-12-03-native-agent-continuation.md) | Complete. Short-session cache minimum and RAM-gated trim deployed on 780M; 16K OpenCode −8.6% against original D2. Micro-prefill and paired W1 remain opt-in; no client changes. |
 | [3 Dec: Polaris Draft Kit on RX 6700 XT](2026-12-03-polaris-draft-kit.md) | Ablit49: seeded fixed banks cut a first 323-ID record conversion from 7.33 to 5.87–5.97 s; two ordinary chat tasks passed both orders. Mixed decode and 8K review still favour production HIP. Separate [build and launcher](polaris-draft-kit/); no service change. |
