@@ -220,6 +220,28 @@ expert hit rate was 23.0%. The pair does not isolate prefill effects from tempor
 near-limit prompt still has to exercise the resident allocations as well as the longer sparse scorer.
 Evidence: `run/q8-ssd-128k-prod-budget/`.
 
+## Near-limit authenticated serving at 200,000 cells
+
+On Phoenix, the isolated HTTP candidate reported **200,000** context in `/props`. The original weights
+ran with Q8_0 K/V, direct SSD PLE and 32,768 cached PLE rows, 2,303 resident experts (`--expert-cache 2048`),
+512-row prefill, fixed placement and `reasoning_effort: high`; the client set seed 45 but no sampling
+or effort overrides. The **198,028-input-ID** code-plus-arithmetic request answered **323**, emitted 24 IDs
+through normal stop and accepted **11/12** native drafts. The engine reported **252.6 PP tok/s**,
+**40.7 TG tok/s**, and 784.015 s in prompt processing. The non-streaming client received the completed
+answer in **784.729 s**; this is not a streaming TTFT measurement. This is a single W2 run, not W1/W2 parity at 198K.
+
+The next HTTP request on the same engine used the original F16 projector (100 total input IDs), correctly
+described the green swatch and accepted **39/50** native drafts over 90 generated IDs. The run did not use
+the production unit or require whole-table PLE residency. The guard sampled **2,134 MiB** minimum free VRAM;
+peak child RSS was 15.39 GiB, with 381 major faults and zero process swaps. Host memory PSI `full` rose
+1.83 s over the series. No guard stop. The engine used its original direct SSD path in both requests.
+
+The long prompt's profiled GPU timeline split was 27.4% expert gate/up GEMM, 8.4% expert down GEMM,
+12.4% dequantization, 10.1% GDN, 8.3% HC read, 5.5% QSA projections, 5.0% wait copy, 5.0% QSA selection,
+and 3.3% QSA attention. The host's draft/progress callback took **42.47 s** (it is not a separate GPU-timeline
+percentage). This is a production-capacity reference, not a prefill improvement. Evidence:
+`run/native-nextn-198k-http/{guard,engine.log,long.json,result.json,time.txt,pressure-*.txt}`.
+
 ### Target-only disk continuation with Q8_0
 
 The first `SAVE` without a draft failed with `conversation snapshot: invalid K/V extent`: the disk
