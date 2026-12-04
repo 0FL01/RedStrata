@@ -387,6 +387,13 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** actual overlap and host scheduling on new workloads. Checkpoint cadence made last-chunk rebalancing a no-op in 1,479,981 CPU cases; fewer kernels or smaller resource counts alone did not predict speed.
 - **Evidence:** [final measured account](2026-11-22-inkling2-prefill-e2e.md#final-measured-account), [mechanism and rejected experiments](2026-11-22-inkling2-prefill-e2e.md#checkpoint-history).
 
+### H-phoenix-nvfp4-mmq — grouped gate/up removes the Ablit49 fallback on the 780M
+
+- **Verdict:** accept explicit `STRATA_RDNA3_NVFP4_MMQ=1` for the tested `gfx1103` joined shape; keep the default off. Do not read the IQ4_XS filename as the routed gate/up type.
+- **Conditions:** Radeon 780M, Ryzen 7 7840HS, ROCm 10.2, low-power, exact Ablit49, dense Q8_0 KV, batch 2048, same initial expert counts. 44/48 visits use NVFP4 gate/up with IQ4_NL or Q5_1 down.
+- **Evidence:** trace at 512: **12.640 s** expert slots (including **8.683 s** NVFP4) before grouped admission; none of batch 1024, reserve 3072 MiB or 12 threads recovered the loss. Clean Release 2K ABBA **36.2 / 277.2 / 278.9 / 37.0** tok/s. Off matches the previous binary; on repeats agree, first off/on difference at output 31. Real-weight D4/DS4 product oracle passed; same candidate completed cold **197,399 input IDs at 112.8 tok/s**, vision and tool return. No demonstrated W1 speedup.
+- **Revisit:** use the post-change grouped-product/overlap trace, not the fallback trace. Do not assume equal short and near-limit throughput or identical outputs after changing dispatch. [Controls and qualification](2026-12-04-ablit49-gfx1103.md).
+
 ### H-nvfp4-mmq-eligibility — restore the existing batched path before tuning kernels
 
 - **Verdict:** accepted.

@@ -18,7 +18,7 @@ void poly_iq_packed_mul_mat_q_case(ggml_backend_cuda_context&, const mmq_args&, 
 
 namespace strata::poly {
 
-#if STRATA_POLY_NVFP4 || STRATA_POLY_HIP_NVFP4
+#if STRATA_POLY_NVFP4 || STRATA_POLY_HIP_NVFP4 || STRATA_POLY_HIP_PHOENIX_NVFP4
 // mmq_nvfp4.cu
 void nvfp4_w4a8(ggml_backend_cuda_context& ctx, const mmq_args& a, cudaStream_t s);
 bool nvfp4_w4a8_fits(int64_t w_rows, int cc, size_t smpbo);
@@ -76,6 +76,21 @@ bool hip_nvfp4_fits(int64_t w_rows, int64_t w_cols, const ggml_cuda_device_info:
 }
 #endif
 
+#if STRATA_POLY_HIP_PHOENIX_NVFP4
+bool phoenix_nvfp4_fits(int64_t w_rows, int64_t w_cols, const ggml_cuda_device_info::cuda_device_info& dev,
+                       bool inkling) {
+    // Qualified only on gfx1103, for Inkling's joined gate/up; this uses ggml's gfx11 WMMA tile, not
+    // the RDNA2 DP4A specializations. Grouping also changes prefill arithmetic, so leave it off by default.
+    if (!inkling || dev.cc != GGML_CUDA_CC_RDNA3 + 3 || dev.warp_size != 32 || w_rows != 2304 || w_cols != 2304)
+        return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("STRATA_RDNA3_NVFP4_MMQ");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    return enabled && nvfp4_w4a8_fits(w_rows, dev.cc, dev.smpbo);
+}
+#endif
+
 void ck(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(e));
@@ -122,8 +137,16 @@ bool Mmq::fits(int type, int64_t w_rows, int64_t w_cols, [[maybe_unused]] bool n
             if (w_cols % QK_NVFP4 != 0) return false;
             if (!nvfp4_fp4(dev.cc)) return nvfp4_w4a8_fits(w_rows, dev.cc, dev.smpbo);
             break;
-#elif STRATA_POLY_HIP_NVFP4
-        case GGML_TYPE_NVFP4: return hip_nvfp4_fits(w_rows, w_cols, dev, nvfp4_auto);
+#elif STRATA_POLY_HIP_NVFP4 || STRATA_POLY_HIP_PHOENIX_NVFP4
+        case GGML_TYPE_NVFP4:
+#if STRATA_POLY_HIP_PHOENIX_NVFP4
+            if (phoenix_nvfp4_fits(w_rows, w_cols, dev, nvfp4_auto)) return true;
+#endif
+#if STRATA_POLY_HIP_NVFP4
+            return hip_nvfp4_fits(w_rows, w_cols, dev, nvfp4_auto);
+#else
+            return false;
+#endif
 #endif
         default: return false;
     }
@@ -261,9 +284,19 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
                 nvfp4_w4a8(ctx, a, s);
             }
             break;
-#elif STRATA_POLY_HIP_NVFP4
+#elif STRATA_POLY_HIP_NVFP4 || STRATA_POLY_HIP_PHOENIX_NVFP4
         case GGML_TYPE_NVFP4: {
             const auto& dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
+#if STRATA_POLY_HIP_PHOENIX_NVFP4
+            if (phoenix_nvfp4_fits(w_rows, w_cols, dev, nvfp4_auto_)) {
+                static const int logged = std::fputs(
+                    "strata-poly: STRATA_RDNA3_NVFP4_MMQ=1: batched Inkling NVFP4 gate/up on gfx1103\n", stderr);
+                (void) logged;
+                nvfp4_w4a8(ctx, a, s);
+                break;
+            }
+#endif
+#if STRATA_POLY_HIP_NVFP4
             if (!hip_nvfp4_fits(w_rows, w_cols, dev, nvfp4_auto_))
                 throw std::runtime_error("mmq: HIP NVFP4 W4A8 not enabled or unsupported");
             static const int logged = std::fputs(
@@ -306,6 +339,9 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
             else nvfp4_w4a8(ctx, a, s);   // Q8_1 activation scales live in xq, not in a.y_scale
             ck("mmq product");
             return;
+#else
+            throw std::runtime_error("mmq: HIP NVFP4 W4A8 not enabled or unsupported");
+#endif
         }
 #endif
         default: throw std::runtime_error("mmq: tensor type " + std::to_string(type) + " is not built");

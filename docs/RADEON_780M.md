@@ -67,6 +67,19 @@ with packed prompt signs on in both arms, restoring 63,488 tokens and appending 
 prefill from **143.86 to 149.85 tok/s** in ABBA with 128 identical greedy IDs. See the
 [qualified release results](goals/rdna3-native-prefill/experiments.md#scoped-h2-release-qualification).
 
+### Opt-in batched NVFP4 gate/up
+
+`STRATA_RDNA3_NVFP4_MMQ=1` enables grouped W4A8 prompt products for Inkling's joined `2304 × 2304`
+NVFP4 gate/up on gfx1103. On Tideglass Ablit49 this also admits the matching IQ4_NL and Q5_1 down
+products to the batched path. It does not change the weights, enable the RDNA2-specific NVFP4 kernels,
+or change the W1 kernels. The default still uses the original fallback. Grouped prefill quantizes and
+accumulates differently; subsequent greedy output need not be identical.
+
+On the Radeon 780M with ROCm 10.2, Q8_0 KV, a 2,048-token prompt and comparable expert placement,
+the clean Release with the flag went from **36.2–37.0 to 277.2–278.9 prefill tok/s**. The first different
+greedy ID on that prompt was **31**; the two flag-on repetitions agreed. See the
+[Ablit49 goal](goals/2026-12-04-ablit49-gfx1103.md) for the controls and production qualification.
+
 ### Short prompt continuations
 
 For short text appends with dense global Q8, `STRATA_PHOENIX_MICRO_Q8=1` shares raw K/V reads across
