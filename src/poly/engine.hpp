@@ -867,6 +867,9 @@ protected:
     bool phoenix_micro_moe_ = false; ///< ordinary small Inkling prompts may share repeated GPU expert weights
     bool phoenix_pair_w1_ = false; ///< paired joined IQ gate/up for ordinary Inkling serial decode
     bool phoenix_trim_headroom_ = false; ///< defer advice for clean resident-expert mappings with ample RAM
+    /// vmm_unmap()'s wait for returned VRAM measures from a free reading taken before the unmaps: the Phoenix APU
+    /// counts returned pages as free at once, so a reading after them never reaches its target (100 ms timeout)
+    bool phoenix_unmap_base_ = false;
     uint64_t phoenix_deferred_trims_ = 0;
     void* rdna3_q5_head_x_ = nullptr;  ///< opt-in vocabulary Q5_K activation fragments
     bool situ_q8_ = false;     ///< the cached experts' SiTU and Q8_1 in one launch (Inkling's decode switch)

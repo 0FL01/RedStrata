@@ -577,6 +577,9 @@ void Inkling2::load_geometry() {
     phoenix_pair_w1_ = phoenix && enabled("STRATA_PHOENIX_PAIR_W1");
 #ifdef __linux__
     phoenix_trim_headroom_ = phoenix && enabled("STRATA_PHOENIX_TRIM_HEADROOM");
+    // Measured on Phoenix (ROCm 7.13 and 10.2): hipMemGetInfo counts unmapped and released VMM pages as free at once,
+    // so the wait for returned VRAM must start from a reading taken before the unmaps.
+    phoenix_unmap_base_ = phoenix && enabled("STRATA_PHOENIX_UNMAP_BASE");
 #endif
     if (const char* fit = std::getenv("STRATA_INKLING_FIT_STAGE")) fit_stage_ = std::strcmp(fit, "1") == 0;
     if (const char* lease = std::getenv("STRATA_INKLING_DECODE_STAGE")) decode_stage_ = std::strcmp(lease, "1") == 0;

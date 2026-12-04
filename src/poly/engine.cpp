@@ -929,6 +929,11 @@ void Engine::vmm_map(Mapped& m, size_t bytes, size_t piece, const char* what) {
 // Gives back the pieces of m that lie past its first `bytes`.  The card must be done with them.
 void Engine::vmm_unmap(Mapped& m, size_t bytes, bool wait) {
     const size_t had = m.mapped;
+    size_t free_before = 0;   // phoenix_unmap_base_: the wait below measures from here
+    if (phoenix_unmap_base_ && wait && !pool_on_ && !m.pieces.empty() && m.mapped - m.pieces.back().second >= bytes) {
+        size_t total_before = 0;
+        (void) cudaMemGetInfo(&free_before, &total_before);
+    }
     while (!m.pieces.empty() && m.mapped - m.pieces.back().second >= bytes) {
         const auto [h, n] = m.pieces.back();
         m.mapped -= n;
@@ -980,7 +985,7 @@ void Engine::vmm_unmap(Mapped& m, size_t bytes, bool wait) {
     }
     // amdgpu counts the VRAM as free 2 to 5 ms later: a reading before that (mind_vram()'s log line, cover()) is
     // short by what was given back. Limit the wait to 100 one-millisecond sleeps; another program may take VRAM meanwhile.
-    const size_t back = (had - m.mapped) / 8 * 7, want = free_b + back;
+    const size_t back = (had - m.mapped) / 8 * 7, want = (phoenix_unmap_base_ ? free_before : free_b) + back;
     for (int i = 0; wait && i < 100 && free_b < want; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         (void) cudaMemGetInfo(&free_b, &total_b);
