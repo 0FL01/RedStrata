@@ -201,3 +201,16 @@ PLE, QSA tail/completed pools/spare/dead and Q8_0 KV hashes. This run covers tru
 server restart or native draft persistence. At readiness and after restore, Linux `/proc` showed the
 original shard 2 held by an `O_DIRECT` descriptor, no retained mapping of it, no locked RAM and no swap
 for the process. Evidence: `run/q8-ssd-serve/{guard,guard-fixed,protocol.log,engine.log,result.json}`.
+
+### Rejected pool completion with Q8_0 and native W2
+
+At anchor cell **2050**, the kept row sees **2,051** cells and the forced candidate sees **2,052**.
+The verifier already restored/replayed the raw index tail, but the rejected completion could leave its
+pooled key in the live spare and move the cursor. The q4-lite commit now copies the `dead` key back to
+the spare and rewinds the cursor only when a rejected row completed a pool. `qsa_parity` on both HIP
+builds matched the serial live pools, tail and cursor bit-for-bit with no, linear and YaRN scaling.
+
+Guarded original Qwen4 with `--native-mtp`, Q8_0/direct, fixed miss routing and a 2,050-ID prompt:
+the actual two-row verification at cell 2050 rejected the candidate; **0/20** forced offers were
+accepted overall and all **22 output IDs** matched W1. The window hashes identify the exercised window,
+not the complete live state. Evidence: `run/q8-ssd-pool-boundary/{guard,hash-*.txt,verify-*.log}`.

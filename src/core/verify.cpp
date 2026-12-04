@@ -3214,8 +3214,31 @@ bool Verifier::commit(int n_keep, std::string& err) {
         }
         if (ct.on) cudaEventRecord(ct.b, cs_);
         const cudaError_t le = cudaGraphLaunch(commit_exec_, cs_);
-        if (ct.on) { cudaEventRecord(ct.e, cs_); ct.pending = true; }
         if (le != cudaSuccess) { err = std::string("verify: commit launch: ") + cudaGetErrorString(le); return false; }
+#if defined(STRATA_NATIVE_NEXTN)
+        // The commit graph restores the raw tail and replays kept rows. A pool completed by a rejected
+        // row occupies the committed spare and leaves a stale cursor. Only repair at that boundary.
+        const int64_t cells = last_pos0_ + n_keep;
+        if (g_->n_mtp_layers && !batch_rec_ && strata::kernels::native_qsa_indexer_enabled() &&
+            (last_pos0_ + last_t_) / g_->idx_block > cells / g_->idx_block) {
+            strata::kernels::QsaIndexerLayers layers;
+            int n = 0;
+            int64_t q = 0;
+            for (int64_t l = 0; l < le_; ++l) {
+                if (!is_qsa_layer(*g_, l)) continue;
+                const int64_t j = q++;
+                if (l < lb_) continue;
+                if (n == layers.kMax) { err = "verify: too many QSA layers for pool rollback"; return false; }
+                const QsaState& st = ss_->qsa_states[j];
+                layers.dead[n] = st.idx_dead; layers.pooled[n] = st.idx_pooled;
+                layers.block_pos[n++] = st.idx_block_pos;
+            }
+            try {
+                strata::kernels::native_qsa_indexer_rewind_pool(layers, n, cells, 0, cs_);
+            } catch (const std::exception& e) { err = std::string("verify: commit QSA: ") + e.what(); return false; }
+        }
+#endif
+        if (ct.on) { cudaEventRecord(ct.e, cs_); ct.pending = true; }
         // set_commit_async: no wait here - the next window runs on the same stream after it, and the drafter (its own
         // stream) reads only this window's final rows and its own K/V. h_commit_ is next written after the next window's
         // results are read, i.e. after this graph has run.  Everything else waits on commit_done_ (wait_commit).
