@@ -8,6 +8,7 @@
 //      untouched) and in the 1-row commit (the state written after `keep` tokens).
 // Every case compares with memcmp, not a tolerance. Usage: batch_rows_parity
 #include "strata/kernels/qsa.hpp"
+#include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
 #include "strata/kernels/qsa_select.hpp"
 #include "strata/kernels/verify_kernels.hpp"
@@ -132,7 +133,7 @@ void attn_case(int rows, bool int8) {
         k::QsaAttnPools& pl = pr.p[r];
         if (int8) {
             std::vector<int8_t> kq((size_t) prow * HD), vq((size_t) prow * HD);
-            std::vector<uint16_t> ks((size_t) prow * (HD / 64)), vs(ks.size());
+            std::vector<uint16_t> ks((size_t) prow * (HD / k::KV_Q8_GROUP)), vs(ks.size());
             for (auto& x : kq) x = (int8_t) code(rng);
             for (auto& x : vq) x = (int8_t) code(rng);
             for (auto& x : ks) x = f2h(sc(rng));

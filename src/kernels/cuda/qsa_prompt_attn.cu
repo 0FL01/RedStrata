@@ -2207,6 +2207,7 @@ bool qsa_decode_attn_split(const float* q, const QsaAttnPools& pools, const int3
 #if defined(__HIPCC__)
     return false;
 #else
+    if constexpr (KV_Q8_GROUP != 64) return false;  // split tensor-core kernel anticipates four scales per head
     if (n_q <= 0) return true;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !ids || !steps || !pools.page_table ||
         pools.k_q == nullptr || pools.v_q == nullptr || pools.k_scale == nullptr || pools.v_scale == nullptr ||
@@ -2255,6 +2256,8 @@ void qsa_prompt_attn_set_imma(int on) { g_pa_imma = on < 0 ? -1 : (on ? 1 : 0); 
 bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream) {
     if (n_q <= 0) return true;
+    if constexpr (KV_Q8_GROUP != 64)
+        if (pools.k_q || pools.v_q) return false;   // the FP32 attention already handles 32-value blocks
     bool volta = false, turing = false, t75 = false;   // per call, from the CURRENT device (a layer split can mix Turing with newer cards)
     {   // sm_75 or newer: the MMA above compiles for both.  sm_80+ runs the cp.async kernel (launch_i8); Turing has
         // no cp.async, so it runs the v1 kernel (launch<1>, same accuracy, another summation order).  An older card

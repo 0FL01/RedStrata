@@ -102,12 +102,16 @@ int main() {
                 float amax = 0.0f;
                 for (int t = 0; t < k::KV_Q8_GROUP; ++t)
                     amax = std::max(amax, std::fabs(K[((size_t) c * H + h) * D + g * k::KV_Q8_GROUP + t]));
-                const uint16_t sb = k::f16_from_f32(amax / 127.0f);
+                const float delta = amax / 127.0f;
+                const uint16_t sb = k::f16_from_f32(delta);
                 const float sf = k::f32_from_f16(sb);
                 for (int t = 0; t < k::KV_Q8_GROUP; ++t) {
                     int q = 0;
-                    if (sf > 0.0f) {
-                        q = (int) std::nearbyint(K[((size_t) c * H + h) * D + g * k::KV_Q8_GROUP + t] / sf);   // rn: ties to even, as the kernel
+                    const float x = K[((size_t) c * H + h) * D + g * k::KV_Q8_GROUP + t];
+                    if constexpr (k::KV_Q8_GROUP == 32) {
+                        if (delta > 0.0f) q = (int) std::round(x * (1.0f / delta));
+                    } else if (sf > 0.0f) {
+                        q = (int) std::nearbyint(x / sf);   // rn: ties to even, as the legacy kernel
                         q = std::max(-127, std::min(127, q));
                     }
                     rk[((size_t) c * H + h) * D + g * k::KV_Q8_GROUP + t] = (int8_t) q;

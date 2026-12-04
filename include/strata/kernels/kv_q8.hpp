@@ -9,7 +9,9 @@
 //
 // Only STORAGE changes: `kv_gather_q8_step` dequantizes the selected cells into the same FP16 scratch the
 // attention kernels already read, so `qsa_attend` and the native attention adapter are untouched. Layout mirrors
-// the FP16 pools: codes `[page][kv_head][page_size][head_dim]`, scales `[page][kv_head][page_size][head_dim/64]`.
+// the FP16 pools: codes `[page][kv_head][page_size][head_dim]`, scales `[page][kv_head][page_size][head_dim/group]`.
+// q4_lite uses Q8_0: 32 codes per FP16 scale, with codes rounded against the unrounded scale. The planes stay split
+// for aligned vector loads. Other builds keep the legacy 64-value rule and byte layout.
 #pragma once
 
 #include "strata/kernels/kv_stream.hpp"
@@ -19,7 +21,11 @@
 
 namespace strata::kernels {
 
+#if defined(STRATA_KV_Q8_0)
+inline constexpr int KV_Q8_GROUP = 32;
+#else
 inline constexpr int KV_Q8_GROUP = 64;
+#endif
 
 /// Bytes per cell (one token, one layer): K and V codes plus their scales.
 inline uint64_t kv_q8_bytes_per_cell(const QsaShapes& s) {

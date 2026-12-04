@@ -7,6 +7,7 @@
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/qsa.hpp"
+#include "strata/prefill/kernels.hpp"
 
 #include <cuda_runtime.h>
 
@@ -75,6 +76,8 @@ int main() {
             std::vector<int> positions(cells);
             for (int i = 0; i < cells; ++i) positions[i] = i;
             std::shuffle(positions.begin(), positions.end(), rng);
+            if (round == 2)
+                for (int t = 0; t < n; ++t) positions[t] = P - 1 + t;  // prompt batch crossing a page
             std::vector<float> hk((size_t) n * H * D), hv(hk.size());
             for (int t = 0; t < n; ++t) {
                 const float scale = (t % 3 == 0) ? 1e-3f : (t % 5 == 0 ? 40.f : 1.f);
@@ -122,6 +125,18 @@ int main() {
                 ++total_cases;
                 if (!c.ok) {
                     std::printf("    *** n=%d round %d: %s differ from the per-cell appends ***\n", n, round, c.name);
+                    ++g_fail;
+                }
+            }
+            if (round == 2) {
+                zero(kq2, q8n); zero(vq2, q8n); zero(ks2, q8s); zero(vs2, q8s);
+                strata::prefill::kv_append(d_k, d_v, n, positions[0], d_table, P, nullptr, nullptr,
+                                          kq2, vq2, ks2, vs2, nullptr, nullptr, nullptr);
+                ck(cudaDeviceSynchronize(), "prompt append");
+                ++total_cases;
+                if (fetch(kq1, q8n) != fetch(kq2, q8n) || fetch(vq1, q8n) != fetch(vq2, q8n) ||
+                    fetch(ks1, q8s) != fetch(ks2, q8s) || fetch(vs1, q8s) != fetch(vs2, q8s)) {
+                    std::printf("    *** n=%d: prompt INT8 K/V differs from the per-cell appends ***\n", n);
                     ++g_fail;
                 }
             }

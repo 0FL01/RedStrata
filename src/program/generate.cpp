@@ -57,6 +57,7 @@
 #include "strata/kernels/native_rope.hpp"
 #include "strata/kernels/mrope.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/qsa.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/core/verify.hpp"
@@ -473,7 +474,7 @@ struct Options {
     int ple_inflight = 256;   // the prompt path reads a chunk's rows at once: 64 left the SSD half idle (32K: 303 -> 189 ms)
     double ple_delay_us = 0;           ///< fault injection: every row read completes no earlier than this
     bool ple_sync_submit = false;      ///< A/B arm: submit reads on the token thread, no I/O worker
-    std::string kv = "fp16";           ///< plan v0.3 P7: KV storage, fp16 (default) or int8 (half the VRAM)
+    std::string kv = strata::kernels::KV_Q8_GROUP == 32 ? "int8" : "fp16";
     int64_t kv_resident = 0;           ///< KV streaming: resident cells per QSA layer (0: all in VRAM)
     bool kv_grow = false;              ///< the elastic K/V (--kv-grow, STRATA_KV_GROW=1; kvg_ensure)
     std::string dump_residual;
@@ -804,8 +805,8 @@ void usage() {
                  "  --ple-inflight N     outstanding SSD reads (default 256)\n"
                  "  --ple-delay-us U     fault injection: each row read completes no earlier than U us\n"
                  "  --ple-sync-submit    A/B arm: submit table reads on the token thread (default: an I/O thread)\n"
-                 "  --kv fp16|int8       KV storage (plan v0.3 P7): int8 codes + fp16 scale per 64 values, half the\n"
-                 "                       VRAM; default fp16 until gate G-C accepts int8\n"
+                 "  --kv fp16|int8       KV storage: default fp16, int8 uses one fp16 scale per 64 values. The\n"
+                 "                       q4_lite build defaults to Q8_0 (32 values per scale; --kv int8 or q8_0).\n"
                  "  --kv q4_0            4-bit K/V after a Hadamard rotation (PR #21): half of int8's memory,\n"
                  "                       slightly lower precision (see bench/results/2026-09-27-kv-q4)\n"
                  "  --kv k8v4            hybrid: INT8 K (exact attention scores) + rotated Q4_0 V, 816 B/cell\n"
@@ -2969,6 +2970,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (o.kv == "q4") o.kv = "q4_0";
+    if (o.kv == "q8_0" && strata::kernels::KV_Q8_GROUP == 32) o.kv = "int8";
     if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4") {
         std::fprintf(stderr, "strata generate: --kv must be fp16, int8, q4_0 or k8v4\n");
         return 2;
@@ -3429,6 +3431,20 @@ int main(int argc, char** argv) {
                 if (g.n_mtp_layers && (g.n_mtp_layers != 1 || multi_gpu || !o.mtp.empty())) {
                     std::fprintf(stderr, "strata generate: qwen4exp intake supports one embedded NextN block on one GPU; do not pass an external --mtp pack\n");
                     return 2;
+                }
+                if (g.n_mtp_layers && (strata::kernels::KV_Q8_GROUP != 32 || o.kv != "int8" || (kv_rot && kv_rot[0] == '1'))) {
+                    std::fprintf(stderr, "strata generate: Qwen4 embedded NextN requires unrotated --kv q8_0 (int8 in the q4_lite build)\n");
+                    return 2;
+                }
+                if (g.n_mtp_layers) {
+                    if (o.ple_io != "direct" || o.ple_row_cache > (1 << 20)) {
+                        std::fprintf(stderr, "strata generate: Qwen4 engram requires --ple-io direct with at most 1048576 cached rows\n");
+                        return 2;
+                    }
+                    o.ple_io_explicit = true;   // never fall back to mmap even with STRATA_PLE_AUTO_MMAP=1
+                    std::fprintf(stderr, "strata generate: Q8_0 K/V (%llu B/cell/layer, 32 codes per FP16 scale); engram direct SSD, up to %lld cached rows\n",
+                                 (unsigned long long) strata::kernels::kv_q8_bytes_per_cell(strata::core::qsa_shapes(g)),
+                                 (long long) o.ple_row_cache);
                 }
                 if (g.n_mtp_layers && !strata::core::check_gguf_layout(strata::GgufModel(o.native_shards), g, gerr)) {
                     std::fprintf(stderr, "strata generate: %s: %s\n", o.native_preset.c_str(), gerr.c_str());
@@ -8900,7 +8916,7 @@ int main(int argc, char** argv) {
 #else
                 c.backend = "cuda";
 #endif
-                c.kv = o.kv;
+                c.kv = strata::kernels::KV_Q8_GROUP == 32 && o.kv == "int8" ? "q8_0" : o.kv;
                 c.max_context = o.max_context;
                 c.kv_resident = o.kv_resident;
                 c.mtp_window = o.mtp.empty() ? -1 : o.mtp_window;
@@ -14608,7 +14624,7 @@ int main(int argc, char** argv) {
                 // spare row at L / idx_block (the `dead` key the next block completion overwrites), which a
                 // conversation restore writes back; dead= is the spare key itself
                 uint64_t h_dead = h_tail, h_pool_full = h_tail;
-                const int64_t kvb = qs.head_dim, scb = (qs.head_dim / 64) * 2;
+                const int64_t kvb = qs.head_dim, scb = (qs.head_dim / strata::kernels::KV_Q8_GROUP) * 2;
                 // a state's K/V arrays and their bytes per (cell, head) row: the host copy when it has one
                 auto kv_arrays = [&](const strata::core::QsaState& st) {
                     const bool h = st.kv_mode != 0;

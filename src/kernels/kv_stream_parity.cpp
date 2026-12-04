@@ -52,10 +52,11 @@ struct Pools {   // one K/V pool set of `pages` pages
     k::KvHostPools p;   // reused as a plain pointer bundle
     void alloc(int64_t pages, const k::QsaShapes& s, int fmt, bool host) {
         const size_t rows = (size_t) pages * s.n_head_kv * s.page_size;
+        const size_t scales = rows * (s.head_dim / k::KV_Q8_GROUP);
         if (fmt == k::kKvHybrid) {
             const size_t b = rows * k::kv_q4_bytes_per_head((int) s.head_dim);
             p.k_q = host ? halloc<int8_t>(rows * s.head_dim) : dalloc<int8_t>(rows * s.head_dim);
-            p.k_scale = host ? halloc<uint16_t>(rows * 4) : dalloc<uint16_t>(rows * 4);
+            p.k_scale = host ? halloc<uint16_t>(scales) : dalloc<uint16_t>(scales);
             p.v_q4 = host ? halloc<uint8_t>(b) : dalloc<uint8_t>(b);
         } else if (fmt == k::kKvQ4) {
             const size_t b = rows * k::kv_q4_bytes_per_head((int) s.head_dim);
@@ -64,8 +65,8 @@ struct Pools {   // one K/V pool set of `pages` pages
         } else if (fmt == k::kKvInt8) {
             p.k_q = host ? halloc<int8_t>(rows * s.head_dim) : dalloc<int8_t>(rows * s.head_dim);
             p.v_q = host ? halloc<int8_t>(rows * s.head_dim) : dalloc<int8_t>(rows * s.head_dim);
-            p.k_scale = host ? halloc<uint16_t>(rows * 4) : dalloc<uint16_t>(rows * 4);
-            p.v_scale = host ? halloc<uint16_t>(rows * 4) : dalloc<uint16_t>(rows * 4);
+            p.k_scale = host ? halloc<uint16_t>(scales) : dalloc<uint16_t>(scales);
+            p.v_scale = host ? halloc<uint16_t>(scales) : dalloc<uint16_t>(scales);
         } else {
             p.k_pool = host ? halloc<uint16_t>(rows * s.head_dim) : dalloc<uint16_t>(rows * s.head_dim);
             p.v_pool = host ? halloc<uint16_t>(rows * s.head_dim) : dalloc<uint16_t>(rows * s.head_dim);

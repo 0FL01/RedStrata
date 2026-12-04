@@ -1,5 +1,6 @@
 // src/kernels/cuda/kv_q8.cu - see include/strata/kernels/kv_q8.hpp.
 #include "strata/kernels/kv_q8.hpp"
+#include "strata/kernels/kv_q8_quant.cuh"
 #include "strata/kernels/f16_bits.hpp"
 
 #include <cuda_runtime.h>
@@ -26,7 +27,7 @@ void validate(const QsaShapes& s, const char* what) {
     }
 }
 
-// One block = one 64-value group of one KV head of K (blockIdx.z = 0) or V (1); 64 threads, one value each.
+// One block = one quant group of one KV head of K (blockIdx.z = 0) or V (1); one thread per value.
 // MULTI (S26 STRATA_LFUSE): blockIdx.z = 2 * token + (K / V); token j reads step + j * step_stride and its rows at
 // kcur / vcur + j * cur_stride - every token's code is the single launch's
 template <bool MULTI = false>
@@ -45,19 +46,23 @@ __global__ void kv_append_q8_kernel(int8_t* __restrict__ k_q, int8_t* __restrict
     const bool is_v = MULTI ? (blockIdx.z & 1) == 1 : blockIdx.z == 1;
     const int groups = head_dim / KV_Q8_GROUP;
     const float x = (is_v ? vcur : kcur)[h * head_dim + g * KV_Q8_GROUP + t];
-    // max |x| over the 64 values: two warps, then combine through shared memory in a fixed order
-    float a = fabsf(x);
-    for (int o = 16; o > 0; o >>= 1) a = fmaxf(a, __shfl_xor_sync(0xffffffffu, a, o));
-    __shared__ float warp_max[2];
-    if ((t & 31) == 0) warp_max[t >> 5] = a;
-    __syncthreads();
-    const float amax = fmaxf(warp_max[0], warp_max[1]);
-    const uint16_t sbits = f16_from_f32(amax / 127.0f);
-    const float sf = f32_from_f16(sbits);                          // quantize against the STORED scale
+    uint16_t sbits;
     int q = 0;
-    if (sf > 0.0f) {
-        q = __float2int_rn(x / sf);
-        q = q < -127 ? -127 : (q > 127 ? 127 : q);
+    if constexpr (KV_Q8_GROUP == 32) {
+        q = kv_quantize_q8_0(x, sbits);
+    } else {
+        float a = fabsf(x);
+        for (int o = 16; o > 0; o >>= 1) a = fmaxf(a, __shfl_xor_sync(0xffffffffu, a, o));
+        __shared__ float warp_max[2];
+        if ((t & 31) == 0) warp_max[t >> 5] = a;
+        __syncthreads();
+        const float amax = fmaxf(warp_max[0], warp_max[1]);
+        sbits = f16_from_f32(amax / 127.0f);
+        const float sf = f32_from_f16(sbits);     // the legacy format rounds against the STORED scale
+        if (sf > 0.0f) {
+            q = __float2int_rn(x / sf);
+            q = q < -127 ? -127 : (q > 127 ? 127 : q);
+        }
     }
     // KV streaming: the host copy (identity layout) always, the VRAM page only if the block is resident
     const long long page = (long long) table[pos / page_size];

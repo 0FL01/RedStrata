@@ -32,7 +32,8 @@ template <typename T> T* dalloc(size_t n) { T* p = nullptr; ck(cudaMalloc(&p, n 
 int main() {
     k::QsaShapes s = k::qsa_real_shapes();
     s.page_size = 64;                                                              // several pages in a small pool
-    const int H = (int) s.n_head_kv, D = (int) s.head_dim, P = (int) s.page_size, G = D / k::KV_Q8_GROUP;
+    constexpr int group = k::KV_Q8_GROUP;
+    const int H = (int) s.n_head_kv, D = (int) s.head_dim, P = (int) s.page_size, G = D / group;
     const int pages = 8, cells = pages * P;
     std::mt19937 rng(17);
     std::vector<int32_t> table(pages);
@@ -56,7 +57,7 @@ int main() {
         const float scale = (n % 7 == 0) ? 1e-3f : (n % 11 == 0 ? 40.f : 1.f);    // small and large groups
         for (auto& x : kv) x = nd(rng) * scale;
         for (auto& x : vv) x = nd(rng) * scale;
-        if (n % 13 == 0) std::fill(kv.begin(), kv.begin() + 64, 0.f);              // an all-zero group
+        if (n % 13 == 0) std::fill(kv.begin(), kv.begin() + group, 0.f);             // an all-zero group
         hk[pos] = kv; hv[pos] = vv;
         int32_t hstep[k::kStepCount] = {pos, pos + 1, 0, 0};
         ck(cudaMemcpy(step, hstep, sizeof hstep, cudaMemcpyHostToDevice), "step");
@@ -69,6 +70,7 @@ int main() {
     // 1. codes and scales bitwise vs the host reference
     std::vector<int8_t> hkq((size_t) cells * H * D), hvq(hkq.size());
     std::vector<uint16_t> hks((size_t) cells * H * G), hvs(hks.size());
+    std::vector<float> kd(hks.size()), vd(hvs.size());  // before FP16 scale rounding
     ck(cudaMemcpy(hkq.data(), kq, hkq.size(), cudaMemcpyDeviceToHost), "d2h");
     ck(cudaMemcpy(hvq.data(), vq, hvq.size(), cudaMemcpyDeviceToHost), "d2h");
     ck(cudaMemcpy(hks.data(), ks, hks.size() * 2, cudaMemcpyDeviceToHost), "d2h");
@@ -79,17 +81,20 @@ int main() {
         for (int kvsel = 0; kvsel < 2; ++kvsel)
             for (int h = 0; h < H; ++h)
                 for (int g = 0; g < G; ++g) {
-                    const float* x = (kvsel ? hv[pos] : hk[pos]).data() + h * D + g * 64;
+                    const float* x = (kvsel ? hv[pos] : hk[pos]).data() + h * D + g * group;
                     float amax = 0.f;
-                    for (int t = 0; t < 64; ++t) amax = std::fmax(amax, std::fabs(x[t]));
-                    const uint16_t sb = k::f16_from_f32(amax / 127.0f);
+                    for (int t = 0; t < group; ++t) amax = std::fmax(amax, std::fabs(x[t]));
+                    const float delta = amax / 127.0f;
+                    const uint16_t sb = k::f16_from_f32(delta);
                     const float sf = k::f32_from_f16(sb);
                     const long long row = ((long long) table[pos / P] * H + h) * P + pos % P;
+                    (kvsel ? vd : kd)[row * G + g] = delta;
                     if ((kvsel ? hvs : hks)[row * G + g] != sb) ++bad_codes;
-                    for (int t = 0; t < 64; ++t) {
-                        int q = sf > 0.f ? (int) std::nearbyint(x[t] / sf) : 0;
+                    for (int t = 0; t < group; ++t) {
+                        int q = group == 32 ? (delta > 0.f ? (int) std::round(x[t] * (1.0f / delta)) : 0)
+                                            : (sf > 0.f ? (int) std::nearbyint(x[t] / sf) : 0);
                         q = std::clamp(q, -127, 127);
-                        if ((kvsel ? hvq : hkq)[row * D + g * 64 + t] != (int8_t) q) ++bad_codes;
+                        if ((kvsel ? hvq : hkq)[row * D + g * group + t] != (int8_t) q) ++bad_codes;
                     }
                 }
     }
@@ -100,6 +105,7 @@ int main() {
     uint16_t *k8 = dalloc<uint16_t>((size_t) max_ids * H * D), *v8 = dalloc<uint16_t>((size_t) max_ids * H * D);
     uint16_t *k16 = dalloc<uint16_t>((size_t) max_ids * H * D), *v16 = dalloc<uint16_t>((size_t) max_ids * H * D);
     double worst = 0.0;
+    long outside_bound = 0;
     for (int trial = 0; trial < 20; ++trial) {
         const int n_ids = 1 + (int) (rng() % max_ids);
         std::vector<int32_t> ids(n_ids);
@@ -121,21 +127,35 @@ int main() {
                 for (int d = 0; d < D; ++d) {
                     const size_t o = ((size_t) j * H + h) * D + d;
                     for (int kvsel = 0; kvsel < 2; ++kvsel) {
-                        const float sf = k::f32_from_f16((kvsel ? hvs : hks)[row * G + d / 64]);
+                        const float sf = k::f32_from_f16((kvsel ? hvs : hks)[row * G + d / group]);
                         const int8_t q = (kvsel ? hvq : hkq)[row * D + d];
                         const uint16_t want = k::f16_from_f32((float) q * sf);
                         const uint16_t got = (kvsel ? b8 : a8)[o];
                         if (got != want) { if (g_fail < 5) std::fprintf(stderr, "FAIL: gather id %d h %d d %d\n", j, h, d); ++g_fail; }
                         const float ref = k::f32_from_f16((kvsel ? b16 : a16)[o]);
-                        const double err = std::fabs(k::f32_from_f16(got) - ref) / (sf > 0 ? sf : 1.0);
+                        const float decoded = k::f32_from_f16(got);
+                        const double err = std::fabs(decoded - ref) / (sf > 0 ? sf : 1.0);
                         worst = std::max(worst, err);
+                        if constexpr (group == 32) {
+                            // Q8_0 rounds codes BEFORE narrowing the scale. Subnormal FP16 scales can
+                            // move a code by more than the legacy half-step bound used below.
+                            const float delta = (kvsel ? vd : kd)[row * G + d / group];
+                            const float x = (kvsel ? hv : hk)[ids[j]][h * D + d];
+                            const double bound = 0.5001 * delta + std::abs((int) q) * std::fabs(sf - delta) +
+                                std::fabs(decoded - q * sf) + std::fabs(ref - x);
+                            if (std::fabs(decoded - ref) > bound) ++outside_bound;
+                        }
                     }
                 }
             }
     }
     // |x - q*sf| <= sf/2 (the stored scale keeps |x|/sf <= 127.06, so no clamping), plus the fp16 rounding of each
     // side: at most 2^-11 relative of a value up to 127*sf, i.e. 127/2048 = 0.062 steps each -> 0.5 + 0.124
-    if (!(worst <= 0.5 + 2.0 * 127.0 / 2048.0 + 1e-3)) { std::fprintf(stderr, "FAIL: INT8 vs FP16 error %.3f steps\n", worst); ++g_fail; }
-    std::printf("kv_q8_parity: %s (worst INT8-vs-FP16 error %.3f quantization steps)\n", g_fail ? "FAILED" : "OK", worst);
+    if ((group == 64 && !(worst <= 0.5 + 2.0 * 127.0 / 2048.0 + 1e-3)) || outside_bound) {
+        std::fprintf(stderr, "FAIL: INT8 vs FP16 error %.3f steps, %ld outside Q8_0 bound\n", worst, outside_bound);
+        ++g_fail;
+    }
+    std::printf("kv_q8_parity: %s (%d-value groups; worst INT8-vs-FP16 error %.3f stored-scale steps)\n",
+                g_fail ? "FAILED" : "OK", group, worst);
     return g_fail ? 1 : 0;
 }
