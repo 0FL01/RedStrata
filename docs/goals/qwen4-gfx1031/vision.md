@@ -121,3 +121,14 @@ The continuations accepted 10/10 and 6/7 drafts. Changed pixels with the same ca
 reused zero cells. A changed RoPE table mode was refused before transfer. The 89.3/65.1 MiB files took
 557/237 ms for initial SAVE and 95/78 ms for fresh RESTORE, single observations at these extents.
 Local evidence: `run/native-nextn-session/{guard,result.json,*.protocol}`.
+
+## Live state after a real rejected QSA pool completion
+
+In a guarded native server witness on Phoenix, a temporary driver changed the proposal at cell 2,050
+to ID 198 without changing the verifier pick. W1 ran `T=1` and W2 ran `T=2`, keeping only row 0 in both.
+The discarded row would have seen 2,052 cells and completed a new index pool. Both emitted
+`[248068, 760]` and sealed at 2,051. All checked live state hashes matched: trunk GDN, PLE history and
+previous IDs, Q8_0 K/V, QSA tail, dead key, completed pools and spare, plus draft K/V, index including
+the cursor, and pending target residual. Speculative bytes outside the live frontier were excluded.
+The injection and early stop are not part of the production binary. Evidence:
+`run/native-nextn-pool-proof/{result.json,guard,witness.patch,*.protocol}`.

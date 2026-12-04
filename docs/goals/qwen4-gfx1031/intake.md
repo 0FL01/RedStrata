@@ -255,6 +255,8 @@ Only the launcher's `server.env` pointer changed. Keep `~/.config/strata/server.
 original Inkling deployment for rollback. To restore the previous state, stop the user unit and restore
 that environment file; its pre-cutover state was inactive and disabled. No enablement change was made.
 Evidence: `run/production-candidate/{production-smoke.json,guard-cutover/}` and the local service journal.
+The deployed engine's engram descriptor was `0o140000` (`O_DIRECT`), with no shard map, zero `VmLck`
+and zero `VmSwap`; the guard sampled at least 2,205 MiB free VRAM during the short smoke.
 
 ### Target-only disk continuation with Q8_0
 
