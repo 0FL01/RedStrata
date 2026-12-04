@@ -1,6 +1,6 @@
 # Goal: Qwen4 UD-IQ3_S prefill on Phoenix RX 6700 XT
 
-Status: active
+Status: complete
 
 Source: [operator request](qwen4-prefill-gfx1031/request.md)
 
@@ -17,8 +17,8 @@ build to the existing Phoenix user service. The [bring-up](2026-12-04-qwen4-gfx1
 | Outcome | Acceptance and primary evidence | Status |
 |---|---|---|
 | R1: Reproduce and localize the original bottlenecks (source: P1–P5 and profiling request) | Profile actual routed shapes and real quantized weights, identify which dispatch and fallback ran, and use GPU microbenchmarks to justify or reject P1–P5 hypotheses in measured order. | Verified in the five linked hypothesis reports and the 198K candidate reprofile. |
-| R2: Integrate only reproducible improvements (source: GPS loop, integration request and later 64K test limit) | Initial guarded cold/warm/tool comparison at 4K/32K/64K/128K/198K, then use 64K for subsequent end-to-end trials. Compare same-settings greedy IDs, correct task, memory and timing. Commit and push accepted changes to RedStrata `main`, reprofile the new baseline, and record failed trials and limits. | In progress: initial matrix complete; exact NextN/QSA integrated and deployed. Private expert trial next at 64K. |
-| R3: Deploy the final qualified build (source: final rollout request) | Existing Phoenix `strata.service` stays local and authenticated on port 8080, runs original weights with 200,000 cells, Q8_0/direct SSD PLE, native W2 and original projector at default `high`. Verify end to end including a real image with accepted native drafts, and preserve rollback. | Verified for `96e246b9`; repeat smoke if another candidate is accepted. |
+| R2: Integrate only reproducible improvements (source: GPS loop, integration request and later 64K test limit) | Initial guarded cold/warm/tool comparison at 4K/32K/64K/128K/198K, then use 64K for subsequent end-to-end trials. Compare same-settings greedy IDs, correct task, memory and timing. Commit and push accepted changes to RedStrata `main`, reprofile the new baseline, and record failed trials and limits. | Verified for this round. Exact NextN/QSA integrated; private expert pair result recorded, not promoted. |
+| R3: Deploy the final qualified build (source: final rollout request) | Existing Phoenix `strata.service` stays local and authenticated on port 8080, runs original weights with 200,000 cells, Q8_0/direct SSD PLE, native W2 and original projector at default `high`. Verify end to end including a real image with accepted native drafts, and preserve rollback. | Verified for deployed `96e246b9`. |
 
 Complete the outcomes with the smallest measurable experiment that changes the next decision. Keep this plan
 as a map of hypotheses; stop a direction when the measured cost or correctness falsifies it. Never silently
@@ -57,7 +57,7 @@ or there is a proven blocker with a minimal unlock.
 5. **P5: long QSA.** Reprofile once the larger costs move. Try GCN's exact long scorer, tiled FP32 or TopK
    only at measured shapes that justify it; require same selection and greedy IDs on gfx1031.
 
-## Current checkpoint
+## Results
 
 - **P1 result:** [localized speed/ID trade-off](qwen4-prefill-gfx1031/p1-mmq.md). The 4K ABBA changed
   median PP 258.65→392.53 with 36/36 IDs; 32K PP rose 262.88→385.74 but differs at ID index 12.
@@ -78,10 +78,11 @@ or there is a proven blocker with a minimal unlock.
 - **64K:** packed P4 + threaded P5 at fixed T512, no capture overhead: **265.49→268.64 PP tok/s** with
   correct and exact cold/warm/tool output and unchanged acceptance/reuse. The callback and selection
   gained; the warm legs and decode were slower in this pair. Do not infer a warm or decode win.
-- **Follow-up screens:** pairing low-multiplicity FP32-out expert GEMMs matches 4K IDs and all 16
-  fallback output hashes on the first chunk, but the client wall ranges overlap. The original weights
-  and routed shapes can now test rocBLAS FP32-out solution indices and a same-scratch Wave32 dequant
-  launch before a second E2E trial. HC norm/cast fusion matched a leaf but changed greedy IDs; reject it.
+- **Follow-up screens:** FP32-out expert pairs preserve all 16 first-chunk fallback hashes and all 4K
+  IDs with overlapping 4K wall ranges. One [64K pair](qwen4-prefill-gfx1031/p1-mmq.md#fp32-out-fallback-pairs-no-weight-or-activation-requantization)
+  goes **269.21→281.58 PP**, exact 36/18/2 IDs, but is not repeated and stays private. The native HC
+  norm/cast fusion changes a full-model greedy tape; the same-scratch dequant merger is exact but slower.
+  Faster FP32-out solution indices and grouped KV/index writers remain leaf results.
 - **128K:** reverse-order packed NextN + exact QSA reaches **256.67→268.15 PP tok/s**; cold first ID
   **510.727→488.860 s**, exact 64/18/2 output IDs across cold/warm/tool and unchanged draft counts.
   The warm append is slightly faster and the short vision tool answer is slightly slower, with no
@@ -89,11 +90,8 @@ or there is a proven blocker with a minimal unlock.
 - **198K and production:** cold PP **255.42→269.11** and first ID **775.250→735.826 s**. Exact
   35/18/2 IDs, reuse and native draft counters through EOS; no guard stop. The verified build
   `96e246b9` is deployed with the two exact flags and original 200,000-cell settings.
-- **Next (R1/R2):** the operator asked to use **64K prompts** for follow-up tests, not to rerun
-  198K/200K. Keep **200,000 cells** in production and the matched A/B configuration; the limit is
-  on how many input IDs the follow-up benchmark reads, not on model capacity. Run the private
-  expert pair trial at fixed T512 and placement, separate cold/warm/tool timing. Do not deploy it
-  without matched output and wall improvement.
+- **Run boundary:** the operator asked for **64K** follow-up prompts and then to close the round.
+  The service keeps **200,000 cells**. No further runs in this round.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
@@ -101,3 +99,11 @@ or there is a proven blocker with a minimal unlock.
 - **Donors fetched by SSH:** Strata `781d7d55`, GCNStrata `aa2da68d`, MI50 `185c1440`. The [initial RECON](qwen4-gfx1031/recon.md)
   already covers the earlier MI50 ledger and relevant negative results. Re-read only the relevant technique
   and new evidence for P1 before porting it.
+
+## Completion
+
+Exact NextN and QSA are in `96e246b9` on RedStrata `main` and active on Phoenix. Post-benchmark the
+authenticated `/props` showed 200,000 cells, and the running engine holds the original PLE shard via
+`O_DIRECT` (`0o140000`) without a map. Guarded service smoke, benchmark artifacts, and rollback are
+listed in [qualification](qwen4-prefill-gfx1031/qualification.md). No private trial code or benchmark
+artifacts are in source. Remaining performance leads are not production claims. Close as requested.
