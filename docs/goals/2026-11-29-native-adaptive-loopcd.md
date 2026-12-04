@@ -1,8 +1,8 @@
 # Goal: Inkling-2-Mini — Native Adaptive LoopCD Architecture on RDNA2
 
-Status: paused 2026-11-29 (RECON checkpoint below, "Checkpoint and resume")
+Status: resumed 2026-12-04 (stabilization and rollout, see "Resume 2026-12-04")
 Source: local user request (`loopcd/request.md`), 2026-11-29
-Last updated: 2026-11-29
+Last updated: 2026-12-04
 
 ## Objective
 
@@ -342,3 +342,45 @@ build, drop or keep diagnostics deliberately, disk-session policy tag for Hidden
 2. Remove the already finished lines (`q2-shp-s3`, `q3-t07-s1`) from `q3.sh`, then `nohup ./q3.sh > q3.log 2>&1 &`.
 3. Then: effort matrix (high, xhigh) for stock / sharpen / adaptive; `longctx.py` stock vs best arm; `cost.sh` with
    p2 on `traj/`; then decide R6 and update `docs/goals/ledger.md`.
+
+## Resume 2026-12-04: stabilization and rollout
+
+User direction (2026-12-04): production Inkling with adaptive ω_max 0.5, template effort 0.7 and temperature 0.8;
+continue LoopCD study and stabilization so that it can stay in production.
+
+### Lost run directory
+
+`polystrata-runs/loopcd-20261129/` (binaries p1–p3, harness, all Q1–Q3 results) no longer exists on disk. The
+harness was rebuilt from the earlier agent transcripts (Write/Edit calls and heredocs): `run.py`, `suite.py`,
+`suite2.py`, `agent.py`, `sbx3.py`, `tape.py`, `oracle.py`, `look.py`, `longctx.py`, `qsum.py`. `agent3.py` could not
+be recovered and was rewritten as `agent4.py` (suites 1 + 2, numeric template effort, `temp=`, persistent
+`run_python` workspace). The code itself survived as the `experiment/inkling2-loopcd` checkpoint (`cdf07fe4`).
+New run directory: `polystrata-runs/loopcd-20261204/` (frozen copy of the production profile, md5 `6803eb22…`).
+
+### Rebased build and gates (RX 6700 XT gfx1031, Ablit49 IQ4_XS, Q8 KV)
+
+The checkpoint rebased onto `main` without conflicts. All gates on that build:
+
+| Check | Rows | Result |
+|---|---:|---|
+| LoopCD unset vs installed `dacc440e`, greedy, live placement (tool, logic, 3K) | 366 IDs | identical |
+| strong logits under adaptive vs off, frozen placement (tool, logic, 3K, 16K with SWA wrap) | 1,051 rows | 0 of 210.3M values differ |
+| reference logits vs one-pass oracle (`PASSES=1`), same rows | 1,051 rows | 0 of 210.3M differ |
+| adaptive w / guided vs FP64 | 1,051 rows | max error 1.4e-7 / 3.8e-6; argmax 1,051/1,051 |
+| serve, teacher-forced through `GEN(prefix, 1)`: warm reuse + tool suffix, SAVE → GEN(B) → RESTORE, conversation switch; strong vs off and reference vs one-pass on the same path | 3 × 17 rows | 0 differ on every path |
+| serve greedy: `--lookup 3 --window 4` vs serial, off and adaptive | 3 prompts × ≤256 IDs | identical |
+| serve greedy: paired head vs `STRATA_INKLING_LOOPCD_PAIRED=0` | 3 prompts × ≤256 IDs | identical |
+
+Warm or restored logits differ from a cold full prefill of the same IDs in both strong and reference values
+(9.6M of 9.6M values, greedy IDs equal): different prefill chunking, a property of the base engine, so the
+same-path comparison above is the valid one.
+
+### Cost of p2 on the current main (production placement, teacher-forced, two interleaved runs per arm)
+
+| Case | decode off → adaptive (tok/s) | p50 interval (ms) | prefill (tok/s) |
+|---|---|---|---|
+| 70-ID tool prompt, 173 IDs | 48.1 → 43.1 (−10%) | 19.7 → 22.0 | — |
+| 3K history, 384 IDs | 47.3 → 42.1 (−11%) | 20.4 → 22.9 | 773 → 688 (−11%) |
+| 16K review, 384 IDs | 43.1 → 38.1 (−12%) | 22.2 → 25.1 | 989 → 879 (−11%) |
+
+About +2.5 ms a token (p1 with the separate head: +4 ms). Quality at the production settings is measured next.

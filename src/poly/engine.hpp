@@ -534,6 +534,16 @@ protected:
     // DiskSessions can explicitly import the native format into a different live codec. Neither the native
     // layout nor its identity is changed by enabling a derived index.
     virtual int card_session_layout() const { return 0; }
+    /// Applied after finish_logits() to the model's logits of a call's rows first .. first + rows (LoopCD).
+    virtual void guide_logits(float* logits, int first, int rows) { (void) logits; (void) first; (void) rows; }
+    /// The head's logits of rows first .. first + rows of a call from their normed rows h, finished and guided, in
+    /// one pass that an architecture can share with its own readouts (LoopCD's reference head); false: not taken.
+    virtual bool paired_head(const float* h, float* logits, int first, int rows) {
+        (void) h; (void) logits; (void) first; (void) rows;
+        return false;
+    }
+    /// False while a diagnostic needs host copies in the logits tail (no tail graph then).
+    virtual bool tail_graph_ok() const { return true; }
     virtual size_t native_session_state_bytes() const { return card_state_bytes(); }
     virtual size_t native_session_row_bytes() const { return card_row_bytes(); }
     virtual size_t session_transfer_scratch() const { return 0; }

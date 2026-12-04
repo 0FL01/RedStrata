@@ -6442,15 +6442,18 @@ void Engine::eval_rows(const int32_t* tokens, int n, bool want_logits, bool skip
     // The model's output: the last token's for the logits, and every token's for the draft block.
     float* features = feature_output();
     if (want_logits || draft_ || features) {
-        const bool replay = opt_.graphs && n == 1 && want_logits && !opt_.dump;
+        const bool replay = opt_.graphs && n == 1 && want_logits && !opt_.dump && tail_graph_ok();
         const int m = (draft_ || features) ? n : 1;
         float* h = features ? features : draft_ ? hn_ + n_embd_ : xn_;
         const auto tail = [&] {
             output_rows(n - m, m, h);
             dbg("out_norm", n_layer_, h, n_embd_);
             if (!want_logits) return;
-            lin(output_, h + (size_t) (m - 1) * n_embd_, logits_, 1);
-            finish_logits(logits_, 1);
+            if (!paired_head(h + (size_t) (m - 1) * n_embd_, logits_, n - 1, 1)) {
+                lin(output_, h + (size_t) (m - 1) * n_embd_, logits_, 1);
+                finish_logits(logits_, 1);
+                guide_logits(logits_, n - 1, 1);
+            }
             ck(cudaMemcpyAsync(h_logits_, logits_, (size_t) n_vocab_ * sizeof(float), cudaMemcpyDeviceToHost,
                                cs(st_)),
                "logits");
@@ -6828,8 +6831,11 @@ void Engine::window(const int32_t* tokens, int t) {
     float* features = feature_output();
     float* h = features ? features : draft_ ? hn_ + n_embd_ : xn_;
     output_rows(0, t, h);
-    lin(output_, h, wlogits_, t);
-    finish_logits(wlogits_, t);
+    if (!paired_head(h, wlogits_, 0, t)) {
+        lin(output_, h, wlogits_, t);
+        finish_logits(wlogits_, t);
+        guide_logits(wlogits_, 0, t);
+    }
     ck(cudaMemcpyAsync(h_wlogits_, wlogits_, (size_t) t * n_vocab_ * sizeof(float), cudaMemcpyDeviceToHost, cs(st_)),
        "logits");
     ck(cudaStreamSynchronize(cs(st_)), "window");

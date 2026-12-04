@@ -67,7 +67,9 @@ protected:
     void output_rows(int first, int rows, float* h) override;
     void finish_logits(float* logits, int rows) override;
     void route(int il, const float* logits, int32_t, int* ids, float* w, float* tmp) const override;
-    int moe_visit() const override { return visit_; }
+    // the reference coda's visits take the cold-skip policy of the coda visits they repeat (42..47), unless
+    // STRATA_INKLING_LOOPCD_SKIP=0
+    int moe_visit() const override { return visit_ < kVisits ? visit_ : ref_skip_ ? visit_ - kBlock : -1; }
     void moe_shared(const Layer&, int, int n) override;
     void moe_add(int n) override;
     void load_drafter() override;
@@ -76,6 +78,9 @@ protected:
     float* feature_output() override;
     void features_kept(int n) override;
     void rewind_features(int64_t pos) override;
+    void guide_logits(float* logits, int first, int rows) override;
+    bool paired_head(const float* h, float* logits, int first, int rows) override;
+    bool tail_graph_ok() const override { return !tape_ && !guide_think_; }
 
 private:
     static constexpr int kPhysical = 24, kVisits = 48;
@@ -83,11 +88,47 @@ private:
     static constexpr int kQuery = kHeads * kHead, kKey = kKv * kHead, kRelative = 16;
     static constexpr int kTaps = 4, kWindow = 1024, kBlock = 6, kRank = 64;
     static constexpr int kCore = 12, kStart = 6, kCoda = 42;
+    static constexpr int kControlFirst = 199998;
+    static constexpr int kThinkToken = 200008;   // <|content_thinking|>   // message, block and tool-call markers to the vocabulary's end
     static constexpr int kConvFloats = (kTaps - 1) * (2 * kKey + 2 * kWidth);
     static constexpr bool local(int visit) { return visit % kBlock != kBlock - 1; }
+    // Logical visits 0..47, then the reference coda's slots 48..53 (STRATA_INKLING_LOOPCD logits modes), which run
+    // the coda's physical layers 18..23 again on an earlier pass's state.
     static constexpr int physical(int visit) {
-        return visit < kStart ? visit : visit < kCoda ? kStart + (visit - kStart) % kCore : visit - 2 * kCore;
+        return visit < kStart ? visit
+             : visit < kCoda ? kStart + (visit - kStart) % kCore
+             : visit < kVisits ? visit - 2 * kCore
+             : visit - kVisits + kCoda - 2 * kCore;
     }
+
+    // LoopCD (arXiv 2610.02185), opt-in through STRATA_INKLING_LOOPCD.  Logits: the reference coda reads the state
+    // after core pass ref_pass_ in slots of its own, and the head's logits move away from its readout,
+    // z + w (z - z_ref), with w = omega_ or, adaptive, omega_ (1 - (p1 - p2)) of softmax(z).  Hidden: before the coda the
+    // last pass's state and block move away from pass ref_pass_'s, s + omega_ (s - s_ref); no extra slots.
+    // kSharpen (control arm): (1 + w) z with the adaptive w and no reference, the contrast's temperature part alone
+    enum class Guide { kOff, kLogits, kAdaptive, kHidden, kSharpen };
+    Guide guide_ = Guide::kOff;
+    float omega_ = 0.f;
+    int ref_pass_ = 1;
+    int guide_control_ = 0;   // 0: control tokens guided too; 1: control tokens keep the strong logits
+    int guide_think_ = 0;     // 0: every row guided; 1 (think=skip): rows inside a thinking block are not; 2 (only): only those
+    std::vector<uint8_t> think_at_;   // with guide_think_: 1 if the tokens up to this position leave a thinking block open
+    uint32_t skip_rows(int first, int rows) const;
+    int slots_ = kVisits;     // cache/state slots: kVisits, or kVisits + kBlock with a reference coda
+    int ref_rows_ = 0;        // the reference head's rows: a call of up to this many keeps every row, else the last
+    int ref_first_ = 0, ref_n_ = 0;   // the last call's reference rows, in its own row order
+    float *ref_h_ = nullptr, *ref_z_ = nullptr, *hid_x_ = nullptr, *hid_b_ = nullptr;
+    float *pair_h_ = nullptr, *pair_z_ = nullptr;   // the paired head's [strong; reference] rows and logits
+    void* pair_q8_ = nullptr;
+    bool paired_ = true;   // STRATA_INKLING_LOOPCD_PAIRED=0: separate head projections
+    bool ref_skip_ = true;
+    bool ref_run_ = false;    // the reference coda runs (logits modes)
+    bool reference_coda() const { return ref_run_; }
+    int passes_ = 3;          // STRATA_INKLING_PASSES=1: diagnostic one-pass model (prelude, pass 1, coda)
+    std::FILE* tape_ = nullptr;   // STRATA_INKLING_LOOPCD_TAPE: each scored row's strong and reference logits
+    std::FILE* route_tape_ = nullptr;   // STRATA_INKLING_ROUTE_TAPE: visit, position and routed ids of each row
+    float* ref_w_ = nullptr;
+    void run_reference(int n);
 
     struct Control { Dev down, gain, forget; };
     struct Block {
@@ -107,7 +148,7 @@ private:
         int indexed = 0;
     };
     std::array<Block, kPhysical> blocks_;
-    std::array<Cache, kVisits> caches_;
+    std::array<Cache, kVisits + kBlock> caches_;
     inkling::SwaPlan swa_plan_{};
     Cache swa_stage_{};
     Dev token_norm_, output_query_, loop_query_, loop_kv_query_;

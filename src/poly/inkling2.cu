@@ -53,6 +53,71 @@ __global__ void swa_tail_copy(SwaCopyPlanes p, int ring, int ring_head, int stag
     else p.ring[j][in_ring] = p.stage[j][in_stage];
 }
 
+// LoopCD-Logits (Inkling2::guide_logits()): a block a row.  Adaptive: the top two probabilities of softmax(z) from
+// one pass of (largest, second largest counting ties, sum of exp(z - largest)), w = omega (1 - (p1 - p2)); then
+// z + w (z - z_ref) in place, FP32.  Tokens from `keep` on (the control tokens) keep z when keep < vocab.
+constexpr int kGuideThreads = 1024;
+struct Top2 {
+    float m1, m2, s;
+};
+__device__ inline Top2 top2_merge(Top2 a, Top2 b) {
+    Top2 r;
+    r.m1 = fmaxf(a.m1, b.m1);
+    r.m2 = fmaxf(fminf(a.m1, b.m1), fmaxf(a.m2, b.m2));
+    r.s = (a.s > 0.f ? a.s * expf(a.m1 - r.m1) : 0.f) + (b.s > 0.f ? b.s * expf(b.m1 - r.m1) : 0.f);
+    return r;
+}
+__global__ void __launch_bounds__(kGuideThreads) loop_guide_kernel(const float* z, const float* zr, float* out,
+                                                                  int vocab, int keep, float omega, int adaptive,
+                                                                  float* w_out, uint32_t skip = 0) {
+    const float* row = z + (size_t) blockIdx.x * vocab;
+    const float* ref = zr ? zr + (size_t) blockIdx.x * vocab : nullptr;   // null: sharpen, z + w z
+    float* dst = out + (size_t) blockIdx.x * vocab;
+    __shared__ Top2 part[kGuideThreads];
+    __shared__ float w_row;
+    if (adaptive) {
+        Top2 t{-INFINITY, -INFINITY, 0.f};
+        for (int i = threadIdx.x; i < vocab; i += kGuideThreads) {
+            const float x = row[i];
+            if (x > t.m1) {
+                t.s = t.s * expf(t.m1 - x) + 1.f;
+                t.m2 = t.m1;
+                t.m1 = x;
+            } else {
+                t.s += expf(x - t.m1);
+                t.m2 = fmaxf(t.m2, x);
+            }
+        }
+        part[threadIdx.x] = t;
+        __syncthreads();
+        for (int half = kGuideThreads / 2; half > 0; half /= 2) {
+            if (threadIdx.x < half) part[threadIdx.x] = top2_merge(part[threadIdx.x], part[threadIdx.x + half]);
+            __syncthreads();
+        }
+        if (threadIdx.x == 0) {
+            const Top2 r = part[0];
+            const float margin = (1.f - expf(r.m2 - r.m1)) / r.s;   // p1 - p2
+            w_row = omega * (1.f - margin);
+            if (w_out) w_out[blockIdx.x] = w_row;
+        }
+        __syncthreads();
+    } else if (threadIdx.x == 0) {
+        w_row = omega;
+        if (w_out) w_out[blockIdx.x] = omega;
+    }
+    __syncthreads();
+    const float w = skip >> blockIdx.x & 1u ? 0.f : w_row;
+    const int stop = keep < vocab ? keep : vocab;
+    for (int i = threadIdx.x; i < stop; i += kGuideThreads) dst[i] = fmaf(w, row[i] - (ref ? ref[i] : 0.f), row[i]);
+    if (dst != row)
+        for (int i = stop + threadIdx.x; i < vocab; i += kGuideThreads) dst[i] = row[i];
+}
+// LoopCD-Hidden: s + w (s - s_ref), in place.
+__global__ void loop_extrapolate_kernel(float* s, const float* ref, float w, int count) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < count) s[i] = fmaf(w, s[i] - ref[i], s[i]);
+}
+
 constexpr int kCaptureRows = 128, kImportRows = 1024;
 constexpr size_t kScaleBytes = inkling::kKvScales * sizeof(uint16_t);
 
@@ -674,6 +739,80 @@ void Inkling2::load_geometry() {
                      c.shadow ? "shadow: decided and counted, every expert computed" : "left out on the CPU path",
                      c.renorm ? ", kept weights renormalized" : "");
     }
+    // STRATA_INKLING_LOOPCD=MODE[,omega=W][,pass=B][,control=guide|keep][,think=guide|skip|only]: MODE off, logits
+    // (fixed w), adaptive (w (1 - (p1 - p2)), omega 0.5 unless given), sharpen (control arm, no reference) or hidden
+    // (omega required); pass 1 or 2 is the reference.
+    if (const char* spec = std::getenv("STRATA_INKLING_LOOPCD"); spec && *spec && std::strcmp(spec, "off") != 0 &&
+                                                                  std::strcmp(spec, "0") != 0) {
+        const auto bad = [](const std::string& why) { return std::runtime_error("STRATA_INKLING_LOOPCD: " + why); };
+        std::string s(spec);
+        const size_t comma = s.find(',');
+        const std::string mode = s.substr(0, comma);
+        bool have_omega = false;
+        if (mode == "logits") guide_ = Guide::kLogits;
+        else if (mode == "adaptive") guide_ = Guide::kAdaptive, omega_ = 0.5f, have_omega = true;
+        else if (mode == "hidden") guide_ = Guide::kHidden;
+        else if (mode == "sharpen") guide_ = Guide::kSharpen, omega_ = 0.5f, have_omega = true;
+        else throw bad("mode is off, logits, adaptive, sharpen or hidden, not " + mode);
+        for (size_t at = comma; at != std::string::npos && at < s.size();) {
+            const size_t end = s.find(',', at + 1);
+            const std::string item = s.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+            at = end;
+            const size_t eq = item.find('=');
+            if (eq == std::string::npos) throw bad("expected key=value, got " + item);
+            const std::string key = item.substr(0, eq), val = item.substr(eq + 1);
+            size_t used = 0;
+            if (key == "omega") {
+                try { omega_ = std::stof(val, &used); } catch (const std::exception&) { used = 0; }
+                if (val.empty() || used != val.size() || !(omega_ >= 0.f) || omega_ > 8.f) throw bad("omega in [0, 8]");
+                have_omega = true;
+            } else if (key == "pass") {
+                try { ref_pass_ = std::stoi(val, &used); } catch (const std::exception&) { used = 0; }
+                if (val.empty() || used != val.size() || ref_pass_ < 1 || ref_pass_ > 2) throw bad("pass is 1 or 2");
+            } else if (key == "think") {
+                if (val == "guide") guide_think_ = 0;
+                else if (val == "skip") guide_think_ = 1;
+                else if (val == "only") guide_think_ = 2;
+                else throw bad("think is guide, skip or only");
+            } else if (key == "control") {
+                if (val == "guide") guide_control_ = 0;
+                else if (val == "keep") guide_control_ = 1;
+                else throw bad("control is guide or keep");
+            } else throw bad("unknown key " + key);
+        }
+        if (!have_omega) throw bad(mode + " needs omega=W");
+        if (omega_ == 0.f) guide_ = Guide::kOff;   // w 0 is the model as trained: no slots, no launches
+        ref_run_ = guide_ == Guide::kLogits || guide_ == Guide::kAdaptive;
+        if (ref_run_) slots_ = kVisits + kBlock;
+        std::fprintf(stderr, "strata-poly: STRATA_INKLING_LOOPCD: %s, omega %g, reference pass %d%s%s\n",
+                     guide_ == Guide::kOff ? "off (omega 0)" : mode.c_str(), omega_, ref_pass_,
+                     reference_coda() ? ", reference coda in slots 48-53" : "",
+                     guide_control_ ? ", control tokens keep the strong logits" : "");
+        if (guide_think_) {
+            std::fprintf(stderr, "strata-poly: STRATA_INKLING_LOOPCD: %s thinking blocks\n",
+                         guide_think_ == 1 ? "no guidance inside" : "guidance only inside");
+            think_at_.assign((size_t) opt_.max_context + 1, 0);
+        }
+    }
+    if (const char* p = std::getenv("STRATA_INKLING_PASSES"); p && *p) {
+        passes_ = std::atoi(p);
+        if (passes_ != 1 && passes_ != 3) throw std::runtime_error("STRATA_INKLING_PASSES is 1 or 3");
+        if (passes_ == 1 && guide_ != Guide::kOff) throw std::runtime_error("STRATA_INKLING_PASSES=1 is without LoopCD");
+        if (passes_ == 1) std::fputs("strata-poly: STRATA_INKLING_PASSES=1: diagnostic one-pass model\n", stderr);
+    }
+    // diagnostic: the reference slots allocated (and charged) but never run, for placement-matched oracle runs
+    if (const char* r = std::getenv("STRATA_INKLING_RESERVE_REF"); r && std::strcmp(r, "1") == 0) {
+        slots_ = kVisits + kBlock;
+        std::fputs("strata-poly: STRATA_INKLING_RESERVE_REF=1: reference slots allocated, not run\n", stderr);
+    }
+    if (const char* t = std::getenv("STRATA_INKLING_ROUTE_TAPE"); t && *t) {
+        route_tape_ = std::fopen(t, "w");
+        if (!route_tape_) throw std::runtime_error(std::string("STRATA_INKLING_ROUTE_TAPE: cannot write ") + t);
+    }
+    if (const char* t = std::getenv("STRATA_INKLING_LOOPCD_TAPE"); t && *t) {
+        tape_ = std::fopen(t, "wb");
+        if (!tape_) throw std::runtime_error(std::string("STRATA_INKLING_LOOPCD_TAPE: cannot write ") + t);
+    }
     // --draft-model is the DSpark drafter, a model of its own and not a file with a block load_shape() would look
     // for.  Without it the model checks no guesses: a window of one token.
     std::unique_ptr<Shards> drafter = std::move(dg_);
@@ -1087,13 +1226,13 @@ void Inkling2::load_drafter() {
     ds_hidden_b_.assign(bias, bias + kWidth);
 }
 
-size_t Inkling2::recurrent_floats() const { return (size_t) kVisits * kConvFloats; }
+size_t Inkling2::recurrent_floats() const { return (size_t) slots_ * kConvFloats; }
 size_t Inkling2::kv_bytes() const {
     return 2 * (q8() ? kKey + (kKey / 32) * sizeof(uint16_t) : kKey * sizeof(uint16_t));
 }
-size_t Inkling2::native_session_row_bytes() const { return kVisits / kBlock * kv_bytes() + (draft_ ? ds_row_bytes() : 0); }
+size_t Inkling2::native_session_row_bytes() const { return slots_ / kBlock * kv_bytes() + (draft_ ? ds_row_bytes() : 0); }
 size_t Inkling2::card_row_bytes() const {
-    return native_session_row_bytes() - (v4_ ? (kVisits / kBlock) * inkling::kV4Columns : 0);
+    return native_session_row_bytes() - (v4_ ? (slots_ / kBlock) * inkling::kV4Columns : 0);
 }
 int Inkling2::card_session_layout() const { return v4_ ? inkling::kV4DiskLayout : 0; }
 size_t Inkling2::native_session_state_bytes() const { return state_n_ * sizeof(float) + swa_state_bytes(); }
@@ -1102,7 +1241,7 @@ size_t Inkling2::session_transfer_scratch() const {
 }
 
 void Inkling2::alloc_caches() {
-    constexpr int visits = kVisits - kVisits / kBlock;
+    const int visits = slots_ - slots_ / kBlock;
     const char* compact = std::getenv("STRATA_INKLING_COMPACT_SWA");
     const bool enabled = compact && compact[0] == '1' && compact[1] == '\0';
     swa_plan_ = inkling::plan_swa(opt_.max_context, kWindow, rows_, std::min(opt_.window, rows_), visits, kv_bytes(),
@@ -1123,7 +1262,7 @@ void Inkling2::alloc_caches() {
     if (v4_) {
         if (!vmm_) throw std::runtime_error("Inkling V4 needs HIP virtual memory management for growing KV");
         hot_rows_ = inkling::v4_hot_rows(opt_.max_context, rows_);
-        const size_t bytes = (kVisits / kBlock) * (size_t) hot_rows_ * (wide + scale);
+        const size_t bytes = (slots_ / kBlock) * (size_t) hot_rows_ * (wide + scale);
         hot_bytes_ = (bytes + grain_ - 1) / grain_ * grain_;
         hot = (uint8_t*) seq_alloc(hot_bytes_, "Inkling global Q8 V hot rings");
         std::fprintf(stderr, "strata-poly: Inkling V4: hot rows per global visit %d, fixed backing %zu bytes, host refit %s\n",
@@ -1133,7 +1272,7 @@ void Inkling2::alloc_caches() {
         std::fprintf(stderr, "strata-poly: Inkling K256/P128: %s\n",
                      inkling::k256_worthwhile(opt_.max_context) ? "serial generation only, growing index"
                                                               : "context too short to skip any pages; dense");
-    for (int i = 0; i < kVisits; ++i) {
+    for (int i = 0; i < slots_; ++i) {
         Cache& c = caches_[i];
         for (int j = 0; j < 4; ++j) {
             const size_t stride = j % 2 ? scale : wide;
@@ -1170,7 +1309,7 @@ size_t Inkling2::kv_codec_saved_bytes(int64_t rows) const {
     const size_t gran = pool_on_ ? pg_ : grain_;
     const auto rounded = [gran](size_t n) { return (n + gran - 1) / gran * gran; };
     size_t native = 0, actual = hot_bytes_;
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         const Cache& c = caches_[i];
         for (int v = 0; v < 2; ++v) {
             const auto at = reinterpret_cast<uintptr_t>(c.cold_v[v].data);
@@ -1209,7 +1348,7 @@ void Inkling2::save_hybrid_rows(int64_t first, int64_t n, uint8_t* dst) {
     if (first > pos_ || n > pos_ - first) throw std::logic_error("save_rows: outside live hybrid rows");
     std::vector<uint8_t> scratch;
     const auto pack = v4_scalar_ ? codec::pack_refit_scalar : codec::pack_refit;
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         const Cache& c = caches_[i];
         for (int j = 0; j < 2; ++j) {
             const Plane& p = c.planes[j];
@@ -1282,7 +1421,7 @@ void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
         if (direct_stage_ && stage_ && stage_bytes_ >= total) {
             fence_stage("pack Inkling rows");
             uint8_t* out = stage_;
-            for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+            for (int i = 0; i < slots_; ++i) if (!local(i)) {
                 for (const auto& p : caches_[i].planes) if (p.stride) {
                     const size_t bytes = (size_t) n * p.stride;
                     ck(cudaMemcpyAsync(out, p.data + first * p.stride, bytes, cudaMemcpyDeviceToDevice, cs(st_)),
@@ -1295,7 +1434,7 @@ void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
             return;
         }
         uint8_t* out = dst;
-        for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+        for (int i = 0; i < slots_; ++i) if (!local(i)) {
             for (const auto& p : caches_[i].planes) if (p.stride) {
                 const size_t bytes = (size_t) n * p.stride;
                 ck(cudaMemcpyAsync(out, p.data + first * p.stride, bytes, cudaMemcpyDeviceToHost, cs(st_)),
@@ -1306,7 +1445,7 @@ void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
         ck(cudaStreamSynchronize(cs(st_)), "save Inkling rows");
         return;
     }
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         for (const auto& p : caches_[i].planes) if (p.stride) {
             const size_t bytes = (size_t) n * p.stride;
             ck(cudaMemcpy(dst, p.data + first * p.stride, bytes, cudaMemcpyDeviceToHost), "save Inkling rows");
@@ -1338,7 +1477,7 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
             fence_stage("unpack Inkling rows");
             ck(cudaMemcpyAsync(stage_, src, total, cudaMemcpyHostToDevice, cs(st_)), "load packed Inkling rows");
             const uint8_t* in = stage_;
-            for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+            for (int i = 0; i < slots_; ++i) if (!local(i)) {
                 Cache& c = caches_[i];
                 c.indexed = std::min(c.indexed, (int) (first / inkling::kKvPage));
                 for (int j = 0; j < 4; ++j) {
@@ -1353,7 +1492,7 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
             ck(cudaStreamSynchronize(cs(st_)), "load packed Inkling rows");
             return;
         }
-        for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+        for (int i = 0; i < slots_; ++i) if (!local(i)) {
             Cache& c = caches_[i];
             c.indexed = std::min(c.indexed, (int) (first / inkling::kKvPage));
             for (int j = 0; j < 4; ++j) {
@@ -1367,7 +1506,7 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
         ck(cudaStreamSynchronize(cs(st_)), "load Inkling rows");
         return;
     }
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         Cache& c = caches_[i];
         c.indexed = std::min(c.indexed, (int) (first / inkling::kKvPage));
         for (int j = 0; j < 4; ++j) {
@@ -1395,7 +1534,7 @@ void Inkling2::import_native_rows(const uint8_t* src, int64_t first, int64_t n, 
     const int64_t cold = std::clamp(inkling::v4_seal(end) - first, int64_t{0}, n);
     std::vector<uint8_t> scratch(cold ? kImportRows * (inkling::kV4Columns + kScaleBytes) : 0);
     const auto pack = v4_scalar_ ? codec::pack_refit_scalar : codec::pack_refit;
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         Cache& c = caches_[i];
         c.indexed = std::min(c.indexed, (int) (first / inkling::kKvPage));
         for (int j = 0; j < 2; ++j) {
@@ -1429,7 +1568,7 @@ void Inkling2::import_native_state(const uint8_t* src, int64_t pos) {
     ck(cudaStreamSynchronize(cs(st_)), "import native Inkling state");
     ck(cudaMemcpy(state_, src, state_n_ * sizeof(float), cudaMemcpyHostToDevice), "import native Inkling state");
     load_swa_state(src + state_n_ * sizeof(float), pos);
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         caches_[i].sealed = inkling::v4_seal(pos);
         caches_[i].indexed = 0;
     }
@@ -1439,12 +1578,12 @@ void Inkling2::import_native_state(const uint8_t* src, int64_t pos) {
 }
 
 size_t Inkling2::swa_state_bytes() const {
-    return (kVisits - kVisits / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes() +
+    return (slots_ - slots_ / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes() +
            (draft_ ? 2 * (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes() : 0);
 }
 
 size_t Inkling2::extra_bytes() const {
-    return swa_state_bytes() + (v4_ ? (kVisits / kBlock) * (size_t) inkling::v4_checkpoint_rows(opt_.max_context) *
+    return swa_state_bytes() + (v4_ ? (slots_ / kBlock) * (size_t) inkling::v4_checkpoint_rows(opt_.max_context) *
                                       (kKey + kScaleBytes) : 0);
 }
 
@@ -1500,7 +1639,7 @@ void Inkling2::save_card_state(uint8_t* dst) {
     if (v4_) {
         // Bring the seal to the committed position, without modifying its exact hot tail. Packed rows below
         // this checkpoint's seal now exist even if no more inputs are evaluated before a rollback.
-        for (int i = 0; i < kVisits; ++i) if (!local(i)) seal(caches_[i], pos_);
+        for (int i = 0; i < slots_; ++i) if (!local(i)) seal(caches_[i], pos_);
         if (pack && looped_) {
             static const bool pack_v4 = [] {
                 const char* p = std::getenv("STRATA_INKLING_V4_STATE_PACK");
@@ -1520,7 +1659,7 @@ void Inkling2::save_card_state(uint8_t* dst) {
         uint8_t* out = dst + native_session_state_bytes();
         const int64_t first = inkling::v4_seal(pos_), n = pos_ - first;
         const int64_t keep = inkling::v4_checkpoint_rows(opt_.max_context);
-        for (int i = 0; i < kVisits; ++i) if (!local(i))
+        for (int i = 0; i < slots_; ++i) if (!local(i))
             for (int v = 2; v < 4; ++v) {
                 const Plane& p = caches_[i].planes[v];
                 const size_t valid = (size_t) n * p.stride;
@@ -1537,7 +1676,7 @@ bool Inkling2::try_pack_state(uint8_t* dst) {
     // currently mapped capacity; never allocate or widen it here.
     if (!dst || draft_ || !direct_stage_ || !stage_ || split_ || next_ || recording_ ||
         lo_ != 0 || hi_ != n_layer_ || n_layer_ != kPhysical || layers_.size() != kPhysical ||
-        state_n_ != rec_n_ || rec_n_ != (size_t) kVisits * kConvFloats || !state_ ||
+        state_n_ != rec_n_ || rec_n_ != (size_t) slots_ * kConvFloats || !state_ ||
         swa_plan_.ring_rows <= 0 || pos_ < 0 || pos_ > opt_.max_context)
         return false;
     const size_t state_bytes = state_n_ * sizeof(float), bytes = card_state_bytes();
@@ -1545,20 +1684,20 @@ bool Inkling2::try_pack_state(uint8_t* dst) {
     const int64_t keep = std::min(opt_.max_context, kWindow - 1);
     const int64_t first = std::max<int64_t>(0, pos_ - keep);
     const size_t one = (size_t) keep * kv_bytes();
-    const size_t prefix_bytes = state_bytes + (kVisits - kVisits / kBlock) * one;
+    const size_t prefix_bytes = state_bytes + (slots_ - slots_ / kBlock) * one;
     const int64_t hot_keep = v4_ ? inkling::v4_checkpoint_rows(opt_.max_context) : 0;
     const int64_t hot_first = v4_ ? inkling::v4_seal(pos_) : 0;
-    if (bytes != prefix_bytes + (kVisits / kBlock) * (size_t) hot_keep * (kKey + kScaleBytes) ||
+    if (bytes != prefix_bytes + (slots_ / kBlock) * (size_t) hot_keep * (kKey + kScaleBytes) ||
         swa_plan_.ring_rows < keep)
         return false;
     if (v4_) {
         if (!q8() || hot_rows_ < hot_keep || pos_ - hot_first > hot_keep) return false;
-        for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+        for (int i = 0; i < slots_; ++i) if (!local(i)) {
             const auto& p = caches_[i].planes;
             if (!p[2].data || p[2].stride != kKey || !p[3].data || p[3].stride != kScaleBytes) return false;
         }
     }
-    for (int i = 0; i < kVisits; ++i) if (local(i))
+    for (int i = 0; i < slots_; ++i) if (local(i))
         for (int j = 0; j < 4; ++j) {
             const auto& p = caches_[i].planes[j];
             const size_t stride = j % 2 ? (q8() ? kKey / 32 * sizeof(uint16_t) : 0)
@@ -1574,7 +1713,7 @@ bool Inkling2::try_pack_state(uint8_t* dst) {
     ck(cudaMemsetAsync(stage_, 0, bytes, cs(st_)), "pack Inkling state padding");
     ck(cudaMemcpyAsync(stage_, state_, state_bytes, cudaMemcpyDeviceToDevice, cs(st_)),
        "pack Inkling convolution state");
-    for (int i = 0; i < kVisits; ++i) if (local(i)) {
+    for (int i = 0; i < slots_; ++i) if (local(i)) {
         uint8_t* plane = stage_ + state_bytes + (i - i / kBlock) * one;
         for (const auto& p : caches_[i].planes) if (p.stride) {
             // Same source row, destination padding and oldest-first order as ring_state().
@@ -1591,7 +1730,7 @@ bool Inkling2::try_pack_state(uint8_t* dst) {
     if (v4_) {
         // Unlike SWA there is no left padding. Keep the native Q8 tail in chronological order, then zeros.
         uint8_t* plane = stage_ + prefix_bytes;
-        for (int i = 0; i < kVisits; ++i) if (!local(i))
+        for (int i = 0; i < slots_; ++i) if (!local(i))
             for (int v = 2; v < 4; ++v) {
                 const Plane& p = caches_[i].planes[v];
                 for (int64_t row = hot_first; row < pos_;) {
@@ -1617,7 +1756,7 @@ bool Inkling2::try_unpack_state(const uint8_t* src, int64_t pos) {
     }();
     if (!pack || !src || draft_ || v4_ || !looped_ || !direct_stage_ || !stage_ || split_ || next_ || recording_ ||
         lo_ != 0 || hi_ != n_layer_ || n_layer_ != kPhysical || layers_.size() != kPhysical ||
-        state_n_ != rec_n_ || rec_n_ != (size_t) kVisits * kConvFloats || !state_ ||
+        state_n_ != rec_n_ || rec_n_ != (size_t) slots_ * kConvFloats || !state_ ||
         swa_plan_.ring_rows <= 0 || pos < 0 || pos > opt_.max_context)
         return false;
     const size_t state_bytes = state_n_ * sizeof(float), bytes = card_state_bytes();
@@ -1625,8 +1764,8 @@ bool Inkling2::try_unpack_state(const uint8_t* src, int64_t pos) {
     const int64_t keep = std::min(opt_.max_context, kWindow - 1);
     const int64_t first = std::max<int64_t>(0, pos - keep);
     const size_t one = (size_t) keep * kv_bytes();
-    if (bytes != state_bytes + (kVisits - kVisits / kBlock) * one || swa_plan_.ring_rows < keep) return false;
-    for (int i = 0; i < kVisits; ++i) if (local(i))
+    if (bytes != state_bytes + (slots_ - slots_ / kBlock) * one || swa_plan_.ring_rows < keep) return false;
+    for (int i = 0; i < slots_; ++i) if (local(i))
         for (int j = 0; j < 4; ++j) {
             const auto& p = caches_[i].planes[j];
             const size_t stride = j % 2 ? (q8() ? kKey / 32 * sizeof(uint16_t) : 0)
@@ -1637,7 +1776,7 @@ bool Inkling2::try_unpack_state(const uint8_t* src, int64_t pos) {
     ck(cudaMemcpyAsync(stage_, src, bytes, cudaMemcpyHostToDevice, cs(st_)), "load packed Inkling state");
     ck(cudaMemcpyAsync(state_, stage_, state_bytes, cudaMemcpyDeviceToDevice, cs(st_)),
        "unpack Inkling convolution state");
-    for (int i = 0; i < kVisits; ++i) {
+    for (int i = 0; i < slots_; ++i) {
         if (!local(i)) {
             caches_[i].indexed = std::min(caches_[i].indexed, (int) (pos / inkling::kKvPage));
             continue;
@@ -1676,14 +1815,14 @@ bool Inkling2::has_swa_delta() const {
     return looped_ && q8() && !v4_ && !k256_ && !draft_ && !split_ && !next_ &&
            opt_.batch == 0 && bound_ == 0 && lo_ == 0 && hi_ == n_layer_ &&
            n_layer_ == kPhysical && layers_.size() == kPhysical &&
-           state_n_ == rec_n_ && rec_n_ == (size_t) kVisits * kConvFloats &&
+           state_n_ == rec_n_ && rec_n_ == (size_t) slots_ * kConvFloats &&
            state_ != nullptr && swa_plan_.ring_rows >= keep;
 }
 
 size_t Inkling2::conv_state_bytes() const { return has_swa_delta() ? state_n_ * sizeof(float) : 0; }
 
 size_t Inkling2::swa_row_bytes() const {
-    return has_swa_delta() ? (kVisits - kVisits / kBlock) * kv_bytes() : 0;
+    return has_swa_delta() ? (slots_ - slots_ / kBlock) * kv_bytes() : 0;
 }
 
 Engine::SwaRange Inkling2::resident_swa_rows() const {
@@ -1727,7 +1866,7 @@ void Inkling2::save_swa_rows(int64_t first, int64_t n, uint8_t* dst) {
     if (direct_stage_ && stage_ && stage_bytes_ >= total) {
         fence_stage("pack Inkling SWA rows");
         uint8_t* out = stage_;
-        for (int i = 0; i < kVisits; ++i) if (local(i)) {
+        for (int i = 0; i < slots_; ++i) if (local(i)) {
             for (const auto& p : caches_[i].planes) if (p.stride) {
                 for (int64_t row = first; row < first + n;) {
                     const auto [at, count] = inkling::swa_ring_span(row, first + n, swa_plan_.ring_rows);
@@ -1745,7 +1884,7 @@ void Inkling2::save_swa_rows(int64_t first, int64_t n, uint8_t* dst) {
     }
     ck(cudaStreamSynchronize(cs(st_)), "save Inkling SWA rows");
     uint8_t* out = dst;
-    for (int i = 0; i < kVisits; ++i) if (local(i)) {
+    for (int i = 0; i < slots_; ++i) if (local(i)) {
         for (const auto& p : caches_[i].planes) if (p.stride) {
             for (int64_t row = first; row < first + n;) {
                 const auto [at, count] = inkling::swa_ring_span(row, first + n, swa_plan_.ring_rows);
@@ -1775,7 +1914,7 @@ void Inkling2::load_swa_rows(const uint8_t* src, int64_t from, int64_t count,
         fence_stage("unpack Inkling SWA rows");
         ck(cudaMemcpyAsync(stage_, src, total, cudaMemcpyHostToDevice, cs(st_)), "load packed Inkling SWA rows");
         const uint8_t* in = stage_;
-        for (int i = 0; i < kVisits; ++i) if (local(i)) {
+        for (int i = 0; i < slots_; ++i) if (local(i)) {
             for (const auto& p : caches_[i].planes) if (p.stride) {
                 for (int64_t row = first; row < first + n;) {
                     const auto [at, cnt] = inkling::swa_ring_span(row, first + n, swa_plan_.ring_rows);
@@ -1791,7 +1930,7 @@ void Inkling2::load_swa_rows(const uint8_t* src, int64_t from, int64_t count,
         return;
     }
     ck(cudaStreamSynchronize(cs(st_)), "load Inkling SWA rows");
-    for (int i = 0; i < kVisits; ++i) if (local(i)) {
+    for (int i = 0; i < slots_; ++i) if (local(i)) {
         for (const auto& p : caches_[i].planes) if (p.stride) {
             const uint8_t* plane_src = src + (size_t) (first - from) * p.stride;
             for (int64_t row = first; row < first + n;) {
@@ -1811,14 +1950,14 @@ void Inkling2::load_swa_rows(const uint8_t* src, int64_t from, int64_t count,
 void Inkling2::save_layer(int il, int64_t pos, uint8_t* dst) {
     if (draft_ && il == kPhysical - 1) {   // the drafter's rings, behind the model's
         uint8_t* at = dst + state_n_ * sizeof(float) +
-                      (kVisits - kVisits / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes();
+                      (slots_ - slots_ / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes();
         for (int l = 0; l < kDsLayers; ++l)
             if (ds_swa(l)) {
                 ds_ring(l, pos, nullptr, at);
                 at += (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes();
             }
     }
-    for (int i = 0; i < kVisits; ++i) if (physical(i) == il) {
+    for (int i = 0; i < slots_; ++i) if (physical(i) == il) {
         const size_t at = (size_t) i * kConvFloats;
         ck(cudaMemcpy(dst + at * sizeof(float), state_ + at, kConvFloats * sizeof(float), cudaMemcpyDeviceToHost),
            "save Inkling convolution");
@@ -1831,7 +1970,7 @@ void Inkling2::save_layer(int il, int64_t pos, uint8_t* dst) {
 
 void Inkling2::load_swa_state(const uint8_t* src, int64_t pos) {
     const size_t one = (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes();
-    for (int i = 0; i < kVisits; ++i) if (local(i)) {
+    for (int i = 0; i < slots_; ++i) if (local(i)) {
         ring_state(i, pos, src, nullptr);
         src += one;
     }
@@ -1847,7 +1986,7 @@ void Inkling2::load_extra(const uint8_t* src, int64_t pos) {
     load_swa_state(src, pos);
     src += swa_state_bytes();
     const int keep = inkling::v4_checkpoint_rows(opt_.max_context);
-    for (int i = 0; i < kVisits; ++i) if (!local(i)) {
+    for (int i = 0; i < slots_; ++i) if (!local(i)) {
         Cache& c = caches_[i];
         c.indexed = std::min(c.indexed, (int) (pos / inkling::kKvPage));
         if (!v4_) continue;
@@ -1956,6 +2095,27 @@ void Inkling2::assign_scratch() {
     prelude_ = fbuf(width);
     bank0_ = fbuf(width);
     bank1_ = fbuf(width);
+    if (guide_ != Guide::kOff) {
+        if (draft_ || uses_dflash2() || v4_ || k256_)
+            throw std::runtime_error("STRATA_INKLING_LOOPCD: not with a drafter, V4 or K256");
+        if (reference_coda()) {
+            ref_rows_ = std::max(1, opt_.window);
+            ref_h_ = fbuf((size_t) ref_rows_ * kWidth);
+            ref_z_ = fbuf((size_t) ref_rows_ * n_vocab_);
+            ref_w_ = fbuf((size_t) ref_rows_);
+            if (const char* p = std::getenv("STRATA_INKLING_LOOPCD_PAIRED")) paired_ = std::strcmp(p, "0") != 0;
+            if (const char* p = std::getenv("STRATA_INKLING_LOOPCD_SKIP")) ref_skip_ = std::strcmp(p, "0") != 0;
+            if (paired_ && output_.type == GGML_TYPE_Q6_K && head_warps_) {
+                const int pr = std::min(2 * ref_rows_, 8);
+                pair_h_ = fbuf((size_t) pr * kWidth);
+                pair_z_ = fbuf((size_t) pr * n_vocab_);
+                pair_q8_ = fbuf((size_t) pr * kernels::native_q8_1_bytes(kWidth) / sizeof(float) + 1);
+            } else paired_ = false;
+        } else if (guide_ == Guide::kHidden && ref_pass_ == 1) {   // Hidden from pass 1: visit 30 overwrites the banks
+            hid_x_ = fbuf(width);
+            hid_b_ = fbuf(width);
+        }
+    }
     if (!inkling_scratch_alias_) assign_control_scratch();
     if (uses_dflash2()) {
         df_taps_ = fbuf(4 * width);
@@ -2269,6 +2429,13 @@ void Inkling2::run_visits(int n) {
         rms_norm(r_ + at, fp(token_norm_), cur_ + at, kWidth, count, rms_eps_, st_);
         axpy(cur_ + at, 1.f, r_ + at, count * kWidth, false, st_);
     };
+    if (guide_think_ && tok_)   // the thinking phase after each position, from the tokens fed (THINK opens, other controls close)
+        for (int t = 0; t < n; ++t) {
+            const int64_t p = pos_ + t;
+            const int32_t id = tok_[t];
+            const uint8_t before = p > 0 ? think_at_[(size_t) p - 1] : 0;
+            think_at_[(size_t) p] = id == kThinkToken ? 1 : id >= kControlFirst ? 0 : before;
+        }
     int first = 0;
     for (const Image& im : images_) {   // sorted, non-overlapping; a prompt chunk can cut through a picture
         if (im.at >= pos_ + n) break;
@@ -2290,12 +2457,30 @@ void Inkling2::run_visits(int n) {
     ring_valid_hi_ = 0;
     for (visit_ = 0; visit_ < kVisits; ++visit_) {
         if (visit_ == kStart) axpy(r_, 1.f, prelude_, n * kWidth, false, st_);
+        if (passes_ == 1 && visit_ == kStart + kCore) visit_ = kCoda;   // diagnostic: the coda reads pass 1
         if (visit_ == kStart + kCore || visit_ == kStart + 2 * kCore) {
             // The old partial and the one just before it are the previous pass's two core blocks.
             axpy(depth_[2], 1.f, bank0_, n * kWidth, false, st_);
             axpy(r_, 1.f, bank1_, n * kWidth, false, st_);
+            const int done = (visit_ - kStart) / kCore;   // the core pass that just finished
+            if (done == ref_pass_) {
+                // r_ and depth_[0..2] are now exactly what a model of `done` passes hands its coda.
+                if (reference_coda()) run_reference(n);
+                else if (hid_x_) {
+                    axpy(r_, 1.f, hid_x_, n * kWidth, false, st_);
+                    axpy(depth_[2], 1.f, hid_b_, n * kWidth, false, st_);
+                }
+            }
             axpy(prelude_, 1.f, r_, n * kWidth, false, st_);
             depth_n_ = 1;
+        }
+        if (visit_ == kCoda && guide_ == Guide::kHidden) {
+            // pass 3's state and its later block, away from pass ref_pass_'s (the banks hold pass 2's here)
+            const float* ref_x = hid_x_ ? hid_x_ : bank1_;
+            const float* ref_b = hid_x_ ? hid_b_ : bank0_;
+            const int count = n * kWidth;
+            loop_extrapolate_kernel<<<div_up(count, 256), 256, 0, cs(st_)>>>(r_, ref_x, omega_, count);
+            loop_extrapolate_kernel<<<div_up(count, 256), 256, 0, cs(st_)>>>(depth_[2], ref_b, omega_, count);
         }
         if (float* taps = df_taps_ ? df_taps_ : ds_taps_)
             for (int j = 0; j < 3; ++j)
@@ -2317,6 +2502,122 @@ void Inkling2::run_visits(int n) {
         ring_valid_hi_ = n;
     }
     ring_high_water_ = new_hw;
+}
+
+// The reference coda: physical layers 18..23 again, in slots 48..53, on the state after core pass ref_pass_ (r_ and
+// depth_[0..2] as run_visits() leaves them at the restart), every row of the call so that its causal history is
+// whole; then the head's depth mix and norm of the rows the call may score into ref_h_.  The restart that follows
+// reloads r_ and depth_n_, so nothing else has to be put back.
+void Inkling2::run_reference(int n) {
+    static_assert(physical(kVisits) == kCoda - 2 * kCore && physical(kVisits + kBlock - 1) == kPhysical - 1);
+    const int at = visit_;
+    for (visit_ = kVisits; visit_ < slots_; ++visit_) layer(physical(visit_), n);
+    visit_ = at;
+    ref_n_ = n <= ref_rows_ ? n : 1;
+    ref_first_ = n - ref_n_;
+    depth_mix(fp(output_query_), cur_, ref_first_, ref_n_);
+    rms_norm(cur_, fp(out_norm_), ref_h_, kWidth, ref_n_, rms_eps_, st_);
+}
+
+// Rows of a call (first .. first + rows, at pos_ + row) that guide_think_ leaves unguided, a bit each.
+uint32_t Inkling2::skip_rows(int first, int rows) const {
+    uint32_t m = 0;
+    if (!guide_think_) return m;
+    for (int r = 0; r < rows && r < 32; ++r) {
+        const bool inside = think_at_[(size_t) (pos_ + first + r)] != 0;
+        if ((guide_think_ == 1) == inside) m |= 1u << r;
+    }
+    return m;
+}
+
+void Inkling2::guide_logits(float* logits, int first, int rows) {
+    const auto tape = [&](const float* z, int count) {   // diagnostic, synchronous
+        std::vector<float> h((size_t) count * n_vocab_);
+        ck(cudaStreamSynchronize(cs(st_)), "LoopCD tape");
+        ck(cudaMemcpy(h.data(), z, h.size() * sizeof(float), cudaMemcpyDeviceToHost), "LoopCD tape");
+        std::fwrite(h.data(), sizeof(float), h.size(), tape_);
+    };
+    if (guide_ == Guide::kSharpen) {
+        loop_guide_kernel<<<rows, kGuideThreads, 0, cs(st_)>>>(logits, nullptr, logits, n_vocab_,
+                                                               guide_control_ ? kControlFirst : n_vocab_, omega_, 1,
+                                                               nullptr, skip_rows(first, rows));
+        return;
+    }
+    if (guide_ != Guide::kLogits && guide_ != Guide::kAdaptive) {
+        if (tape_) {
+            const int32_t head[2] = {rows, 0};
+            std::fwrite(head, sizeof head, 1, tape_);
+            tape(logits, rows);
+            std::fflush(tape_);
+        }
+        return;
+    }
+    if (first < ref_first_ || first + rows > ref_first_ + ref_n_)
+        throw std::logic_error("LoopCD: the reference head has no logits for these rows");
+    lin(output_, ref_h_ + (size_t) (first - ref_first_) * kWidth, ref_z_, rows);
+    finish_logits(ref_z_, rows);
+    const int keep = guide_control_ ? kControlFirst : n_vocab_;
+    if (tape_) {
+        const int32_t head[2] = {rows, 1};
+        std::fwrite(head, sizeof head, 1, tape_);
+        tape(logits, rows);
+        tape(ref_z_, rows);
+    }
+    loop_guide_kernel<<<rows, kGuideThreads, 0, cs(st_)>>>(logits, ref_z_, logits, n_vocab_, keep, omega_,
+                                                           guide_ == Guide::kAdaptive ? 1 : 0, tape_ ? ref_w_ : nullptr,
+                                                           skip_rows(first, rows));
+    if (tape_) {
+        std::vector<float> w((size_t) rows);
+        ck(cudaStreamSynchronize(cs(st_)), "LoopCD tape");
+        ck(cudaMemcpy(w.data(), ref_w_, w.size() * sizeof(float), cudaMemcpyDeviceToHost), "LoopCD tape");
+        std::fwrite(w.data(), sizeof(float), w.size(), tape_);
+        tape(logits, rows);
+        std::fflush(tape_);
+    }
+}
+
+// Strong and reference rows through one read of the Q6_K head (native_q6_k_mmvq_warps_cols: a column's sums are
+// native_q6_k_mmvq_warps()'s, the strong row's head for a single token), then both soft caps and the contrast into
+// `logits`.  Up to four rows a call; more, or another head, go the separate way.
+bool Inkling2::paired_head(const float* h, float* logits, int first, int rows) {
+    if (!reference_coda() || !paired_ || 2 * rows > 8 || output_.n_out != n_vocab_ || first < ref_first_ ||
+        first + rows > ref_first_ + ref_n_)
+        return false;
+    const size_t row = (size_t) kWidth * sizeof(float);
+    ck(cudaMemcpyAsync(pair_h_, h, rows * row, cudaMemcpyDeviceToDevice, cs(st_)), "LoopCD paired head");
+    ck(cudaMemcpyAsync(pair_h_ + (size_t) rows * kWidth, ref_h_ + (size_t) (first - ref_first_) * kWidth, rows * row,
+                       cudaMemcpyDeviceToDevice, cs(st_)), "LoopCD paired head");
+    kernels::native_quantize_q8_1(pair_h_, pair_q8_, kWidth * 2 * rows, 1, st_);
+    if (!kernels::native_q6_k_mmvq_warps_cols(output_.p, pair_q8_, pair_z_, kWidth, n_vocab_, 2 * rows, st_))
+        throw std::logic_error("LoopCD paired head: Q6_K columns kernel refused the shape");
+    finish_logits(pair_z_, 2 * rows);
+    const float* zs = pair_z_;
+    const float* zr = pair_z_ + (size_t) rows * n_vocab_;
+    const auto tape = [&](const float* z, int count) {
+        std::vector<float> hbuf((size_t) count * n_vocab_);
+        ck(cudaStreamSynchronize(cs(st_)), "LoopCD tape");
+        ck(cudaMemcpy(hbuf.data(), z, hbuf.size() * sizeof(float), cudaMemcpyDeviceToHost), "LoopCD tape");
+        std::fwrite(hbuf.data(), sizeof(float), hbuf.size(), tape_);
+    };
+    if (tape_) {
+        const int32_t head[2] = {rows, 1};
+        std::fwrite(head, sizeof head, 1, tape_);
+        tape(zs, rows);
+        tape(zr, rows);
+    }
+    loop_guide_kernel<<<rows, kGuideThreads, 0, cs(st_)>>>(zs, zr, logits, n_vocab_,
+                                                           guide_control_ ? kControlFirst : n_vocab_, omega_,
+                                                           guide_ == Guide::kAdaptive ? 1 : 0, tape_ ? ref_w_ : nullptr,
+                                                           skip_rows(first, rows));
+    if (tape_) {
+        std::vector<float> w((size_t) rows);
+        ck(cudaStreamSynchronize(cs(st_)), "LoopCD tape");
+        ck(cudaMemcpy(w.data(), ref_w_, w.size() * sizeof(float), cudaMemcpyDeviceToHost), "LoopCD tape");
+        std::fwrite(w.data(), sizeof(float), w.size(), tape_);
+        tape(logits, rows);
+        std::fflush(tape_);
+    }
+    return true;
 }
 
 float* Inkling2::feature_output() {
@@ -2579,6 +2880,11 @@ void Inkling2::route(int il, const float* logits, int32_t, int* ids, float* w, f
         sum += (w[i] = tmp[id]);
     }
     for (int i = 0; i < n_used_; ++i) w[i] *= expert_scale_ / (sum + 1.e-20f);
+    if (route_tape_) {   // diagnostic
+        std::fprintf(route_tape_, "%d %lld", visit_, (long long) pos_);
+        for (int i = 0; i < n_used_; ++i) std::fprintf(route_tape_, " %d", ids[i]);
+        std::fputc('\n', route_tape_);
+    }
 }
 
 void Inkling2::moe_shared(const Layer&, int, int n) {

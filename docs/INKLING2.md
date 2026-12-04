@@ -173,6 +173,31 @@ import a compatible native file directly into packed backing, but the dense bina
 Keep the original native session if you need to roll back to the old binary. With K256 alone, the stored rows
 are still native Q8; a native file describes storage, not which attention policy generated its hidden states.
 
+### Optional LoopCD guidance
+
+`STRATA_INKLING_LOOPCD=MODE[,omega=W][,pass=B][,control=guide|keep][,think=skip|only]` (off when unset) changes
+the sampled distribution after Loop Contrastive Decoding ([arXiv 2610.02185](https://arxiv.org/abs/2610.02185)).
+It is a different target policy, not an exact speedup. Unset, the engine gives the same IDs and logits as
+without the code ([goal](goals/2026-11-29-native-adaptive-loopcd.md)).
+
+| Mode | What changes |
+|---|---|
+| `adaptive` (ω 0.5 unless given) | A reference coda runs physical layers 18–23 again as visits 48–53 on the state after core pass `B` (default 1), with its own SWA rings, full cache and convolution tails, on every row of every call. The head's logits become z + w (z − z_ref) after both softcaps, FP32, with w = ω (1 − (p1 − p2)) of softmax(z). One paired Q6_K head launch reads the head weights once for both rows. |
+| `logits` | The same with a fixed w = ω. |
+| `sharpen` | Control arm: (1 + w) z with the adaptive w and no reference coda (no extra slots). |
+| `hidden` | Research only: before visit 42 the last pass's state and block move away from pass `B`'s. No extra slots; session files are not tagged with this policy. |
+
+`control=keep` leaves control tokens (IDs from 199,998) at the strong logits; `think=skip|only` guides only
+outside or only inside a thinking block. The reference visits take the cold-skip policy of the coda visits
+they repeat (42–47). The reference slots add one full-context and five SWA caches: a session image saved with
+them (54 slots) cannot load into an engine without them (48 slots), nor the reverse. Diagnostics, not for
+serving: `STRATA_INKLING_PASSES=1` (one-pass model), `STRATA_INKLING_RESERVE_REF=1` (allocate the reference
+slots without running them), `STRATA_INKLING_LOOPCD_TAPE=file`, `STRATA_INKLING_ROUTE_TAPE=file`,
+`STRATA_INKLING_LOOPCD_PAIRED=0` (separate head projections), `STRATA_INKLING_LOOPCD_SKIP=0`.
+
+On the RX 6700 XT (Ablit49 IQ4_XS, production placement, teacher-forced, two runs each) `adaptive` cost
+48.1 → 43.1 tok/s decode on a 70-ID tool prompt, 43.1 → 38.1 at 16K, and about 11% of prefill speed.
+
 ## Reading a GGUF and comparing changes
 
 - [`Engine::open` and `Engine::read`](../src/poly/engine.cpp) dispatch the model and chunk the prompt.
