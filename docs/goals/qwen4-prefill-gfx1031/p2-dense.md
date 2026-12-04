@@ -41,3 +41,19 @@ The FP16 candidates show shape-specific headroom, especially HC up and injection
 cannot fix loss from globally narrowing outputs to FP16. Keep the table in the run directory; if a leaf
 with the production rounding contract becomes worth testing, replay captured activations and original
 weights and measure that leaf before another engine sweep. No tuning table or mode was deployed.
+
+## Native HC input conversion experiment
+
+The original native HC path writes normalized FP32 and a 16-bit image, then casts the FP32 buffer
+to the FP16 the GGUF projection expects. A private candidate wrote normalized FP32 and native
+FP16 in one kernel. On a T512 replay repeating two real target residuals with original layer-24
+gamma, both arrays match byte-for-byte; the leaf goes **129–139→70 µs**. Even all 80 HC reads per
+chunk give ≤5.5 ms of benefit at that measured rate (well below 1% of baseline prompt wall).
+
+The full 4K two-by-two original model comparison does **not** stay exact: first difference at output
+index **30** (`220→2972`), then index 34 (`13→332`), reproducible across both candidates, with matched
+control tapes. PP **273.97/272.04→276.30/276.57** and HC bucket **1468/1443→1405/1398 ms**.
+The arithmetic change could be in the hardware cast versus the reference bit conversion or kernel
+code generation; the small leaf alone does not localize it. Leave this variant unshipped; the
+guarded command returned 1 for the deliberate ID comparison, not for a GPU fault.
+`run/prefill-p2-dense/{hc-act.log,fused-hc-act.patch,fused-hc-*.log}`.
