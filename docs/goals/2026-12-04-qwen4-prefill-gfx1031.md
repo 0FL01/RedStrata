@@ -63,9 +63,12 @@ or there is a proven blocker with a minimal unlock.
   median PP 258.65→392.53 with 36/36 IDs; 32K PP rose 262.88→385.74 but differs at ID index 12.
   Captured all 40 layer routes and ran real-weight micros; layer 17 first differs after the first changed
   layer, 16, even with scratch carve held fixed. Keep the production flag off.
-- **Next (R1/R2):** P2 dense paths on the same baseline. Screen each flag separately with a matched 4K
-  prompt, and tune actual native HC/GDN shapes on the installed rocBLAS. In parallel audit a byte-exact
-  draft-ingest prototype (P4); move it ahead of deeper P1 tile work if dense switches fail the ID gate.
+- **P2 result:** [dense screen](qwen4-prefill-gfx1031/p2-dense.md): none of the blanket dense flags preserved
+  greedy IDs at 4K. The rocBLAS FP16-out tuner found HC-specific headroom but has a different output contract.
+- **Next (R1/R2):** P4 exact draft ingest before deeper P1 tile work. Keep the same per-cell projection math
+  and immutable staged position records, compare serial and staged paths on the same prompt partition,
+  live Q8_0/index/residual state, a real image tool return and disk restore. Time callback and end-to-end
+  separately; consider batched cache writes or projection reuse only if the resulting profile warrants it.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
