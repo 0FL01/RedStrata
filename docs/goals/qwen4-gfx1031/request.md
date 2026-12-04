@@ -128,3 +128,10 @@ The attached table specifies Thinking Mode: `temperature=1.0`, `top_p=0.95`, `to
 
 Existing unit: `systemctl --user status strata`. Read-only preflight resolved the Inkling config to a
 200,000-token context. Switch only after Qwen4 is qualified at that capacity with working vision and native MTP.
+
+## Follow-up: production reasoning effort
+
+> какой effort у квена? надо high зафиксировать по дефолту в проде
+
+Set the Qwen4 production run config's top-level `"reasoning_effort": "high"`. The original Qwen4 template
+already falls back to `high`; production must select it explicitly, not `xhigh`. Explicit client choices still win.
