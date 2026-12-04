@@ -190,6 +190,22 @@ int main() {
         check(read == written, "read reports the file size");
         check(same(original, back), "round trip is identical");
     }
+    // The indexed draft extension is a distinct, bounded disk format. Keep the v1 golden above intact.
+    {
+        SavedConversation indexed = sample(), back;
+        indexed.native_draft = {0, 1, 4, 255};
+        const auto path = (dir / "indexed-draft.bin").string();
+        size_t bytes = 0;
+        check(session_file_write(path, indexed, id, bytes, error), "write indexed draft succeeds");
+        check(!session_file_read(path, id, back, bytes, error), "legacy reader mode refuses indexed draft");
+        SessionReadLimits limits;
+        limits.native_draft_bytes = indexed.native_draft.size();
+        check(!session_file_read(good.string(), id, back, bytes, error, limits), "indexed reader mode refuses v1");
+        check(session_file_read(path, id, back, bytes, error, limits) &&
+              same(indexed, back) && indexed.native_draft == back.native_draft, "indexed draft round trips");
+        --limits.native_draft_bytes;
+        check(!session_file_read(path, id, back, bytes, error, limits), "indexed draft respects its size limit");
+    }
     // One open, two explicit formats (native import into a different live codec). The matched header must
     // choose its own geometry, size limit and RAM admission; a mismatch does not get a relaxed retry.
     {
@@ -271,7 +287,7 @@ int main() {
     // wrong version: header field patched and header hash recomputed so only the version differs
     {
         auto d = image;
-        uint32_t v = 2; std::memcpy(d.data() + 8, &v, 4);
+        uint32_t v = 3; std::memcpy(d.data() + 8, &v, 4);
         const uint64_t h = session_hash64(d.data(), 56, 0); std::memcpy(d.data() + 56, &h, 8);
         const fs::path p = dir / "ver.bin"; spit(p, d);
         check(rejects(p, id, "version"), "unknown version rejected");

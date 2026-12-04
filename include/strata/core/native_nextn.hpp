@@ -35,6 +35,10 @@ public:
     /// Read-only pointers for the sealed-state witness. Usable only while sealed_at(cells) is true.
     const QsaState* kv_state() const;
     const float* previous_residual() const;
+    /// Disk state outside the paged K/V and pooled rows: tail, dead key, cursor and pending target residual.
+    size_t snapshot_state_bytes() const;
+    bool snapshot_state_save(int64_t cells, std::vector<uint8_t>& out, std::string& err) const;
+    bool snapshot_state_restore(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
     uint64_t bytes() const;
 
 private:
@@ -50,6 +54,9 @@ private:
     bool sealed_at(int64_t) const { return false; }
     const QsaState* kv_state() const { return nullptr; }
     const float* previous_residual() const { return nullptr; }
+    size_t snapshot_state_bytes() const { return 0; }
+    bool snapshot_state_save(int64_t, std::vector<uint8_t>&, std::string&) const { return false; }
+    bool snapshot_state_restore(int64_t, const std::vector<uint8_t>&, std::string&) { return false; }
     uint64_t bytes() const { return 0; }
 #endif
 };

@@ -35,8 +35,8 @@ Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the
 `--vision` to engine args. For the cold-replay MTP path on one GPU use `--native-mtp --spec 2 --prompt-cache 0`;
 `--mtp-max-t 1` is the matched serial control. Greedy and ordinary sampled requests can speculate. With
 bias, active repetition/presence/frequency penalties or a draft probability floor, the server stays at W1.
-Use `--prompt-cache 1` to reuse the complete live prefix. Native MTP checkpoints, disk sessions,
-parked conversations and batch slots are not supported in this path yet. You can run the worker directly
+Use `--prompt-cache 1` to reuse the complete live prefix and enable whole-live-prefix SAVE/RESTORE.
+Periodic checkpoint rewind, parked conversations and batch slots are not supported in this path. You can run the worker directly
 with `ENC image.png output.sve` and `QUIT` on stdin.
 For new engine runs use `--kv q8_0 --ple-io direct` in the engine's `args`; the original vision result below
 predates that scope update.
@@ -105,3 +105,19 @@ all caused cold reads. STOP after prompt progress and STOP immediately after `GE
 the next request restarted cleanly with matching IDs. The opt-in `STRATA_STATE_HASH` adds a
 `STATE_HASH_NEXTN` line with committed K/V, the draft index and the pending FP32 target residual.
 Local evidence: `run/native-nextn-live/{guard,result.json,engine.log,protocol.log}`.
+
+## Native SAVE/RESTORE across a worker restart
+
+Disk v2 adds the indexed draft K/V entry and **34,820 bytes** for its raw index tail, dead key,
+block cursor and pending target residual. The completed pools and their spare travel in the K/V entry.
+The legacy v1 format and identity are unchanged. Restore accepts only a whole sealed prefix, not old
+periodic checkpoints. The model, engine settings and resolved RoPE table mode must match.
+
+The guarded RX 6700 XT test continued a **2,051-cell** prefix (one cell before sparse discard) and a
+**149-cell** prefix containing a real projected image in a tool result. After restarting the worker,
+the files re-saved byte-for-byte, the continuations reused all 2,051 and 149 cells, and all **22** and
+**15** output IDs and live trunk/draft digests matched uninterrupted execution (stale cells excluded).
+The continuations accepted 10/10 and 6/7 drafts. Changed pixels with the same caller key after restore
+reused zero cells. A changed RoPE table mode was refused before transfer. The 89.3/65.1 MiB files took
+557/237 ms for initial SAVE and 95/78 ms for fresh RESTORE, single observations at these extents.
+Local evidence: `run/native-nextn-session/{guard,result.json,*.protocol}`.

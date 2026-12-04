@@ -67,6 +67,13 @@ struct NativeNextn::Impl {
         return {ref.native_data, ref.native_type};
     }
     const float* gamma(const char* role) const { return static_cast<const float*>(w(role).data); }
+    auto snapshot_parts() const {
+        const size_t key = (size_t) g->idx_key_dim * sizeof(float);
+        return std::array<std::pair<void*, size_t>, 4>{{
+            {state.idx_tail, (size_t) (g->idx_block - 1) * key}, {state.idx_dead, key},
+            {state.idx_block_pos, sizeof(int32_t)}, {previous, HC * N * sizeof(float)},
+        }};
+    }
 
     std::vector<void*> allocations;
     uint64_t allocated = 0;
@@ -331,5 +338,47 @@ bool NativeNextn::sealed_at(int64_t cells) const {
 
 const QsaState* NativeNextn::kv_state() const { return p_ ? &p_->state : nullptr; }
 const float* NativeNextn::previous_residual() const { return p_ ? p_->previous : nullptr; }
+
+size_t NativeNextn::snapshot_state_bytes() const {
+    if (!p_) return 0;
+    size_t n = 0;
+    for (const auto& part : p_->snapshot_parts()) n += part.second;
+    return n;
+}
+
+bool NativeNextn::snapshot_state_save(int64_t cells, std::vector<uint8_t>& out, std::string& err) const {
+    if (cells <= 0 || !sealed_at(cells)) { err = "native NextN: no sealed state to save"; return false; }
+    out.resize(snapshot_state_bytes());
+    size_t off = 0;
+    try {
+        for (const auto& [ptr, bytes] : p_->snapshot_parts()) {
+            checked(cudaMemcpy(out.data() + off, ptr, bytes, cudaMemcpyDeviceToHost), "saving NextN running state");
+            off += bytes;
+        }
+        return true;
+    } catch (const std::exception& e) { err = e.what(); return false; }
+}
+
+bool NativeNextn::snapshot_state_restore(int64_t cells, const std::vector<uint8_t>& input, std::string& err) {
+    if (!p_ || cells <= 0 || cells > p_->state.max_cells || input.size() != snapshot_state_bytes()) {
+        err = "native NextN: incompatible running state";
+        return false;
+    }
+    size_t off = 0;
+    try {
+        for (const auto& [ptr, bytes] : p_->snapshot_parts()) {
+            checked(cudaMemcpyAsync(ptr, input.data() + off, bytes, cudaMemcpyHostToDevice, p_->cs), "restoring NextN running state");
+            off += bytes;
+        }
+        checked(cudaStreamSynchronize(p_->cs), "finishing NextN restore");
+        p_->frontier = cells;
+        p_->pending = false;
+        return true;
+    } catch (const std::exception& e) {
+        (void) cudaStreamSynchronize(p_->cs);   // input is owned by the caller, even on a failed transfer
+        err = e.what();
+        return false;
+    }
+}
 
 } // namespace strata::core
