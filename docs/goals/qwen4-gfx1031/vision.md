@@ -28,6 +28,9 @@ image-bearing tool results. The same template is used by Chat Completions, Messa
 Thinking requests default to temperature **1.0**, `top_p` **0.95**, `top_k` **20**, `min_p` **0.0**,
 presence penalty **0.0**, and repetition penalty **1.0**. Explicit request settings (including greedy
 `temperature: 0`) still override defaults. This does not change Flash-Next or non-thinking requests.
+Phoenix production sets `"reasoning_effort": "high"` at the top level of the Qwen4 run config, outside
+`args` and `sampling`. The original template also defaults to `high` when no effort is passed. The configured
+default renders `Reasoning effort is set to high.`, not `xhigh`; an explicit request can still override it.
 Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the vision section adds
 `--vision` to engine args. For the cold-replay MTP path on one GPU use `--native-mtp --spec 2 --prompt-cache 0`;
 `--mtp-max-t 1` is the matched serial control. Greedy and ordinary sampled requests can speculate. With
