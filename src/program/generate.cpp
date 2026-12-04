@@ -9363,12 +9363,9 @@ int main(int argc, char** argv) {
         // come from Q8_1 x Q8_0 MMQ rather than mmvq: drafts may differ, the target's tokens never.
         static const bool split_mtp_batch = strata::program::draft_kv::split_env_on(std::getenv("STRATA_SPLIT_MTP_BATCH"));
         sp.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
-            if (o.native_mtp) for (int64_t t = 0; t < T; ++t) {
-                const int64_t cell = p0 + t;
-                const float* image = sp.embd_rows ? sp.embd_rows[cell] : nullptr;
-                if (!native_nextn.append((int32_t) cur[(size_t) cell], cell, nullptr, e, image) ||
-                    !native_nextn.seal(R_rows + t * g.hc_dim(), e)) return false;
-            }
+            if (o.native_mtp && !native_nextn.append_prompt(cur.data() + p0, R_rows,
+                                                           sp.embd_rows ? sp.embd_rows + p0 : nullptr, T, p0, e))
+                return false;
             std::vector<int32_t> nxt((size_t) T);
             for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) cur[(size_t) (p0 + t + 1)];
             // E-9: batched through the prompt path when it can (a layer split: only with STRATA_SPLIT_MTP_BATCH=1)
@@ -15185,12 +15182,7 @@ int main(int argc, char** argv) {
             };
         } else if (o.native_mtp) {
             prefill.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) {
-                for (int64_t t = 0; t < T; ++t) {
-                    const auto token = (int32_t) o.tokens[(size_t) (p0 + t)];
-                    if (!native_nextn.append(token, p0 + t, nullptr, e) ||
-                        !native_nextn.seal(R_rows + t * g.hc_dim(), e)) return false;
-                }
-                return true;
+                return native_nextn.append_prompt(o.tokens.data() + p0, R_rows, nullptr, T, p0, e);
             };
         }
         if (!kvg_started) {   // the elastic K/V: every cell this run can reach (no loan)

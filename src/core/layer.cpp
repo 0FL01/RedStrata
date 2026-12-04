@@ -1076,7 +1076,7 @@ static void dump_slot(float* dump, const ModelGeometry& g, int64_t layer, const 
                       uint64_t n, void* stream);
 static bool qsa_layer_impl(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,
                            const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,
-                           std::string& err, float* dump, bool nextn) {
+                           std::string& err, float* dump, bool nextn, bool staged) {
     using namespace strata::kernels;
     const QsaShapes s = qsa_shapes(g);
     const LayerView v(tables, layer);
@@ -1116,7 +1116,9 @@ if (!w_attnk->native_data || !w_attnv->native_data || !w_attnq->native_data) {
 // local vector here would be captured as a dangling POINTER and replayed as garbage - see the note in
 // `layer.hpp`.  That is a silent failure, not a fault: the copy succeeds, the counts are wrong, and the
 // token that comes out is plausible.
-{        qsa_step_fill(st.host_step, pos, s);        for (int64_t h = 0; h < g.n_head; ++h) st.host_pos[h] = (int32_t) (pos_base + pos);
+if (!staged) {
+        qsa_step_fill(st.host_step, pos, s);
+        for (int64_t h = 0; h < g.n_head; ++h) st.host_pos[h] = (int32_t) (pos_base + pos);
         int32_t* m_step = nullptr;
         int32_t* m_pos = nullptr;
         if (g_publish_kernel && cudaHostGetDevicePointer((void**) &m_step, st.host_step, 0) == cudaSuccess &&
@@ -1249,12 +1251,13 @@ try {
 bool qsa_layer(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,
                const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,
                std::string& err, float* dump) {
-    return qsa_layer_impl(tables, g, layer, pos, pos_base, st, b, x, out, stream, err, dump, false);
+    return qsa_layer_impl(tables, g, layer, pos, pos_base, st, b, x, out, stream, err, dump, false, false);
 }
 
 bool qsa_nextn(const WeightTable& tables, const ModelGeometry& g, int64_t pos,
-               const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream, std::string& err) {
-    return qsa_layer_impl(tables, g, g.n_layers, pos, 0, st, b, x, out, stream, err, nullptr, true);
+               const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream, std::string& err,
+               bool staged) {
+    return qsa_layer_impl(tables, g, g.n_layers, pos, 0, st, b, x, out, stream, err, nullptr, true, staged);
 }
 // ================================ THE DOORBELL ================================
 namespace {}

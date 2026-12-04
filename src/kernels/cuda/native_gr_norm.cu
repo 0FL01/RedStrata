@@ -81,6 +81,14 @@ void check_pointer(const void* p) {
         throw std::invalid_argument("native GR RMSNorm requires non-null four-byte aligned pointers");
 }
 
+constexpr int kNextnCols = 2048 / 4;
+__global__ void nextn_pack_pair(const float4* __restrict__ e, const float4* __restrict__ h, float4* __restrict__ pair) {
+    const int c = blockIdx.x * blockDim.x + threadIdx.x;
+    const int row = blockIdx.y;
+    pair[row * (2 * kNextnCols) + c] = e[c];
+    pair[row * (2 * kNextnCols) + kNextnCols + c] = h[row * kNextnCols + c];
+}
+
 } // namespace
 
 void native_gr_rms_norm_weighted(const float* input, const float* gamma, float* output,
@@ -104,6 +112,17 @@ void native_gr_rms_norm_weighted_multi(const float* input, const float* gamma, f
     const auto error = cudaGetLastError();
     if (error != cudaSuccess)
         throw std::runtime_error(std::string("native GR RMSNorm launch: ") + cudaGetErrorString(error));
+}
+
+void native_nextn_pack_pair(const float* embedding, const float* hidden, float* pair, void* stream) {
+    constexpr int threads = 128;
+    static_assert(kNextnCols % threads == 0);
+    const dim3 grid(kNextnCols / threads, 4);
+    nextn_pack_pair<<<grid, threads, 0, static_cast<cudaStream_t>(stream)>>>(
+        reinterpret_cast<const float4*>(embedding), reinterpret_cast<const float4*>(hidden), reinterpret_cast<float4*>(pair));
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess)
+        throw std::runtime_error(std::string("native NextN pack pair launch: ") + cudaGetErrorString(error));
 }
 
 } // namespace strata::kernels

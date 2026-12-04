@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -26,6 +27,7 @@ namespace {
 using namespace strata::kernels;
 constexpr int N = 2048, HC = 4, FF = 512, K = 8, NE = 256;
 constexpr int Q4_K = 12, BF16 = 30, F32 = 0;
+constexpr int kPromptStage = 64;
 
 void checked(cudaError_t status, const char* step) {
     if (status != cudaSuccess) throw std::runtime_error(std::string(step) + ": " + cudaGetErrorString(status));
@@ -67,6 +69,8 @@ struct NativeNextn::Impl {
         return {ref.native_data, ref.native_type};
     }
     const float* gamma(const char* role) const { return static_cast<const float*>(w(role).data); }
+    bool enqueue_attention(int32_t token, const float* prev, int64_t pos, const QsaState& kv, float* out,
+                           const float* image, bool staged, std::string& err);
     auto snapshot_parts() const {
         const size_t key = (size_t) g->idx_key_dim * sizeof(float);
         return std::array<std::pair<void*, size_t>, 4>{{
@@ -97,6 +101,8 @@ struct NativeNextn::Impl {
     uint32_t* nonfinite = nullptr;
     ExpertPlan* plan = nullptr;
     ExpertPlan plan_host{};
+    int32_t* prompt_steps = nullptr;
+    std::vector<int32_t> prompt_host;
     uint8_t *scratch = nullptr, *experts = nullptr, *expert_scratch = nullptr, *routed_q8 = nullptr;
 };
 
@@ -243,31 +249,109 @@ bool NativeNextn::reset(std::string& err) {
     } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
 }
 
+bool NativeNextn::Impl::enqueue_attention(int32_t token, const float* prev, int64_t pos, const QsaState& kv,
+                                          float* out, const float* image, bool staged, std::string& err) {
+    if (image) {
+        checked(cudaMemcpyAsync(embedding, image, N * sizeof(float), cudaMemcpyHostToDevice, cs), "staging NextN image row");
+    } else if (!embed_row(*trunk, *g, token, embedding, cs, err)) return false;
+    native_gr_rms_norm_weighted(embedding, gamma("nextn.enorm.weight"), en, N, 1, g->rms_eps, cs);
+    native_gr_rms_norm_weighted(prev, gamma("nextn.hnorm.weight"), hn, N, HC, g->rms_eps, cs);
+    if (staged) {
+        native_nextn_pack_pair(en, hn, pair, cs);
+    } else {
+        for (int h = 0; h < HC; ++h) {
+            checked(cudaMemcpyAsync(pair + h * 2 * N, en, N * 4, cudaMemcpyDeviceToDevice, cs), "staging NextN embedding");
+            checked(cudaMemcpyAsync(pair + (h * 2 + 1) * N, hn + h * N, N * 4, cudaMemcpyDeviceToDevice, cs), "staging NextN residual");
+        }
+    }
+    const auto& eh = w("nextn.eh_proj.weight");
+    native_quantize_q8_1(pair, eh.native_q8_1, 2 * N, HC, cs);
+    native_mmvq(eh.native_type, eh.native_data, eh.native_q8_1, residual, 2 * N, N, HC, cs);
+    gr_read_quantized(residual, gamma("hc_attn_norm.weight"), projection("hc_attn_down.weight"),
+                      projection("hc_attn_up.weight"), projection("hc_attn_inject.weight"), g->rms_eps,
+                      shape, gr, scratch, mixed, inject, cs);
+    return qsa_nextn(table, *g, pos, kv, qsa, mixed, out, cs, err, staged);
+}
+
+bool NativeNextn::append_prompt(const int64_t* tokens, const float* target_rows, const float* const* images,
+                               int64_t count, int64_t pos, std::string& err) {
+    if (!sealed_at(pos) || !tokens || !target_rows || pos < 0 || count <= 0 || count > p_->state.max_cells - pos ||
+        std::any_of(tokens, tokens + count, [&](int64_t id) { return id < 0 || id >= p_->g->n_vocab; })) {
+        err = "native NextN: prompt chunk does not match the sealed frontier";
+        return false;
+    }
+    static const bool batch = [] {
+        const char* e = std::getenv("STRATA_NEXTN_PROMPT_CHUNK");
+        return e && e[0] == '1';
+    }();
+    auto& d = *p_;
+    if (!batch) {
+        for (int64_t t = 0; t < count; ++t)
+            if (!append((int32_t) tokens[t], pos + t, nullptr, err, images ? images[t] : nullptr) ||
+                !seal(target_rows + t * HC * N, err)) {
+                (void) cudaStreamSynchronize(d.cs);
+                d.frontier = -1;
+                d.pending = false;
+                return false;
+            }
+        return true;
+    }
+    try {
+        const auto s = qsa_shapes(*d.g);
+        const int stride = kStepCount + (int) d.g->n_head;
+        if (!d.prompt_steps) {
+            d.prompt_host.resize((size_t) stride * kPromptStage);
+            d.prompt_steps = d.alloc<int32_t>(d.prompt_host.size());
+        }
+        // A failed batch has no sealable frontier, unlike a successful single-cell append.
+        d.frontier = -1;
+        for (int64_t t = 0; t < count;) {
+            const int n = (int) std::min<int64_t>(kPromptStage, count - t);
+            for (int i = 0; i < n; ++i) {
+                auto* step = d.prompt_host.data() + i * stride;
+                const int32_t cell = (int32_t) (pos + t + i);
+                qsa_step_fill(step, cell, s);
+                std::fill(step + kStepCount, step + stride, cell);
+            }
+            checked(cudaMemcpyAsync(d.prompt_steps, d.prompt_host.data(), n * stride * sizeof(int32_t),
+                                    cudaMemcpyHostToDevice, d.cs), "publishing NextN prompt steps");
+            QsaState kv = d.state;
+            for (int i = 0; i < n; ++i, ++t) {
+                kv.step = d.prompt_steps + i * stride;
+                kv.pos_dev = kv.step + kStepCount;
+                const float* prev = t ? target_rows + (t - 1) * HC * N : d.previous;
+                if (!d.enqueue_attention((int32_t) tokens[t], prev, pos + t, kv, nullptr,
+                                         images ? images[t] : nullptr, true, err)) {
+                    (void) cudaStreamSynchronize(d.cs);
+                    return false;
+                }
+            }
+            if (t == count)
+                checked(cudaMemcpyAsync(d.previous, target_rows + (count - 1) * HC * N, HC * N * sizeof(float),
+                                        cudaMemcpyDeviceToDevice, d.cs), "saving NextN prompt frontier");
+            // Both the host slots and the device records may be reused after this fence.
+            checked(cudaStreamSynchronize(d.cs), "appending NextN prompt batch");
+        }
+        d.frontier = pos + count;
+        return true;
+    } catch (const std::exception& e) {
+        (void) cudaStreamSynchronize(d.cs);  // the caller still owns the residuals and image rows
+        err = std::string("native NextN: ") + e.what();
+        return false;
+    }
+}
+
 bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::string& err, const float* image_row) {
     auto& d = *p_;
     const auto& g = *d.g;
-    if (pos != d.frontier || pos >= d.state.max_cells || d.pending || token < 0 || token >= g.n_vocab) {
+    if (pos < 0 || pos != d.frontier || pos >= d.state.max_cells || d.pending || token < 0 || token >= g.n_vocab) {
         err = "native NextN: append does not match the sealed frontier";
         return false;
     }
     const auto cs = d.cs;
     try {
-        if (image_row) {
-            checked(cudaMemcpyAsync(d.embedding, image_row, N * sizeof(float), cudaMemcpyHostToDevice, cs), "staging NextN image row");
-        } else if (!embed_row(*d.trunk, g, token, d.embedding, cs, err)) return false;
-        native_gr_rms_norm_weighted(d.embedding, d.gamma("nextn.enorm.weight"), d.en, N, 1, g.rms_eps, cs);
-        native_gr_rms_norm_weighted(d.previous, d.gamma("nextn.hnorm.weight"), d.hn, N, HC, g.rms_eps, cs);
-        for (int h = 0; h < HC; ++h) {
-            checked(cudaMemcpyAsync(d.pair + h * 2 * N, d.en, N * 4, cudaMemcpyDeviceToDevice, cs), "staging NextN embedding");
-            checked(cudaMemcpyAsync(d.pair + (h * 2 + 1) * N, d.hn + h * N, N * 4, cudaMemcpyDeviceToDevice, cs), "staging NextN residual");
-        }
-        const auto& eh = d.w("nextn.eh_proj.weight");
-        native_quantize_q8_1(d.pair, eh.native_q8_1, 2 * N, HC, cs);
-        native_mmvq(eh.native_type, eh.native_data, eh.native_q8_1, d.residual, 2 * N, N, HC, cs);
-        gr_read_quantized(d.residual, d.gamma("hc_attn_norm.weight"), d.projection("hc_attn_down.weight"),
-                          d.projection("hc_attn_up.weight"), d.projection("hc_attn_inject.weight"), g.rms_eps,
-                          d.shape, d.gr, d.scratch, d.mixed, d.inject, cs);
-        if (!qsa_nextn(d.table, g, pos, d.state, d.qsa, d.mixed, proposal ? d.block : nullptr, cs, err)) return false;
+        if (!d.enqueue_attention(token, d.previous, pos, d.state, proposal ? d.block : nullptr, image_row, false, err))
+            return false;
         if (proposal) {
             gr_write(d.residual, d.block, d.inject, d.shape, d.residual, cs);
             gr_read_quantized(d.residual, d.gamma("hc_ffn_norm.weight"), d.projection("hc_ffn_down.weight"),
@@ -333,7 +417,7 @@ bool NativeNextn::seal(const float* target_residual, std::string& err) {
 }
 
 bool NativeNextn::sealed_at(int64_t cells) const {
-    return p_ && !p_->pending && p_->frontier == cells;
+    return p_ && cells >= 0 && !p_->pending && p_->frontier == cells;
 }
 
 const QsaState* NativeNextn::kv_state() const { return p_ ? &p_->state : nullptr; }
