@@ -51,8 +51,9 @@ Identify and replace the fundamental Qwen4 prefill bottlenecks on Phoenix (RX 67
   and production defaults are unchanged.
 - [Real-weight DOT4 replay](dot4-replay.md): five IQ products match pinned MMQ bitwise.
   The adapted Q4_K/Q5_K contract also matches pinned MMQ on the tested products; Q4_K down
-  is faster, while exact Q5_K GDN is slower than pinned MMQ. Neither matches production
-  FP16/FP32 arithmetic. Keep live IQ and scheduler validation independent.
+  is faster, while exact Q5_K GDN is slower than pinned MMQ. The down-only live pair matches
+  all 36 IDs and SAVE in the fast lane; its wall delta needs repetition. Neither changes
+  the production FP16/FP32 contract. Keep live arithmetic and scheduler validation independent.
 - [Actual 64K route accounting](recon.md#64k-route-and-matrix-capture): 1,288 GB payload, of which
   1,276 GB are repeat copies. A fixed 256 MiB bank at spans 1,024/2,048/4,096 makes the exact
   MMQ leaf faster, but the FP16 fallback leaf slower despite much less traffic. A separate

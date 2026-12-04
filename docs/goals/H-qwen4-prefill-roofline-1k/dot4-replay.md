@@ -117,6 +117,24 @@ in the fast lane, not changing Q5_K dense dispatch to this exact kernel. Finish 
 live IQ attribution and account for GU/down preparation and the 64K numerical gate before
 combining paths.
 
+### Live down-only fast-lane test
+
+The private engine leaves pinned IQ4_XS gate/up, SwiGLU, all dense products and chunk-major
+traversal unchanged. It replaces only Q4_K down in the 16 eligible layers with the adapted
+contract and stages its activation image in that group's already-consumed GU scratch. A
+4,097-input smoke verified all 16 dispatches before the guarded 65,536-input T512 pair. Both
+use the combined-MMQ arithmetic, original weights, 2,303 resident slots with 264 lent, 200,000
+cells and native W2. Both 64K arms upload 850,761 blobs, return all 36 identical IDs and W2
+16/18, and have identical live hashes and v2 SAVE bytes (`ece10bf4…`).
+
+Prompt time **145.079→129.500 s** (**451.73→506.07 tok/s**); first ID **145.143→129.555 s**.
+This is one uninstrumented, fixed-placement pair. Its control is slower than earlier controls
+in the same arithmetic lane, so do not ascribe the full 15.58 s difference to this kernel or
+add the difference to the layer-major benchmark. The result qualifies exactness on this
+tape *against combined MMQ*, not production arithmetic or model quality. Repeat a paired
+comparison under comparable pressure and reprofile the combined candidate before promotion.
+Receipt: `p2-q4-down-fast-64k/{fast-smoke,fast}`.
+
 ## Decisions
 
 - First engine discriminator: the original 24 IQ layers only, leave the 16 fallback layers
