@@ -33,7 +33,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Conditions:** Original split Unsloth Qwen4-35B-A3B UD-IQ3_S and `mmproj-F16.gguf`, RedStrata `25666319`, gfx1031 HIP build and read-only headers.
 - **Result:** `q4_lite` matches the 40-layer trunk. Stock `gguf_geometry_test --real` refused the real file at `compress_ratios[40]=4`: that entry is a full-attention MTP tail, not periodic trunk GDN. Trunk router is F32, indexer BF16, PLE has 128-wide IQ4_NL rows solely in shard 2. A real tokenizer piece (`anjutnya`) changes from three IDs to ID 155791 with the native `qwen4` whole-piece rule.
 - **Why:** the native tail needs its own sparse QSA state, consuming-token alignment, per-stream norm and original head; the Flash-Next MTP pack does not have those contracts. A synthetic geometry pass or a converted sidecar run cannot prove native W2.
-- **Revisit:** use the unchanged shards and pinned current llama.cpp for the first W2; instrument real PP/TG before reopening MI50's rejected staging, CPU refinement or placement work.
+- **Revisit:** use the unchanged shards, RedStrata W1 and forced replay for the first W2; instrument real PP/TG before reopening MI50's rejected staging, CPU refinement or placement work. No external runtime or comparison is in scope.
 - **Evidence:** [real intake and checkpoint](2026-12-04-qwen4-gfx1031.md#current-state), [donor qualifications and native state contract](qwen4-gfx1031/recon.md).
 
 ## LoopCD handoff — prepared research, not a started implementation goal
