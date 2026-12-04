@@ -145,6 +145,12 @@ __global__ void append_layers(const float* __restrict__ raw0, long long raw_stri
                      L.dead[i], L.pooled[i], L.block_pos[i], max_cells, theta_scale, freq_scale, corr_low, corr_high,
                      ext_factor, mscale, mtab, rt);
 }
+
+__global__ void rewind_pool(QsaIndexerLayers layers, int64_t pools, int32_t pos_base) {
+    const int l = blockIdx.x, d = threadIdx.x;
+    layers.pooled[l][pools * D + d] = layers.dead[l][d];
+    if (d == 0) *layers.block_pos[l] = pools > 0 ? pos_base + (int32_t) ((pools - 1) * R) : 0;
+}
 // ---- C-2: the batched append.  The pooled key of a completed block b (its last cell pos = 4b+3), computed with
 // the single append's arithmetic: keys rounded through F16, summed tail[0]+tail[1]+tail[2]+incoming in that order,
 // the RMS norm, gamma, the rotation at pos_base + 4b.  `k(j)` is the key of the block's cell j: a row of this batch
@@ -336,6 +342,16 @@ void native_qsa_indexer_append(const float* raw, const int32_t* relative_pos_dev
                                const float* gamma, float epsilon, const QsaIndexerBuffers& b,
                                const QsaShapes& s, int64_t max_cells, const RopeScaling& scaling, void* stream) {
     native_qsa_indexer_append_steps(raw, relative_pos_device, 0, 1, pos_base, gamma, epsilon, b, s, max_cells, scaling, stream);
+}
+
+void native_qsa_indexer_rewind_pool(const QsaIndexerLayers& layers, int n_layers, int64_t committed_cells,
+                                    int32_t pos_base, void* stream) {
+    if (n_layers <= 0) return;
+    if (n_layers > QsaIndexerLayers::kMax || committed_cells < 1)
+        throw std::invalid_argument("native QSA indexer: invalid rollback extent");
+    rewind_pool<<<n_layers, D, 0, static_cast<cudaStream_t>(stream)>>>(layers, committed_cells / R, pos_base);
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }
 void native_qsa_indexer_append_batch(const float* raw, int64_t n, int64_t p0, int32_t pos_base, const float* gamma,
                                      float epsilon, const QsaIndexerBuffers& b, const QsaShapes& s, int64_t max_cells,

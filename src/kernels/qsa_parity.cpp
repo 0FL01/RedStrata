@@ -1531,6 +1531,22 @@ int main(int argc, char** argv) {
                             (std::string("the scaling is visible, ") + var.name).c_str(), moved, pa.size());
                 if (!moved) { std::printf("    *** the batched append ignored its scaling ***\n"); ++g_bad; }
             }
+            // The final speculative cell completes a pool; rejecting it keeps the preceding pool and the
+            // three live raw rows. Rewind just the clobbered spare and cursor, and compare to not writing it.
+            constexpr int64_t keep = NB - 1;
+            check(cudaMemsetAsync(bposA.p, 0, 4, cs), "clear cursor");
+            strata::kernels::native_qsa_indexer_append_batch(drawAll.p, keep, 0, BASE, dw_kn.p, EPS, bufsA, S, MC, sc, cs);
+            strata::kernels::QsaIndexerLayers il;
+            il.dead[0] = deadB.p; il.pooled[0] = pooledB.p; il.block_pos[0] = bposB.p;
+            strata::kernels::native_qsa_indexer_rewind_pool(il, 1, keep, BASE, cs);
+            check(cudaStreamSynchronize(cs), "rollback sync");
+            const size_t live = (size_t) (keep / R + 1) * IDXD;
+            const auto post_a = pooledA.get(live), post_b = pooledB.get(live);
+            const bool rolled_back = std::memcmp(post_a.data(), post_b.data(), live * 4) == 0 &&
+                tailA.get(trows) == tailB.get(trows) && bposA.get(1) == bposB.get(1);
+            std::printf("  %-44s %s\n", (std::string("rejected pool completion, ") + var.name).c_str(),
+                        rolled_back ? "bit-identical" : "*** WRONG ***");
+            if (!rolled_back) ++g_bad;
         }
         check(cudaStreamDestroy(cs), "csd");
     }

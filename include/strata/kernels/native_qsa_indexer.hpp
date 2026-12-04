@@ -66,4 +66,9 @@ void native_qsa_indexer_append_steps_layers(const float* raw0, int64_t raw_strid
                                             const QsaIndexerLayers& layers, int n_layers, const QsaShapes& shapes,
                                             int64_t max_cells, const RopeScaling& scaling, void* stream);
 
+/// A rejected row completed a pool beyond the committed frontier. Recreate the spare and its cursor after
+/// replaying the kept rows. Copies only one key per layer, never the committed pools or the raw tail.
+void native_qsa_indexer_rewind_pool(const QsaIndexerLayers& layers, int n_layers, int64_t committed_cells,
+                                    int32_t pos_base, void* stream);
+
 } // namespace strata::kernels
