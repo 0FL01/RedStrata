@@ -27,6 +27,12 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ## Qwen4-35B-A3B on gfx1031
 
+### H-qwen4-prefill-roofline-1k — compute and transport are different limits
+
+- **Trace:** Production `96e246b9`, RX 6700 XT, original UD-IQ3_S, T512/200K capacity. On the 4K diagnostic tape, 51,694 expert DMAs total **78.358 GB**; **3.079 s** DMA service at **25.45 GB/s**, of which **2.390 s** coincide with trunk kernels. Neither the 0.689 s nonoverlap nor the 0.768 s `wait copy` event bucket is an exact removable stall. The trace slows PP from 273–279 to 204 tok/s.
+- **Negative control:** Fixed T512 and 261 lent slots, stream-all on the same 32-slot allocation: 51,694→64,266 uploads, 273–279→224 tok/s, all 36 IDs equal. This does not test retained weights across batches.
+- **64K diagnostic:** Both dense and K-quant MMQ gates at T512 yield **278.40→548.93 PP** on the same binary and prompt; 850,390→850,761 copies, 261→264 lent slots, greedy differences at indices **30** and **34**. Do not promote this arm; attribute the separate gates and measure quality. A pure bandwidth fix does not explain the gain. [Evidence and next checkpoint](H-qwen4-prefill-roofline-1k/recon.md).
+
 ### H-qwen4-artifact — matching the trunk geometry does not qualify the model
 
 - **Verdict:** accepted as an intake constraint, no inference claim.
