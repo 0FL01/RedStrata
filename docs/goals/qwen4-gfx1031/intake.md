@@ -242,6 +242,20 @@ and 3.3% QSA attention. The host's draft/progress callback took **42.47 s** (it 
 percentage). This is a production-capacity reference, not a prefill improvement. Evidence:
 `run/native-nextn-198k-http/{guard,engine.log,long.json,result.json,time.txt,pressure-*.txt}`.
 
+## Phoenix production cutover
+
+The existing user `strata.service` is active on `127.0.0.1:8080` with the `6a5bbf49` Qwen4 build in
+an isolated deployment directory. The 200,000-cell limit, `high` reasoning effort, six Thinking sampling
+defaults, Q8_0, direct SSD PLE and original F16 vision all remained in effect. An unauthenticated models
+request was refused. Authenticated requests at the default settings returned `323` with **8/8** drafts
+accepted and recognized the green swatch with **39/50** native drafts accepted. The long-context result above
+used the isolated candidate rather than repeating the 13-minute request after the switch.
+
+Only the launcher's `server.env` pointer changed. Keep `~/.config/strata/server.env.pre-qwen4` and the
+original Inkling deployment for rollback. To restore the previous state, stop the user unit and restore
+that environment file; its pre-cutover state was inactive and disabled. No enablement change was made.
+Evidence: `run/production-candidate/{production-smoke.json,guard-cutover/}` and the local service journal.
+
 ### Target-only disk continuation with Q8_0
 
 The first `SAVE` without a draft failed with `conversation snapshot: invalid K/V extent`: the disk
