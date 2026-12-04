@@ -16,9 +16,9 @@ build to the existing Phoenix user service. The [bring-up](2026-12-04-qwen4-gfx1
 
 | Outcome | Acceptance and primary evidence | Status |
 |---|---|---|
-| R1: Reproduce and localize the original bottlenecks (source: P1–P5 and profiling request) | Profile actual routed shapes and real quantized weights, identify which dispatch and fallback ran, and use GPU microbenchmarks to justify or reject P1–P5 hypotheses in measured order. | In progress: P1 starts with per-role eligibility, realized dispatch and selected routed groups. |
-| R2: Integrate only reproducible improvements (source: GPS loop and integration request) | Guarded matched cold, warm append and real AgentOps tool-return evidence at 4K/32K/64K/128K/198K; compare same-settings greedy IDs, correct task, and actual memory and timing. For each accepted change, commit and push to RedStrata `main`, and reprofile the new baseline. Record failed trials and limits as well. | Pending |
-| R3: Deploy the final qualified build (source: final rollout request) | Existing Phoenix `strata.service` stays local and authenticated on port 8080, runs original weights with 200,000 cells, Q8_0/direct SSD PLE, native W2 and original projector at default `high`. Verify end to end including a real image with accepted native drafts, and preserve rollback. | Pending |
+| R1: Reproduce and localize the original bottlenecks (source: P1–P5 and profiling request) | Profile actual routed shapes and real quantized weights, identify which dispatch and fallback ran, and use GPU microbenchmarks to justify or reject P1–P5 hypotheses in measured order. | Verified in the five linked hypothesis reports and the 198K candidate reprofile. |
+| R2: Integrate only reproducible improvements (source: GPS loop, integration request and later 64K test limit) | Initial guarded cold/warm/tool comparison at 4K/32K/64K/128K/198K, then use 64K for subsequent end-to-end trials. Compare same-settings greedy IDs, correct task, memory and timing. Commit and push accepted changes to RedStrata `main`, reprofile the new baseline, and record failed trials and limits. | In progress: initial matrix complete; exact NextN/QSA integrated and deployed. Private expert trial next at 64K. |
+| R3: Deploy the final qualified build (source: final rollout request) | Existing Phoenix `strata.service` stays local and authenticated on port 8080, runs original weights with 200,000 cells, Q8_0/direct SSD PLE, native W2 and original projector at default `high`. Verify end to end including a real image with accepted native drafts, and preserve rollback. | Verified for `96e246b9`; repeat smoke if another candidate is accepted. |
 
 Complete the outcomes with the smallest measurable experiment that changes the next decision. Keep this plan
 as a map of hypotheses; stop a direction when the measured cost or correctness falsifies it. Never silently
@@ -86,9 +86,14 @@ or there is a proven blocker with a minimal unlock.
   **510.727→488.860 s**, exact 64/18/2 output IDs across cold/warm/tool and unchanged draft counts.
   The warm append is slightly faster and the short vision tool answer is slightly slower, with no
   stable warm trend across contexts. See the [matched-context report](qwen4-prefill-gfx1031/qualification.md).
-- **Next (R1/R2):** qualify the same two flags at 198,000 IDs with 200,000 capacity and separate warm
-  append and vision legs. The private pair trial remains separate; price it at fixed 512 and matching
-  placement. Retain the current production settings until near-cap qualification.
+- **198K and production:** cold PP **255.42→269.11** and first ID **775.250→735.826 s**. Exact
+  35/18/2 IDs, reuse and native draft counters through EOS; no guard stop. The verified build
+  `96e246b9` is deployed with the two exact flags and original 200,000-cell settings.
+- **Next (R1/R2):** the operator asked to use **64K prompts** for follow-up tests, not to rerun
+  198K/200K. Keep **200,000 cells** in production and the matched A/B configuration; the limit is
+  on how many input IDs the follow-up benchmark reads, not on model capacity. Run the private
+  expert pair trial at fixed T512 and placement, separate cold/warm/tool timing. Do not deploy it
+  without matched output and wall improvement.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
