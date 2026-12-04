@@ -97,8 +97,11 @@ remaining in-scope action has a falsifiable expected result; record the exact ev
   - Acceptance: those measurements for the release candidate vs the 7.13 production build; any numeric
     semantics change (IDs, probabilities, SAVE bytes) explained or the candidate rejected.
   - Primary evidence: qualification table here.
-  - Status: pending
-  - Evidence:
+  - Status: verified, with one recorded regression
+  - Evidence: [qualification table](#qualification-r6-production-worker-vs-102-candidate): IDs equal at 4K/8K/64K and near
+    cap, canonical SAVE byte-identical, grades 13/14 vs 11/14, OpenCode both arms passing and −3%, decode −5…−8%,
+    J/token −7…−9%, cold prefill flat to 64K; long cold prefill +1.4% (128K) / +3.2% (near cap), traced to LLVM 24
+    in far H2 attention, no exact fix found.
 - R7: production release with rollback
   - Source: "При успешной квалификации подготовь production release с rollback на 7.13."
   - Acceptance: if R6 passes, the service runs the 10.2 worker (live `/proc/$pid/exe` SHA, loaded libraries,
@@ -168,16 +171,16 @@ gaps 4.5 ms/token. Earlier goals: [decode-speed](2026-12-03-rdna3-decode-speed.m
 
 ## Current Checkpoint
 
-- Closes: R6.
-- Smallest next action: qualification block 1 (`q1`): production worker `trim-322a08ec5c2d` (7.13, production env)
-  vs candidate `build-102` (10.2, + BF16_EXACT + KQ_UNIFORM, reserve 3462): W1 ABBA 4K/8K/64K, canonical 4K SAVE.
-  Then near-cap, graded deep tasks (RESTORE + warm append), real OpenCode client.
-- Expected evidence: equal IDs/SAVE, lower p50/p90 and J/token, prefill not slower.
-- Stop or replan if: any ID/SAVE difference, or a grade lost.
+- Closes: R7.
+- Smallest next action: operator decision on activating the qualified candidate on phoenix-nxm with
+  `tools/install-rocm102.py` (rollback `tools/rollback-rocm102.sh`), given the long cold-prefill regression (+1.4%
+  at 128K, +3.2% near cap) against −5…−8% decode, −7…−9% J/token and −3% OpenCode time.
+- Expected evidence: live worker SHA, flags, 10.2-only maps, health 200,000, HTTP smoke.
+- Stop or replan if: the operator keeps 7.13 (then record "not released").
 
 ## Current State
 
-- Resolved: R1, R2, R3 (decode/cold prefill). P1, P4, P5 first answers recorded.
+- Resolved: R1–R4, R6; R5 route decided (no new engine change shipped); R7 awaits the operator.
 - Last relevant evidence: `runs/c1-*`, `c2-*`, `c3-*`, `traces/t4k-*`, `t64k-*`, `ctest-*.log`, `p1/`, `p4/`, `p5/`.
 - Blocker: none.
 - Next: flags on 10.2, P2 slots ISA, P3 prefill gap, then the route.
@@ -203,7 +206,8 @@ Baseline A: installed production worker `trim-322a08ec5c2d` (TheRock 7.13, produ
 | Graded tasks (RESTORE 128K/198K SAVE + warm append; 3 short), ABBA | 11/14 correct | **13/14** | misses only `cpp-debug` (known placement-dependent first turn, varies A1 vs A2 too) |
 | Near-cap W1, 196,608-ID prompt, 24 IDs (single A, B): p50 / p90 ms | 92.70 / 93.35 | **88.02 / 89.96** | −5.0%, IDs equal, 2670/2670 |
 | Near-cap decode J/token (fixed harness) | 3.07 | **2.84** | |
-| Near-cap cold prefill | 1631.0 s, 120.5 tok/s, 249 mJ/token | **1682.6 s, 116.9 tok/s, 257 mJ/token** | **+3.2% slower**: open, attribution run `q5` (128K, P/S/C) |
+| Near-cap cold prefill | 1631.0 s, 120.5 tok/s, 249 mJ/token | **1682.6 s, 116.9 tok/s, 257 mJ/token** | **+3.2% slower** (see the 128K split below) |
+| 128K cold prefill, P/S/C order PSCCSP (S = 10.2 build without flags) | P 861.1/863.2 s, 197.3/197.8 mJ/token | S 871.8/876.4 (+1.4%); C 878.7/876.2 (+1.8%) | build side +1.4%, flags +0.4%; IDs equal, 2670 all |
 | Real OpenCode client (16K attachment + short + return, 1 GiB proxy), ABBA | 100.55 / 101.23 s total, all passed | **97.56 / 98.22 s**, all passed | −3.0%; short 16.19/16.32 → 15.22/15.18 s; return 4.59/4.65 → 4.22/4.39 s; worker maps one SDK each |
 
 Graded time to correct where both arms produced equal-length trajectories: `2k-logic-04` (68 IDs) 4.49/4.50 →
@@ -212,8 +216,28 @@ Graded time to correct where both arms produced equal-length trajectories: `2k-l
 34.78/30.87 s, devops-198 40.44/48.28 vs 43.12/38.68 s, cpp-128 26.90 (A2) vs 25.42 (B2), cpp-198 — vs
 24.88/23.68 s. First-turn prompt SHAs are equal across arms for every task.
 
+### Long-prefill regression: far H2 attention under LLVM 24
+
+64K flat, 128K +1.4%, 196K +3.2%: the regression grows with the far-attention share. Leaf
+(`poly_inkling_attend_test`, two runs per SDK, identical numerics): flash H2 window 8K×512 3.55/3.63 → 3.63/3.66 ms,
+full 4K×512 13.10/13.14 → 13.45/13.37, full 32K×512 106.3/107.7 → 109.1/109.0 (+1.6…+2.4%); decode attention flat.
+ISA of `flash_h2_kernel<true,false,false>` (`isa_ops.py`): 8631 → 8840 instructions; Q8→half staging moved from
+`v_cvt_f32_i32` + `v_fma_mix{lo,hi}_f16` to `v_cvt_f16_i16` + scalar `v_mul_f16` + `v_mov_b16` (exact either way),
+and VOPD dual-issue fell **547 → 467** (`v_dual_dot2acc` 277 → 242, `v_dual_mul/fmac` −30), the lost pairs issued
+singly. An explicit packed-f16 staging patch ([`oracle/h2_pk_patch.py`](rocm102-migration/oracle/h2_pk_patch.py),
+bit-identical by construction) changes only the staging: 8840 → 8796 instructions, VOPD 467 → 473 on 10.2 and
+8631 → 8704 on 7.13; **rejected**. The loss is in the scheduler's pairing. Per-TU scheduler strategies
+([`oracle/h2_knobs.sh`](rocm102-migration/oracle/h2_knobs.sh)) move VOPD a lot (10.2: max-ilp 585, max-memory-clause
+438, iterative-ilp 246; 7.13: max-ilp 867, max-memory-clause 659). Timed with only this TU changed (two rounds):
+flash H2 full 32K×512 10.2 default 109.3/109.1 ms, `max-memory-clause` 110.0/110.7, `max-ilp` 217.4/216.4; 7.13
+default 105.3/106.3, `max-ilp` 234.3/241.3 (more pairs, but registers and occupancy lost). **Rejected.** The ~2%
+prefill-attention cost of LLVM 24 is recorded as a known regression; it is invisible up to 64K and is +1.4% at 128K
+and +3.2% near the cap in cold prefill (warm append after RESTORE was not slower in the graded tasks).
+
 ## Material Decisions
 
+- 2026-12-04 (operator): measurements go up to **64K**; 128K/200K runs take too long. The single 128K split and
+  near-cap pair above stay as recorded evidence and are not repeated.
 - 2026-12-04: install route: official wheels (`whl-next`, `rocm[libraries,devel,device-gfx1103]==10.2.0`)
   into `.venv-rocm102` with the same Python as `.venv-rocm713`, mirroring the existing layout.
 - 2026-12-04: the decode-speed goal pauses at its operator decision; its flags are part of a later
