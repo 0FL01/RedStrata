@@ -41,3 +41,10 @@ The selection bucket dropped **1.312→0.844 s**; total PP **270.23→269.33 tok
 **121.308→121.712 s** (both arms capture selections), so no 32K wall gain is claimed. Follow up without
 capture overhead where QSA is a larger share, keeping the 512-row compute path. Evidence:
 `run/prefill-qualification/{guard-32k-screen,screen/32k*}` and `run/prefill-p5-qsa/tape/`.
+
+**TopK leaf after the scorer win.** On the same synthetic T256 receipt, all four stock TopK
+dispatch settings give matching ID hashes. Lowering `STRATA_TOPK_REG_MIN_BLOCKS` helps at 4,097
+live blocks only (**0.210→0.176 ms**); at 8,193 and larger it is already effectively the same path.
+Disabling the wide TopK path costs **0.600→1.038 ms** at 32,769 and **0.840→2.308 ms** at 49,501
+blocks; the old reference path is slower still. Keep the current thresholds. These are isolated
+synthetic selector timings, not full-context engine tests. `run/prefill-p5-qsa/topk-*.log`.
