@@ -92,6 +92,19 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Result:** 4K RX 6700 XT UD-IQ3_S, baseline 245.55–268.58 PP tok/s; SGEMM 249.46, dense MMQ 270.21, FP16-out 317.72. All three differ from the matching control IDs (first index 30/23/23, respectively). Keep defaults.
 - **Micro:** actual HC/GDN shapes with synthetic inputs, FP16-in/out tuner on rocBLAS `5.4.0.ad84daa81c`: HC down/inject/up **0.754→0.223 / 0.746→0.063 / 1.049→0.134 ms** at T512. Production FP32-out parity is unproven, so tuning the rounded route is not an exact replacement. [Evidence](qwen4-prefill-gfx1031/p2-dense.md).
 
+### H-qwen4-p3-prefill-credits — deeper routed staging did not improve prefill
+
+- **Result:** 4K gfx1031, fixed 512 rows/2,303 slots, grouped MMQ 8→16 pending copies, identical bytes and 36 IDs: PP **267.65/272.19→263.91/253.93**, grouped wait essentially unchanged, 570–576 ms. Do not ship. A different 1,024-chunk arm measured **373.57** with matching 4K IDs and fewer transfers; it changed residency loan and scheduling, so it needs long and warm evidence separately.
+- **Residency:** 4K `--resident-experts` keeps all 261 lendable copies and drops pinned expert backing **14.45→11.57 GiB**, but peak RSS grows **15.36→22.58 GiB** and startup builds a 16 s complement. Same 36 IDs/transfers; no throughput claim from one pair. [Evidence](qwen4-prefill-gfx1031/p3-staging.md).
+
+### H-qwen4-p4-nextn-staging — amortize exact draft prompt submission
+
+- **Result:** gfx1031, same raw model/Q8_0/SSD prompts; packed steps plus pair kernel preserve bytes of SAVE/RESTORE and live state at L2051 and image L149. 4K ABBA callback **872/871→695/634 ms**, all 36 IDs, PP timing overlaps. First staging-only 32K pair **258.72→269.27 PP**, callback **7.166→5.630 s**, 36 IDs match. Price final longer and warm arms before changing the service. [Evidence](qwen4-prefill-gfx1031/p4-nextn.md).
+
+### H-qwen4-p5-thread-scorer — existing Wave32 scorer is exact on the RDNA2 micro
+
+- **Micro:** 256 rows, 4,097–49,501 live blocks, synthetic settled FP32 indexer activations, RX 6700 XT. All valid score bits and selected IDs match warp scoring. Score **0.735→0.264 ms** at 4,097 and **9.001→2.400 ms** at 49,501, with common TopK unchanged. No model or deployment claim until captured selections and cold/warm output are compared. [Evidence](qwen4-prefill-gfx1031/p5-qsa.md).
+
 ## LoopCD handoff — prepared research, not a started implementation goal
 
 ### H-loopcd-hidden — a local task signal, not a qualified warm policy

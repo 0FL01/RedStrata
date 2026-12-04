@@ -65,10 +65,16 @@ or there is a proven blocker with a minimal unlock.
   layer, 16, even with scratch carve held fixed. Keep the production flag off.
 - **P2 result:** [dense screen](qwen4-prefill-gfx1031/p2-dense.md): none of the blanket dense flags preserved
   greedy IDs at 4K. The rocBLAS FP16-out tuner found HC-specific headroom but has a different output contract.
-- **Next (R1/R2):** P4 exact draft ingest before deeper P1 tile work. Keep the same per-cell projection math
-  and immutable staged position records, compare serial and staged paths on the same prompt partition,
-  live Q8_0/index/residual state, a real image tool return and disk restore. Time callback and end-to-end
-  separately; consider batched cache writes or projection reuse only if the resulting profile warrants it.
+- **P4 result:** [draft ingest](qwen4-prefill-gfx1031/p4-nextn.md) removes row fences and eight D2D copies
+  per staged cell. Exact live state, v2 SAVE/RESTORE, text and vision; repeatable callback savings at 4K,
+  where E2E timing overlaps. The draft callback dropped 7.166→5.630 s in one 32K pair before copy packing.
+- **P3 result:** [expert staging](qwen4-prefill-gfx1031/p3-staging.md) rejects 8→16 pending credits. A 1,024
+  chunk hit 373.57 PP tok/s with matching 4K IDs in a single arm; the RAM complement reduces pinned bytes
+  but raised startup and peak RSS. Both need separate evidence before use at production sizes.
+- **Next (R1/R2):** test the [P5 exact Wave32 scorer](qwen4-prefill-gfx1031/p5-qsa.md) on real long inputs
+  and selected cells at fixed 512-row chunks, using the existing kernels and an explicit RDNA2 gate. In
+  independent arms qualify the final packed P4 path and the 1,024-row schedule across longer contexts and
+  warm/tool workloads. Preserve the baseline defaults and service until the comparisons pass.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
