@@ -61,6 +61,7 @@
 #include "strata/core/native_head.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/mtp.hpp"
+#include "strata/core/native_nextn.hpp"
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -665,6 +666,7 @@ struct Options {
     std::string window_hashes;
     /// Plan v0.3 P6: the MTP draft layer's runtime directory (tools/mtp_rt.py); drafts come from it.
     std::string mtp;
+    bool native_mtp = false;
     int64_t mtp_window = 32768;   ///< the draft layer attends to the last N cells (0 = every cell)
     /// Plan v0.3 P6: the share (0..1) of each layer's distinct missed experts the GPU reads over PCIe from the
     /// pinned arena while the CPU computes the rest (verify windows).
@@ -912,6 +914,7 @@ void usage() {
                  "                       then release prompt buffers and reload it before decode\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
+                 "  --native-mtp        original Qwen4-35B-A3B blk.40; single-GPU greedy CLI, --spec 2\n"
                  "  --mtp-max-t M        cap the MTP's windows at M tokens (0 = --spec; longer ones come from suffixes)\n"
                  "  --spec N             the MTP drafter's verify window: how many tokens it proposes per check (setup\n"
                  "                       writes 4; --suffix-draft lets it grow by 2, up to 8, where a repeat is likely)\n"
@@ -2476,6 +2479,7 @@ int main(int argc, char** argv) {
         else if (a == "--spec-follow") o.spec_follow = next("--spec-follow");
         else if (a == "--window-hashes") o.window_hashes = next("--window-hashes");
         else if (a == "--mtp") o.mtp = next("--mtp");
+        else if (a == "--native-mtp") o.native_mtp = true;
         else if (a == "--mtp-window") o.mtp_window = std::atoll(next("--mtp-window"));
         else if (a == "--pcie-frac") o.pcie_frac = std::atof(next("--pcie-frac"));
         else if (a == "--adapt-every") o.adapt_every = std::atoi(next("--adapt-every"));
@@ -2983,6 +2987,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     strata::core::qsa_set_kv_resident(o.kv_resident);
+    if (o.native_mtp) {
+        if (!strata::core::NativeNextn::available || o.native_flash_attn_short) {
+            std::fprintf(stderr, "strata generate: --native-mtp needs a q4_lite HIP build and does not support --native-flash-attn-short\n");
+            return 2;
+        }
+        o.suffix_draft = 0;
+    }
     // Prompt lookup (the suffix drafter, on by default): the MTP keeps its --spec windows and a lookup window may be
     // up to 2 tokens longer; the draft policy (strata/spec/draft_policy.hpp) takes one only where it pays. Code
     // edits +6-11%, ordinary text unchanged (bench/results/2026-09-27-spec). --suffix-draft 0 turns it off.
@@ -5282,6 +5293,7 @@ int main(int argc, char** argv) {
     if (wo == nullptr) { std::fprintf(stderr, "strata generate: output.weight is missing\n"); return 1; }
     const int64_t n_vocab = wo->ne1;
     strata::core::NativeHead native_head;
+    strata::core::NativeNextn native_nextn;
     if (!o.native_head_gguf.empty() && !multi_gpu) {   // a layer split's head is on its last stage
         const auto head_t0 = std::chrono::steady_clock::now();
         if (!native_head.load(o.native_head_shards, g.n_embd, n_vocab, err)) {
@@ -5292,6 +5304,22 @@ int main(int argc, char** argv) {
                      strata::ggml_type_name((uint32_t) native_head.type()),
                      (unsigned long long) native_head.weight_bytes(),
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - head_t0).count());
+    }
+    if (o.native_mtp) {
+        if (!g.n_mtp_layers || !native_pack || o.serve || multi_gpu || o.spec != 2 || o.mtp_max_t > 2 ||
+            (!o.greedy && o.temperature > 0) || o.prefill_chunk <= 0 || o.prefill_until || o.lookup_chain > 0 ||
+            o.spec_min_p > 0 || o.kv_grow || ss.qsa_states[ss.qsa_primary()].kv_elastic >= 0) {
+            std::fprintf(stderr, "strata generate: --native-mtp requires --native, --spec 2, greedy one-shot text, batched prefill, and no KV grow, lookup chain or probability floor\n");
+            return 2;
+        }
+        const auto start = Clock::now();
+        if (!native_nextn.load(o.native_shards, g, wt, native_head, ss.qsa_states[ss.qsa_primary()], err)) {
+            std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+            return 1;
+        }
+        std::fprintf(stderr, "strata generate: loaded native blk.%lld NextN, %.2f MiB (including indexed QSA state) in %.2f s\n",
+                     (long long) g.n_layers, native_nextn.bytes() / 1048576.0,
+                     std::chrono::duration<double>(Clock::now() - start).count());
     }
     std::vector<float> logits((size_t) n_vocab);
     mem_mark("the native head");
@@ -14933,7 +14961,7 @@ int main(int argc, char** argv) {
     // ---- plan v0.3 P5: the prompt's conditioning positions [0, n_prompt - 1) in batched chunks.  The token loop
     // then starts at the last prompt position, whose prediction is the first generated token.
     int64_t pos_start = 0;
-    int64_t spec_pos = 0;   // plan v0.3 P6: where the speculative loop starts (0 = not used)
+    int64_t spec_pos = -1;  // position zero is a valid frontier for a one-token native prompt
     strata::prefill::Prefill prefill;
     // #1595: not by default when the cache holds every expert (nothing to take)
     strata::prefill::Prefill::arm_cpu_share(!multi_gpu && !o.no_pool,
@@ -15005,6 +15033,15 @@ int main(int argc, char** argv) {
                 for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) o.tokens[(size_t) (p0 + t + 1)];
                 if (prefill.draft_kv(mtp, R_rows, nxt.data(), T, p0, e)) return true;   // E-9
                 return e.empty() && mtp.prefill(R_rows, nxt.data(), T, p0, e);
+            };
+        } else if (o.native_mtp) {
+            prefill.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) {
+                for (int64_t t = 0; t < T; ++t) {
+                    const auto token = (int32_t) o.tokens[(size_t) (p0 + t)];
+                    if (!native_nextn.append(token, p0 + t, nullptr, e) ||
+                        !native_nextn.seal(R_rows + t * g.hc_dim(), e)) return false;
+                }
+                return true;
             };
         }
         if (!kvg_started) {   // the elastic K/V: every cell this run can reach (no loan)
@@ -15296,7 +15333,7 @@ int main(int argc, char** argv) {
     // round emits (accepted drafts + 1) tokens.  `commit` keeps the state of the tokens that were emitted.
     const bool ended = o.stop_eos && !produced.empty() &&
                        std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) produced.back()) != o.eos_ids.end();
-    if (spec_pos > 0 && (int64_t) produced.size() < o.max_new && !ended) {
+    if (spec_pos >= 0 && (int64_t) produced.size() < o.max_new && !ended) {
         auto read_ids = [](const std::string& path, std::vector<int64_t>& ids) {
             std::ifstream in(path);
             std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -15311,6 +15348,12 @@ int main(int argc, char** argv) {
         if (!o.spec_follow.empty() && !read_ids(o.spec_follow, follow)) {
             std::fprintf(stderr, "strata generate: cannot read --spec-follow %s\n", o.spec_follow.c_str());
             return 2;
+        }
+        for (const auto* tape : {&oracle, &follow}) {
+            if (std::any_of(tape->begin(), tape->end(), [&](int64_t id) { return id < 0 || id >= n_vocab; })) {
+                std::fprintf(stderr, "strata generate: --spec-oracle or --spec-follow token is outside the vocabulary\n");
+                return 2;
+            }
         }
         // --spec-follow: the run ends with the continuation
         const int64_t max_new = follow.empty() ? o.max_new : std::min<int64_t>(o.max_new, (int64_t) follow.size());
@@ -15576,6 +15619,9 @@ int main(int argc, char** argv) {
         std::vector<float> hash_rows;
         std::vector<int64_t> accepted_hist((size_t) o.spec, 0);
         int64_t rounds = 0, drafts_total = 0, drafts_ok = 0, corrupt_counter = 0;
+        double native_propose_ms = 0, native_seal_ms = 0;
+        int64_t native_proposals = 0;
+        std::vector<double> native_round_ms;
         const int S_mtp = o.mtp_max_t > 0 ? std::min(o.mtp_max_t, o.spec) : o.spec;
         if (use_mtp && S_mtp < o.spec) mtp.set_max_drafts(S_mtp - 1);
         strata::spec::SuffixDrafter sfx(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
@@ -15620,6 +15666,29 @@ int main(int argc, char** argv) {
             // full window can overrun)
             const int room = (int) std::min<int64_t>(o.spec, o.max_context - p);
             T = std::min(T, room);
+            int32_t embedded_draft = -1;
+            bool anchor_appended = false;
+            auto eos_id = [&](int32_t id) {
+                return o.stop_eos && std::find(o.eos_ids.begin(), o.eos_ids.end(), id) != o.eos_ids.end();
+            };
+            if (o.native_mtp && T > 1) {
+                const int64_t at = (int64_t) produced.size();
+                if (max_new - at < 2) T = 1;
+                else {
+                    if (!native_nextn.append(x, p, &embedded_draft, err)) {
+                        std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+                        return 1;
+                    }
+                    native_propose_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                    ++native_proposals;
+                    anchor_appended = true;
+                    if (at < (int64_t) oracle.size()) embedded_draft = (int32_t) oracle[(size_t) at];
+                    if (o.spec_corrupt > 0 && (++corrupt_counter % o.spec_corrupt) == 0)
+                        embedded_draft = (embedded_draft + 1) % (int32_t) n_vocab;
+                    // The serial target never consumes an EOS it emits. A T1 window still seals the known anchor.
+                    if (eos_id(embedded_draft)) T = 1;
+                }
+            }
             // --lookup-chain: what followed an earlier occurrence of the context + the MTP's drafts, after them
             int chain_n = 0, cm = 0;
             if (o.lookup_chain > 0 && use_mtp && !first_window && !from_sfx && T < room) {
@@ -15645,10 +15714,10 @@ int main(int argc, char** argv) {
             window[0] = x;
             for (int i = 1; i < T; ++i) {
                 const size_t at = produced.size() - 1 + (size_t) i;
-                int32_t d = from_sfx ? sbuf[(size_t) i - 1] : use_mtp ? drafts[(size_t) i - 1]
+                int32_t d = o.native_mtp ? embedded_draft : from_sfx ? sbuf[(size_t) i - 1] : use_mtp ? drafts[(size_t) i - 1]
                                                     : at < oracle.size() ? (int32_t) oracle[at] : 0;
                 if (i >= T_mtp) d = cbuf[(size_t) (i - T_mtp)];
-                if (o.spec_corrupt > 0 && (++corrupt_counter % o.spec_corrupt) == 0) d = (d + 1) % (int32_t) n_vocab;
+                if (!o.native_mtp && o.spec_corrupt > 0 && (++corrupt_counter % o.spec_corrupt) == 0) d = (d + 1) % (int32_t) n_vocab;
                 window[(size_t) i] = d;
             }
             drive.d.layers = 0;
@@ -15690,6 +15759,7 @@ int main(int argc, char** argv) {
             }
             int a = 0;
             while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
+            if (o.native_mtp && eos_id(outv[0])) a = 0;
             if (first_window) {
                 first_window = false;
                 ttft_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
@@ -15715,6 +15785,20 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());
                 return 1;
             }
+            if (o.native_mtp) {
+                const auto started = Clock::now();
+                // A proposal consumed only x. Consume other rows only after the trunk has accepted them.
+                bool ok = (anchor_appended || native_nextn.append(x, p, nullptr, err)) &&
+                          native_nextn.seal(ver.final_R(0), err);
+                if (ok && a == 1)
+                    ok = native_nextn.append(window[1], p + 1, nullptr, err) && native_nextn.seal(ver.final_R(1), err);
+                if (!ok) {
+                    if (adapt_thr.joinable()) adapt_thr.join();
+                    std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+                    return 1;
+                }
+                native_seal_ms += std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+            }
             ++rounds;
             drafts_total += T - 1;
             drafts_ok += a;
@@ -15731,7 +15815,9 @@ int main(int argc, char** argv) {
             }
             if (eos) {
                 if (adapt_thr.joinable()) adapt_thr.join();
-                total_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                const double elapsed = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                if (o.native_mtp && timed_round) native_round_ms.push_back(elapsed);
+                total_ms += elapsed;
                 break;
             }
             const bool drafted = !use_mtp || (int64_t) produced.size() >= max_new ||
@@ -15745,6 +15831,7 @@ int main(int argc, char** argv) {
             x = outv[(size_t) a];
             p += a + 1;
             const double round_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            if (o.native_mtp && timed_round) native_round_ms.push_back(round_ms);
             total_ms += round_ms;
             if (timed_round && chain_n == 0) policy.observe(from_sfx, T, a, sfx_match, round_ms);
             else if (timed_round) policy.observe_chain(T_mtp, chain_n, a, cm, round_ms);
@@ -15765,6 +15852,15 @@ int main(int argc, char** argv) {
         if (!follow.empty())
             std::printf("%-24s %lld of %lld emitted tokens differ from the argmax\n", "follow",
                         (long long) follow_differ, (long long) follow_emitted);
+        if (o.native_mtp)
+            std::printf("%-24s %lld proposals %.3f ms total; append/seal %.3f ms total\n", "native NextN",
+                        (long long) native_proposals, native_propose_ms, native_seal_ms);
+        if (!native_round_ms.empty()) {
+            std::sort(native_round_ms.begin(), native_round_ms.end());
+            const auto count = native_round_ms.size();
+            std::printf("%-24s p50 %.3f ms, p90 %.3f ms (%zu windows, excludes first)\n", "native window latency",
+                        native_round_ms[(count - 1) / 2], native_round_ms[(count * 9 - 1) / 10], count);
+        }
         if (o.spec_min_p > 0.0) {
             std::printf("%-24s", "window sizes");
             for (size_t i = 1; i < window_hist.size(); ++i) std::printf(" T%zu:%lld", i, (long long) window_hist[i]);

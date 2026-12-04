@@ -401,6 +401,9 @@ uint64_t qsa_buffers_init(const ModelGeometry& g, int64_t max_cells, void* base,
 bool qsa_layer(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,
                const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,
                std::string& err, float* dump = nullptr);
+/// Indexed attention for the embedded NextN block; null `out` only appends the known token's K/V and index key.
+bool qsa_nextn(const WeightTable& tables, const ModelGeometry& g, int64_t pos,
+               const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream, std::string& err);
 
 // ================================ THE DOORBELL ================================
 
