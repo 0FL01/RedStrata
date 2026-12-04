@@ -309,7 +309,7 @@ only when its version matches the installed library; otherwise it prefills on pl
 prompt), so keep the table and the library paired. Not worth trying (measured flat): `--kv-resident` changes, a prefill
 chunk above 32768, `--spec` above 4.
 
-## Exact long-prompt QSA scorer (gfx1100 opt-in, gfx12 default)
+## Exact long-prompt QSA scorer (RDNA2 and gfx1100 opt-in, gfx12 default)
 
 `STRATA_SCORES_THREAD=1` at engine startup enables a HIP port of #1825's score kernel on gfx1100, for batches of
 at least 64 queries with at least 16,385 live index blocks. On gfx12 (RDNA4) it is on by default for those batches and
@@ -322,6 +322,18 @@ pair measured 12.85% and 21.71%. Cached follow-ups did not show a repeatable lar
 was 3.27% slower overall. This is opt-in, not a general coding-speed recommendation. The
 [report, per-run data and standalone score/ID check](../bench/results/2026-10-11-gfx1100-qsa-scores/README.md)
 give the settings, exact-parity checks and limits. `STRATA_SCORES_THREAD_TRACE=1` prints an engagement line.
+
+On RDNA2 (gfx1030–gfx1036), `STRATA_SCORES_THREAD=1` takes the same scorer only for **256 queries** and
+at least **4,097 live index blocks**. Context capacity alone does not qualify. On RX 6700 XT with the
+original Qwen4 UD-IQ3_S, replay of captured FP32 queries and keys at 4,161–4,353 blocks gave the
+same score bits and TopK selections, and reduced the scorer from 0.744–0.778 ms to 0.264–0.265 ms.
+It does not change TopK, short calls or decode. See the [Phoenix results](goals/qwen4-prefill-gfx1031/p5-qsa.md).
+
+For native embedded NextN on the `q4_lite` build, `STRATA_NEXTN_PROMPT_CHUNK=1` publishes the prompt's
+cell positions in groups of up to 64 and replaces eight row copies with one pack kernel. It still runs
+the original per-cell projections and cache writers in order. With the opt-in unset, NextN uses the
+serial prompt path. Neither mode changes decode or the native v2 session format; see the
+[state comparison](goals/qwen4-prefill-gfx1031/p4-nextn.md).
 
 ## Deep contexts: the prompt's top-k selection (0.1.45, #1749)
 

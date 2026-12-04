@@ -30,6 +30,10 @@ public:
     bool append(int32_t token, int64_t pos, int32_t* proposal, std::string& err, const float* image_row = nullptr);
     /// Keep a private copy before the caller overwrites the preceding target row. Required after every append.
     bool seal(const float* target_residual, std::string& err);
+    /// Append and seal a prompt chunk. Each row consumes the preceding target residual; images (if present)
+    /// and target rows are borrowed only until this call returns. `images` is local to this chunk.
+    bool append_prompt(const int64_t* tokens, const float* target_rows, const float* const* images,
+                       int64_t count, int64_t pos, std::string& err);
     /// True only at a committed frontier with both indexed K/V and the preceding target residual available.
     bool sealed_at(int64_t cells) const;
     /// Read-only pointers for the sealed-state witness. Usable only while sealed_at(cells) is true.
@@ -51,6 +55,7 @@ private:
     bool reset(std::string&) { return false; }
     bool append(int32_t, int64_t, int32_t*, std::string&, const float* = nullptr) { return false; }
     bool seal(const float*, std::string&) { return false; }
+    bool append_prompt(const int64_t*, const float*, const float* const*, int64_t, int64_t, std::string&) { return false; }
     bool sealed_at(int64_t) const { return false; }
     const QsaState* kv_state() const { return nullptr; }
     const float* previous_residual() const { return nullptr; }

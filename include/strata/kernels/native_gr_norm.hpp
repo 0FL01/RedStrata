@@ -18,4 +18,8 @@ void native_gr_rms_norm_weighted(const float* input, const float* gamma, float* 
 void native_gr_rms_norm_weighted_multi(const float* input, const float* gamma, float* output,
                                        int n_cols, int n_rows, int n_tok, float epsilon, void* stream);
 
+/// Copy the Qwen4 NextN normalized embedding and four normalized hidden streams into four [e | h] rows.
+/// All data stays FP32; exactly the same bytes as the eight copies in the scalar decoder.
+void native_nextn_pack_pair(const float* embedding, const float* hidden, float* pair, void* stream);
+
 } // namespace strata::kernels

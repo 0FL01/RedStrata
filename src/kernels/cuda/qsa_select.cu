@@ -1216,20 +1216,21 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
     }
 }
 
-// The exact scorer runs on gfx1100 (the PR's own card) when STRATA_SCORES_THREAD=1, and on gfx12 (RDNA4) unless STRATA_SCORES_THREAD=0:
-// there it is bitwise equal to the warp scorer on an R9700 (qsa_scores_gfx1100_parity --full, 35 cases; exact_pp residual dumps at 70K and
-// 131K tokens) and 3.6-4.4x faster in the scorer stage, +8% (131K) to +15% (230K) on a prompt read.  Other wave32 parts have no measurement.
-// Returns 0 (not offered), 1 (gfx1100: only on request), 2 (gfx12: the default).
-int scores_thread_arch() {
+// gfx1100 and RDNA2 are opt-in. gfx12 retains the default exact-thread path. Neither selection nor attention changes.
+enum class ThreadScoreArch { Other, Gfx1100, Rdna4, Rdna2 };
+ThreadScoreArch scores_thread_arch() {
     int device = -1;
-    if (cudaGetDevice(&device) != cudaSuccess) { cudaGetLastError(); return 0; }
+    if (cudaGetDevice(&device) != cudaSuccess) { cudaGetLastError(); return ThreadScoreArch::Other; }
     static thread_local int cached_device = -1;
-    static thread_local int arch = 0;
+    static thread_local ThreadScoreArch arch = ThreadScoreArch::Other;
     if (device != cached_device) {
         cudaDeviceProp properties{};
-        arch = 0;
-        if (cudaGetDeviceProperties(&properties, device) == cudaSuccess)
-            arch = gfx_arch_is_gfx12(properties.gcnArchName) ? 2 : gfx_arch_is(properties.gcnArchName, "gfx1100") ? 1 : 0;
+        arch = ThreadScoreArch::Other;
+        if (cudaGetDeviceProperties(&properties, device) == cudaSuccess) {
+            if (gfx_arch_is_gfx12(properties.gcnArchName)) arch = ThreadScoreArch::Rdna4;
+            else if (gfx_arch_is(properties.gcnArchName, "gfx1100")) arch = ThreadScoreArch::Gfx1100;
+            else if (gfx_arch_is_rdna2(properties.gcnArchName)) arch = ThreadScoreArch::Rdna2;
+        }
         cached_device = device;
         cudaGetLastError();
     }
@@ -1745,14 +1746,20 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
     }
     const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
 #if defined(__HIPCC__)
-    // STRATA_SCORES_THREAD: 1 = on (gfx1100, gfx12), 0 = off, unset = on for gfx12 only (gfx1100: off, nothing measured here)
+    // STRATA_SCORES_THREAD: 1 = opt in on supported parts, 0 = off, unset = on for gfx12 only.
     static const int thread_env = [] {
         const char* value = std::getenv("STRATA_SCORES_THREAD");
         return value == nullptr ? -1 : (std::atoi(value) == 1 ? 1 : 0);
     }();
     // The bound is the ACTUAL live extent. A reserved 256K context never enables this by itself.
-    if (thread_env != 0 && active_blocks >= 16385 && active_blocks <= max_blocks && nq >= 64 &&
-        (scores_thread_arch() == 2 || (thread_env == 1 && scores_thread_arch() == 1))) {
+    const bool may_be_rdna2 = thread_env == 1 && nq == 256 && active_blocks >= 4097;
+    const auto arch = thread_env != 0 && (active_blocks >= 16385 || may_be_rdna2) && active_blocks <= max_blocks && nq >= 64
+                    ? scores_thread_arch() : ThreadScoreArch::Other;
+    // RX 6700 XT micro: exact at nq=256 and 4097..49501 live blocks. Leave shorter calls on the warp path.
+    const bool rdna2_long = arch == ThreadScoreArch::Rdna2 && may_be_rdna2;
+    const bool other_long = active_blocks >= 16385 &&
+                            (arch == ThreadScoreArch::Rdna4 || (thread_env == 1 && arch == ThreadScoreArch::Gfx1100));
+    if (rdna2_long || other_long) {
         static thread_local bool logged = false;
         if (!logged && (thread_env == -1 || std::getenv("STRATA_SCORES_THREAD_TRACE"))) {
             std::fprintf(stderr, "qsa exact thread: the prompt's block scorer runs as the four-lanes-per-query kernel (nq=%lld active_blocks=%lld "

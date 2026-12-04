@@ -78,10 +78,17 @@ or there is a proven blocker with a minimal unlock.
 - **64K:** packed P4 + threaded P5 at fixed T512, no capture overhead: **265.49→268.64 PP tok/s** with
   correct and exact cold/warm/tool output and unchanged acceptance/reuse. The callback and selection
   gained; the warm legs and decode were slower in this pair. Do not infer a warm or decode win.
-- **Next (R1/R2):** reverse-order 128K, then 198K at the same cap and with separate cold, warm and image
-  legs. Screen paired low-multiplicity FP32-out expert GEMM and direct HC activation conversion separately
-  in 4K. Require match and end-to-end gain before taking either of them to the long run. Retain the current
-  production configuration until qualification.
+- **Follow-up screens:** pairing low-multiplicity FP32-out expert GEMMs matches 4K IDs and all 16
+  fallback output hashes on the first chunk, but the client wall ranges overlap. The original weights
+  and routed shapes can now test rocBLAS FP32-out solution indices and a same-scratch Wave32 dequant
+  launch before a second E2E trial. HC norm/cast fusion matched a leaf but changed greedy IDs; reject it.
+- **128K:** reverse-order packed NextN + exact QSA reaches **256.67→268.15 PP tok/s**; cold first ID
+  **510.727→488.860 s**, exact 64/18/2 output IDs across cold/warm/tool and unchanged draft counts.
+  The warm append is slightly faster and the short vision tool answer is slightly slower, with no
+  stable warm trend across contexts. See the [matched-context report](qwen4-prefill-gfx1031/qualification.md).
+- **Next (R1/R2):** qualify the same two flags at 198,000 IDs with 200,000 capacity and separate warm
+  append and vision legs. The private pair trial remains separate; price it at fixed 512 and matching
+  placement. Retain the current production settings until near-cap qualification.
 - **Inputs:** [shipped profile](qwen4-gfx1031/intake.md#q8_0-and-direct-ssd-baseline), 131,072 IDs at 200,000
   capacity: 251.64 PP tok/s, 27.4% gate/up, 8.4% down, 12.9% dequant, 10.0% GDN, 8.7% HC read,
   5.6% QSA projections, 5.2% wait copy, 28.15 s draft callback. Near-cap 198,028 IDs: 252.6 PP, 48.2%
