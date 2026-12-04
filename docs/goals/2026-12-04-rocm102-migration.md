@@ -201,6 +201,10 @@ Baseline A: installed production worker `trim-322a08ec5c2d` (TheRock 7.13, produ
 | 64K cold prefill tok/s (first token s) | 205.4/204.6 (319.1/320.3) | 205.5/205.2 (318.9/319.4) | flat |
 | Canonical SAVE, 4K + 64 IDs (native protocol) | `80421619d7ff03c5…`, 165,293,092 B | **byte-identical** | IDs equal, 2805/2805 |
 | Graded tasks (RESTORE 128K/198K SAVE + warm append; 3 short), ABBA | 11/14 correct | **13/14** | misses only `cpp-debug` (known placement-dependent first turn, varies A1 vs A2 too) |
+| Near-cap W1, 196,608-ID prompt, 24 IDs (single A, B): p50 / p90 ms | 92.70 / 93.35 | **88.02 / 89.96** | −5.0%, IDs equal, 2670/2670 |
+| Near-cap decode J/token (fixed harness) | 3.07 | **2.84** | |
+| Near-cap cold prefill | 1631.0 s, 120.5 tok/s, 249 mJ/token | **1682.6 s, 116.9 tok/s, 257 mJ/token** | **+3.2% slower**: open, attribution run `q5` (128K, P/S/C) |
+| Real OpenCode client (16K attachment + short + return, 1 GiB proxy), ABBA | 100.55 / 101.23 s total, all passed | **97.56 / 98.22 s**, all passed | −3.0%; short 16.19/16.32 → 15.22/15.18 s; return 4.59/4.65 → 4.22/4.39 s; worker maps one SDK each |
 
 Graded time to correct where both arms produced equal-length trajectories: `2k-logic-04` (68 IDs) 4.49/4.50 →
 4.02/3.99 s, `2k-py-05` (184 IDs) 9.73/9.72 → 8.96 s. Other trajectories differ in length within each arm
