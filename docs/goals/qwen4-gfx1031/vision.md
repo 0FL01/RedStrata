@@ -29,9 +29,10 @@ Thinking requests default to temperature **1.0**, `top_p` **0.95**, `top_k` **20
 presence penalty **0.0**, and repetition penalty **1.0**. Explicit request settings (including greedy
 `temperature: 0`) still override defaults. This does not change Flash-Next or non-thinking requests.
 Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the vision section adds
-`--vision` to engine args. For the cold-replay MTP path on one GPU use `--native-mtp --spec 2 --prompt-cache 0`
-and `temperature: 0`; `--mtp-max-t 1` is the matched serial control. Sampled and biased requests still
-use the target sampler at W1. Native MTP checkpoints, disk sessions and batch slots are not supported in
+`--vision` to engine args. For the cold-replay MTP path on one GPU use `--native-mtp --spec 2 --prompt-cache 0`;
+`--mtp-max-t 1` is the matched serial control. Greedy and ordinary sampled requests can speculate. With
+bias, active repetition/presence/frequency penalties or a draft probability floor, the server stays at W1.
+Native MTP checkpoints, disk sessions and batch slots are not supported in
 this path yet. You can run the worker directly with `ENC image.png output.sve` and `QUIT` on stdin.
 For new engine runs use `--kv q8_0 --ple-io direct` in the engine's `args`; the original vision result below
 predates that scope update.
@@ -63,6 +64,25 @@ hit its 40-token cap. The same image-pad tape with changed pixels produced a dif
 
 Text and an edited arithmetic prompt also matched their W1 IDs. The server accepted in-flight STOP after
 prefill progress and after the first decoded token; the next request's IDs matched the original control.
-A seeded sampled request matched its W1 control with no draft offers. This cold-replay check deliberately
-does not claim warm prefix reuse, native restore, sampled W2 or the 200,000-token production fit.
+A seeded sampled request matched its W1 control with no draft offers in this initial check. This cold-replay
+check deliberately does not claim warm prefix reuse, native restore or the 200,000-token production fit.
 Local evidence: `run/native-nextn-serve/{guard,w1-protocol.log,w2-protocol.log,result.json,projector.log}`.
+
+## Native W2 with Thinking Mode sampling
+
+The greedy draft is a guess, not a new output distribution. The target uses the same sampler and
+Philox draw keyed by `(seed, cell)` as W1; only exact ID matches are accepted. A rejected candidate's
+following draw does not move the draw for the next committed cell. No penalty or temperature is changed.
+
+Guarded same-binary W1/W2 on Phoenix, 4,096 context capacity, two seeds (45 and 237), actual Thinking
+sampling values, two text and four image requests: **171/171 output IDs matched**. Text took **21/24**
+drafts; images took **40/75**. The seeded active-penalty control stayed at W1 with **0/0** offers; both
+images and edited text still passed greedy parity and the STOP witnesses repeated. End-to-end request time
+on the four image pairs was essentially flat (individual deltas −70 to +20 ms, one pair per variant,
+excluding vision encode); do not infer an image latency gain. Local evidence: `run/native-nextn-sampled/`.
+
+A guarded authenticated HTTP request left sampling and reasoning effort at their defaults, set only the
+seed, and sent the green image through the original projector. `/props` reported all six expected values.
+The engine answered “Green. The picture is a solid bright green color.” with **21/28** native drafts
+accepted, 100 input IDs and 50 output IDs. This was the isolated 4,096-context test server, not the existing
+production unit. Local evidence: `run/native-nextn-sampled-http/{engine.log,result.json,guard}`.

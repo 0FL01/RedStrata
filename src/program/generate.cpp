@@ -916,7 +916,7 @@ void usage() {
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
                  "  --native-mtp        original Qwen4-35B-A3B blk.40; --spec 2 on one GPU. With --serve use\n"
-                 "                       --prompt-cache 0. Sampled/biased requests keep the target-only sampler.\n"
+                 "                       --prompt-cache 0. The target sampler still decides every emitted token.\n"
                  "  --mtp-max-t M        cap the MTP's windows at M tokens (0 = --spec; longer ones come from suffixes)\n"
                  "  --spec N             the MTP drafter's verify window: how many tokens it proposes per check (setup\n"
                  "                       writes 4; --suffix-draft lets it grow by 2, up to 8, where a repeat is likely)\n"
@@ -14321,10 +14321,11 @@ int main(int argc, char** argv) {
                 auto native_eos = [&](int32_t id) {
                     return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) id) != o.eos_ids.end();
                 };
-                // Sampled or biased requests keep the normal target sampler and run T1; there is no native
-                // Q-distribution/rejection sampler yet. Retain the same ingest and commit contract in either arm.
+                // A greedy draft is only a guess. Verify samples the target as usual with Philox(seed, cell);
+                // accept only exact ID matches and discard the tentative sample after a rejected guess.
+                // Keep bias, penalties and a proposal-probability floor on the existing T1 control.
                 if (o.native_mtp && !first_window && !native_retry_t1 && S_mtp > 1 && p + 2 <= o.max_context && produced_n + 2 <= max_new &&
-                    req_temperature <= 0.0f && !req_bias_present && hist_n == 0 && req_spec_min_p == 0.0) {
+                    !req_bias_present && hist_n == 0 && req_spec_min_p == 0.0) {
                     if (!native_nextn.append(x, p, &native_proposal, err)) {
                         std::printf("ERR %s\n", err.c_str());
                         return 1;
