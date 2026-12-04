@@ -85,7 +85,9 @@ These are different attribution surfaces and must not be added to wall estimates
   and shared experts **0.126 G**. The mixed integer/FP linear total is **5.618 G op/tok** with
   two operations/MAC, about **1.56 T useful op/s** at 278.40 tok/s. Excludes recurrence, attention
   scores/values, reductions, elementwise work, lookup, dequant/quant and decode/head. This is a
-  derived work count, not a hardware performance-counter sample or an FP FLOPS claim.
+  derived work count, not a hardware performance-counter sample or an FP FLOPS claim. The
+  corresponding dense+fallback FLOP estimate divided by the 4K rocBLAS kernel intervals is
+  about **2.00 useful TFLOPS** in these product shapes on the traced run.
 - At 1,000 tok/s, the 4K trace's current expert traffic per token would need **19.14 GB/s**
   sustained, vs **25.45 GB/s** during DMA. A shared, imperfectly overlapped link leaves little
   slack. Dividing payload by DMA service rate is an isolated DMA demand, not a time-to-first-ID
@@ -104,6 +106,71 @@ These are different attribution surfaces and must not be added to wall estimates
   prefill already quantizes each original input once in
   `quantize_scatter`, then **stores** it per assignment; indexed direct access would remove
   replicated stores/loads, not eight quantizations on the production route.
+
+## 64K route and matrix capture
+
+Separate instrumented builds at the same T512, weights and production settings, never used for
+A/B throughput claims. The control reproduces the untraced route counters and all 36 IDs.
+It captures all **5,120** `(microbatch, layer)` route histograms with the actual resident bit.
+That balances **850,390** streamed and **200,697** resident visits with the unmodified binary.
+The routed experts have a full-tape median of **9–10** rows and p90 of **44–49** across the three
+format pairs. Max is 509 on one IQ3_XXS expert: wide default tiles suit neither most experts
+nor the large group-max skew.
+
+The control's **1,288.054 GB** of expert H2D payload consists of **8,105** distinct `(layer, expert)`
+blobs (**12.281 GB**) and **842,285** repeated copies (**1,275.773 GB**). This is actual routed
+transfer accounting from the histogram and loaded blob sizes, not a claim that the whole
+request could keep only 12.281 GB in VRAM. A fixed-placement, first-touch packed bank reuse
+simulation (no reorder of rows, no compute timing) gives:
+
+| Weight reuse span | 128 MiB bank, GB | 256 MiB bank, GB | 384 MiB bank, GB | 256 MiB bank vs no retention |
+|---:|---:|---:|---:|---:|
+| 512 (control) | 1,288.05 | 1,288.05 | 1,288.05 | Same |
+| 1,024 | 975.36 | 713.35 | 697.03 | −44.6% |
+| 2,048 | 820.85 | 408.72 | 366.31 | −68.3% |
+| 4,096 | 744.32 | 253.58 | 188.60 | −80.3% |
+
+These are replayed *payloads*, not end-to-end predictions. The first 64K production A/B's
+guard sampled 2,212 MiB minimum free VRAM, ~676 MiB above the floor; there is room to price a
+bounded bank and one extra batch of residual without moving expert placement. The final budget
+must be rechecked with all carry/state allocations and the desktop resident.
+
+Using the observed 25.45 GB/s DMA service rate only as a reference, the 64K traffic demands
+**0.772 ms/tok** without retention, or **0.428 / 0.245 / 0.152 ms/tok** in the three 256 MiB
+simulations. Those are link-service budgets before any residual spill or other traffic, not
+exposed stalls. A pair with one spilled batch would add 1.31 MB/tok across 40 layers for a
+plain FP32 residual round trip; D2H service, pinning and overlap still need measurement.
+
+The dense capture identifies **550** original-weight `Gemm::native` products per whole trunk
+visit: 90 Q5_K (GDN QKV, gate and output), 240 Q6_K (QSA Q/K/V/out, shared GU/down, HC up) and
+220 Q8_0 (HC down/inject, GDN alpha/beta). All 550 fall through the disabled dense-MMQ path
+in the control and all 550 actually select MMQ with both gates on at T512. BF16 router/indexer,
+shared gate and PLE do not go through that native-weight dispatcher. The dense-only arm still
+admits Q8_0 but the K-quant gate excludes Q5_K/Q6_K; that explains why the earlier dense-only
+screen did not test the major projection families.
+
+## The bottleneck moves on the fast arithmetic arm
+
+These are paired event buckets from the **instrumented** 64K run (269.15 vs 532.15 tok/s),
+not the wall-throughput measurements above. The combined arm differs from the control on
+the first route histogram, layer 0 (58 experts with changed counts); all 5,120 histograms
+differ. The production quality gate is not met even though only two final greedy IDs change.
+
+| Phase / separate host callback | Production arithmetic, s | Combined MMQ, s |
+|---|---:|---:|
+| Expert GU + down + labeled dequant/gather | 124.898 | 42.587 |
+| HC read | 21.490 | 11.455 |
+| GDN projections including output | 34.527 | 12.420 |
+| QSA projections | 14.061 | 4.869 |
+| QSA attention + selection | 10.598 | 10.843 |
+| Expert `wait copy` | 12.515 | **19.549** |
+| After-chunk host callback (including NextN) | 9.745 | 9.865 |
+
+H2D expert payload is **1,288.054→1,288.553 GB**, essentially flat. Faster products expose
+more copy waiting: the labeled bucket grows from **5.1% to 15.9%** and increases in seconds.
+That makes retention more interesting *after* compute is accelerated; it does not license
+subtracting 19.549 s from wall or claiming the combined arithmetic as qualified. QSA, native
+NextN and exposed transfer time must compete for the remaining ~0.82 ms/tok to the 1k target.
 
 ## Fixed-T512 stream-all discriminator
 
@@ -128,6 +195,13 @@ larger compute batching separately; 1,024 previously changed rounding and placem
   review found an additional numerical difference: donor Q4_K/Q5_K use FP32 scaled *code sums*
   for the affine minimum term; Phoenix's pinned MMQ uses a half-scale/half **original FP32** sum.
   Compare the donor, pinned MMQ and production FP16/FP32 as three distinct numerical arms.
+  Historical [carry-row grouping](https://github.com/simplexai-labs/PolyStrata/commit/38e07b3e4)
+  cut a **30,954-ID** Inkling read from **456 to 683 tok/s** on an RTX 4070 Laptop with 1,144
+  resident experts; the ungrouped trace had spent 27 of 71 s waiting for the bus.
+  [Double-buffer staging](https://github.com/simplexai-labs/PolyStrata/commit/5bddf3729) improved
+  RTX 4060 Inkling from **534–539 to 607–612 tok/s** at 2K; 512 did not engage, HIP was unmeasured.
+  [PR 269](https://github.com/simplexai-labs/PolyStrata/pull/269) kept the HIP peer guard. These
+  leave a testable one-card mechanism, not a Phoenix throughput prior.
 - Strata [`781d7d55`](https://github.com/Niko1221/Strata/commit/781d7d55): the streamed/staged
   floor and fused-only entry are shape and device dependent (`stream_floor_rule.hpp`); the good
   short-prompt staged-fused data is on Windows gfx1151. Its layer-major superchunk merges expert
@@ -147,15 +221,37 @@ larger compute batching separately; 1,024 previously changed rounding and placem
   stream-K for scalar and cooperative shaders but enabled it only for coopmat2. These are
   tiling/scheduling ideas, not a Vulkan port or proof that splitting K pays on Wave32.
 
-## Next falsifiable prototype
+## Fixed-T512 retained-weight arithmetic replay
 
-The independent `general` review recommends real adjacent T512 tapes from layer 8 (MMQ) and
-layer 16 (first fallback), unchanged expert/row order, packed weight retention only, and the
-same layer schedule with retention off as a control. Span 1,024 needs only **16 MiB** of extra
-FP32 residual for the second batch, before saved norm/carry intermediates, not another GEMM
-scratch. The retained bank itself must fit without reducing the 2,042 normally available
-resident slots; a raw layer is 306–416 MiB. Compare 1,024/2,048/4,096 with bounded staging;
-measure exposed waits and host spill separately rather than subtracting copy times.
+Replayed eight consecutive real T512 microbatches from the captured 64K tape, layer 8 (IQ MMQ)
+and layer 16 (FP16/FP32 fallback). Original packed bytes, resident bits and per-expert
+rows; same compute in both arms. Kept a fixed ≤256 MiB bank allocation even in the controls,
+with a 32-slot reuse ring and 8 pending uploads. No host routing, attention, NextN, or residual
+spill in this leaf. All routed FP32 down output bytes match for each arm. ABBA elapsed wall
+for all eight batches, including uploads and kernels:
+
+| Layer / reuse span | Control ms (two arms) | Retained ms (two arms) | Expert payload MiB |
+|---|---:|---:|---:|
+| 8 / 1,024 | 91.43 / 90.88 | 71.00 / 71.65 | 1,744→973 |
+| 8 / 2,048 | 90.75 / 92.40 | 65.37 / 66.19 | 1,744→530 |
+| 8 / 4,096 | 92.09 / 91.15 | 61.96 / 61.99 | 1,744→293 |
+| 16 / 1,024 | 356.70 / 357.62 | 371.14 / 369.91 | 2,028→1,121 |
+| 16 / 2,048 | 356.35 / 357.13 | 369.51 / 369.83 | 2,028→691 |
+| 16 / 4,096 | 355.99 / 355.87 | 369.17 / 369.16 | 2,028→499 |
+
+Real copy reduction **buys wall on the faster MMQ leaf** (about 22–32%) but not on the
+slow FP16/FP32 fallback (about 3–4% slower). The cause of the latter slowdown is not isolated;
+do not equate removed bytes with saved wall. The initial leaf attempt was stopped at 1,410 MiB
+free because the service was up. The exclusive retry stopped/restarted the service and passed
+the unchanged 1,536 MiB guard. Neither replay has model-level evidence or a production rollout.
+
+## Next falsifiable engine prototype
+
+Use the independent `general` review's schedule-only control at span 1,024, followed by the
+same schedule and bank allocation with retention enabled. Keep the original calls at T512 and
+the 2,042 normally available resident slots. Span 1,024 needs only **16 MiB** of extra FP32
+residual for the second batch, not another GEMM scratch. Avoid mixing this with arithmetic
+changes or buying the bank by evicting experts. Test host spill/double buffering separately.
 
 An engine reorder must retain fused HC norm state, not only residual; the GDN, QSA append →
 score → attend, and PLE history steps must visit the original subchunks causally. Preserve

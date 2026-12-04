@@ -31,6 +31,23 @@ replay, so the donor's difference is not evidence that it is less accurate. Laye
 tape uses the old MMQ gate/up result as input; this does not qualify behavior when only down
 changes on the deployed FP16 path.
 
+## First dense replays from the 64K tape
+
+The probe captured the FP16 input bits actually passed to `Gemm::native` at T512 and read
+the original Q5_K GDN QKV split and Q6_K QSA Q tensor from GGUF. Both shapes are `8192 × 2048`,
+with output stride 8,200 in the replay so the last eight values of every row are checked
+for writes. No stride canaries changed. Events include dequant + GEMM for production and
+the FP16-to-FP32 conversion, quantization and product for each INT8 arm.
+
+| Projection | Production, ms | Pinned MMQ, ms | Donor DOT4, ms | Rel. RMS vs production, MMQ / DOT4 | DOT4 vs MMQ |
+|---|---:|---:|---:|---:|---|
+| Layer 0 `attn_qkv` Q5_K | 4.969 | 1.365 | 1.296 | 0.713% / 0.302% | 0.654% RMS, 6/4,194,304 bitwise |
+| Layer 3 `attn_q` Q6_K | 6.394 | 1.650 | 1.124 | 0.195% / 0.195% | <0.5 ppm RMS, 670,605/4,194,304 bitwise |
+
+This compares two real products at a controlled stride, not an engine dispatcher or exact
+dense replacement. A separate FP32-output solution search on the same captured activations
+tests whether the current accumulation contract can be kept profitably.
+
 ## Decisions
 
 - First engine discriminator: the original 24 IQ layers only, leave the 16 fallback layers
@@ -40,7 +57,7 @@ changes on the deployed FP16 path.
 - Price Q4_K down separately from IQ4_XS GU, then the combined path including actual SwiGLU.
   This would change production arithmetic; greedy parity on one tape is insufficient. Capture
   exact production down input, logits, routing and grades before asking to change policy.
-- For dense, replay a real T512 Q5_K GDN input and Q6_K QSA input with FP16 input bits as
-  consumed by production. Compare pinned MMQ, DOT4 and FP32-out with the same output stride.
+- For dense, follow the captured Q5_K/Q6_K results with a bit-exact FP32-out solution search;
+  do not infer IO or output precision from the `STRATA_DENSE_MMQ` flag alone.
 - Read learner-facing results in [RECON](recon.md); raw micro receipts and the ISA extraction
   are in the Phoenix run directory under `p2-dot4/`. Private donor/probe files are not tracked.
