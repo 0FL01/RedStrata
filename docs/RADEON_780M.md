@@ -97,12 +97,13 @@ or decode-rate improvement.
 
 `STRATA_PHOENIX_UNMAP_BASE=1` (opt-in, Linux Phoenix only) measures the wait for returned VRAM after an expert-cache
 shrink from a free-memory reading taken before the unmaps. On the 780M, `hipMemGetInfo` counts unmapped and released
-VMM pages as free at once (ROCm 7.13 and 10.2, 128 and 960 MiB), so the old reading, taken after the unmaps, never
-reached its target and every shrink slept the full 100 ms. With the flag a 272 MiB shrink in a real OpenCode task took
+VMM pages as free at once (ROCm 7.13 and 10.2, 128 and 960 MiB), so the old reading, taken after the unmaps, did not
+reach its target (not within 300 ms in the probe) and every measured shrink slept the full 100 ms. With the flag a 272 MiB shrink in a real OpenCode task took
 19–20 ms instead of 128.8 ms; at 4K the decode-entry growth drops ~107 ms. Placement, KV policy and greedy IDs are
 unchanged (4K ABBA, same ELF). KV trims already wait once from a reading taken before the unmaps when
-`STRATA_INKLING_BATCH_KV_RELEASE=1` is set. The event is rare in serving: three arena shrinks in the whole
-production log on this host, one per new KV high-water mark.
+`STRATA_INKLING_BATCH_KV_RELEASE=1` is set. The event is rare in serving: the production log on this host shows three
+UMA refreshes after load (a lower bound on shrinks). Memory another process takes or frees between the earlier
+reading and the check can end the wait earlier or later than before.
 
 ### Compact SWA and packed checkpoints
 
