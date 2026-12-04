@@ -72,5 +72,38 @@ Native dequant+GEMM is **4.79/6.24 ms** for Q5_K GDN / Q6_K QSA. The `ldy=8200` 
 matches and has no convincing gain. This rules out the tested solution switch as the dense
 lever; inspect actual rocBLAS ISA before the exact DOT2/decode-tile discriminator.
 
+The independent offline ISA check matched the full P0 symbols to the deployed rocBLAS
+`5.4.0.ad84daa81c` gfx1031 `.hsaco` entries. Traced HS GSU1/GSU3 (Tensile 539/544) use
+`v_fma_mix_f32`, not DOT2. BS GSU1/GSU3 (555/560) widen BF16 then use FP32 FMAs. The captured
+T512 dense shapes match HS 539 (rocBLAS explicit solution `-550`), which steps through K in
+ascending order from `((output_column / 64) & 15) * 128`, wrapping at 2,048. There are FP16
+subnormals in the captures; preserve FP16 round-to-nearest-even weight conversion and denorm
+behavior. Do not copy GSU1 order to GSU3, which uses three rotated K16 partials and a fixup sum.
+First bit-check the ordered FMA against **two full-K output tiles of the original full shape**,
+then fuse weight decode without changing the order. Treat hardware DOT2 as a separate arm;
+its offline pair-sum models do not match sequential FMA, and the instruction has not run here.
+The disassemblies and CPU replay are under `dense-dot2-probe/`.
+
+## Independent NextN projection replay
+
+The offline `general` review separated stateless projections from chronological publication
+in `NativeNextn::append_prompt`. Batch inside its existing 64-cell staging loop: row zero
+uses the sealed `previous`, and later rows use the preceding target residual, including
+across projection tiles. Keep per-row K norm, RoPE, Q8_0 K/V and index writes ordered on the
+same stream; copy only the final target residual and publish after the existing fence.
+W2 proposal and accepted-token paths are separate. PolyStrata's `draft_input_q4`,
+`block_rows`, `draft_rows` illustrate the split, not the numerical path (`lin()` can switch
+to MMQ).
+
+`nextn-rows-probe/` is CPU-validated, built against the pinned q4_lite archive, and ready
+for guarded gfx1031 testing when the GPU pause is lifted. It compares 16 planes bitwise for
+projection widths 1–8: Q4_K e/h (4096→2048), HC down/inject/up (8192→256, 8192→4, 256→8192),
+K/V (2048→512 each), and BF16 index K projection (2048→128). Default inputs are real Q5_K
+embeddings and two SAVE residuals, not a contiguous prompt; `pair-dump.py` accepts matched
+unrounded FP32 text captures. Prior two-cell e/h-only replay was **75.4–76.0→61.1–61.2 µs**
+bitwise. The larger probe has not run on the GPU. Use `STRATA_NEXTN_PROMPT_CHUNK=1` as the
+baseline and check committed K/V/index/residual, W2 counts, v2 SAVE and fresh cross-mode
+RESTORE on text, image, odd and unaligned boundaries after the projection leaf qualifies.
+
 Local receipts: `probes/{aggregate-bound.py,aggregation-go.sh,64k-aggregate-capture.sh}`,
 `aggregation-probe/`, `ragged-probe/{exact,timing}-guard-j64`, and `p3-dense-exact-v3/`.

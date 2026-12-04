@@ -78,6 +78,11 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
 
 ## Current checkpoint
 
+- **GPU work paused by the operator.** Cancelled the GPU queue without restarting `strata`;
+  the shared GPU lock was verified free. Continue with CPU/offline research only until the
+  operator explicitly resumes GPU work. The Q4_K down ABBA was interrupted before its final
+  stock arm finished; it is not a complete repeat. Aggregation, ranked routing capture,
+  native span validation and production reclaim qualification were dequeued before testing.
 - The first `general` review led to per-layer, fixed-T512 replay instead of porting either donor
   scheduler. On the private model prototype the follow-up review found an unpinned-stager deadlock
   and a legacy checkpoint hazard. The probe now admits native W2 serving with fully pinned experts
