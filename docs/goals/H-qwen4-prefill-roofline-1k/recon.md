@@ -11,13 +11,19 @@ Controls used the production profile/flags and greedy sampling. No profiler in t
 | 64K CLI arm | PP tok/s | Prompt s | First ID s | DMA uploads | Borrowed slots | Greedy output |
 |---|---:|---:|---:|---:|---:|---|
 | Production | 278.40 | 235.401 | 235.565 | 850,390 | 261 | 36 IDs |
+| `STRATA_MMQ_KQ=1` | 398.94 | 164.272 | 164.443 | 850,593 | 264 | 36/36 match |
+| `STRATA_DENSE_MMQ=1` | 293.82 | 223.048 | 223.211 | 850,328 | 261 | 27 IDs; first difference at 23 |
 | `STRATA_MMQ_KQ=1 STRATA_DENSE_MMQ=1` | 548.93 | 119.388 | 119.555 | 850,761 | 264 | 36 IDs; differs at indices 30 and 34 |
 
 **This is a way past 500 tok/s, not a production replacement.** The combined arm changed expert
 and dense arithmetic, plus three lent slots. First differing ID is `220→2972` at zero-based index 30;
 index 34 is `13→332`. Almost unchanged expert traffic makes a PCIe-only explanation untenable.
-The dense dispatcher announced engagement; the isolated arms and per-matrix admission trace are
-separate evidence, not inferred from that announcement.
+The dense switch saves **12.35 s** without KQ vs **44.88 s** with KQ (difference **32.53 s** in this
+single series); the two flag gains cannot be added independently. Both dense-on arms announced
+MMQ; matrix-level admission is a separate probe. Expert KQ alone happened to match this 64K tape;
+its earlier 32K divergence and layer-17 mismatch remain evidence against exactness. Dense-only
+first differs `16→18`, ends earlier and decodes at 18.00 vs 42.83 tok/s; the other arms decode at
+40.65 (expert KQ) and 39.57 (combined). Short decode is diagnostic, not a paired throughput claim.
 
 | Target | Budget ms/tok | Remove from 3.592 ms/tok | Remove over this 64K tape |
 |---:|---:|---:|---:|
@@ -87,12 +93,15 @@ These are different attribution surfaces and must not be added to wall estimates
   `850390 − 64 × (10240 − 2042) = 325718` copies (38.3%), at least **408.25 GB** at the smallest
   blob size. This is an ideal retention bound with fixed routing, not a measured wall gain.
 - Actual 24 MMQ layers use 256-thread Wave32 kernels, 144–256 VGPR in the 4K trace. The zero LDS
-  column is static LDS only; the pinned ggml launch allocates dynamic LDS. The first T512 route
+  column is static LDS only; the pinned ggml launch allocates **39,584–46,976 B** dynamic LDS
+  for the tiles seen in the first chunk. The first T512 route
   witness has 146–192 distinct experts per layer; within routed experts, p50 multiplicity is
   6–8, p90 62–65, and the maximum is 447. A grouped launch sizes its grid to the largest group
-  member. Extra expert tiles can exit before the product; a live tail tile still executes padded
-  matmul lanes. Actual occupancy and the ratio of launch padding to arithmetic padding need
-  separate accounting. The existing prefill already quantizes each original input once in
+  member. Matching all 534 MMQ launches against the captured group sizes gives **115,344 of
+  264,744** workgroups with a live row tile (43.57%); only **36.25%** of their matmul lane slots
+  are valid routed rows. The other workgroups can exit before the product, so 43.57% must not
+  be treated as an arithmetic utilization multiplier or hardware occupancy. The existing
+  prefill already quantizes each original input once in
   `quantize_scatter`, then **stores** it per assignment; indexed direct access would remove
   replicated stores/loads, not eight quantizations on the production route.
 
@@ -115,7 +124,10 @@ larger compute batching separately; 1,024 previously changed rounding and placem
   [`3c82e58d`](https://github.com/simplexai-labs/PolyStrata/commit/3c82e58d) uses native signed dot4;
   [`1bc2de29`](https://github.com/simplexai-labs/PolyStrata/commit/1bc2de29) assigns four weight
   rows per lane to reuse the activation words. Parity was against the donor WMMA INT8 path on
-  RX 7800 XT, not RedStrata rocBLAS or a measured RX 6700 XT improvement.
+  RX 7800 XT, not RedStrata rocBLAS or a measured RX 6700 XT improvement. The independent DOT4
+  review found an additional numerical difference: donor Q4_K/Q5_K use FP32 scaled *code sums*
+  for the affine minimum term; Phoenix's pinned MMQ uses a half-scale/half **original FP32** sum.
+  Compare the donor, pinned MMQ and production FP16/FP32 as three distinct numerical arms.
 - Strata [`781d7d55`](https://github.com/Niko1221/Strata/commit/781d7d55): the streamed/staged
   floor and fused-only entry are shape and device dependent (`stream_floor_rule.hpp`); the good
   short-prompt staged-fused data is on Windows gfx1151. Its layer-major superchunk merges expert

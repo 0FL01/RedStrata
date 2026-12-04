@@ -49,6 +49,9 @@ Identify and replace the fundamental Qwen4 prefill bottlenecks on Phoenix (RX 67
   gates, but not exact. The same-T512 stream-all probe loses with identical IDs. Isolate compute
   gates and preserve a separate, fixed-arithmetic retained-weight replay. The working engine
   and production defaults are unchanged.
+- [First real-weight DOT4 replay](dot4-replay.md): faster grouped leaf products; five IQ
+  products match pinned MMQ bitwise, whereas the Q4_K affine sums differ. Next compare the
+  IQ-only replacement with production placement, and leave the approximate branches private.
 - [Earlier bring-up RECON](../qwen4-gfx1031/recon.md), [prefill results](../2026-12-04-qwen4-prefill-gfx1031.md),
   [ledger](../ledger.md#qwen4-35b-a3b-on-gfx1031). Main source starting point `fb75c186`; benchmark the
   actually deployed `96e246b9` binary independently of the source checkout.
