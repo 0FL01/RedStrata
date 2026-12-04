@@ -74,3 +74,19 @@ Profile → hypothesize → probe → measure → implement only if justified �
 Stop a route on measured disproof, not on the first diagnostic approximate-ID mismatch. Do not reopen
 rejected routes without new evidence. Stop the goal only when the outcomes close or there is a proven
 external block or no remaining falsifiable in-scope hypothesis; record the reason and smallest unlock.
+
+## Current checkpoint
+
+- The first `general` review led to per-layer, fixed-T512 replay instead of porting either donor
+  scheduler. On the private model prototype the follow-up review found an unpinned-stager deadlock
+  and a legacy checkpoint hazard. The probe now admits native W2 serving with fully pinned experts
+  only, fences on exit, never marks an incomplete span reusable, and checks scheduler engagement,
+  copy/hit counts, the 512-row partition, greedy IDs, draft counts, live hashes and SAVE bytes.
+- The IQ-only DOT4 64K arm did not complete (watchdog after 54,784 cells); no numerical or E2E
+  claim. The span-1,024 64K controls run in a separate guarded job. The span's bank-off
+  arm is a control for retention, not for traversal alone: the prototype repeats per-call setup
+  and stream fences and sacrifices PLE lookahead. Distinguish such overhead from the merit of
+  retaining packed bytes. Run the independent dense FP32-out search and physical spill copy
+  probe; do not use the latter as a wall prediction.
+- No production path has been replaced yet. Preserve the active `96e246b9` binary and only
+  publish a replacement after the corresponding full-model state and quality gates pass.

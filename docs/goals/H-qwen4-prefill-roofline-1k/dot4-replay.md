@@ -48,6 +48,21 @@ This compares two real products at a controlled stride, not an engine dispatcher
 dense replacement. A separate FP32-output solution search on the same captured activations
 tests whether the current accumulation contract can be kept profitably.
 
+## First whole-model IQ-only screen: not qualified
+
+Private same-build guarded 64K T512 serving pair, deployed placement and numeric flags. The
+donor uses indexed input rows on just the 24 existing IQ MMQ layers. The other 16 layers retain
+production fallback. The control completes at **281.20 PP tok/s**, all 36 reference IDs and
+native W2 16/18, with both live hashes and a saved v2 state. The candidate confirms all 24
+first-chunk dispatches but never emits a generated ID: the last completed PP frontier is
+**54,784** (194.559 s, 281.6 tok/s to that point), then the engine watchdog aborts at layer 31
+while waiting for attention/router completion. It reports 7,430 MiB of process swap at the
+stall. No fresh kernel fault was captured; the guard reports command failure. There is no
+completed candidate throughput, parity or SAVE result. The indexed version is not a
+replacement. Resolve the stall before a repeat; the historical [KFD pressure investigation](../2026-11-28-rdna2-expert-upload-stall.md)
+is a lead, not attribution of this outlier. The earlier product wins excluded indexed source
+access, so a separate indexed-vs-contiguous replay remains necessary even if the stall is external.
+
 ## Decisions
 
 - First engine discriminator: the original 24 IQ layers only, leave the 16 fallback layers
