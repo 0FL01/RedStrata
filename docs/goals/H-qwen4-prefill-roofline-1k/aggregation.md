@@ -99,6 +99,20 @@ pool covers all recorded pairs; it needs the ordered prefix reduction and an adm
 plan for other prompts. Reuse 32 MiB from the existing region only after verifying its aliases.
 These are Dm-only bytes, not total VRAM. Ranked capture includes real route-slot maps, FP32
 weights, shared buffers and combined outputs for two layers (`p1-aggregate-64k-capture/`).
+The host checker joins all **65,536** captured ranks to the original `(token, expert, Dm slot)`.
+
+A CPU check reorders the same groups without changing any token's K sequence. Greedily
+minimizing the immediate peak worsens span-4,096 coverage at a 128 MiB cap (**228→13 of 640**).
+Prioritizing prefix retirement improves it to **339/640**. Choosing the best of both orders
+and ascending IDs per layer/span gives **420/640**, but still does not guarantee 128 MiB: the
+worst case needs 19,594 rows (**153.1 MiB**). Do not add a dynamic group scheduler to the first
+engine proof for this partial-capacity win. The CPU receipt is `group-order.txt` in the same capture.
+
+The private engine proof splits only production layer 8 (GGML type IDs **21/23**) in complete
+1,024-token spans. It parks the first microbatch's ordered inputs, reuses the bounded packed
+staging ring and group scratch, then applies stock combine and HC write twice at T512. Tail
+uses the original path. Its smoke uses the same no-bank traversal in both arms. Engine parity
+and scheduling wall are not inferred from the resident leaf.
 
 ## Ragged worklist, independently measured
 
