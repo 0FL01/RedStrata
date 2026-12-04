@@ -201,6 +201,25 @@ its prompt callback, and 2,032 MB of direct engram reads (3.13 s blocked, 42.5% 
 alone is about 13,376 B/cell, so keeping the same placement at 200,000 adds about 1,663 MiB; re-budget
 expert residency before a large-context run rather than dialing up the limit. Evidence: `run/q8-ssd-64k/`.
 
+At **131,072 input IDs**, configured capacity **200,000**, downsize `--expert-cache` from 3,072 to **2,048**
+(2,303 resident slots, 3.25 GiB). Same Q8_0 and direct PLE, 512-row chunks, fixed miss routing. W1 and W2
+matched all **64 IDs** to the output cap; W2 accepted **30/33** drafts (1.88 kept/window). The correct number
+323 appeared, but neither reply finished at EOS within the cap. This is a parity and capacity witness,
+not an uncapped completion-quality result.
+
+| 128K arm | PP tok/s | TG tok/s | TTFT | Window p50/p90 |
+|---|---:|---:|---:|---:|
+| W1, draft state maintained | 259.56 | 34.53 | 505.153 s | 28.61 / 29.52 ms |
+| Native W2 | 251.64 | 39.29 | 521.194 s | 45.64 / 48.63 ms |
+
+The guard sampled at least **1,950 MiB** free VRAM with the full configured capacity allocated, versus
+its 1,536 MiB floor. W2 used 702.15 MiB for the draft, 15.35 GiB peak RSS, 2,789 major faults and zero
+process swaps. Whole-host memory-stall PSI `full` rose by 4.99 s over the series. W2 direct engram reads
+were **4,165.5 MB** (6.35 s blocked, 41.3% row hits); the draft prompt callback was 28.15 s and the decode
+expert hit rate was 23.0%. The pair does not isolate prefill effects from temporal variation. The
+near-limit prompt still has to exercise the resident allocations as well as the longer sparse scorer.
+Evidence: `run/q8-ssd-128k-prod-budget/`.
+
 ### Target-only disk continuation with Q8_0
 
 The first `SAVE` without a draft failed with `conversation snapshot: invalid K/V extent`: the disk
