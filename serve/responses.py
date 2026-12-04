@@ -125,7 +125,7 @@ def _tool_output(item, param):
     return out if isinstance(out, str) else _content(out, param + ".output")
 
 
-def input_messages(req: dict, *, keep_tool_ids: bool = False) -> list[dict]:
+def input_messages(req: dict, *, keep_tool_ids: bool = False, qwen4: bool = False) -> list[dict]:
     """`instructions` + `input` -> the chat template's messages."""
     messages = []
     instructions = req.get("instructions")
@@ -199,7 +199,7 @@ def input_messages(req: dict, *, keep_tool_ids: bool = False) -> list[dict]:
         else:
             raise ResponsesError(f"input items of type {kind!r} are not supported", param + ".type",
                                  "unsupported_parameter")
-    _order_tool_results(messages, keep_tool_ids)
+    _order_tool_results(messages, keep_tool_ids or qwen4, reorder=not qwen4)
     # leading system/developer messages (Codex: instructions, then its developer message) become one system message
     # at the start; later ones become user messages in place, as on the chat path
     lead = 0
@@ -210,12 +210,12 @@ def input_messages(req: dict, *, keep_tool_ids: bool = False) -> list[dict]:
     return _late_system_to_user(messages)
 
 
-def _order_tool_results(messages, keep_tool_ids=False):
+def _order_tool_results(messages, keep_tool_ids=False, *, reorder=True):
     """The template places tool results by position: each run of tool messages is put in the order of the calls of
     the assistant turn before it (a client may send the results in the order they finished). Keep the IDs only for
     a template that uses them to name a tool response."""
     i = 0
-    while i < len(messages):
+    while reorder and i < len(messages):
         if messages[i]["role"] != "tool":
             i += 1
             continue
@@ -458,12 +458,12 @@ def check_request(req: dict) -> None:
         raise ResponsesError("reasoning must be an object", "reasoning")
 
 
-def template_kwargs(req: dict, shared: dict) -> dict:
+def template_kwargs(req: dict, shared: dict, *, qwen4: bool = False) -> dict:
     effort = (req.get("reasoning") or {}).get("effort")
     if effort is None:
         effort = shared.get("reasoning_effort")      # the Chat settings shared with apps, as on the chat path
     try:
-        return effort_kwargs(effort)
+        return effort_kwargs(effort, qwen4=qwen4)
     except ValueError as e:
         raise ResponsesError(str(e), "reasoning.effort") from None
 
