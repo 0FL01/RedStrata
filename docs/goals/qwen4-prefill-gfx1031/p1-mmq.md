@@ -43,7 +43,49 @@ not evidence of unchanged logits or a reason to enable the flag on all models. E
 
 ## Next discriminator
 
-Capture a full actual 512-row chunk under both gates. Use identical input activations and original packed
-expert rows from a recorded group for hot MMQ/FP16 microbenchmarks, separating gather, quantization and
-matmul. Price the already-enabled path first, then decide whether a resident pointer table still matters.
-Run the adjacent 32K arm pair without capture fences before considering a Qwen4-only production change.
+### 32K and realized layer routing
+
+One matched 32,768-input-ID pair at the same settings: **262.88→385.74 PP tok/s**, TTFT
+**124.822→85.105 s**, TG **43.36→43.21 tok/s**. Both answered 323 and stopped after 36 IDs; the first
+greedy difference was **index 12** (zero-based), **2942→23985**. That is not token parity. The 4K result
+does not qualify a default switch. Wait copy rose **6.118→9.408 s**, gate/up fell **34.476→9.829 s**,
+down **10.810→5.239 s**, and the dequant/gather bucket **17.651→5.423 s**.
+
+A separate instrumented request captured the first 512 rows (4,096 routed rows per layer). With the flag
+off the 8 IQ3_XXS/IQ3_S and 16 IQ3_S/IQ4_XS layers actually used MMQ; all **16 IQ4_XS/Q4_K** layers
+fell back. With it on **all 40** used MMQ. Layer 0 and layer 8 mixed inputs, source rows and the first
+group's down activations match bitwise across the flags. Layer 24 is a **sample**, not the first affected
+layer. The original manifest places IQ4_XS/Q4_K at layers **16–31**, IQ3_S/IQ4_XS at **8–15 and 32–39**.
+The first FP32 residual, mixed input and routed IDs that differ are all at **layer 17**, immediately after
+the first changed layer. Its expert counts have an L1 difference of 32 assignments. Both same-mode
+repeats match at all 40 layers. Holding the fallback scratch carve and group capacities fixed across the
+flags leaves that result unchanged. This localizes the divergence to switching arithmetic on layer 16;
+the intervention changes **both** products, so it does not isolate GU from down.
+Evidence: `run/prefill-p1-kq-gate/{guard-route-32k,trace-*.log,32k-*.log,tape-*/,guard-layout,layout-results.json}`.
+
+### Mixed-quant real-weight micro
+
+Replay the first 16 real experts per group with recorded FP32 mixed input and the actual down activation.
+Both arms use the **same input activations** and original packed rows. MMQ uses Q8_1; the alternate path
+uses the existing FP16 dequant and FP16-input/FP32-output GEMM. Timings are device-event means over 30
+hot iterations, not a cold staged latency or a whole-layer estimate. Gather copies packed gate/up and down
+together; the MMQ product times exclude it and activation quantization. No H2D, routing or combine in the micro.
+
+| Layer / roles | group rows / max | Packed gather µs | GU MMQ / dequant+GEMM µs | Down MMQ / dequant+GEMM µs | GU / down rel RMS |
+|---|---:|---:|---:|---:|---:|
+| 0 IQ3_XXS / IQ3_S | 393 / 76 | 64.03 | 260.34 / 2,888.21 | 134.82 / 1,035.22 | 0.599% / 1.035% |
+| 8 IQ3_S / IQ4_XS | 213 / 82 | 60.65 | 289.67 / 2,783.11 | 119.78 / 1,009.02 | 0.490% / 0.910% |
+| 24 IQ4_XS / Q4_K | 273 / 99 | 68.04 | 264.85 / 2,864.32 | 172.84 / 705.60 | 0.462% / 2.128% |
+
+Q8_1 conversion cost 6.80–12.87 µs for GU, 4.36–5.03 µs for down. Profiler kernel trace saw
+32×8 workgroups, J40/J48/J64 dispatch, 200–256 VGPRs and zero scratch for these products; the trace's
+zero fixed LDS field does not establish zero dynamic LDS. The compiled gfx1031 code objects contain
+`v_dot4c_i32_i8`, not WMMA. This is a credible register/row-tiling target: the observed 16-expert groups
+mix 1-row experts with 76–99-row experts, and prices use the launch max, not the median. No evidence yet
+that a pointer table beats the whole gather→GU→down chain. Evidence:
+`run/prefill-p1-kq-gate/{mixed-micro.txt,guard-micro,rocprof/,isa/}`.
+
+**Decision:** leave the K-quant gate opt-in and off in production. Keep the 40-layer result as a
+measured speed/rounding alternative, not a byte-preserving baseline. Price the already-available dense
+paths and exact draft-ingest opportunities independently; only revisit resident pointer-table MMQ if
+the measured gather/copy critical path justifies it at fixed expert placement and arithmetic.
