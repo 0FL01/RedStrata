@@ -83,10 +83,19 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   only, fences on exit, never marks an incomplete span reusable, and checks scheduler engagement,
   copy/hit counts, the 512-row partition, greedy IDs, draft counts, live hashes and SAVE bytes.
 - The IQ-only DOT4 64K arm did not complete (watchdog after 54,784 cells); no numerical or E2E
-  claim. The span-1,024 64K controls run in a separate guarded job. The span's bank-off
+  claim. Collect actual KFD events and HIP waits in a separate diagnostic before attributing
+  the outlier. The first 64K span control was not engaged due to the checkpoint argument;
+  the corrected run rejects that case before PP. The 4,097-input smoke passed all three
+  spans with identical IDs, draft counts, live hashes and SAVE, and unchanged expert placement.
+  The span's bank-off 64K
   arm is a control for retention, not for traversal alone: the prototype repeats per-call setup
   and stream fences and sacrifices PLE lookahead. Distinguish such overhead from the merit of
-  retaining packed bytes. Run the independent dense FP32-out search and physical spill copy
-  probe; do not use the latter as a wall prediction.
+  retaining packed bytes. After the GPU-resident spans, use the physical spill copy probe
+  only as a service budget. In parallel price a ragged worklist with unchanged K accumulation
+  and isolate the Q4_K/Q5_K affine activation sums, scale precision and reduction order.
+- The next private scheduler is a single `run_impl` submission loop with one QSA step upload
+  per span, restored PLE read-ahead, and a compute-to-copy bank release event at each layer/span
+  boundary. Run the same engagement/byte smoke before measuring it at 64K; the slice numbers
+  alone cannot reject that architecture.
 - No production path has been replaced yet. Preserve the active `96e246b9` binary and only
   publish a replacement after the corresponding full-model state and quality gates pass.

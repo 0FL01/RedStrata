@@ -207,3 +207,27 @@ GPU experiments через существующий guard. Временные pr
 замеры на 64к контекста гонять, что бы время на тестах сэкономить
 
 продолжить
+
+## Уточнение после SSH RECON
+
+> P0 FIX: текущий p1-span-1024-64k НЕ активирует layer-major scheduler.
+
+Admission requires `--prompt-cache-every 0`; fix it in the private A/B or correct admission.
+Run a short engagement smoke first, and explicitly reject an ineligible requested path with the
+reason before prefill. The old span-control was chunk-major, not a scheduler result.
+
+1. Investigate DOT4 watchdog with KFD USERPTR/SVM eviction/restore evidence and the earlier
+   `H-rdna2-expert-upload-stall` mitigation. Layer 31 did not use DOT4; ~7.3 GiB process swap and
+   no kernel fault do not attribute cause. Do not increase the watchdog.
+2. The repeated `run_impl()` slices are a correctness prototype. Do not close layer-major on
+   a result confounded by their setup, stream fences and lost PLE lookahead.
+3. First test GPU-resident spans 1024/2048/4096 at fixed placement. At 4096 the carry + bank is
+   112 + 256 = 368 MiB. Host spill is secondary.
+4. Investigate ragged worklists using Vulkan RowMap as a scheduling donor; keep per-product arithmetic order.
+5. Match Q4_K/Q5_K affine correction to the pinned MMQ contract. Isolate activation sums, scale
+   precision and scheduling rather than changing them in one arm.
+6. Keep exact and performance lanes separate, including retained-weight scheduling on both production
+   arithmetic and fast combined MMQ. Do not infer the fast lane from bandwidth hidden by the legacy fallback.
+
+Continue RECON → implementation → E2E → commit/push → reprofile. Replace only after qualification;
+do not accumulate legacy branches or change the production quality gate.

@@ -253,6 +253,42 @@ the 2,042 normally available resident slots. Span 1,024 needs only **16 MiB** of
 residual for the second batch, not another GEMM scratch. Avoid mixing this with arithmetic
 changes or buying the bank by evicting experts. Test host spill/double buffering separately.
 
+The first 64K harness measured chunk-major twice and failed the engagement assertion. The
+private native-W2 admission included `o.prompt_cache_every == 0`, but its default was 16,384
+and the inherited production argv did not override it. The two 64K rows **229.353/230.440 s**
+are both controls and give no evidence for or against layer-major. In the corrected harness
+all measured arms use `--prompt-cache-every 0`; requesting the mode without it is a separate
+negative smoke that must fail before a `PP` record. The other smoke arms cover the original
+T512 partition, all three GPU-resident spans, copy/hit counters and v2 SAVE bytes, before
+launching 64K. The corrected 4,097-input smoke (4,096 trunk rows plus the verifier anchor)
+passed on gfx1031. All arms used T512, 200,000 cells, Q8_0 KV, 2,303 resident slots with
+261 lent, and the same two IDs, native draft counts, live trunk/draft hashes and v2 SAVE bytes.
+
+| Private smoke arm | Actual expert uploads | Retained hits | Extra GPU residual + bank |
+|---|---:|---:|---:|
+| Chunk-major | 51,637 | 0 | 0 |
+| Span 1,024, bank disabled | 51,637 | 0 | 16 + 256 MiB allocated |
+| Span 1,024, retained | 28,563 | 23,074 | 16 + 256 MiB |
+| Span 2,048, retained | 16,221 | 35,416 | 48 + 256 MiB |
+| Span 4,096, retained | 9,898 | 41,739 | 112 + 256 MiB |
+
+The requested span with default checkpointing produced `ERR private layer-major: requires
+single-GPU native W2 live serving and --prompt-cache-every 0`, without a PP record. All smoke
+counts matched the first-touch prediction from the captured production routes. The guard
+sampled at least 2,337 MiB free in the smoke series. This proves dispatch and that the 368 MiB
+span-4,096 allocation can fit on this tape without giving up extra resident slots; it does not
+measure a throughput gain, near-capacity headroom, STOP, vision, or cross-arm RESTORE.
+
+The 64K performance lane replays its own combined-MMQ residency/route oracle
+and compares only against its own arithmetic. Production promotion still requires the exact
+lane and the full relevant serving/state criteria.
+
+The 16 MiB physical transfer micro, with disjoint pinned host and device buffers, measured
+**24.6–27.9 GB/s H2D**, **28.2 GB/s D2H**, and **1.194–1.195 ms** per H2D+D2H pair on one
+stream vs **1.195–1.205 ms** on two streams. This does not show simultaneous bidirectional
+speedup on this memory-copy submission path. Graph/compute overlap was not measured in that
+micro. Host spill is secondary to pricing **368 MiB** of GPU-resident carry + bank at span 4096.
+
 An engine reorder must retain fused HC norm state, not only residual; the GDN, QSA append →
 score → attend, and PLE history steps must visit the original subchunks causally. Preserve
 absolute positions, vision's projected rows and M-RoPE, the final verifier anchor, and the
