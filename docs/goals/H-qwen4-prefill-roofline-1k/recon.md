@@ -279,9 +279,41 @@ sampled at least 2,337 MiB free in the smoke series. This proves dispatch and th
 span-4,096 allocation can fit on this tape without giving up extra resident slots; it does not
 measure a throughput gain, near-capacity headroom, STOP, vision, or cross-arm RESTORE.
 
-The 64K performance lane replays its own combined-MMQ residency/route oracle
-and compares only against its own arithmetic. Production promotion still requires the exact
-lane and the full relevant serving/state criteria.
+### Engaged 64K slice prototype: separate arithmetic lanes
+
+Guarded one pass per row on the RX 6700 XT, no rocprof or phase timing. Same private build,
+65,536 inputs, T512 chunks (65,535 trunk rows and one verifier anchor), original UD-IQ3_S,
+200,000 cells, Q8_0 KV, direct SSD PLE and native W2. Each lane keeps its fixed 2,303 resident
+slots; the exact lane lends 261 and the combined-MMQ lane lends 264 in every row. The bank-off
+span allocates the same bank and carry as its bank-on pair but never uses the bank.
+
+| Traversal | Exact wall s / PP tok/s | Exact uploads | Combined MMQ wall s / PP tok/s | Combined MMQ uploads |
+|---|---:|---:|---:|---:|
+| Chunk-major | 243.190 / 269.48 | 850,390 | 126.927 / 516.33 | 850,761 |
+| Span 1,024, bank off | 244.305 / 268.26 | 850,390 | 135.350 / 484.20 | 850,761 |
+| Span 1,024, retained | 240.227 / 272.81 | 469,713 | 123.318 / 531.44 | 470,171 |
+| Span 2,048, retained | 258.209 / 253.81 | 266,931 | 116.990 / 560.18 | 267,052 |
+| Span 4,096, retained | 226.277 / 289.63 | 163,295 | 123.953 / 528.72 | 163,256 |
+
+Within each lane, all five runs matched all 36 IDs, native W2 (16/18), live trunk and draft
+hashes, and complete v2 SAVE bytes; all copy/hit predictions matched. The exact SAVE digest
+also matches the earlier private chunk-major MMQ control (`c214e7f8…`). Across lanes the fast
+arithmetic still changes IDs at zero-based indices 30 and 34 and the SAVE bytes differ. Guard
+minima were 1,889 MiB exact and 2,006 MiB fast, with no new kernel incidents or guard stops.
+
+The pair at span 1,024 isolates the bank under the same traversal: 4.077 s less on exact and
+12.032 s less on fast arithmetic. However the best span varies by lane: the observed exact
+4,096 row is +7.47% over its control, fast 2,048 is +8.49%, and exact 2,048 regresses 5.82%
+despite removing 68.6% of copies. Results are one pass each, not a selected default. The best
+fast row leaves **0.785 ms/tok** to 1,000 (65.536 s on this tape), before the separate quality
+decision. It did not hit 750 or 1,000. First token follows the measured prompt wall by 61–68 ms
+in these arms.
+
+The prototype calls `run_impl` once per layer and microbatch, with repeated setup and end
+fences and no PLE lookahead. Neither absolute wall nor non-monotone span results settle the
+architecture. The next discriminator is one submission loop with one QSA step upload per
+span, restored SSD read-ahead, and a bank lifetime event between layers. Port only qualified
+results, after repeated 64K runs and the serving/state checks that this cold tape omits.
 
 The 16 MiB physical transfer micro, with disjoint pinned host and device buffers, measured
 **24.6–27.9 GB/s H2D**, **28.2 GB/s D2H**, and **1.194–1.195 ms** per H2D+D2H pair on one
@@ -297,6 +329,7 @@ paired prefix, not old periodic checkpoints; keep SAVE/RESTORE v2 identity/layou
 Check trunk/draft live bytes, including QSA cursor, around the 2,051/2,052 pooling boundary
 and on long warm appends (the current 491-fresh-ID warm tap never uses two T512 chunks).
 
-Artifacts: `polystrata-runs/H-qwen4-prefill-roofline-1k/{p0-first,p0-64k,probes}` on Phoenix.
+Artifacts: `polystrata-runs/H-qwen4-prefill-roofline-1k/{p0-first,p0-64k,p1-engagement-v2,probes}`
+on Phoenix. `p1-engagement-v2/{exact,fast}/pair.json` identifies the guarded rows above.
 `p0-first/roofline-4k.json` is the matched interval reduction; raw CSV and temporary probes
 are not part of RedStrata. No replacement has passed the exact/quality gates yet.

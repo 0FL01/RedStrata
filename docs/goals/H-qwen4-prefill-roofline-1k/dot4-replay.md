@@ -63,6 +63,35 @@ replacement. Resolve the stall before a repeat; the historical [KFD pressure inv
 is a lead, not attribution of this outlier. The earlier product wins excluded indexed source
 access, so a separate indexed-vs-contiguous replay remains necessary even if the stall is external.
 
+## Q4_K/Q5_K affine correction isolated from dispatch
+
+Guarded gfx1031 replay, same original weight bytes, captured activations, grouping and DOT4
+tile. First replace only the affine sum with the pinned half-rounded sum of the **original**
+32 FP32 inputs. Next round the Q8 scale to half as well. Finally use the pin's two-block
+epilogue: independent scaled dot and min sums over adjacent 32-value blocks, then apply the
+GGUF super-block scale and min scale, and accumulate in the original order.
+
+| DOT4 arithmetic arm | Q4_K down bits equal pinned MMQ | Q5_K GDN bits equal pinned MMQ |
+|---|---:|---:|
+| Donor code sum + FP32 scale | 1 / 559,104 | 6 / 4,194,304 |
+| Replace affine sum only | 35 / 559,104 | 416 / 4,194,304 |
+| Replace sum and scale | 92,496 / 559,104 | 531,333 / 4,194,304 |
+| Same activation image and pinned epilogue | **559,104 / 559,104** | **4,194,304 / 4,194,304** |
+
+All code bytes match in every arm; the pinned epilogue arm also matches all 4,368/32,768
+activation sums and scales for down/GDN respectively. With it, Q4_K down quantize + product
+takes **116 µs** (pinned quantization ~5 µs, product ~177 µs separately in that arm). Exact Q5_K
+is **1.470 ms** including prep versus pinned **1.382 ms** on the strided dense fixture and
+does not beat it. The Q4_K comparison is to *pinned MMQ*, not the production 16-layer FP16
+dequant/FP32-out fallback. In this fixed-input replay the unmodified donor arithmetic is
+closer to that fallback (0.946% relative RMS vs 2.128% with the pinned contract); it is a
+separate quality hypothesis, not a reason to call it exact or promote it.
+
+Receipt: `p2-affine-v1/guard/command.log`. The arithmetic leaf suggests prioritizing Q4_K down
+in the fast lane, not changing Q5_K dense dispatch to this exact kernel. Finish same-build
+live IQ attribution and account for GU/down preparation and the 64K numerical gate before
+combining paths.
+
 ## Decisions
 
 - First engine discriminator: the original 24 IQ layers only, leave the 16 fallback layers

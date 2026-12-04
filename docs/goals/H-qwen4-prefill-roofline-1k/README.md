@@ -49,10 +49,10 @@ Identify and replace the fundamental Qwen4 prefill bottlenecks on Phoenix (RX 67
   gates, but not exact. The same-T512 stream-all probe loses with identical IDs. Isolate compute
   gates and preserve a separate, fixed-arithmetic retained-weight replay. The working engine
   and production defaults are unchanged.
-- [Real-weight DOT4 replay](dot4-replay.md): faster grouped leaf products; five IQ products
-  match pinned MMQ bitwise, whereas K-quant arithmetic differs. Real Q5_K GDN and Q6_K QSA
-  favor INT8 but do not match production. Independent 64K IQ-only and scheduler controls
-  are the current validation points.
+- [Real-weight DOT4 replay](dot4-replay.md): five IQ products match pinned MMQ bitwise.
+  The adapted Q4_K/Q5_K contract also matches pinned MMQ on the tested products; Q4_K down
+  is faster, while exact Q5_K GDN is slower than pinned MMQ. Neither matches production
+  FP16/FP32 arithmetic. Keep live IQ and scheduler validation independent.
 - [Actual 64K route accounting](recon.md#64k-route-and-matrix-capture): 1,288 GB payload, of which
   1,276 GB are repeat copies. A fixed 256 MiB bank at spans 1,024/2,048/4,096 makes the exact
   MMQ leaf faster, but the FP16 fallback leaf slower despite much less traffic. A separate
@@ -82,17 +82,14 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   and a legacy checkpoint hazard. The probe now admits native W2 serving with fully pinned experts
   only, fences on exit, never marks an incomplete span reusable, and checks scheduler engagement,
   copy/hit counts, the 512-row partition, greedy IDs, draft counts, live hashes and SAVE bytes.
-- The IQ-only DOT4 64K arm did not complete (watchdog after 54,784 cells); no numerical or E2E
-  claim. Collect actual KFD events and HIP waits in a separate diagnostic before attributing
-  the outlier. The first 64K span control was not engaged due to the checkpoint argument;
-  the corrected run rejects that case before PP. The 4,097-input smoke passed all three
-  spans with identical IDs, draft counts, live hashes and SAVE, and unchanged expert placement.
-  The span's bank-off 64K
-  arm is a control for retention, not for traversal alone: the prototype repeats per-call setup
-  and stream fences and sacrifices PLE lookahead. Distinguish such overhead from the merit of
-  retaining packed bytes. After the GPU-resident spans, use the physical spill copy probe
-  only as a service budget. In parallel price a ragged worklist with unchanged K accumulation
-  and isolate the Q4_K/Q5_K affine activation sums, scale precision and reduction order.
+- [Engaged 64K slice prototype](recon.md#engaged-64k-slice-prototype-separate-arithmetic-lanes):
+  best exact 269.48→289.63 PP at span 4,096; best fast 516.33→560.18 PP at span 2,048.
+  All 36 IDs, live hashes and SAVE bytes match *within each lane*. Combined MMQ remains
+  approximate against production. The bank-off control prices retention, not pure traversal:
+  this prototype repeats setup and fences, and lacks PLE lookahead. Exact span 2,048 was slower.
+- The IQ-only DOT4 64K arm did not complete (watchdog after 54,784 cells); no E2E claim.
+  Instrument KFD events, HIP waits and process/system pressure before assigning a cause.
+  Independently price the compact ragged worklist with unchanged K accumulation.
 - The next private scheduler is a single `run_impl` submission loop with one QSA step upload
   per span, restored PLE read-ahead, and a compute-to-copy bank release event at each layer/span
   boundary. Run the same engagement/byte smoke before measuring it at 64K; the slice numbers
