@@ -35,8 +35,9 @@ Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the
 `--vision` to engine args. For the cold-replay MTP path on one GPU use `--native-mtp --spec 2 --prompt-cache 0`;
 `--mtp-max-t 1` is the matched serial control. Greedy and ordinary sampled requests can speculate. With
 bias, active repetition/presence/frequency penalties or a draft probability floor, the server stays at W1.
-Native MTP checkpoints, disk sessions and batch slots are not supported in
-this path yet. You can run the worker directly with `ENC image.png output.sve` and `QUIT` on stdin.
+Use `--prompt-cache 1` to reuse the complete live prefix. Native MTP checkpoints, disk sessions,
+parked conversations and batch slots are not supported in this path yet. You can run the worker directly
+with `ENC image.png output.sve` and `QUIT` on stdin.
 For new engine runs use `--kv q8_0 --ple-io direct` in the engine's `args`; the original vision result below
 predates that scope update.
 
@@ -89,3 +90,18 @@ seed, and sent the green image through the original projector. `/props` reported
 The engine answered “Green. The picture is a solid bright green color.” with **21/28** native drafts
 accepted, 100 input IDs and 50 output IDs. This was the isolated 4,096-context test server, not the existing
 production unit. Local evidence: `run/native-nextn-sampled-http/{engine.log,result.json,guard}`.
+
+## Native live prefix reuse
+
+On the same RX 6700 XT with Q8_0 and direct SSD PLE, retaining the complete native live pair reused
+**28/55** text IDs and **86/113** image-prompt IDs. The 18 generated IDs in each continuation matched
+that continuation's cold reread. The live state **did not** hash identically to cold prefill: trunk
+and draft digests differed when that prefix had previously been produced by decode instead of batched
+prefill. These pairs demonstrate output parity for these requests, not byte equivalence between those
+two arithmetic paths or disk persistence.
+
+An edited or shorter prefix, `ckpt=0`, and changed image pixels with the same pad IDs and caller key
+all caused cold reads. STOP after prompt progress and STOP immediately after `GEN` both cancelled;
+the next request restarted cleanly with matching IDs. The opt-in `STRATA_STATE_HASH` adds a
+`STATE_HASH_NEXTN` line with committed K/V, the draft index and the pending FP32 target residual.
+Local evidence: `run/native-nextn-live/{guard,result.json,engine.log,protocol.log}`.
