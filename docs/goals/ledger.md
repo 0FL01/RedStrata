@@ -95,15 +95,18 @@ update an entry when comparable evidence changes it, retaining the old condition
 ### H-qwen4-p3-prefill-credits — deeper routed staging did not improve prefill
 
 - **Result:** 4K gfx1031, fixed 512 rows/2,303 slots, grouped MMQ 8→16 pending copies, identical bytes and 36 IDs: PP **267.65/272.19→263.91/253.93**, grouped wait essentially unchanged, 570–576 ms. Do not ship. A different 1,024-chunk arm measured **373.57** with matching 4K IDs and fewer transfers; it changed residency loan and scheduling, so it needs long and warm evidence separately.
+- **32K:** 512→1,024 raises cold PP **270.23→367.40**, but the cold greedy tape differs first at index 12 (`2942→23985`). Warm append and vision tool outputs match and speed is flat there. Leave the 512-row schedule for exact rollout.
 - **Residency:** 4K `--resident-experts` keeps all 261 lendable copies and drops pinned expert backing **14.45→11.57 GiB**, but peak RSS grows **15.36→22.58 GiB** and startup builds a 16 s complement. Same 36 IDs/transfers; no throughput claim from one pair. [Evidence](qwen4-prefill-gfx1031/p3-staging.md).
 
 ### H-qwen4-p4-nextn-staging — amortize exact draft prompt submission
 
 - **Result:** gfx1031, same raw model/Q8_0/SSD prompts; packed steps plus pair kernel preserve bytes of SAVE/RESTORE and live state at L2051 and image L149. 4K ABBA callback **872/871→695/634 ms**, all 36 IDs, PP timing overlaps. First staging-only 32K pair **258.72→269.27 PP**, callback **7.166→5.630 s**, 36 IDs match. Price final longer and warm arms before changing the service. [Evidence](qwen4-prefill-gfx1031/p4-nextn.md).
+- **Final packed 32K arm:** callback **6.755→5.802 s**; cold/warm/tool IDs, reuse and draft counters match, all three correct. Cold PP **270.23→270.74**, essentially flat; measure again on the longer workload.
 
 ### H-qwen4-p5-thread-scorer — existing Wave32 scorer is exact on the RDNA2 micro
 
 - **Micro:** 256 rows, 4,097–49,501 live blocks, synthetic settled FP32 indexer activations, RX 6700 XT. All valid score bits and selected IDs match warp scoring. Score **0.735→0.264 ms** at 4,097 and **9.001→2.400 ms** at 49,501, with common TopK unchanged. No model or deployment claim until captured selections and cold/warm output are compared. [Evidence](qwen4-prefill-gfx1031/p5-qsa.md).
+- **Real:** 4.33M score entries and 1,024 selections match at 4,161–4,353 live blocks; the same score phase runs ~2.8–2.9× faster there. 32K selection bucket **1.312→0.844 s**, exact cold/warm/tool IDs and captures; wall flat. Require a larger prompt without capture for deployment evidence.
 
 ## LoopCD handoff — prepared research, not a started implementation goal
 

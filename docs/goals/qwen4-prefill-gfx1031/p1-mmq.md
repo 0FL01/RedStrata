@@ -89,3 +89,16 @@ that a pointer table beats the whole gather→GU→down chain. Evidence:
 measured speed/rounding alternative, not a byte-preserving baseline. Price the already-available dense
 paths and exact draft-ingest opportunities independently; only revisit resident pointer-table MMQ if
 the measured gather/copy critical path justifies it at fixed expert placement and arithmetic.
+## FP32-out fallback pairs (no weight or activation requantization)
+
+At T512 the first real chunk visits 2,764 experts across the 16 IQ4_XS/Q4_K fallback layers.
+1,450 visits have T1–8; if sorted by identical row count, **695 disjoint pairs, 4,604 of 65,536
+routed rows**, could batch. This is substantial by expert count, not by routed-row fraction.
+
+A gfx1031 leaf uses actual routed activations and original layer-24 weights, with the **same FP16
+dequantized operands and FP32 output** on both arms. Equal-T strided-batched GEMM (2–3 experts per
+set) is byte exact for all six exercised products (T1, T4 and T6 for gate/up and down). Over the
+repeated hot calls, gate/up **~396→193 / 268→160 / 269→162 µs** respectively; down
+**~99→62 / 68→47 / 67→47 µs**. It excludes dequant, layout/sort and staging. Check the pipeline
+with contiguous scratch only, then sort only, then batch at fixed placement; do not infer an engine
+gain from the leaf. `run/prefill-p2-dense/expert-batched.log`.

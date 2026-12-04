@@ -26,3 +26,18 @@ The next step is explicit RDNA2 opt-in using `STRATA_SCORES_THREAD=1` with **256
 live blocks**, preserving the normal warp path below the measured extent and all other architectures'
 behavior. Compare real selected cells and greedy IDs under the same retained weights/placement. Do not
 turn on the FP32 tiled scoreboard's different reduction or change TopK in the same experiment.
+
+## Original model activation replay and serving
+
+Four actual first-QSA-layer captures from a 17,409-ID prompt on gfx1031 confirm exact scores and
+selection at **4,161/4,225/4,289/4,353** live blocks (T256): all **4,326,144** valid FP32 score
+entries and all **1,024** selections match. Warp score **0.744–0.778 ms**, thread **0.264–0.265 ms**;
+same TopK **0.220–0.232 ms**. Timed replay is separate from the prompt that captured the rows.
+
+In a 32K native-service comparison, trace confirms the first threaded dispatch at 4,097 live blocks.
+Last-512 selection dumps of QSA layer 0 (including warm append and image tool return) were byte exact.
+The three output tapes (36/18/2 IDs), finish, prefix hits and native acceptance counts are identical.
+The selection bucket dropped **1.312→0.844 s**; total PP **270.23→269.33 tok/s** and TTFT
+**121.308→121.712 s** (both arms capture selections), so no 32K wall gain is claimed. Follow up without
+capture overhead where QSA is a larger share, keeping the 512-row compute path. Evidence:
+`run/prefill-qualification/{guard-32k-screen,screen/32k*}` and `run/prefill-p5-qsa/tape/`.
