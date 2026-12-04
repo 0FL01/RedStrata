@@ -17,13 +17,24 @@ update an entry when comparable evidence changes it, retaining the old condition
 - Unless stated otherwise, local GPU measurements used **RX 6700 XT 12 GiB (`gfx1031`) + Ryzen
   7 5700X**, HIP, eight CPU workers. This is evidence on one RDNA2 card, not a family-wide test.
   Model names below matter: UD-Q4_K_XL, UD-IQ4_XS/NVFP4, Bartowski Q4_0 H0, Tideglass v2.1/v3 and
-  Ablit49 are different baselines. The 13 Nov Qwen work is historical and outside current scope.
+  Ablit49 are different baselines. The 13 Nov Qwen work is historical Flash-Next; it is not a Qwen4 baseline.
 - TG/tok/s/ID/s concern generated IDs; PP concerns prefill. Separate cold start, RESTORE, TTFT,
   inter-token latency, total time to a **correct** result and success rate. A capped or wrong answer
   has no time-to-success. Grades such as 118/118 count grader checks, not independent tasks.
 - Greedy ID agreement is weaker than full-logit/state parity. Fixed-placement parity is weaker
   than live equivalence. Changing CPU/GPU assignments can change arithmetic, even on forced IDs.
   Do not sum gains or trace spans from different series; trace gaps are not proven CPU stalls.
+
+## Qwen4-35B-A3B on gfx1031
+
+### H-qwen4-artifact — matching the trunk geometry does not qualify the model
+
+- **Verdict:** accepted as an intake constraint, no inference claim.
+- **Conditions:** Original split Unsloth Qwen4-35B-A3B UD-IQ3_S and `mmproj-F16.gguf`, RedStrata `25666319`, gfx1031 HIP build and read-only headers.
+- **Result:** `q4_lite` matches the 40-layer trunk. Stock `gguf_geometry_test --real` refused the real file at `compress_ratios[40]=4`: that entry is a full-attention MTP tail, not periodic trunk GDN. Trunk router is F32, indexer BF16, PLE has 128-wide IQ4_NL rows solely in shard 2. A real tokenizer piece (`anjutnya`) changes from three IDs to ID 155791 with the native `qwen4` whole-piece rule.
+- **Why:** the native tail needs its own sparse QSA state, consuming-token alignment, per-stream norm and original head; the Flash-Next MTP pack does not have those contracts. A synthetic geometry pass or a converted sidecar run cannot prove native W2.
+- **Revisit:** use the unchanged shards and pinned current llama.cpp for the first W2; instrument real PP/TG before reopening MI50's rejected staging, CPU refinement or placement work.
+- **Evidence:** [real intake and checkpoint](2026-12-04-qwen4-gfx1031.md#current-state), [donor qualifications and native state contract](qwen4-gfx1031/recon.md).
 
 ## LoopCD handoff — prepared research, not a started implementation goal
 
@@ -974,4 +985,3 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Why:** the 48 router round trips need low-latency waits, and every spinning core takes power from the GPU.
 - **Revisit:** remove the host from the per-visit loop (device routing) rather than changing how it waits.
 - **Evidence:** [decode-speed experiments](rdna3-decode-speed/experiments.md#host-round-trip-and-host-power-l6).
-

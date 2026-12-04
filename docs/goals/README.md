@@ -47,6 +47,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [Qwen4-35B-A3B with native MTP and vision on RX 6700 XT](2026-12-04-qwen4-gfx1031.md) | Active, gfx1031. Existing `strata` qwen4exp backend, original split UD-IQ3_S and F16 projector. `q4_lite` matches the trunk; real-artifact intake, embedded MTP and performance are separate checks. |
 | [ROCm 10.2 migration and RECON on Radeon 780M](2026-12-04-rocm102-migration.md) | Active, gfx1103. Isolated `.venv-rocm102` (LLVM 24, HIP 7.17, ROCr 1.21) runs the same commit with equal IDs: W1 decode −1.7…−2.7% (4K 50.3→49.0 ms), ~92% from LLVM 24 GEMV codegen, ~8% runtime; ROCr no longer spins on sync-free chains (0.88→0.08 cores); HIP Graphs alone still do not pay. |
 | [Exact W1 decode speedup on Radeon 780M](2026-12-03-rdna3-decode-speed.md) | Paused at an operator decision (4K 46.3–46.5 ms with three opt-in flags; continued under the ROCm 10.2 goal). |
 | [H-lookahead-kv on Radeon 780M](2026-12-03-lookahead-kv.md) | Complete, rejected. MiniMax-M4-style two-visit KV lookahead: active KV is already GPU-resident; L2 retention, translation and DRAM-slack bounds give an oracle ceiling of ≤0.35–1.8% of a 64K token vs the 5% gate. |
