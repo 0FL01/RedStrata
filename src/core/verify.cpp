@@ -736,6 +736,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: geometry differs from the artifact's";
         return false;
     }
+#if defined(STRATA_USE_HIP)
+    w2_owner8_ = g.family == ModelFamily::Qwen4Exp && g.n_layers == 40 && g.n_expert == 256 && ss.k == 8 &&
+                 g.n_embd == 2048 && g.n_ff == 512 && strata::kernels::native_expert_w2_owner8_enabled();
+    if (w2_owner8_) std::fprintf(stderr, "strata verify: resident W2 owner8 gate/up enabled on gfx1103\n");
+#endif
     if (le_ < 0) le_ = g.n_layers;
     if (lb_ < 0 || lb_ >= le_ || le_ > g.n_layers || (lb_ > 0 && hand_in_ == nullptr) ||
         (le_ < g.n_layers && hand_out_ == nullptr)) {
@@ -2063,8 +2068,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // the layer's GGUF formats (i-quant gate/up, Q2_0 / IQ4_NL down)
                 const auto& f = lay.fmt[(size_t) l];
                 const NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
-                native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
-                                      nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, dst_buf, cs, gy);
+                const void* xq = nat_xq_ + (size_t) tb * (N / 32) * 36;
+#if defined(STRATA_USE_HIP)
+                // Only the resident leg of an actual two-row window. The staged/mapped leg may stride its groups.
+                if (w2_owner8_ && dec_batch && !batch_rec_ && T == 2 && n == 2 && K == 8 && gy == 0)
+                    native_expert_grouped_w2_owner8(L, gp, gs, gn, p_dst, p_tok, xq, hit_scratch_, dst_buf, cs);
+                else
+#endif
+                    native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap, xq, hit_scratch_, dst_buf, cs, gy);
             } else {
                 moe_grouped_s2(gp, gs, gn, p_dst, p_tok, cap, cap, hit_xq_ + (size_t) tb * (N / 32) * 34,
                                hit_xs_ + (size_t) tb * (N / 32), hit_scratch_, dst_buf, cs);

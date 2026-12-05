@@ -1650,6 +1650,69 @@ __global__ void __launch_bounds__(256) native_gu_multi_kernel(const unsigned lon
     }
 }
 
+#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+// W2 gfx1103 GGUF replay: one full wave per output row, eight waves per block. The plan is
+// populated on every replay. Leave unused blocks idle and branch on the actual owner count.
+constexpr int kOwner8Threads = GU_ROWS * 32;
+constexpr int kOwner8Width = 2048, kOwner8Ff = 512;
+
+template<int TG>
+__global__ void __launch_bounds__(kOwner8Threads) native_gu_w2_owner8_kernel(
+        const unsigned long long* __restrict__ grp_ptr, const int32_t* __restrict__ grp_start,
+        const int32_t* __restrict__ n_groups, const int32_t* __restrict__ ent_tok,
+        const block_q8_1* __restrict__ xq, NativeExpertLayout L, float* __restrict__ gate, float* __restrict__ up) {
+    static_assert(kSplit<TG> && !kStageIqGrid<TG>);
+    const int group = blockIdx.y;
+    if (group >= *n_groups) return;
+    const int begin = grp_start[group], end = grp_start[group + 1];
+    if (begin >= end) return;
+    const int lane = threadIdx.x & 31;
+    const int row = blockIdx.x * GU_ROWS + (threadIdx.x >> 5);
+    const bool is_up = row >= kOwner8Ff;
+    const int r = row % kOwner8Ff;
+    const size_t offset = (is_up ? L.up_off : 0) + (size_t) r * L.gu_row;
+    const uint8_t* weight = (const uint8_t*) grp_ptr[group] + offset;
+    float* dst = is_up ? up : gate;
+    constexpr int xb = kOwner8Width / 32, nb = kOwner8Width / Fmt<TG>::qk;
+    if (end - begin == 2) {
+        const int offsets[] = {ent_tok[begin] * xb, ent_tok[begin + 1] * xb};
+        float sums[2];
+        row_dot_multi<TG, 2, true>(weight, xq, offsets, 2, nb, lane, sums);
+        if (lane < 2) dst[(size_t) (begin + lane) * kOwner8Ff + r] = sums[lane];
+    } else {
+        // Normally a singleton: a top-8 route cannot repeat an expert in one token. Still cover every
+        // entry if the plan ever supplies a larger group, with the same per-entry accumulator tree.
+        for (int e = begin; e < end; ++e) {
+            const int offsets[] = {ent_tok[e] * xb};
+            float sums[1];
+            row_dot_multi<TG, 1, true>(weight, xq, offsets, 1, nb, lane, sums);
+            if (lane == 0) dst[(size_t) e * kOwner8Ff + r] = sums[0];
+        }
+    }
+}
+
+template<int TG>
+bool owner8_keeps_occupancy() {
+    int stock = 0, owner8 = 0;
+    const auto ref = reinterpret_cast<const void*>(native_gu_multi_kernel<TG, false, true>);
+    const auto opt = reinterpret_cast<const void*>(native_gu_w2_owner8_kernel<TG>);
+    if (hipOccupancyMaxActiveBlocksPerMultiprocessor(&stock, ref, kOwner8Threads, 0) != hipSuccess ||
+        hipOccupancyMaxActiveBlocksPerMultiprocessor(&owner8, opt, kOwner8Threads, 0) != hipSuccess) {
+        (void) hipGetLastError();
+        return false;
+    }
+    return stock > 0 && owner8 >= stock;
+}
+
+template<int TG>
+bool launch_owner8(dim3 grid, cudaStream_t stream, const NativeExpertLayout& L, const unsigned long long* grp_ptr,
+                   const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok,
+                   const block_q8_1* xq, float* gate, float* up) {
+    native_gu_w2_owner8_kernel<TG><<<grid, kOwner8Threads, 0, stream>>>(grp_ptr, grp_start, n_groups, ent_tok, xq, L, gate, up);
+    return true;
+}
+#endif
+
 __global__ void swiglu_entries_kernel(const float* __restrict__ gate, const float* __restrict__ up, float* __restrict__ h,
                                       long long n) {
     const long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x;
@@ -4680,10 +4743,31 @@ bool native_expert_expdec_takes(const NativeExpertLayout& L, bool& gu, bool& dow
     return gu || down;
 }
 
-void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start,
-                           const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups,
-                           int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
-                           int64_t grid_groups) {
+#if defined(STRATA_USE_HIP)
+bool native_expert_w2_owner8_enabled() {
+#if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+    const char* flag = std::getenv("STRATA_RDNA3_IQ_W2_OWNER8");
+    if (!flag || flag[0] != '1' || flag[1] != '\0') return false;
+    int device = 0;
+    cudaDeviceProp p{};
+    if (cudaGetDevice(&device) != cudaSuccess || cudaGetDeviceProperties(&p, device) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    // The benefit is measured only on the 780M. Keep the stock kernel if a compiler lowers block residency.
+    return gfx_arch_is(p.gcnArchName, "gfx1103") && p.warpSize == 32 &&
+           owner8_keeps_occupancy<18>() && owner8_keeps_occupancy<21>() && owner8_keeps_occupancy<23>();
+#else
+    return false;
+#endif
+}
+#endif
+
+static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr,
+                                       const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_dst,
+                                       const int32_t* ent_tok, int64_t cap_groups, int64_t cap_entries,
+                                       const void* x_q8_1, void* scratch, float* out, void* stream, int64_t grid_groups,
+                                       [[maybe_unused]] bool w2_owner8) {
     if (cap_groups <= 0 || cap_entries <= 0) return;
     if (L.n_ff % 32 != 0) { std::fprintf(stderr, "native_expert_grouped: n_ff %lld\n", (long long) L.n_ff); std::exit(1); }
     cudaStream_t s = (cudaStream_t) stream;
@@ -4781,6 +4865,18 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #else
     if (g_exp_phase != 2) {
 #endif
+    bool owner8_used = false;
+#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+    if (w2_owner8 && !v1 && !g_old_kernels && !g_expdec && grid_groups == 0 && cap_groups == 16 && cap_entries == 16 &&
+        L.n_embd == kOwner8Width && L.n_ff == kOwner8Ff && L.tail_off == 0) {
+        if (L.gu_type == 18 && L.d_type == 21)
+            owner8_used = launch_owner8<18>(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
+        else if (L.gu_type == 21 && L.d_type == 23)
+            owner8_used = launch_owner8<21>(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
+        else if (L.gu_type == 23 && L.d_type == 12)
+            owner8_used = launch_owner8<23>(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
+    }
+#endif
 #if STRATA_EXP_LAYOUTS
     const bool lds_gu = (em0 == 5 || em0 == 6 || em0 == 7 || em0 == 8) && ((kExpLds16 && L.gu_type == 16) || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22 || L.gu_type == 23);
     if (lds_gu) {
@@ -4811,7 +4907,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     } else
 #undef STRATA_GU_AMD
 #endif
-    if (!expdec_gu(L, gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up))   // STRATA_EXPDEC=1
+    if (!owner8_used && !expdec_gu(L, gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up))
     switch (L.gu_type) {
 #define STRATA_GU(T) case T: launch_gu<T>(ggu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         STRATA_GU_FMTS(STRATA_GU)
@@ -4877,5 +4973,23 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     }
     check("native_expert_grouped/down");
 }
+
+void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start,
+                           const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups,
+                           int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
+                           int64_t grid_groups) {
+    native_expert_grouped_impl(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, cap_groups, cap_entries, x_q8_1,
+                               scratch, out, stream, grid_groups, false);
+}
+
+#if defined(STRATA_USE_HIP)
+void native_expert_grouped_w2_owner8(const NativeExpertLayout& L, const unsigned long long* grp_ptr,
+                                    const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_dst,
+                                    const int32_t* ent_tok, const void* x_q8_1, void* scratch, float* out, void* stream) {
+    constexpr int capacity = 2 * 8;
+    native_expert_grouped_impl(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, capacity, capacity, x_q8_1,
+                               scratch, out, stream, 0, true);
+}
+#endif
 
 }  // namespace strata::kernels

@@ -509,6 +509,9 @@ private:
 
     const WeightTable* wt_ = nullptr;
     const ModelGeometry* g_ = nullptr;
+#if defined(STRATA_USE_HIP)
+    bool w2_owner8_ = false;
+#endif
     SessionState* ss_ = nullptr;
     VerifyHits hits_;
     const NativeHead* head_ = nullptr;
