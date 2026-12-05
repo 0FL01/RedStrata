@@ -1,8 +1,8 @@
 # Goal: Inkling-2-Mini — Native Adaptive LoopCD Architecture on RDNA2
 
-Status: resumed 2026-12-04 (stabilization and rollout, see "Resume 2026-12-04")
+Status: stopped 2026-12-05 — LoopCD adaptive ω .5 stays in production for the user's own task check; no quality gain shown (see "Q4")
 Source: local user request (`loopcd/request.md`), 2026-11-29
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 ## Objective
 
@@ -391,7 +391,7 @@ Production on the RX 6700 XT now runs `strata-poly-39e499af` with `STRATA_INKLIN
 template effort 0.7 and temperature 0.8 (user settings; reasoning effort as a number since `77c445a2`), slot
 directory `slots-ablit49-loopcd` (54-slot images). Smoke: tool call → tool reply → answer, prefix reuse, streaming.
 
-### Q4 (paused by the user after seed 1): production settings, stock vs adaptive ω 0.5
+### Q4 (stopped by the user, 2026-12-05): production settings, stock vs adaptive ω 0.5
 
 `agent4.py`, suites 1 + 2 (42 tasks), template effort 0.7, T 0.8, top-p 1, live placement, lookup 3, one seed so far.
 A first stock attempt silently ran with LoopCD on: `rdna2-rnd/kvq-v3/worker.py` reads the **live** production config
@@ -407,5 +407,15 @@ and gained `code-topo`, `code-wildcard`, `c2-dijkstra`. One seed: no quality dif
 costs more wall time than the 4.6% fewer tokens save. Not the Q2 picture at T 1 (−22% tokens), as expected if part of
 that cut was sharpening that T 0.8 already provides.
 
-Resume: `systemd-run --user --unit=loopcd-q4 ... q4.sh` with seed 1 removed (seeds 2–3 for both arms), then
-`python3 tools/q4sum.py q4-stock q4-ad`. Run directory `polystrata-runs/loopcd-20261204/`.
+Stock seed 2 (same settings): **39/42**, 49,924 generated, 1,074 s. Stock against itself, seeds 1 and 2 differ on
+4 of 42 tasks (`code-topo`, `code-bracket`, `c2-eval`, `c2-dijkstra`) — the same size as the 3 lost / 3 gained of
+adaptive against stock. The adaptive seed-2 arm was stopped after 8 tasks and discarded; seed 3 was not run.
+
+Why this test is slow and what it can show: 84% of generated tokens are reasoning, the 9 longest tasks are 59% of
+the time, the harness itself costs ~1 s; one arm per seed is ~16–18 min of pure decode. At ~88% solved, 3 seeds
+(126 runs per arm) resolve only a ~10-point drop; a ~5-point effect needs ~200 runs per arm (≈6 GPU hours).
+A speed win needs a
+token cut above the ~11% decode cost; that can be checked on the 9 long tasks alone (~10 min per arm).
+
+Decision (user, 2026-12-05): keep LoopCD adaptive ω .5 in production and judge it on the user's own task; stop the
+sampled tests. Run directory `polystrata-runs/loopcd-20261204/` (`q/`, partial arms in `discarded/`).

@@ -5,14 +5,14 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
-## Prepared next goal — not started
+## LoopCD goal — stopped 2026-12-05
 
-**Inkling-2-Mini: Native Adaptive LoopCD Architecture on RDNA2** has research inputs prepared,
-but no execution document here yet. The working agent creates that document when the user starts
-the goal. Read [the prior native pilot](native-donor-recon/contrast.md),
-[qualification limits](native-donor-recon/qualification.md), and ledger entries
-[Hidden](ledger.md#h-loopcd-hidden--a-local-task-signal-not-a-qualified-warm-policy),
-[Logits](ledger.md#h-loopcd-logits--a-different-target-policy-not-an-exact-decode-speedup) and
+**Inkling-2-Mini: Native Adaptive LoopCD Architecture on RDNA2** — [report](2026-11-29-native-adaptive-loopcd.md).
+Shipped opt-in as `STRATA_INKLING_LOOPCD` (`39e499af`, [engine docs](../INKLING2.md)), exact against the serial
+reference; production runs adaptive ω .5 on the user's choice. No quality or speed gain was measured at T 0.8:
+[Adaptive](ledger.md#h-loopcd-adaptive--exact-opt-in-mode-no-measured-quality-or-speed-gain-at-t-08).
+Earlier pilots: [Hidden](ledger.md#h-loopcd-hidden--a-local-task-signal-not-a-qualified-warm-policy),
+[Logits](ledger.md#h-loopcd-logits--a-different-target-policy-not-an-exact-decode-speedup),
 [paired head](ledger.md#h-paired-q6k-head--share-the-read-before-adding-indexed-apc).
 
 External papers, pinned donor checkouts and official model config/template files are in the

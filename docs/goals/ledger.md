@@ -130,7 +130,18 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Follow-up leaves only:** batched NextN Q8_0 writer/ordered index **495–496→86–97 µs** at 64 cells, exact write-only cache bytes (no projections). TopK: the existing wide dispatch wins at 32,769/49,501 blocks; forcing the smaller register threshold is only **0.034 ms** better at 4,097. Do not change TopK defaults.
 - **Near-cap / production:** at 198,000 input IDs, cold PP **255.42→269.11**, native first ID **775.250→735.826 s**, 35/18/2 exact cold/warm/tool IDs. Promoted both flags on `96e246b9` with unchanged 200,000-cell service, Q8_0/direct Engram and original vision/native W2. Follow-up test prompts are limited to 64K by the operator. [Cutover and measurements](qwen4-prefill-gfx1031/qualification.md#production-and-further-test-budget).
 
-## LoopCD handoff — prepared research, not a started implementation goal
+## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
+
+### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8
+
+- **Verdict:** partial.
+- **Conditions:** `STRATA_INKLING_LOOPCD=adaptive,omega=0.5` on `39e499af`, reference coda visits 48–53 on pass-1 state, paired Q6_K head; RX 6700 XT gfx1031, Ablit49 IQ4_XS, Q8 KV, production placement.
+- **Result:** **EXACT** off = previous binary (366/366 IDs); strong logits = off and reference = one-pass oracle, 0 of 210.3M values differ up to 16K, warm tool reuse, SAVE/RESTORE, conversation switch. **COST** decode 48.1→43.1 / 43.1→38.1 tok/s (tool / 16K), prefill −11%. **E2E** 42 tasks, effort 0.7, T 0.8: stock 37/42 and 39/42 (seeds 1, 2), adaptive 37/42 (seed 1, 3 lost / 3 gained), tokens −4.6%, wall +8%.
+- **Why:** stock seed-to-seed churn (4/42) equals the arm difference; the T 1 token cut (−22%, Q2) mostly disappears at T 0.8, below the ~11% per-token cost.
+- **Revisit:** only with a target that can change the decision — a token cut above ~11% on the 9 long tasks (59% of time) or ~200 runs per arm for a ~5-point quality effect. Kept in production on the user's choice (2026-12-05).
+- **Evidence:** [goal report](2026-11-29-native-adaptive-loopcd.md), [engine flag](../INKLING2.md).
+- **Tags:** reference coda, contrastive decoding, sampling temperature, quality noise.
+
 
 ### H-loopcd-hidden — a local task signal, not a qualified warm policy
 
