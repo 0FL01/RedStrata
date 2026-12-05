@@ -899,6 +899,38 @@ __device__ __forceinline__ void native_q6_k_mmvq_rows(const Q6KBlock* __restrict
     }
 }
 
+// Q6_K with n_in == 256 (one block per row: Qwen4's HC up projections, 256 -> 8192). The SmallK kernel gives a row
+// to warp 0 of a four-warp block and leaves the other three idle; here every warp of an eight-warp block owns RPW
+// rows. Each row keeps the SmallK arithmetic exactly: lane l computes q6_q8_dot(row, x, l) into a zero accumulator,
+// the three idle warps' zero partials are added in order, then the same XOR warp_sum; lane 0 writes. The
+// multi-column kernel's per-column sums are the same (Q6KTraits, exact mode). STRATA_Q6_K256=0 restores the old.
+template<int NCOLS, int RPW>
+__launch_bounds__(256, 1)
+__global__ void native_q6_k_k256_kernel(const Q6KBlock* __restrict__ w, const Q81Block* __restrict__ x,
+                                        float* __restrict__ y, int n_out) {
+    const int lane = int(threadIdx.x);
+    const int row0 = (int(blockIdx.x) * int(blockDim.y) + int(threadIdx.y)) * RPW;
+#pragma unroll
+    for (int r = 0; r < RPW; ++r) {
+        const int row = row0 + r;
+        if (row >= n_out) return;
+#pragma unroll
+        for (int j = 0; j < NCOLS; ++j) {
+            float t = 0.0f;
+            t += q6_q8_dot(w + row, x + j * 8, lane);
+#pragma unroll
+            for (int l = 0; l < WARPS - 1; ++l) t += 0.0f;
+            t = warp_sum(t);
+            if (lane == 0) y[std::size_t(j) * n_out + row] = t;
+        }
+    }
+}
+
+bool q6_k256_on() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_Q6_K256"); return v == nullptr || std::atoi(v) != 0; }();
+    return on;
+}
+
 template<bool SmallK>
 __launch_bounds__(WARPS * WARP, 1)
 __global__ void native_q6_k_mmvq_kernel(const Q6KBlock* __restrict__ w,
@@ -3753,6 +3785,22 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     }
 #endif
     STRATA_WAVE_MMVQ(Q6KTraits)
+    if (n_in == 256 && ncols <= 4 && q6_k256_on()) {
+        constexpr int RPW = 4;
+        const dim3 threads(WARP, 8);
+        const unsigned blocks = unsigned((std::size_t(n_out) + 8 * RPW - 1) / (8 * RPW));
+        const auto* w = static_cast<const Q6KBlock*>(weights);
+        const auto* x = static_cast<const Q81Block*>(x_q8_1);
+        const auto s = static_cast<cudaStream_t>(stream);
+        switch (ncols) {
+            case 1: native_q6_k_k256_kernel<1, RPW><<<blocks, threads, 0, s>>>(w, x, y, n_out); break;
+            case 2: native_q6_k_k256_kernel<2, RPW><<<blocks, threads, 0, s>>>(w, x, y, n_out); break;
+            case 3: native_q6_k_k256_kernel<3, RPW><<<blocks, threads, 0, s>>>(w, x, y, n_out); break;
+            default: native_q6_k_k256_kernel<4, RPW><<<blocks, threads, 0, s>>>(w, x, y, n_out); break;
+        }
+        launch_check();
+        return;
+    }
     if (ncols > 1) {
         launch_multi<Q6KTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
         launch_check();
