@@ -86,6 +86,11 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
   Next: batch the native NextN prompt append (~0.14 ms/token; 1,055 tok/s at 16K without MTP).
   The T512 retention, aggregation and DOT4 routes below predate this and are superseded unless
   a T4096 profile shows their bottleneck again.
+- **2026-12-05, [batched NextN prompt append](nextn-prompt.md), commit `3d3285b1`.** Replaces
+  the per-row NextN prompt path (and `STRATA_NEXTN_PROMPT_CHUNK`): 64K **914.62→1,056.67**
+  tok/s on the same build, same 36 IDs and W2 counts. Deployed as `qwen4-pp1k-3d3285b1`;
+  serve smoke (warm appends, vision, SAVE/RESTORE, STOP) passed. **The 1,000 tok/s target is
+  reached at 64K.** Next: reprofile T4096 for the remaining HC/GDN/QSA/expert costs.
 
 ### Earlier checkpoint (T512, production arithmetic)
 
