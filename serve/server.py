@@ -3257,6 +3257,7 @@ class Service:
         self.codex_compaction_cache = False           # #924 (opt-in): a Codex compaction is rendered with its conversation's tools
         self.codex_thread_titles = False              # #923 (opt-in): answer Codex's thread-title turns without the engine
         self.sampling_defaults = dict(sampling_defaults or {})   # the run config's `sampling` block
+        self.greedy_without_card_penalties = False
         self.model_arch = None                        # the config's family ("qwen4exp", "qwen35moe"): None = no model-card defaults
         self.shared = {}                              # the web app's Chat settings for every client (POST /settings)
         self.shared_path = None                       # where they are kept between starts (next to the config)
@@ -4834,12 +4835,24 @@ class Service:
             out.append(m)
         return out
 
+    def card_defaults(self, thinking, request=None):
+        card = model_card_sampling(self.model_arch, thinking, qwen4=self.template.qwen4)
+        if self.greedy_without_card_penalties:
+            # Strata's greedy rule: omit only *implicit* penalties, and only if the highest-priority
+            # temperature asks for greedy. Explicit config, shared and request penalties still win below.
+            temp = next((p['temperature'] for p in (request or {}, self.shared, self.sampling_defaults)
+                         if p.get('temperature') is not None), None)
+            if temp == 0:
+                for key in ('presence_penalty', 'frequency_penalty', 'repetition_penalty'):
+                    card.pop(key, None)
+        return card
+
     def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
         # the model card's sampling for this thinking state, then the config's block, then the Chat settings shared with
         # apps; the request's own fields win over all of them
-        defaults = {**model_card_sampling(self.model_arch, thinking, qwen4=self.template.qwen4),
+        defaults = {**self.card_defaults(thinking, sampling),
                     **self.sampling_defaults, **self.shared}
         if defaults:                   # the request's own fields win (explicit 0 stays greedy)
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
@@ -6433,7 +6446,7 @@ def make_handler(svc: Service):
             if not svc.loaded() and not getattr(svc.engine, "unloaded", False):
                 self._json(503, {"error": {"message": "the engine is not running"}})
                 return
-            defaults = {**model_card_sampling(svc.model_arch, True, qwen4=svc.template.qwen4),
+            defaults = {**svc.card_defaults(True),
                         **svc.sampling_defaults, **svc.shared}
             names = {"repetition_penalty": "repeat_penalty", "penalty_last_n": "repeat_last_n"}
             params = {names.get(k, k): v for k, v in defaults.items()
@@ -7542,6 +7555,7 @@ def model_settings(cfg: dict, overrides: dict | None = None) -> dict:
         # 0.1.45: the model card's sampling (MODEL_CARD_SAMPLING) for the Strata project's families; the models on
         # strata-poly have no "arch" and keep their own defaults
         "model_arch": None if poly_engine(cfg) else cfg.get("arch") or "qwen4exp",
+        "greedy_without_card_penalties": flag("greedy_without_card_penalties"),
         "answer_room": cfg.get("answer_room") is not False,                 # 0.1.45: see ANSWER_ROOM_MIN_CAP
     }
 

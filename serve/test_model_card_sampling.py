@@ -93,6 +93,16 @@ class ModelCardSampling(unittest.TestCase):
         self.assertIn("top_p=0.8", k)
         self.assertIn("penalty_present=1.5", k)
 
+    def test_native_mtp_greedy_only_omits_implicit_penalties(self):
+        self.assertIn('penalty_present', self.keys(temperature=0, reasoning_effort='off'))
+        with patch.object(self.svc, 'greedy_without_card_penalties', True):
+            self.svc.sampling_defaults = {'temperature': 0}
+            self.assertNotIn('penalty_present', self.keys(reasoning_effort='off'))
+            self.svc.shared = {'temperature': 0.7}
+            self.assertIn('penalty_present=1.5', self.keys(reasoning_effort='off'))
+            self.assertNotIn('penalty_present', self.keys(temperature=0, reasoning_effort='off'))
+            self.assertIn('penalty_present=0.5', self.keys(temperature=0, reasoning_effort='off', presence_penalty=0.5))
+
     def test_request_wins_and_zero_is_greedy(self):
         k = self.keys(temperature=0)
         self.assertNotIn("temperature", k)
