@@ -257,6 +257,13 @@ bool sh_stream_on() {
 // projection reads its weights once per window, and the window graph loses ~18 nodes per layer at T=2. Bitwise the
 // same sums as the per-token loop (same kernels per column with exact multi-column MMVQ; window hashes and an
 // independent graph-level test on gfx1031). STRATA_HC_MULTI=0 or STRATA_NO_MULTI_GR=1 restores the per-token loop.
+// Qwen4's 256 x 8 router for a window's rows in one BF16 projection and one top-k launch (the Flash-Next 512 x 10
+// branch's shape): STRATA_ROUTE_WINDOW256=0 keeps the per-token moe_route.
+bool route_window_256_on() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_ROUTE_WINDOW256"); return v == nullptr || std::atoi(v) != 0; }();
+    return on;
+}
+
 bool native_hc_multi_on() {
     static const bool on = [] {
         const char* v = std::getenv("STRATA_HC_MULTI");
@@ -1876,7 +1883,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // move into the combine, gate + up share one launch (all bitwise; resident combine path, 2-8 rows only)
         const WeightRef* w_sgi = lfuse_on(n) && g_lfuse_gate() ? v.get("ffn_gate_inp_shexp.weight") : nullptr;
         bool sg_ready = false;
-        if (dec_batch && n > 1 && w_router != nullptr && native_router_enabled() && NE == 512 && K == 10) {
+        if (dec_batch && n > 1 && w_router != nullptr && native_router_enabled() &&
+            ((NE == 512 && K == 10) || (g.n_mtp_layers && NE == 256 && K == 8 && layer_native_bf16() && route_window_256_on()))) {
             try {
                 if (w_sgi != nullptr)
                     sg_ready = bf16_gemv_fp32_mmvf_multi_aux(mixed_ + tb * N, N, (const uint16_t*) w_router->data,
@@ -1885,7 +1893,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!sg_ready)
                 bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) w_router->data, logits_ + tb * NE, NE, N,
                                           NE, n, cs);
-                native_router_top10_multi(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, n, cs);
+                native_router_topk(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs);
             } catch (const std::exception& e) { err = "verify router: " + std::string(e.what()); return false; }
 #if defined(STRATA_HIP_GFX906)
         } else if (dec_batch) {
