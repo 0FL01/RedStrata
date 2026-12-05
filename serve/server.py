@@ -64,6 +64,7 @@ from serve.frontend import (INKLING_MODEL, INKLING_STOP, THINK_END, ChatTemplate
                             forced_call, gemma_model_turn, images_of, inkling_literal_tags, literal_tags, mark_think_literals,
                             openai_to_messages, tool_choice_of, unmark_think_literals)
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
+from serve.tool_replay import ToolTurn  # noqa: E402
 from serve import runconfig  # noqa: E402
 from serve import models as registry  # noqa: E402
 from serve.model_gate import Cancelled, ModelGate  # noqa: E402
@@ -3249,6 +3250,7 @@ class Service:
         self.drop_oldest = False                      # #17 (opt-in): a conversation too long loses its oldest turns
         self.truncate_middle = False                  # opt-in: keep a prompt's beginning and ending when it will not fit
         self.preserve_thinking = False                # #25 (opt-in): earlier turns keep their thinking in the prompt
+        self.qwen4_tool_replay = False
         self.keep_public_prompt_end = False           # retain one existing coarse mark across native continuations
         self.reasoning_memory: collections.OrderedDict[str, str] = collections.OrderedDict()   # remember_reasoning()
         self.aliases: list[str] = []                  # #297: other names of the model (the config's `aliases`)
@@ -3352,6 +3354,7 @@ class Service:
     def _read_tokenizer(self, tokenizer) -> None:
         """What the model's tokenizer says of the model: the texts that stay text inside a message, the tokens that
         end a reply, and how it writes a tool call."""
+        self.last_tool_turn = None
         self.literals = literal_tags(getattr(tokenizer, "control_tokens", ()))
         pre = getattr(tokenizer, "pre", "")
         im_end = tokenizer.encode(IM_END, parse_special=True)
@@ -4432,7 +4435,7 @@ class Service:
         tail = "" if off else EFFORT_TURN.format(EFFORT_TEXT.get(effort, EFFORT_TEXT["medium"]))
         return history + tail + full[len(mine):]
 
-    def encode_prompt(self, messages, tools, kwargs, store: bool = True) -> list[int]:
+    def encode_prompt(self, messages, tools, kwargs, store: bool = True, replay_prefix=None) -> list[int]:
         """The request's prompt: the template rendered and tokenized.  #537: a <think> / </think> written inside a
         message's text is encoded as the text it is, not as the model's reasoning markers (the template's own are).
         A control token's text (<|im_start|>, <|im_end|>, <|endoftext|>, ...) inside a message is text as well: only
@@ -4446,6 +4449,13 @@ class Service:
             json_literals = {"tags": tags, "changed": False}
             kwargs = {**kwargs, "_strata_json_literals": json_literals}
         prompt = self.render_prompt(marked, marked_tools, kwargs)
+        if replay_prefix is not None:
+            # Only reached for a validated single call + result. Split BEFORE unmarking literals:
+            # text in a tool result (including a quoted ChatML delimiter) cannot set the seam.
+            before, seam, after = prompt.rpartition("\n<|im_start|>tool\n")
+            if seam and before.endswith(IM_END):
+                suffix, spans = unmark_think_literals(seam + after, tags) if changed else (seam + after, ())
+                return replay_prefix + self.tok.encode(suffix, parse_special=True, plain=spans)
         plain = ()
         if changed or (json_literals and json_literals["changed"]):  # Jinja can also have marked a quoted JSON key
             prompt, plain = unmark_think_literals(prompt, tags)
@@ -4549,7 +4559,7 @@ class Service:
             self.prompts.forget(ids)
 
 
-    def prepare(self, messages, tools, kwargs, max_new=None, force=None, req=None, cancel=None):
+    def prepare(self, messages, tools, kwargs, max_new=None, force=None, req=None, cancel=None, tool_turn=None):
         """-> (ids, thinking, max_new). An unset or non-positive max_new (some clients send -1) means "unlimited":
         the rest of the context.  `force` (forced_call): without thinking the reply starts with it, so it ends the
         prompt; with thinking, Service.run writes it once the thinking is over."""
@@ -4558,7 +4568,9 @@ class Service:
         fetched = self._note_unreadable_tool_images(messages, cancel)
         if self.preserve_thinking and kwargs.get("preserve_thinking") is not False:
             messages = self.restore_reasoning(messages)
-        ids = encoded_ids = self.encode_prompt(messages, tools, kwargs)
+        prefix = ToolTurn.prefix(self.last_tool_turn, self.engine, messages, tools, kwargs) if tool_turn else None
+        ids = encoded_ids = (self.encode_prompt(messages, tools, kwargs, replay_prefix=prefix) if prefix is not None
+                             else self.encode_prompt(messages, tools, kwargs))
         if self.drop_oldest:
             messages, ids = self.drop_oldest_turns(messages, tools, kwargs, ids, max_new)
             encoded_ids = ids
@@ -4631,6 +4643,13 @@ class Service:
             if ctx <= 0:
                 raise EngineStarting("the engine is starting (a minute or two); try again shortly")
         room = ctx - CTX_SLACK - len(ids)
+        if prefix is not None and room < max(1, max_new or 0):
+            # A noncanonical generation can be longer than its public rendering. Don't reject
+            # a previously valid request (or shorten its answer) just to reuse the live state.
+            canonical = self.encode_prompt(messages, tools, kwargs)
+            if len(canonical) < len(ids):
+                ids = encoded_ids = canonical
+                room = ctx - CTX_SLACK - len(ids)
         fit = self.fit_max_tokens or self.drop_oldest
         if max_new is None or max_new <= 0 or (fit and room < 1):
             if room < 1:
@@ -4793,12 +4812,15 @@ class Service:
                   f"{el:.0f} s", flush=True)
         return now
 
-    def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
+    def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None, tool_turn=None) -> Iterator[tuple[str, object]]:
         """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits."""
         ka = self.keep_awake
         if ka is not None:
             ka.acquire()
         try:
+            if tool_turn is not None:
+                yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, tool_turn)
+                return
             if not self.preserve_thinking:
                 yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force)
                 return
@@ -4847,7 +4869,7 @@ class Service:
                     card.pop(key, None)
         return card
 
-    def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
+    def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None, tool_turn=None) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
         # the model card's sampling for this thinking state, then the config's block, then the Chat settings shared with
@@ -5334,6 +5356,13 @@ class Service:
                 "reasoning_recoveries": recovery_count}
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit
+        if (tool_turn is not None and len(tool_turn.calls) == 1 and finish == 'stop' and prompt is ids and len(segments) == 1
+                and not nf_retried and not parser.rescued and not parser.refused and not cancel.is_set() and raw_ids
+                and segments[0].get('finish') == 'stop' and segments[0].get('generated') == len(raw_ids)
+                and segments[0].get('prompt_tokens') == len(ids) and raw_ids[-1:] == self.tok.encode(IM_END, parse_special=True)):
+            # The worker consumed prompt + raw_ids[:-1]. Feed the final im_end ONCE as the first
+            # unread token of the next request, rather than inventing a KV cell for it.
+            tool_turn.receipt = segment_done, ids + raw_ids
         yield "done", done
 
 
@@ -5545,7 +5574,7 @@ def prompt_progress(svc: Service):
             "time_ms": int(getattr(engine, "progress_ms", 0) or 0)}
 
 
-def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None):
+def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None, tool_turn=None):
     """`run`: the events to send instead of Service.run's (run_with_mcp); its ("mcp", {...}) items become chunks with
     an empty delta and a `strata_mcp` field, which only the web app reads.  `force`: see Service.run."""
     cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
@@ -5574,6 +5603,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
             yield c
         elif kind == "event":
             ev: Event = x
+            if tool_turn:
+                tool_turn.observe(ev)
             if ev.kind == "reasoning" and ev.text:
                 yield chunk({"reasoning_content": ev.text})
             elif ev.kind == "content" and ev.text:
@@ -5596,6 +5627,10 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
             # a streamed call without its final tool_call is one the output ended inside: not "tool_calls" (#211)
             whole = calls and streamed.keys() <= finished
             finish = "tool_calls" if whole and x["finish"] == "stop" else {"cancel": "stop"}.get(x["finish"], x["finish"])
+            if tool_turn and calls == 1 and finish == 'tool_calls' and not cancel.is_set():
+                record = tool_turn.record()
+                if record and record[0] is svc.engine.last:
+                    svc.last_tool_turn = record
             last = chunk({}, finish)
             pt = x.get("prompt_tokens", len(ids))     # after MCP rounds: the last round's prompt
             last["usage"] = {"prompt_tokens": pt, "completion_tokens": x["completion_tokens"],
@@ -6715,11 +6750,18 @@ def make_handler(svc: Service):
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             cancel = self.cancel                             # watched since _post() (#430 #431 #1999)
-            ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
+            tool_turn = (ToolTurn(messages, tools, kw) if svc.qwen4_tool_replay and svc.template.qwen4 and tools
+                         and not (force or use_mcp or svc.preserve_thinking or svc.effort_end or svc.drop_oldest
+                                  or svc.truncate_middle or images_of(messages) or req.get('stop') or req.get('strata_prefix') is not None)
+                         and req.get('cache_prompt') is not False and not getattr(svc.engine, 'batch', 0) else None)
+            ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel,
+                                                 tool_turn=tool_turn)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             run = run_with_mcp(svc, svc.mcp, messages, tools, kw, ids, thinking, max_new, max_req, req, cancel,
                                {t["name"] for t in extra}) if use_mcp else None
-            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force)
+            if tool_turn:
+                run = svc.run(ids, thinking, tools, max_new, req, cancel, tool_turn=tool_turn)
+            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force, tool_turn=tool_turn)
             if validator is not None:
                 chunks = structured_chunks(chunks, validator)
             chunks = self._capture(chunks, "openai")
@@ -7556,6 +7598,7 @@ def model_settings(cfg: dict, overrides: dict | None = None) -> dict:
         # strata-poly have no "arch" and keep their own defaults
         "model_arch": None if poly_engine(cfg) else cfg.get("arch") or "qwen4exp",
         "greedy_without_card_penalties": flag("greedy_without_card_penalties"),
+        "qwen4_tool_replay": flag("qwen4_tool_replay") and "--native-mtp" in (cfg.get("args") or []),
         "answer_room": cfg.get("answer_room") is not False,                 # 0.1.45: see ANSWER_ROOM_MIN_CAP
     }
 

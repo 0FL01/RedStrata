@@ -168,6 +168,17 @@ If one very long message still does not fit, `"truncate_middle": true` trims the
 keeping its beginning (including the system prompt in a normal-sized prompt) and its newest ending. The setting is off
 by default. It does not truncate prompts containing images.
 
+### Why does Pi sometimes reread the whole prompt after a Qwen4 tool call?
+
+With `--native-mtp`, the next prompt must start with the exact IDs the engine consumed. When Pi sends a tool call
+back as reasoning and JSON arguments, rendering it again can change those IDs even if the arguments are identical.
+For text-only `/v1/chat/completions`, set `"qwen4_tool_replay": true` in the run config and restart. The server
+keeps the original tokens of the last completed single tool call in memory. An unchanged history, tool list, effort,
+assistant reply and matching tool-result ID let it append just the result and the new assistant opener. Look at
+`timings.cache_n` (reused) and `timings.prompt_n` (read) on the **tool-result** request to see whether it worked.
+An edited or interrupted turn, a different intervening generation or a restart falls back to normal prompt encoding.
+This is off by default; it doesn't enable checkpoint rewind or change the reasoning effort.
+
 ### Can the model see what it thought in earlier turns?
 
 With Qwen3.6, Ornith and Tiel Coder, if you ask for it. Their template leaves the thinking of earlier answers out of
