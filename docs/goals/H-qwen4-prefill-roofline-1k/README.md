@@ -78,6 +78,17 @@ external block or no remaining falsifiable in-scope hypothesis; record the reaso
 
 ## Current checkpoint
 
+- **2026-12-05, route change ([large chunks](large-chunk.md)).** The operator asked for aggressive
+  optimizations. MMQ for experts and dense products plus `--prefill 4096` on the unchanged
+  `96e246b9` binary: 16K **288.70→926.77**, 64K **278.40→895.41** tok/s; `wait copy` 21 ms.
+  Deployed as `qwen4-pp1k-96e246b9` (config only). The arithmetic change is the operator's
+  decision; teacher-forced top-1 and first-window KL show no loss on two texts, not bit parity.
+  Next: batch the native NextN prompt append (~0.14 ms/token; 1,055 tok/s at 16K without MTP).
+  The T512 retention, aggregation and DOT4 routes below predate this and are superseded unless
+  a T4096 profile shows their bottleneck again.
+
+### Earlier checkpoint (T512, production arithmetic)
+
 - **GPU work resumed by the operator.** The Q4_K down ABBA interrupted before its final stock
   arm is not a complete repeat. Keep new runs in the guarded serial queue and preserve the
   prior service state around each benchmark.
