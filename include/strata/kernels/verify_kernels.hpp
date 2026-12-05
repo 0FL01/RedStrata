@@ -116,6 +116,25 @@ void copy_rows_strided(float* dst, const float* src, int64_t rows, int64_t w, in
 void resident_plan(const int32_t* ids, int n_entries, int k, const int32_t* res_layer, int n_expert,
                    const uint8_t* cache_base, const unsigned long long* slot_off, long long blob, int32_t* plan,
                    long long capx, uint32_t* skip, uint32_t ring, void* stream, uint32_t* plan_err = nullptr);
+struct GgufRoleCoverage {
+    uint64_t visits = 0;
+    uint64_t mapped_entries = 0;
+    uint64_t compared_values = 0;
+};
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+struct NativeExpertRoles;
+struct NativeExpertLayout;
+/// Same route grouping as the resident path, with every group's three roles taken from the GGUF mappings.
+void qwen4_role_plan(const int32_t* ids, int n_entries, int k, int n_expert,
+                     const NativeExpertRoles* file_roles, NativeExpertRoles* group_roles, int32_t* plan, long long capx,
+                     void* stream, uint32_t* plan_err, GgufRoleCoverage* coverage);
+/// Diagnostic only: materialize the three roles for each routed group for the stock GPU expert kernels.
+void qwen4_stage_roles(const NativeExpertLayout& layout, const NativeExpertRoles* groups, const int32_t* count,
+                       int cap, uint8_t* blobs, unsigned long long* group_blobs, void* stream);
+/// Bitwise comparison of all routed expert rows before combining them with routing weights.
+void qwen4_check_role_outputs(const float* direct, const float* reference, int entries, int width, const int32_t* count,
+                              uint32_t* plan_err, GgufRoleCoverage* coverage, void* stream);
+#endif
 /// wait_flag_ge that also returns when *skip == value (device memory).
 void wait_flag_ge_or(const uint32_t* flag, uint32_t value, const uint32_t* skip, void* stream);
 /// copy_i32_from_mapped unless *skip == value.
@@ -163,6 +182,11 @@ void copy_row_to_first(const int32_t* row_dev, float* a, int64_t a_n, float* b, 
                        void* stream);
 /// dst row i = src row ids[i] (row_bytes each, multiple of 16), for n rows.
 void gather_rows(const uint8_t* src, int64_t row_bytes, const int32_t* ids, int64_t n, uint8_t* dst, void* stream);
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+/// Startup oracle: gather one role (0 gate, 1 up, 2 down) from each uploaded triple into packed device memory.
+/// Row addresses and row_bytes must be 16-byte aligned. Launch only; the caller checks errors and drains the stream.
+void gather_rows(const NativeExpertRoles* src, int role, int64_t row_bytes, int n, uint8_t* dst, void* stream);
+#endif
 /// ids[t] = table[ids[t]] for n entries (a subset index back to a token id).
 void map_ids(int32_t* ids, const int32_t* table, int n, void* stream);
 /// probs[t] = softmax(logits[t])[ids[t]] for n_rows rows of n_vocab (the probability of each row's argmax).

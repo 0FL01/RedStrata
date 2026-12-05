@@ -37,6 +37,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+#include "strata/core/gguf_gpu_registration.hpp"
+#include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/verify_kernels.hpp"
+#endif
+
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -560,6 +566,7 @@ bool file_tier_unbuffered(const std::vector<std::string>& paths, uint64_t arena_
 
 // ================================ THE FILE-BACKED SOURCE ================================
 
+FileExpertSource::FileExpertSource() = default;
 FileExpertSource::~FileExpertSource() { close(); }
 
 #if defined(__linux__)
@@ -1002,6 +1009,9 @@ bool FileExpertSource::open(const std::string& pack_dir, int64_t n_layers, int64
 
 void FileExpertSource::close() {
     io_stop();
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    unregister_gpu_roles();
+#endif
     inputs_.clear();
     if (complement_arena_ != nullptr) {
         if (complement_pinned_ && !complement_registered_) (void) cudaFreeHost(complement_arena_);
@@ -1209,6 +1219,206 @@ bool FileExpertSource::open_gguf(std::string& err) {
     for (uint64_t b : layer_blob_bytes_) stage_blob_ = std::max(stage_blob_, b);
     return true;
 }
+
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+void FileExpertSource::unregister_gpu_roles() {
+    if (!d_roles_) return;
+    (void) cudaFree(d_roles_);
+    d_roles_ = nullptr;
+    role_registration_.reset();   // the registration fails closed if any HIP handle cannot be released
+}
+
+const strata::kernels::NativeExpertRoles* FileExpertSource::register_gpu_roles(const std::vector<std::string>& native_shards,
+                                                                              size_t max_bytes, std::string& err) {
+    using namespace strata::kernels;
+    if (d_roles_) return d_roles_;
+    if (!gguf_mode() || unmapped_ || unbuffered() || io_prefetch() || complement_ready_) {
+        err = "GPU roles require the original mapped GGUF expert tier";
+        return nullptr;
+    }
+    const auto& layout = cpu::expert_layout();
+    std::vector<GgufGpuRegistration::Span> spans;
+    const int backing = role_file_.front();
+    const auto& path = paths_[(size_t) backing];
+    const bool original = std::any_of(native_shards.begin(), native_shards.end(), [&](const std::string& shard) {
+        std::error_code ec;
+        return std::filesystem::equivalent(path, shard, ec);
+    });
+    if (!original) {
+        err = "GPU roles must use the original model shards";
+        return nullptr;
+    }
+    for (int64_t l = 0; l < n_layers_; ++l) {
+        const auto& f = layout.fmt[(size_t) l];
+        const auto native = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+        if (f.tail_off || !qwen4_expert_roles_supported(native) || f.bytes != native.bytes) {
+            err = "GPU roles do not support layer " + std::to_string(l) + " with the current expert kernel settings";
+            return nullptr;
+        }
+        const uint64_t role_size[] = {native.up_off, native.down_off - native.up_off, native.bytes - native.down_off};
+        for (size_t role = 0; role < 3; ++role) {
+            const size_t r = (size_t) l * 3 + role;
+            if (role_file_[r] != backing || role_bytes_[r] != role_size[role] || (role_bytes_[r] & 15) ||
+                (reinterpret_cast<uintptr_t>(role_ptr_[r]) & 15)) {
+                err = "GPU roles need aligned, original expert rows in one GGUF backing";
+                return nullptr;
+            }
+            spans.push_back({role_ptr_[r], role_bytes_[r] * (size_t) n_expert_});
+        }
+    }
+    uint64_t available = 0;
+    constexpr uint64_t headroom = 3ull << 30;
+    if (!available_memory_bytes(available) || available <= headroom) {
+        err = "cannot reserve host headroom for GPU-visible GGUF pages";
+        return nullptr;
+    }
+    std::vector<NativeExpertRoles> roles((size_t) n_layers_ * (size_t) n_expert_);
+    auto registration = std::make_unique<GgufGpuRegistration>();
+    const auto start = std::chrono::steady_clock::now();
+    if (!registration->open(spans, std::min<uint64_t>(max_bytes, available - headroom), err)) return nullptr;
+    for (int64_t l = 0; l < n_layers_; ++l) {
+        const size_t i = (size_t) l * 3;
+        for (int64_t e = 0; e < n_expert_; ++e) {
+            auto alias = [&](size_t r) -> const uint8_t* {
+                const auto* p = registration->alias(role_ptr_[r] + e * role_bytes_[r], role_bytes_[r]);
+                return (reinterpret_cast<uintptr_t>(p) & 15) ? nullptr : p;
+            };
+            auto& out = roles[(size_t) (l * n_expert_ + e)];
+            out = {alias(i), alias(i + 1), alias(i + 2)};
+            if (!out.gate || !out.up || !out.down) {
+                err = "GGUF expert role has a missing, disjoint or unaligned GPU alias";
+                return nullptr;
+            }
+        }
+    }
+    NativeExpertRoles* device = nullptr;
+    const size_t bytes = roles.size() * sizeof(NativeExpertRoles);
+    if (cudaMalloc((void**) &device, bytes) != cudaSuccess ||
+        cudaMemcpy(device, roles.data(), bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+        if (device) (void) cudaFree(device);
+        (void) cudaGetLastError();
+        err = "could not upload the GGUF GPU role table";
+        return nullptr;
+    }
+    std::fprintf(stderr, "strata: registered %zu MiB of GGUF expert pages in %.1f ms (layers=%lld, role_triples=%zu, backing=%s)\n",
+                 registration->bytes() >> 20,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+                 (long long) n_layers_, roles.size(), path.c_str());
+    role_registration_ = std::move(registration);
+    return d_roles_ = device;
+}
+
+bool FileExpertSource::validate_gpu_roles(const std::vector<std::string>& native_shards, std::string& err) const {
+    using namespace strata::kernels;
+    if (!d_roles_ || !role_registration_ || unmapped_ || n_layers_ != 40 || n_expert_ != 256) {
+        err = "startup oracle needs the full 40 x 256 uploaded role table";
+        return false;
+    }
+    auto device_error = [&](const char* action, cudaError_t status) {
+        err = std::string(action) + ": " + cudaGetErrorString(status);
+        return false;
+    };
+
+    // Reopen the original shards and resolve by tensor name. Neither the pack's offsets nor the source's
+    // role pointers/strides supply the reference bytes or locate an expert in the independently parsed GGUF.
+    const strata::GgufModel original(native_shards);
+    const size_t backing = (size_t) role_file_.front();
+    const Map& mapped = maps_[backing];
+    const size_t experts = (size_t) n_expert_;
+    std::vector<NativeExpertRoles> uploaded((size_t) n_layers_ * experts);
+    const cudaError_t table_read = cudaMemcpy(uploaded.data(), d_roles_, uploaded.size() * sizeof(NativeExpertRoles),
+                                              cudaMemcpyDeviceToHost);
+    if (table_read != cudaSuccess) return device_error("reading back the uploaded role table", table_read);
+
+    constexpr size_t batch_budget = 8ull << 20;
+    std::vector<uint8_t> readback(batch_budget);
+    uint8_t* scratch = nullptr;
+    const cudaError_t alloc = cudaMalloc((void**) &scratch, batch_budget);
+    if (alloc != cudaSuccess) return device_error("allocating startup oracle device staging", alloc);
+    auto free_scratch = [](uint8_t* p) { (void) cudaFree(p); };
+    const std::unique_ptr<uint8_t, decltype(free_scratch)> staging(scratch, free_scratch);
+
+    const char* names[] = {"gate", "up", "down"};
+    size_t role_count = 0, crossed = 0, last_expert_roles = 0;
+    uint64_t checked_bytes = 0;
+    bool layer30_last_down_crossed = false;
+    for (int64_t layer = 0; layer < n_layers_; ++layer) {
+        const size_t layer_index = (size_t) layer * experts;
+        for (int role = 0; role < 3; ++role) {
+            const std::string name = "blk." + std::to_string(layer) + ".ffn_" + names[role] + "_exps.weight";
+            size_t shard_index = 0;
+            const auto* tensor = original.find(name, &shard_index);
+            const uint64_t cols = role == 2 ? 512 : 2048;
+            const uint64_t rows = role == 2 ? 2048 : 512;
+            if (!tensor || tensor->shape.size() != 3 || tensor->shape[0] != cols || tensor->shape[1] != rows ||
+                tensor->shape[2] != experts || !original.in_bounds(*tensor, shard_index)) {
+                err = "startup oracle: unexpected GGUF shape or bounds for " + name;
+                return false;
+            }
+            const auto& shard = original.shard(shard_index);
+            std::error_code ec;
+            if (!std::filesystem::equivalent(shard.path(), paths_[backing], ec)) {
+                err = "startup oracle: " + name + " is not in the registered shard";
+                return false;
+            }
+            const uint64_t payload = strata::tensor_payload_bytes(*tensor);
+            const uint64_t offset = shard.data_start() + tensor->offset;
+            const size_t role_bytes = (size_t) (payload / experts);
+            if (payload % experts || !role_bytes || role_bytes > batch_budget || role_bytes % 16 ||
+                offset > mapped.bytes || payload > mapped.bytes - offset) {
+                err = "startup oracle: unexpected GGUF payload for " + name;
+                return false;
+            }
+            for (size_t expert = 0; expert < experts; ++expert) {
+                const auto& triple = uploaded[layer_index + expert];
+                const uint8_t* actual[] = {triple.gate, triple.up, triple.down};
+                bool crosses = false;
+                const auto* expected = role_registration_->alias(mapped.base + (size_t) offset + expert * role_bytes,
+                                                                  role_bytes, &crosses);
+                if (!expected || expected != actual[role] || (reinterpret_cast<uintptr_t>(actual[role]) & 15)) {
+                    err = "startup oracle: wrong uploaded pointer for " + name + " expert " + std::to_string(expert);
+                    return false;
+                }
+                crossed += crosses;
+                if (expert == experts - 1) {
+                    ++last_expert_roles;
+                    if (layer == 30 && role == 2) layer30_last_down_crossed = crosses;
+                }
+            }
+
+            const auto* cpu = shard.tensor_data(*tensor);
+            const size_t batch_rows = batch_budget / role_bytes;
+            for (size_t first = 0; first < experts; first += batch_rows) {
+                const size_t count = std::min(batch_rows, experts - first);
+                const size_t bytes = count * role_bytes;
+                // GPU loads cross adjacent registrations normally. HIP memcpy only sees one registration record;
+                // use it on the ordinary packed staging allocation, never on a GGUF alias.
+                gather_rows(d_roles_ + layer_index + first, role, (int64_t) role_bytes, (int) count, scratch, nullptr);
+                const cudaError_t launch = cudaGetLastError();
+                const cudaError_t sync = cudaStreamSynchronize(nullptr);
+                if (launch != cudaSuccess) return device_error("launching startup oracle gather_rows", launch);
+                if (sync != cudaSuccess) return device_error("draining startup oracle gather_rows", sync);
+                const cudaError_t read = cudaMemcpy(readback.data(), scratch, bytes, cudaMemcpyDeviceToHost);
+                if (read != cudaSuccess) return device_error("reading startup oracle device staging", read);
+                const auto* expected = cpu + first * role_bytes;
+                if (std::memcmp(expected, readback.data(), bytes) != 0) {
+                    const size_t mismatch = (size_t) (std::mismatch(expected, expected + bytes, readback.data()).first - expected);
+                    err = "startup oracle: wrong GPU bytes for " + name + " expert " +
+                          std::to_string(first + mismatch / role_bytes) + " at role byte " + std::to_string(mismatch % role_bytes);
+                    return false;
+                }
+                role_count += count;
+                checked_bytes += bytes;
+            }
+        }
+    }
+    std::fprintf(stderr, "strata: GGUF GPU startup oracle PASS triples=%zu roles=%zu bytes=%llu "
+                         "crossing_roles=%zu last_expert_roles=%zu l30_e255_down_crosses=%d\n",
+                 uploaded.size(), role_count, (unsigned long long) checked_bytes, crossed, last_expert_roles,
+                 (int) layer30_last_down_crossed);
+    return true;
+}
+#endif
 
 bool FileExpertSource::copy_from_files(int64_t layer, int64_t expert, uint8_t* dst) const {
     if (dst == nullptr || layer < 0 || expert < 0 || layer >= n_layers_ || expert >= n_expert_) return false;

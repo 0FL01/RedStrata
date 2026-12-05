@@ -1533,6 +1533,27 @@ __global__ void __launch_bounds__(128) mmvq_multi_kernel(const uint8_t* __restri
 // ---------------------------------------------------------------- grouped native experts
 constexpr int GU_ROWS = 8;     // rows per block (one warp each)
 
+__device__ __forceinline__ const uint8_t* expert_gu(const unsigned long long* ptr, int g, bool up, size_t up_off) {
+    return (const uint8_t*) ptr[g] + (up ? up_off : 0);
+}
+__device__ __forceinline__ const uint8_t* expert_down(const unsigned long long* ptr, int g, size_t down_off) {
+    return (const uint8_t*) ptr[g] + down_off;
+}
+__device__ __forceinline__ float expert_scale(const unsigned long long* ptr, int g, size_t tail_off, int role) {
+    return tail_off ? ((const float*) (ptr[g] + tail_off))[role] : 1.0f;
+}
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+__device__ __forceinline__ const uint8_t* expert_gu(const NativeExpertRoles* ptr, int g, bool up, size_t) {
+    return up ? ptr[g].up : ptr[g].gate;
+}
+__device__ __forceinline__ const uint8_t* expert_down(const NativeExpertRoles* ptr, int g, size_t) {
+    return ptr[g].down;
+}
+__device__ __forceinline__ float expert_scale(const NativeExpertRoles*, int, size_t, int) {
+    return 1.0f;   // only unscaled Qwen4 GGUF expert roles are admitted
+}
+#endif
+
 // Group g is computed by block row g % gridDim.y: rows y, y + gridDim.y, ... < *n_groups.  The callers size the
 // launch for the most groups a call can have (cap: every entry its own expert), but the count is only known on the
 // device, and a verify window's PCIe call usually has no group at all: with one block row per possible group every
@@ -1577,8 +1598,8 @@ __global__ void __launch_bounds__(256) native_gu_kernel(const unsigned long long
 // has halves of <= 4), so 4 takes such windows in one pass; 8 would take ~64-80 registers against ~48 (ptxas -v).
 constexpr int GRP_NC = 4;
 
-template<int TG, bool STAGE_GRID = kStageIqGrid<TG>, bool SUB16 = true>
-__global__ void __launch_bounds__(256) native_gu_multi_kernel(const unsigned long long* __restrict__ grp_ptr,
+template<int TG, bool STAGE_GRID = kStageIqGrid<TG>, bool SUB16 = true, typename WeightPtr = unsigned long long>
+__global__ void __launch_bounds__(256) native_gu_multi_kernel(const WeightPtr* __restrict__ grp_ptr,
                                                               const int32_t* __restrict__ grp_start,
                                                               const int32_t* __restrict__ n_groups,
                                                               const int32_t* __restrict__ ent_tok,
@@ -1596,12 +1617,12 @@ __global__ void __launch_bounds__(256) native_gu_multi_kernel(const unsigned lon
             if (row >= 2 * L.n_ff) return;
             const bool is_up = row >= L.n_ff;
             const int r = is_up ? row - (int) L.n_ff : row;
-            const size_t w_off = (is_up ? L.up_off : 0) + (size_t) r * L.gu_row;
+            const size_t w_off = (size_t) r * L.gu_row;
             float* dst = is_up ? up : gate;
             for (int g = blockIdx.y; g < ng; g += gridDim.y) {
-                const uint8_t* wr = (const uint8_t*) grp_ptr[g] + w_off;
+                const uint8_t* wr = expert_gu(grp_ptr, g, is_up, L.up_off) + w_off;
                 // NVFP4: the expert's s_gate / s_up on the FP32 output, as native_gu_kernel (1 otherwise: exact)
-                const float sc = L.tail_off ? ((const float*) (grp_ptr[g] + L.tail_off))[is_up ? 1 : 0] : 1.0f;
+                const float sc = expert_scale(grp_ptr, g, L.tail_off, is_up ? 1 : 0);
                 const int e0 = grp_start[g], e1 = grp_start[g + 1];
                 for (int e = e0; e < e1; e += GRP_NC) {
                     const int n = min(GRP_NC, e1 - e);
@@ -1636,12 +1657,11 @@ __global__ void __launch_bounds__(256) native_gu_multi_kernel(const unsigned lon
     if (row >= 2 * L.n_ff) return;
     const bool is_up = row >= L.n_ff;
     const int r = is_up ? row - (int) L.n_ff : row;
-    const size_t w_off = (is_up ? L.up_off : 0) + (size_t) r * L.gu_row;
+    const size_t w_off = (size_t) r * L.gu_row;
     float* dst = is_up ? up : gate;
     for (int g = blockIdx.y; g < ng; g += gridDim.y) {   // the group stride, as native_gu_kernel
-        const uint8_t* wr = (const uint8_t*) grp_ptr[g] + w_off;
-                // NVFP4: the expert's s_gate / s_up on the FP32 output, as native_gu_kernel (1 otherwise: exact)
-                const float sc = L.tail_off ? ((const float*) (grp_ptr[g] + L.tail_off))[is_up ? 1 : 0] : 1.0f;
+        const uint8_t* wr = expert_gu(grp_ptr, g, is_up, L.up_off) + w_off;
+        const float sc = expert_scale(grp_ptr, g, L.tail_off, is_up ? 1 : 0);
         const int e0 = grp_start[g], e1 = grp_start[g + 1];
         for (int e = e0; e < e1; e += GRP_NC) {
             const int n = min(GRP_NC, e1 - e);
@@ -1676,9 +1696,9 @@ __global__ void __launch_bounds__(256) native_gu_multi_kernel(const unsigned lon
 constexpr int kOwner8Threads = GU_ROWS * 32;
 constexpr int kOwner8Width = 2048, kOwner8Ff = 512;
 
-template<int TG>
+template<int TG, typename WeightPtr>
 __global__ void __launch_bounds__(kOwner8Threads) native_gu_w2_owner8_kernel(
-        const unsigned long long* __restrict__ grp_ptr, const int32_t* __restrict__ grp_start,
+        const WeightPtr* __restrict__ grp_ptr, const int32_t* __restrict__ grp_start,
         const int32_t* __restrict__ n_groups, const int32_t* __restrict__ ent_tok,
         const block_q8_1* __restrict__ xq, NativeExpertLayout L, float* __restrict__ gate, float* __restrict__ up) {
     static_assert(kSplit<TG> && !kStageIqGrid<TG>);
@@ -1690,8 +1710,7 @@ __global__ void __launch_bounds__(kOwner8Threads) native_gu_w2_owner8_kernel(
     const int row = blockIdx.x * GU_ROWS + (threadIdx.x >> 5);
     const bool is_up = row >= kOwner8Ff;
     const int r = row % kOwner8Ff;
-    const size_t offset = (is_up ? L.up_off : 0) + (size_t) r * L.gu_row;
-    const uint8_t* weight = (const uint8_t*) grp_ptr[group] + offset;
+    const uint8_t* weight = expert_gu(grp_ptr, group, is_up, L.up_off) + (size_t) r * L.gu_row;
     float* dst = is_up ? up : gate;
     constexpr int xb = kOwner8Width / 32, nb = kOwner8Width / Fmt<TG>::qk;
     if (end - begin == 2) {
@@ -1711,11 +1730,13 @@ __global__ void __launch_bounds__(kOwner8Threads) native_gu_w2_owner8_kernel(
     }
 }
 
-template<int TG>
+template<int TG, typename WeightPtr = unsigned long long>
 bool owner8_keeps_occupancy() {
     int stock = 0, owner8 = 0;
-    const auto ref = reinterpret_cast<const void*>(native_gu_multi_kernel<TG, false, true>);
-    const auto opt = reinterpret_cast<const void*>(native_gu_w2_owner8_kernel<TG>);
+    // Compare with the actual fallback for this backing: packed enables SUB16, direct roles do not.
+    constexpr bool sub16 = std::is_same_v<WeightPtr, unsigned long long>;
+    const auto ref = reinterpret_cast<const void*>(native_gu_multi_kernel<TG, false, sub16, WeightPtr>);
+    const auto opt = reinterpret_cast<const void*>(native_gu_w2_owner8_kernel<TG, WeightPtr>);
     if (hipOccupancyMaxActiveBlocksPerMultiprocessor(&stock, ref, kOwner8Threads, 0) != hipSuccess ||
         hipOccupancyMaxActiveBlocksPerMultiprocessor(&owner8, opt, kOwner8Threads, 0) != hipSuccess) {
         (void) hipGetLastError();
@@ -1724,12 +1745,26 @@ bool owner8_keeps_occupancy() {
     return stock > 0 && owner8 >= stock;
 }
 
-template<int TG>
-bool launch_owner8(dim3 grid, cudaStream_t stream, const NativeExpertLayout& L, const unsigned long long* grp_ptr,
+template<int TG, typename WeightPtr>
+bool launch_owner8(dim3 grid, cudaStream_t stream, const NativeExpertLayout& L, const WeightPtr* grp_ptr,
                    const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok,
                    const block_q8_1* xq, float* gate, float* up) {
-    native_gu_w2_owner8_kernel<TG><<<grid, kOwner8Threads, 0, stream>>>(grp_ptr, grp_start, n_groups, ent_tok, xq, L, gate, up);
+    native_gu_w2_owner8_kernel<TG, WeightPtr><<<grid, kOwner8Threads, 0, stream>>>(
+        grp_ptr, grp_start, n_groups, ent_tok, xq, L, gate, up);
     return true;
+}
+
+template<typename WeightPtr>
+bool launch_qwen4_owner8(dim3 grid, cudaStream_t stream, const NativeExpertLayout& L, const WeightPtr* grp_ptr,
+                         const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok,
+                         const block_q8_1* xq, float* gate, float* up) {
+    if (L.gu_type == 18 && L.d_type == 21)
+        return launch_owner8<18>(grid, stream, L, grp_ptr, grp_start, n_groups, ent_tok, xq, gate, up);
+    if (L.gu_type == 21 && L.d_type == 23)
+        return launch_owner8<21>(grid, stream, L, grp_ptr, grp_start, n_groups, ent_tok, xq, gate, up);
+    if (L.gu_type == 23 && L.d_type == 12)
+        return launch_owner8<23>(grid, stream, L, grp_ptr, grp_start, n_groups, ent_tok, xq, gate, up);
+    return false;
 }
 #endif
 
@@ -1741,8 +1776,8 @@ __global__ void swiglu_entries_kernel(const float* __restrict__ gate, const floa
     h[i] = (g / (1.0f + __expf(-g))) * up[i];
 }
 
-template<int TD>
-__global__ void __launch_bounds__(256) native_down_kernel(const unsigned long long* __restrict__ grp_ptr,
+template<int TD, typename WeightPtr = unsigned long long>
+__global__ void __launch_bounds__(256) native_down_kernel(const WeightPtr* __restrict__ grp_ptr,
                                                           const int32_t* __restrict__ grp_start,
                                                           const int32_t* __restrict__ n_groups,
                                                           const int32_t* __restrict__ ent_dst,
@@ -1751,13 +1786,12 @@ __global__ void __launch_bounds__(256) native_down_kernel(const unsigned long lo
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
     const int r = blockIdx.x * 8 + warp;
     if (r >= L.n_embd) return;
-    const size_t off = L.down_off + (size_t) r * L.d_row;
+    const size_t off = (size_t) r * L.d_row;
     const int nb = (int) (L.n_ff / Fmt<TD>::qk), hb = (int) (L.n_ff / 32);
     const int ng = *n_groups;
     for (int g = blockIdx.y; g < ng; g += gridDim.y) {   // as native_gu_kernel
-        const uint8_t* blob = (const uint8_t*) grp_ptr[g];
-        const uint8_t* wr = blob + off;
-        const float sd = L.tail_off ? ((const float*) (blob + L.tail_off))[2] : 1.0f;   // NVFP4: s_down
+        const uint8_t* wr = expert_down(grp_ptr, g, L.down_off) + off;
+        const float sd = expert_scale(grp_ptr, g, L.tail_off, 2);
         const int e0 = grp_start[g], e1 = grp_start[g + 1];
         for (int e = e0; e < e1; ++e) {
             const float s = row_dot<TD>(wr, hq + (size_t) e * hb, nb, lane);
@@ -1938,8 +1972,8 @@ __global__ void __launch_bounds__(256) native_down_multi_kernel(const unsigned l
 // row (16 rows per 256-thread block). Per row and entry the arithmetic is row_dot_multi's: lane t does call t into a
 // zero sum, the full warp's first XOR step (which added the idle half's zeros) becomes `+= 0.0f`, then the same
 // 8/4/2/1 steps (which stay inside a half). STRATA_DOWN_HALF=0 keeps the full-warp rows.
-template<int TD>
-__global__ void __launch_bounds__(256) native_down_half_kernel(const unsigned long long* __restrict__ grp_ptr,
+template<int TD, typename WeightPtr = unsigned long long>
+__global__ void __launch_bounds__(256) native_down_half_kernel(const WeightPtr* __restrict__ grp_ptr,
                                                                const int32_t* __restrict__ grp_start,
                                                                const int32_t* __restrict__ n_groups,
                                                                const int32_t* __restrict__ ent_dst,
@@ -1952,12 +1986,12 @@ __global__ void __launch_bounds__(256) native_down_half_kernel(const unsigned lo
     const int lane = threadIdx.x & 31, t = lane & 15;
     const int r = blockIdx.x * 16 + (threadIdx.x >> 5) * 2 + (lane >> 4);
     const bool valid_r = r < L.n_embd;
-    const size_t w_off = L.down_off + (size_t) (valid_r ? r : 0) * L.d_row;
+    const size_t w_off = (size_t) (valid_r ? r : 0) * L.d_row;
     const int hb = (int) (L.n_ff / 32);
     const int kbx = t / F::ipb, iqs = F::step * (t % F::ipb);
     for (int g = blockIdx.y; g < ng; g += gridDim.y) {
-        const uint8_t* wr = (const uint8_t*) grp_ptr[g] + w_off;
-        const float sd = L.tail_off ? ((const float*) (grp_ptr[g] + L.tail_off))[2] : 1.0f;
+        const uint8_t* wr = expert_down(grp_ptr, g, L.down_off) + w_off;
+        const float sd = expert_scale(grp_ptr, g, L.tail_off, 2);
         const int e0 = grp_start[g], e1 = grp_start[g + 1];
         const typename S::W w = S::load(wr, kbx, iqs);
         for (int e = e0; e < e1; e += GRP_NC) {
@@ -4764,7 +4798,7 @@ bool native_expert_expdec_takes(const NativeExpertLayout& L, bool& gu, bool& dow
 }
 
 #if defined(STRATA_USE_HIP)
-bool native_expert_w2_owner8_enabled() {
+bool native_expert_w2_owner8_enabled([[maybe_unused]] bool direct_roles) {
 #if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     const char* flag = std::getenv("STRATA_RDNA3_IQ_W2_OWNER8");
     if (!flag || flag[0] != '1' || flag[1] != '\0') return false;
@@ -4775,7 +4809,14 @@ bool native_expert_w2_owner8_enabled() {
         return false;
     }
     // The benefit is measured only on the 780M. Keep the stock kernel if a compiler lowers block residency.
-    return (gfx_arch_is(p.gcnArchName, "gfx1103") || gfx_arch_is_rdna2(p.gcnArchName)) && p.warpSize == 32 &&
+    const bool phoenix = gfx_arch_is(p.gcnArchName, "gfx1103");
+    if (p.warpSize != 32 || (!phoenix && !gfx_arch_is_rdna2(p.gcnArchName))) return false;
+#if defined(__linux__)
+    if (direct_roles)
+        return phoenix && owner8_keeps_occupancy<18, NativeExpertRoles>() && owner8_keeps_occupancy<21, NativeExpertRoles>() &&
+               owner8_keeps_occupancy<23, NativeExpertRoles>();
+#endif
+    return !direct_roles &&
            owner8_keeps_occupancy<18>() && owner8_keeps_occupancy<21>() && owner8_keeps_occupancy<23>();
 #else
     return false;
@@ -4889,12 +4930,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
 #if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     if (w2_owner8 && !v1 && !g_old_kernels && !g_expdec && grid_groups == 0 && cap_groups == 16 && cap_entries == 16 &&
         L.n_embd == kOwner8Width && L.n_ff == kOwner8Ff && L.tail_off == 0) {
-        if (L.gu_type == 18 && L.d_type == 21)
-            owner8_used = launch_owner8<18>(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
-        else if (L.gu_type == 21 && L.d_type == 23)
-            owner8_used = launch_owner8<21>(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
-        else if (L.gu_type == 23 && L.d_type == 12)
-            owner8_used = launch_owner8<23>(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
+        owner8_used = launch_qwen4_owner8(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
     }
 #endif
 #if STRATA_EXP_LAYOUTS
@@ -5009,6 +5045,54 @@ void native_expert_grouped_w2_owner8(const NativeExpertLayout& L, const unsigned
     constexpr int capacity = 2 * 8;
     native_expert_grouped_impl(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, capacity, capacity, x_q8_1,
                                scratch, out, stream, 0, true);
+}
+#endif
+
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+bool qwen4_expert_roles_supported(const NativeExpertLayout& L) noexcept {
+    static const bool stock_half = [] {
+        const char* v = std::getenv("STRATA_DOWN_HALF");
+        return v == nullptr || std::atoi(v) != 0;
+    }();
+    return L.n_embd == 2048 && L.n_ff == 512 && L.tail_off == 0 && !g_old_kernels && !g_grouped_v1 && !g_expdec &&
+           g_exp_phase == 0 && stock_half &&
+           ((L.gu_type == 18 && L.d_type == 21) || (L.gu_type == 21 && L.d_type == 23) ||
+            (L.gu_type == 23 && L.d_type == 12));
+}
+
+void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertRoles* roles, const int32_t* grp_start,
+                               const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap,
+                               const void* x_q8_1, void* scratch, float* out, void* stream, [[maybe_unused]] bool w2_owner8) {
+    const auto s = (cudaStream_t) stream;
+    const int64_t nh = cap * L.n_ff;
+    const size_t fa = ((size_t) nh * sizeof(float) + 255) & ~(size_t) 255;
+    auto* gate = (float*) scratch;
+    auto* up = (float*) ((uint8_t*) scratch + fa);
+    auto* hq = (block_q8_1*) ((uint8_t*) scratch + 3 * fa);
+    const auto* X = (const block_q8_1*) x_q8_1;
+    const dim3 gu((unsigned) (2 * L.n_ff / GU_ROWS), (unsigned) cap);
+    const dim3 half_down((unsigned) (L.n_embd / 16), (unsigned) cap);
+
+    bool owner8_used = false;
+#if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+    if (w2_owner8 && cap == 16 && qwen4_expert_roles_supported(L))
+        owner8_used = launch_qwen4_owner8(gu, s, L, roles, grp_start, n_groups, ent_tok, X, gate, up);
+#endif
+    // Stock role kernels: 2048 skips the 2560 subwarp branch.
+    if (!owner8_used) switch (L.gu_type) {
+        case 18: native_gu_multi_kernel<18, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
+        case 21: native_gu_multi_kernel<21, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
+        case 23: native_gu_multi_kernel<23, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
+        default: std::abort();
+    }
+    swiglu_q8_1_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, grp_start, n_groups, (int) L.n_ff, hq);
+    switch (L.d_type) {
+        case 21: native_down_half_kernel<21><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+        case 23: native_down_half_kernel<23><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+        case 12: native_down_kernel<12><<<dim3((unsigned) (L.n_embd / 8), (unsigned) cap), 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+        default: std::abort();
+    }
+    check("qwen4_expert_grouped_roles");
 }
 #endif
 

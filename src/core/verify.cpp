@@ -470,14 +470,17 @@ bool native_of(const WeightRef* w, const std::string& name, std::string& err) {
 }  // namespace
 
 namespace {
+std::mutex g_verify_watchdog_mu;    // protect watchdog readers from destruction after the streams drain
 std::atomic<const Verifier*> g_diag_verifier{nullptr};
 void diag_active_verifier(std::FILE* f) {
+    std::lock_guard<std::mutex> lock(g_verify_watchdog_mu);
     if (const Verifier* v = g_diag_verifier.load()) v->diag(f);
 }
 // #267: every live verifier (a layer split has one per stage), for the release before the engine ends
 constexpr int kLiveMax = 16;
 std::atomic<Verifier*> g_live[kLiveMax];
 void release_live_verifiers(std::FILE* f) {
+    std::lock_guard<std::mutex> lock(g_verify_watchdog_mu);
     for (auto& slot : g_live)
         if (Verifier* v = slot.load()) {
             const Clock::time_point t0 = Clock::now();
@@ -630,14 +633,29 @@ Verifier::~Verifier() {
     strata::metal_engine::window_destroy(metal_);
     metal_ = nullptr;
 #endif
-    const Verifier* self = this;
-    g_diag_verifier.compare_exchange_strong(self, nullptr);
-    for (auto& slot : g_live) {
-        Verifier* me = this;
-        slot.compare_exchange_strong(me, nullptr);
-    }
+    // Keep the handshake words visible to the watchdog until the streams have drained.
     if (cs_) cudaStreamSynchronize(cs_);
     if (sh_cs_) cudaStreamSynchronize(sh_cs_);
+    if (copy_) cudaStreamSynchronize(copy_);
+    {
+        std::lock_guard<std::mutex> lock(g_verify_watchdog_mu);
+        const Verifier* self = this;
+        g_diag_verifier.compare_exchange_strong(self, nullptr);
+        for (auto& slot : g_live) {
+            Verifier* me = this;
+            slot.compare_exchange_strong(me, nullptr);
+        }
+    }
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    if (role_coverage_) {
+        strata::kernels::GgufRoleCoverage coverage;
+        if (cudaMemcpy(&coverage, role_coverage_, sizeof(coverage), cudaMemcpyDeviceToHost) == cudaSuccess)
+            std::fprintf(stderr, "strata verify: GGUF GPU coverage visits=%llu mapped_entries=%llu exact_values=%llu\n",
+                         (unsigned long long) coverage.visits, (unsigned long long) coverage.mapped_entries,
+                         (unsigned long long) coverage.compared_values);
+        else std::fprintf(stderr, "strata verify: GGUF GPU coverage could not be collected\n");
+    }
+#endif
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
@@ -649,6 +667,9 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    if (role_coverage_) cudaFree(role_coverage_);
+#endif
     if (arena_b_) cudaFree(arena_b_);
     if (h_commitb_) cudaFreeHost(h_commitb_);
     if (qcnt_) cudaFree(qcnt_);
@@ -656,7 +677,7 @@ Verifier::~Verifier() {
     if (logit_bias_device_) cudaFree(logit_bias_device_);
     if (cs_ && cs_ != ext_stream_) cudaStreamDestroy(cs_);   // set_stream: the stage's stream, shared, not ours
     if (sh_cs_) cudaStreamDestroy(sh_cs_);
-    if (copy_) { cudaStreamSynchronize(copy_); cudaStreamDestroy(copy_); }
+    if (copy_) cudaStreamDestroy(copy_);
     if (side_) cudaStreamDestroy(side_);
     if (side2_) cudaStreamDestroy(side2_);
     for (cudaEvent_t e : {mfork_, mjoin_, pfork_, pjoin_})
@@ -673,6 +694,8 @@ Verifier::~Verifier() {
     for (cudaEvent_t e : df_join_)
         if (e) cudaEventDestroy(e);
     if (arena_) cudaFree(arena_);
+    if (slot_off_d_) cudaFree(slot_off_d_);
+    if (skip_) cudaFree(skip_);
     if (hcount_d_) cudaFree(hcount_d_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_w_, h_seq_, h_flag_, h_ymiss_,
                      h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
@@ -1046,6 +1069,34 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     return true;
 }
 
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+bool Verifier::enable_gguf_gpu_roles(const strata::kernels::NativeExpertRoles* roles, bool validate, std::string& err) {
+    using namespace strata::kernels;
+    if (!roles || !cs_ || gguf_roles_ || max_t_ != 2 || lb_ != 0 || le_ != g_->n_layers || ss_->k != 8 ||
+        max_t_ * ss_->k > kStagingBlobs || always_publish_ || remote_opt_ || bal_) {
+        err = "verify: direct GGUF roles require a single W2 stage with no expert peer or PCIe balance";
+        return false;
+    }
+    GgufRoleCoverage* coverage = nullptr;
+    const size_t bytes = sizeof(*coverage) + 2 * max_t_ * ss_->k * sizeof(NativeExpertRoles);
+    if (cudaMalloc((void**) &coverage, bytes) != cudaSuccess ||
+        cudaMemsetAsync(coverage, 0, sizeof(*coverage), cs_) != cudaSuccess || cudaStreamSynchronize(cs_) != cudaSuccess) {
+        if (coverage) (void) cudaFree(coverage);
+        (void) cudaGetLastError();
+        err = "verify: could not allocate or initialize the direct GGUF role workspace";
+        return false;
+    }
+    role_coverage_ = coverage;
+    group_roles_ = reinterpret_cast<NativeExpertRoles*>(coverage + 1);
+    w2_role_owner8_ = w2_owner8_ && strata::kernels::native_expert_w2_owner8_enabled(true);
+    if (w2_role_owner8_) std::fprintf(stderr, "strata verify: direct GGUF W2 owner8 gate/up enabled on gfx1103\n");
+    gguf_roles_ = roles;
+    validate_gguf_roles_ = validate;
+    all_resident_ = true;
+    return true;
+}
+#endif
+
 bool Verifier::set_no_pcie(bool on) {
     if (on && (m_bal_ != nullptr || bal_ != nullptr || remote_opt_ != nullptr)) return false;
     no_pcie_ = on;
@@ -1082,7 +1133,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const int G = (split_ && T >= 2 && !batch_rec_) ? 2 : 1;   // a batch window is one group
     // Pipelined windows must wait for the host verdict/snapshot fence before mutating state.
-    const bool self_commit = T == 1 && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit();   // see Verifier::commit
+    const bool direct_roles = gguf_gpu_roles_active();
+    const bool self_commit = T == 1 && !direct_roles && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit();
     static const bool dec_batch = [] { const char* v = std::getenv("STRATA_DEC_BATCH"); return v == nullptr || std::atoi(v) != 0; }();
     // fork 34a35db: the GDN gates and the QSA indexer beside the projections (STRATA_SIDE_MIXER=1; 0 / unset = in line)
     const int side_mixer_mode = g_side_mixer();
@@ -1989,6 +2041,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             } catch (const std::exception& e) { err = "verify route-resident: " + std::string(e.what()); return false; }
         }
         if (ar_on()) {
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+            if (direct_roles)
+                qwen4_role_plan(ids_ + tb * K, (int) (n * K), (int) K, (int) NE, gguf_roles_ + l * NE,
+                                group_roles_ + (size_t) grp * MT * K, plan_ + (size_t) grp * (plan_i32_ + 16),
+                                MT * K, cs, m_plan_err_, role_coverage_);
+            else
+#endif
             resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
                           hits_.cache_base, slot_off_d_, (long long) hits_.blob,
                           plan_ + (size_t) grp * (size_t) (plan_i32_ + 16), (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
@@ -2080,7 +2139,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         const int32_t* p_dst = p_start + capx + 1;
         const int32_t* p_tok = p_dst + capx;
         const int64_t ptr_off = ((4 + (capx + 1) + 2 * capx) + 1) & ~1ll;
-        const unsigned long long* p_ptr = (const unsigned long long*) (pl + ptr_off);
+        auto* p_ptr = (unsigned long long*) (pl + ptr_off);
         const unsigned long long* p_ptr2 = p_ptr + capx;
         const int32_t* p_start2 = pl + ptr_off + 4 * capx;
         float* hit_out = hit_out_ + (size_t) tb * K * N;
@@ -2096,7 +2155,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 const void* xq = nat_xq_ + (size_t) tb * (N / 32) * 36;
 #if defined(STRATA_USE_HIP)
                 // Only the resident leg of an actual two-row window. The staged/mapped leg may stride its groups.
-                if (w2_owner8_ && dec_batch && !batch_rec_ && T == 2 && n == 2 && K == 8 && gy == 0)
+                if (w2_owner8_ && dec_batch && !batch_rec_ && T == 2 && n == 2 && K == 8 && gy == 0 && !direct_roles)
                     native_expert_grouped_w2_owner8(L, gp, gs, gn, p_dst, p_tok, xq, hit_scratch_, dst_buf, cs);
                 else
 #endif
@@ -2109,6 +2168,22 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+            if (direct_roles) {
+                const auto& f = lay.fmt[(size_t) l];
+                const auto layout = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                const auto* roles = group_roles_ + (size_t) grp * MT * K;
+                qwen4_expert_grouped_roles(layout, roles, p_start, p_counts, p_dst, p_tok, cap,
+                                          nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, parts_out, cs,
+                                          w2_role_owner8_ && dec_batch && !batch_rec_ && T == 2 && n == 2 && K == 8);
+                if (validate_gguf_roles_) {
+                    // This graph has no cache uploads; reuse the existing W2 staging for the packed oracle.
+                    qwen4_stage_roles(layout, roles, p_counts, (int) cap, staging_, p_ptr, cs);
+                    grouped(p_ptr, p_start, p_counts, 0, hit_out);
+                    qwen4_check_role_outputs(parts_out, hit_out, (int) cap, (int) N, p_counts, m_plan_err_, role_coverage_, cs);
+                }
+            } else
+#endif
             grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
         } else {
@@ -2374,7 +2449,7 @@ std::string Verifier::profile_report() {
 // (the host table is the one the device copy was uploaded from; a loan, a VRAM shrink or a swap in flight has
 // marked some -1).  Not: the doorbell graph, which asks the pool for what the device does not hold.
 void Verifier::refresh_ar() {
-    if (!all_resident_ || h_res_ == nullptr || g_ == nullptr) return;
+    if (gguf_roles_ || !all_resident_ || h_res_ == nullptr || g_ == nullptr) return;
     const int64_t ne = g_->n_expert;
     const int32_t* r = h_res_ + lb_ * ne;
     const int64_t n = (le_ < 0 ? g_->n_layers : le_) * ne - lb_ * ne;
@@ -2387,6 +2462,22 @@ void Verifier::refresh_ar() {
                      off ? "have experts out of VRAM (a prompt loan, a shrink or a swap): the doorbell graph runs the windows"
                          : "are 100% VRAM resident again: the zero-doorbell graph");
     }
+}
+
+bool Verifier::check_device_expert_plan(std::string& err) const {
+    if (!ar_on()) return true;
+    const auto code = h_plan_err_ ? *(volatile uint32_t*) h_plan_err_ : 0;
+    if (gguf_gpu_roles_active()) {
+        if (*(volatile uint32_t*) h_seq_ != 0) err = "verify: the direct GGUF graph rang a CPU doorbell";
+        else if (code == 2) err = "verify: direct and packed GPU expert rows are not bit-identical";
+        else if (code != 0) err = "verify: the direct GGUF plan has a missing or invalid role";
+        else return true;
+        return false;
+    }
+    if (code == 0) return true;
+    *(volatile uint32_t*) h_plan_err_ = 0;
+    err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+    return false;
 }
 
 bool Verifier::prepare_gdn_saved_w2() {
@@ -2422,7 +2513,8 @@ bool Verifier::capture(int T, std::string& err, bool regular) {
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess)
-            std::fprintf(stderr, "strata verify: capturing the %d-token window (%zu MiB of VRAM free)\n", T, free_b >> 20);
+            std::fprintf(stderr, "strata verify: capturing the %d-token window%s (%zu MiB of VRAM free)\n", T,
+                         gguf_roles_ ? (ar_off_ ? " with CPU/VRAM fallback" : " with direct GGUF roles") : "", free_b >> 20);
         else
             (void) cudaGetLastError();
     }
@@ -2933,17 +3025,29 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     const int gtb[2] = {0, (T + 1) / 2}, gte[2] = {G == 2 ? (T + 1) / 2 : T, T};
     const int64_t steps = (le_ - lb_) * G;
     const bool test_stall = g_test_stall > 0 && windows + 1 == g_test_stall;   // #267 test hook (off: false)
-    if (ar_on() && !test_stall) {
-        if (do_ple) {
-            const Clock::time_point tp = Clock::now();
-            if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
-            std::atomic_thread_fence(std::memory_order_seq_cst);
-            _mm_sfence();
-            *flag = 1;
-            ms_host += ms_since(tp);
-        } else {
-            *flag = 1;
+    bool ple_failed = false;
+    std::string ple_error;
+    auto gather_ple = [&] {
+        const Clock::time_point tp = Clock::now();
+        try {
+            ple_failed = !ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, ple_error);
+        } catch (const std::exception&) {
+            ple_failed = true;
         }
+        // The graph is already live. Supply initialized rows and keep serving the normal handshake until it
+        // drains. Raising every flag on the CPU path could send a later layer into a stale expert plan.
+        if (ple_failed) std::fill_n(h_ple_, (size_t) T * g.n_embd, 0.0f);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        _mm_sfence();
+        ms_host += ms_since(tp);
+    };
+    auto report_ple_failure = [&] {
+        if (ple_failed) err = "verify: PLE batch failed" + (ple_error.empty() ? std::string() : ": " + ple_error);
+        return ple_failed;
+    };
+    if (ar_on() && !test_stall) {
+        if (do_ple) gather_ple();
+        *flag = 1;
     } else
     for (int64_t k = 0; k < steps; ++k) {
         const int64_t l = lb_ + k / G;
@@ -3032,13 +3136,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // By collecting PLE here at k == 0 (after publishing flagA/flagB for Layer 0 so the GPU can run
         // Layer 0's VRAM experts, and before raising *flag = 1), the NVMe PLE reads overlap with both
         // MtpDrafter::draft and Layer 0's attention + router + expert execution!
-        if (k == 0 && do_ple) {
-            const Clock::time_point tp = Clock::now();
-            if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
-            std::atomic_thread_fence(std::memory_order_seq_cst);
-            _mm_sfence();
-            ms_host += ms_since(tp);
-        }
+        if (k == 0 && do_ple) gather_ple();
         if (!(test_stall && k + 1 == steps)) *flag = want;
         if (h_bal_ != nullptr) bal_p_[(size_t) ((k / G) * 2 + grp)] = ms_since(b);
         ms_wait += std::chrono::duration<double, std::milli>(b - a).count();
@@ -3060,12 +3158,9 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         }
         if (!ok) return false;
         if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
+        if (report_ple_failure()) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
-        if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
-            *(volatile uint32_t*) h_plan_err_ = 0;
-            err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
-            return false;
-        }
+        if (!check_device_expert_plan(err)) return false;
         commit_pending_ = false;
         if (prof_on_ && G == 1) collect_profile();
         return true;
@@ -3088,17 +3183,14 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
-    if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
-        *(volatile uint32_t*) h_plan_err_ = 0;
-        err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
-        return false;
-    }
+    if (!check_device_expert_plan(err)) return false;
     commit_pending_ = false;
     progress_at("verify window: waiting for the expert copies", (int64_t) T);
     if (copy_used_) {
         cudaStreamSynchronize(copy_);   // no host function of this window may raise flag B in the next one
         copy_used_ = false;
     }
+    if (report_ple_failure()) return false;
     if (h_bal_ != nullptr && !all_resident_ && !bal_paused_) pcie_balance_window(steps, G);
     if (prof_on_ && G == 1) collect_profile();   // the window's GPU stage stamps
     // ---- a sampled or penalized request: the head's sampling again, host-side so its parameters are this call's
@@ -3337,7 +3429,7 @@ bool Verifier::commit(int n_keep, std::string& err) {
     h_commit_[0] = n_keep;
     h_commit_[1] = n_keep - 1;
     for (int t = 0; t < max_t_; ++t) h_commit_[2 + t] = t < n_keep ? (int32_t) (last_pos0_ + t) : -1;
-    if (last_t_ == 1 && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit()) {
+    if (last_t_ == 1 && !gguf_gpu_roles_active() && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit()) {
         // a one-token window has advanced the state itself (record_window): no commit graph
     } else {
         std::atomic_thread_fence(std::memory_order_seq_cst);

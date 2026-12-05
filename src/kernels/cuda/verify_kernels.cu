@@ -3,6 +3,7 @@
 // The per-token arithmetic of every kernel here is transcribed from its single-token original (fused_gdn.cu,
 // elementwise.cu) with the same operation order, so a verify window reproduces plain decode bit for bit.
 #include "strata/kernels/verify_kernels.hpp"
+#include "strata/kernels/iq_kernels.hpp"
 #include "strata/core/geometry.hpp"
 #include "strata/core/emulate.hpp"
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
@@ -845,6 +846,23 @@ void gather_rows(const uint8_t* src, int64_t row_bytes, const int32_t* ids, int6
     check("gather_rows");
 }
 
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+namespace {
+__global__ void gather_rows_kernel(const NativeExpertRoles* src, int role, size_t row_words, uint4* dst) {
+    const auto& triple = src[blockIdx.y];
+    const auto* row = reinterpret_cast<const uint4*>(role == 0 ? triple.gate : role == 1 ? triple.up : triple.down);
+    auto* out = dst + (size_t) blockIdx.y * row_words;
+    for (size_t word = blockIdx.x * blockDim.x + threadIdx.x; word < row_words; word += gridDim.x * blockDim.x)
+        out[word] = row[word];
+}
+}  // namespace
+
+void gather_rows(const NativeExpertRoles* src, int role, int64_t row_bytes, int n, uint8_t* dst, void* stream) {
+    gather_rows_kernel<<<dim3(64, (unsigned) n), 256, 0, (cudaStream_t) stream>>>(
+        src, role, (size_t) row_bytes / sizeof(uint4), reinterpret_cast<uint4*>(dst));
+}
+#endif
+
 void map_ids(int32_t* ids, const int32_t* table, int n, void* stream) {
     map_ids_kernel<<<1, 64, 0, (cudaStream_t) stream>>>(ids, table, n);
     check("map_ids");
@@ -1375,10 +1393,13 @@ static_assert(kVerifyMaxT * 10 <= kResidentPlanMax, "resident_plan: one thread p
 // the parallel scan keeps one partial sum per warp in s_wsum[4] and packs (entries << 16 | groups) in an int
 static_assert(kResidentPlanMax <= 128 && kResidentPlanMax % 32 == 0, "resident_plan: at most 4 warps");
 static_assert(kResidentPlanMax < 32768, "resident_plan: the packed entry count must stay below 2^15");
+template<bool DirectRoles = false>
 __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const int32_t* __restrict__ ids, int n, int k, const int32_t* __restrict__ res,
                                      int n_expert, const uint8_t* cache_base, const unsigned long long* slot_off,
                                      long long blob, int32_t* __restrict__ pl, long long capx, uint32_t* skip,
-                                     uint32_t ring, volatile uint32_t* plan_err) {
+                                     uint32_t ring, volatile uint32_t* plan_err,
+                                     const NativeExpertRoles* file_roles = nullptr, NativeExpertRoles* group_roles = nullptr,
+                                     GgufRoleCoverage* coverage = nullptr) {
     __shared__ int32_t s_ids[kResidentPlanMax];
     __shared__ int32_t s_excl[kResidentPlanMax];
     __shared__ int32_t s_wsum[4];
@@ -1392,8 +1413,13 @@ __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const i
     if (tid < n) {
         eid = ids[tid];
         s_ids[tid] = eid;
-        slot = (eid >= 0 && eid < n_expert) ? res[eid] : -1;
-        if (slot < 0) atomicOr(&s_bad, 1);
+        const bool valid = eid >= 0 && eid < n_expert;
+        if constexpr (DirectRoles) {
+            if (!valid || !file_roles[eid].gate || !file_roles[eid].up || !file_roles[eid].down) atomicOr(&s_bad, 1);
+        } else {
+            slot = valid ? res[eid] : -1;
+            if (slot < 0) atomicOr(&s_bad, 1);
+        }
     }
     __syncthreads();
     if (s_bad) {
@@ -1417,7 +1443,7 @@ __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const i
             }
         }
     }
-    const bool is_first = (tid < n && first_j == tid && slot >= 0);
+    const bool is_first = tid < n && first_j == tid && (DirectRoles || slot >= 0);
     const int my_cnt = is_first ? count_same : 0;
     const int my_pack = (my_cnt << 16) | (is_first ? 1 : 0);
     const int lane = tid & 31;
@@ -1450,7 +1476,11 @@ __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const i
         }
         const int grp_idx = tot & 0xffff;
         const int ent_start = tot >> 16;
-        ptr[grp_idx] = (unsigned long long) (cache_base + (slot_off ? (size_t) slot_off[slot] : (size_t) slot * (size_t) blob));
+        if constexpr (DirectRoles) {
+            group_roles[grp_idx] = file_roles[eid];
+        } else {
+            ptr[grp_idx] = (unsigned long long) (cache_base + (slot_off ? (size_t) slot_off[slot] : (size_t) slot * (size_t) blob));
+        }
         start[grp_idx] = ent_start;
     }
     if (tid < n) {
@@ -1471,6 +1501,12 @@ __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const i
         counts[0] = groups;
         counts[1] = n;
         counts[2] = 0;
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+        if constexpr (DirectRoles) {
+            ++coverage->visits;
+            coverage->mapped_entries += n;
+        }
+#endif
         if (skip != nullptr) {
             __threadfence();
             *skip = ring;
@@ -1563,10 +1599,67 @@ __global__ void copy_or_zero_kernel(float4* __restrict__ dst, const volatile flo
 void resident_plan(const int32_t* ids, int n_entries, int k, const int32_t* res_layer, int n_expert,
                    const uint8_t* cache_base, const unsigned long long* slot_off, long long blob, int32_t* plan,
                    long long capx, uint32_t* skip, uint32_t ring, void* stream, uint32_t* plan_err) {
-    resident_plan_kernel<<<1, kResidentPlanMax, 0, (cudaStream_t) stream>>>(ids, n_entries, k, res_layer, n_expert, cache_base, slot_off,
-                                                              blob, plan, capx, skip, ring, plan_err);
+    resident_plan_kernel<><<<1, kResidentPlanMax, 0, (cudaStream_t) stream>>>(ids, n_entries, k, res_layer, n_expert, cache_base, slot_off,
+                                                               blob, plan, capx, skip, ring, plan_err);
     check("resident_plan");
 }
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+void qwen4_role_plan(const int32_t* ids, int n_entries, int k, int n_expert,
+                     const NativeExpertRoles* file_roles, NativeExpertRoles* group_roles, int32_t* plan, long long capx,
+                     void* stream, uint32_t* plan_err, GgufRoleCoverage* coverage) {
+    resident_plan_kernel<true><<<1, kResidentPlanMax, 0, (cudaStream_t) stream>>>(ids, n_entries, k, nullptr, n_expert,
+         nullptr, nullptr, 0, plan, capx, nullptr, 0, plan_err, file_roles, group_roles, coverage);
+    check("qwen4_role_plan");
+}
+
+namespace {
+__global__ void stage_qwen4_roles(const NativeExpertRoles* groups, const int32_t* count, size_t up, size_t down,
+                                 size_t bytes, uint8_t* blobs, unsigned long long* group_blobs) {
+    const int g = blockIdx.y, role = blockIdx.z;
+    if (g >= *count) return;
+    auto* blob = blobs + g * bytes;
+    if (role == 0 && blockIdx.x == 0 && threadIdx.x == 0) group_blobs[g] = (unsigned long long) blob;
+    const auto& group = groups[g];
+    const auto* src = (const uint4*) (role == 0 ? group.gate : role == 1 ? group.up : group.down);
+    auto* dst = (uint4*) (blob + (role == 0 ? 0 : role == 1 ? up : down));
+    const size_t words = (role == 2 ? bytes - down : up) / sizeof(uint4);
+    for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < words; i += gridDim.x * blockDim.x) dst[i] = src[i];
+}
+
+__global__ void check_qwen4_role_outputs(const uint32_t* direct, const uint32_t* ref, int n, const int32_t* count,
+                                        uint32_t* error, GgufRoleCoverage* coverage) {
+    if (*count == 0) return;    // the planner already marked this window invalid
+    __shared__ unsigned bad;
+    if (threadIdx.x == 0) bad = 0;
+    __syncthreads();
+    bool mismatch = false;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) mismatch |= direct[i] != ref[i];
+    if (mismatch) atomicOr(&bad, 1u);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        if (bad) {
+            *static_cast<volatile uint32_t*>(error) = 2;
+            __threadfence_system();
+        } else coverage->compared_values += n;
+    }
+}
+} // namespace
+
+void qwen4_stage_roles(const NativeExpertLayout& layout, const NativeExpertRoles* groups, const int32_t* count,
+                       int cap, uint8_t* blobs, unsigned long long* group_blobs, void* stream) {
+    stage_qwen4_roles<<<dim3(32, cap, 3), 256, 0, (cudaStream_t) stream>>>(groups, count, layout.up_off, layout.down_off,
+        layout.bytes, blobs, group_blobs);
+    check("qwen4_stage_roles");
+}
+
+void qwen4_check_role_outputs(const float* direct, const float* reference, int entries, int width, const int32_t* count,
+                              uint32_t* plan_err, GgufRoleCoverage* coverage, void* stream) {
+    const int n = entries * width;
+    check_qwen4_role_outputs<<<1, 256, 0, (cudaStream_t) stream>>>(
+        (const uint32_t*) direct, (const uint32_t*) reference, n, count, plan_err, coverage);
+    check("qwen4_check_role_outputs");
+}
+#endif
 void wait_flag_ge_or(const uint32_t* flag, uint32_t value, const uint32_t* skip, void* stream) {
     wait_flag_ge_or_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, skip);
     check("wait_flag_ge_or");

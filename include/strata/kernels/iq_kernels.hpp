@@ -84,12 +84,26 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                            int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
                            int64_t grid_groups = 0);
 #if defined(STRATA_USE_HIP)
-/// Opt-in current-device check. Call at verifier initialization, outside graph capture.
-bool native_expert_w2_owner8_enabled();
+/// Opt-in current-device check for the packed or direct-role kernel, outside graph capture.
+bool native_expert_w2_owner8_enabled(bool direct_roles = false);
 /// Resident verifier groups for exactly two top-8 rows. Call only when the device passed the check above.
 void native_expert_grouped_w2_owner8(const NativeExpertLayout& L, const unsigned long long* grp_ptr,
                                     const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_dst,
                                     const int32_t* ent_tok, const void* x_q8_1, void* scratch, float* out, void* stream);
+#endif
+
+/// Direct GGUF reads: each group can have its three roles in separate GPU-visible mappings.
+struct NativeExpertRoles {
+    const uint8_t* gate = nullptr;
+    const uint8_t* up = nullptr;
+    const uint8_t* down = nullptr;
+};
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+bool qwen4_expert_roles_supported(const NativeExpertLayout& layout) noexcept;
+/// Set w2_owner8 only for a W2 verifier whose direct-role occupancy check passed.
+void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertRoles* roles, const int32_t* grp_start,
+                               const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap,
+                               const void* x_q8_1, void* scratch, float* out, void* stream, bool w2_owner8 = false);
 #endif
 /// true: `native_expert_grouped`'s launches before the group stride (STRATA_GROUPED_V1=1 at startup) - a block row
 /// per possible group, SwiGLU and the q8_1 quantization as two kernels over all cap_entries.  Bitwise the same results

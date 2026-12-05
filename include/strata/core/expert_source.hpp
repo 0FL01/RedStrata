@@ -45,11 +45,13 @@
 namespace strata::kernels::cpu {
 struct ExpertLayout;
 }
+namespace strata::kernels { struct NativeExpertRoles; }
 
 namespace strata::core {
 
 class PeerExperts;   // multi-GPU: the second GPU's expert tier (peer_experts.hpp)
 class RemoteExperts;
+class GgufGpuRegistration;
 struct LoadStats;
 
 namespace detail {
@@ -641,7 +643,7 @@ void expert_hit_run(void* user, void* stream, HitPhase phase, const int32_t* ids
 /// token - which is the only way they get debugged before speed matters.
 class FileExpertSource : public ExpertSource {
 public:
-    FileExpertSource() = default;
+    FileExpertSource();
     ~FileExpertSource() override;
     FileExpertSource(const FileExpertSource&) = delete;
     FileExpertSource& operator=(const FileExpertSource&) = delete;
@@ -661,6 +663,15 @@ public:
     void set_gguf(const std::string& native) { gguf_ = native; }
     /// Whether the experts are read from the GGUF shards in place (no experts.bin).
     bool gguf_mode() const { return !role_ptr_.empty(); }
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    /// Pins only the validated expert-role file pages. The returned table lives until close().
+    /// Call once and only with all verifier readers scoped inside this source's lifetime.
+    const strata::kernels::NativeExpertRoles* register_gpu_roles(const std::vector<std::string>& native_shards,
+                                                               size_t max_bytes, std::string& err);
+    /// Roll back startup registration before falling back. No graph may hold the returned role table.
+    void unregister_gpu_roles();
+    bool validate_gpu_roles(const std::vector<std::string>& shards, std::string& err) const;
+#endif
     /// Pin a compact host mirror of experts absent from a fully filled static GPU cache. The mmap remains open
     /// as a fallback for later cache reloads. This is opt-in because the complement may still be a large allocation.
     ///
@@ -924,6 +935,10 @@ private:
     std::vector<Map> maps_;
     std::vector<const uint8_t*> role_ptr_;    ///< 3 x n_layers: gate / up / down of the layer's expert 0
     std::vector<uint64_t> role_bytes_;        ///< 3 x n_layers: bytes per expert of that role
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    std::unique_ptr<GgufGpuRegistration> role_registration_;
+    strata::kernels::NativeExpertRoles* d_roles_ = nullptr;
+#endif
     // the blobs assembled for `blob()`: a small pool of buffers, one per recent (layer, expert).  A buffer is
     // reused only once `kStageAge` layer changes have passed since its blob was last asked for, so a pointer holds
     // through the layer it was asked in and the next ones (the pool computes a layer's misses before the next).

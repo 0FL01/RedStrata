@@ -929,6 +929,7 @@ void usage() {
                  "                       (default) or one per stream (llama.cpp's MTP graph)\n"
                  "  --mtp-q4 all|proj|head  opt-in: the draft layer's projections and/or draft head as 4-bit copies\n"
                  "  --mtp-draft-vocab FILE  opt-in int32 subset: native NextN adds prompt and special IDs; sidecar overrides draft_vocab.bin\n"
+                 "  STRATA_QWEN4_GGUF_GPU_MIB=N  opt-in decode: register original expert rows on Linux gfx1103 with native W2\n"
                  "  --control-vector-scaled FILE:SCALE[,...]  a control vector GGUF on the residual stream (llama.cpp's\n"
                  "                       format; --control-vector FILE = scale 1).  --serve: requests switch it (cvec=0|1)\n"
                  "  --control-vector-layer-range A B  the layers it follows (inclusive; default 1 .. the last)\n"
@@ -7939,6 +7940,80 @@ int main(int argc, char** argv) {
                          ev, v.why.c_str());
         return false;
     };
+    // Both entry points reserve the ordinary verifier arena before attempting registration. `src` outlives the
+    // verifier and its graph executables. SAVE, RESTORE and request boundaries retain successful registrations.
+    bool gguf_validation_failed = false;
+    auto enable_gguf_gpu_roles = [&](strata::core::Verifier& ver) -> bool {
+        const char* budget = std::getenv("STRATA_QWEN4_GGUF_GPU_MIB");
+        if (!budget || !*budget || std::strcmp(budget, "0") == 0) return false;
+        auto fallback = [](const char* why) {
+            std::fprintf(stderr, "strata: direct GGUF role fallback to CPU/VRAM: %s\n", why);
+            return false;
+        };
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+        char* end = nullptr;
+        const auto mib = std::strtoul(budget, &end, 10);
+        if (budget[0] < '1' || budget[0] > '9' || *end != '\0' || mib > 16000) {
+            return fallback("STRATA_QWEN4_GGUF_GPU_MIB requires 1..16000 MiB (0 disables it)");
+        }
+        const char* layers = std::getenv("STRATA_QWEN4_GGUF_GPU_LAYERS");
+        const char* all = std::getenv("STRATA_QWEN4_GGUF_GPU_ALL");
+        if ((layers && std::strcmp(layers, "40") != 0) || (all && std::strcmp(all, "1") != 0)) {
+            return fallback("partial-layer or mixed VRAM/GGUF decode is unsupported");
+        }
+        if (!o.dump_routing.empty() || !o.expert_profile_save.empty()) {
+            return fallback("--dump-routing and --expert-profile-save need the CPU routing callback");
+        }
+        auto env_enabled = [](const char* name) {
+            const char* v = std::getenv(name);
+            return v && std::atoi(v) != 0;
+        };
+        if (o.adapt_every != 0 || o.pcie_frac != 0.0 || o.pcie_frac_auto || pcie_balance() ||
+            multi_gpu || !split_devs.empty() || o.peer_device >= 0 || remote_caches || o.batch > 0 ||
+            o.resident_cpu_experts || o.resident_budget > 0 || o.vram_elastic || o.prefill_head_alias ||
+            env_enabled("STRATA_FS_SLOTS") || env_enabled("STRATA_ROUTE_TAIL_SKIP") ||
+            env_enabled("STRATA_LOOKAHEAD_STATS") || env_enabled("STRATA_TEST_VERIFY_STALL")) {
+            return fallback("requires a static, single-device expert cache (--adapt-every 0 --pcie-frac 0), without expert profiling or swap modes");
+        }
+        if (const char* resident = std::getenv("STRATA_VERIFY_ALL_RESIDENT"); resident && std::atoi(resident) == 0) {
+            return fallback("STRATA_VERIFY_ALL_RESIDENT disables the zero-doorbell graph");
+        }
+        int device = 0;
+        hipDeviceProp_t prop{};
+        const bool phoenix = hipGetDevice(&device) == hipSuccess && hipGetDeviceProperties(&prop, device) == hipSuccess &&
+            prop.integrated && prop.warpSize == 32 && strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1103");
+        if (!phoenix) (void) hipGetLastError();
+        if (!phoenix || g.family != strata::ModelFamily::Qwen4Exp || g.n_layers != 40 || g.n_expert != 256 ||
+            g.n_expert_used != 8 || g.n_mtp_layers != 1 || !o.native_mtp || !o.mtp.empty() || o.spec != 2 ||
+            (o.mtp_max_t != 0 && o.mtp_max_t != 2) || o.spec_split || srcp != &src) {
+            return fallback("requires the original mapped Qwen4-35B-A3B expert rows on gfx1103 with native W2");
+        }
+        if (!host_res.empty() && std::all_of(host_res.begin(), host_res.end(), [](int32_t slot) { return slot >= 0; })) {
+            return fallback("the cache already holds every expert in VRAM");
+        }
+        std::string why;
+        const auto* roles = src.register_gpu_roles(o.native_shards, (size_t) mib << 20, why);
+        if (!roles) return fallback(why.c_str());
+        const char* validation = std::getenv("STRATA_QWEN4_GGUF_GPU_VALIDATE");
+        const bool validate = validation && std::strcmp(validation, "1") == 0;
+        if (validate && !src.validate_gpu_roles(o.native_shards, why)) {
+            src.unregister_gpu_roles();
+            std::fprintf(stderr, "strata: direct GGUF startup oracle failed: %s\n", why.c_str());
+            gguf_validation_failed = true;
+            return false;   // never continue a validation run with an unverified table
+        }
+        if (!ver.enable_gguf_gpu_roles(roles, validate, why)) {
+            src.unregister_gpu_roles();   // all aliases must be released before the ordinary graph is used
+            return fallback(why.c_str());
+        }
+        std::fprintf(stderr, "strata: direct GGUF role selection: all experts on all 40 verifier layers%s\n",
+                     validate ? " (packed GPU validation)" : "");
+        return true;
+#else
+        (void) ver;
+        return fallback("requires a Linux HIP build with native NextN");
+#endif
+    };
     if (o.serve) {
         if (o.spec < 2 || o.prefill_chunk <= 0 ||
             (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {
@@ -8691,6 +8766,11 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }
+        const bool gguf_gpu_roles = enable_gguf_gpu_roles(ver);
+        // Static placement is an admission condition. Include its initial expert-to-slot map in the
+        // disk identity because images use the ordinary mixed graph and CPU/GPU quantize differently.
+        const uint64_t gguf_image_placement = gguf_gpu_roles ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
+        if (gguf_validation_failed) return 1;
         bool no_pcie_lane = false;   // set below: the serve graphs record no PCIe lane
         {   // STRATA_NO_PCIE_LANE=1 (opt-in in serve: a request's strata_tune pcie_frac could otherwise ask for the lane),
             // one GPU, --pcie-frac 0 without the balance model: the window graphs record no PCIe lane
@@ -8974,6 +9054,12 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back("nextn_rope_table", strata::kernels::rope_table_for(rope_cfg).cos != nullptr);
                 }
 #endif
+                // CPU misses can round differently from GPU execution. Include the resolved role policy in the
+                // session identity; a failed registration keeps the ordinary worker's file compatibility.
+                if (gguf_gpu_roles) {
+                    c.switches.emplace_back("direct_gguf_gpu_roles", 1);
+                    c.switches.emplace_back("direct_gguf_image_placement", (int64_t) gguf_image_placement);
+                }
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;
@@ -11858,6 +11944,10 @@ int main(int argc, char** argv) {
                     // unknown keys are skipped: the ids start at the first token without '='
                 }
             }
+            if (gguf_gpu_roles && req_pcie_frac != 0.0) {
+                std::printf("ERR direct GGUF expert roles require pcie_frac=0\n");
+                continue;
+            }
             strata::prefill::Prefill::set_pipe_request(req_pipe);   // every request sets it: none carries over
             std::vector<float> req_bias;
             std::string bias_error;
@@ -12017,6 +12107,12 @@ int main(int argc, char** argv) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
             }
+            const bool image_request = !req_imgs.empty();
+            // Choose before any prompt short-read or decode window. A text request may follow an image or a
+            // cancelled request; neither the active graph nor the eligibility is inherited from the last GEN.
+            ver.set_gguf_gpu_roles(!image_request);
+            if (gguf_gpu_roles && image_request)
+                std::fprintf(stderr, "strata serve: direct GGUF role fallback to CPU/VRAM for the image request\n");
             if (o.prefill_head_alias && native_head.loaded()) {
                 const auto head_t0 = Clock::now();
                 native_head.unload();
@@ -12074,7 +12170,10 @@ int main(int argc, char** argv) {
             }
             int64_t resume = 0;
             bool from_live = false;
+            // Don't extend text-only GPU state using the CPU/VRAM image graph (or vice versa). Installed live and
+            // restored state both carry the original image keys, so this also holds across SAVE and RESTORE.
             if (native_live_prefix && live_ok && want_cvec == cvec_cached &&
+                (!gguf_gpu_roles || image_request == (!live_imgs.empty())) &&
                 native_nextn.sealed_at((int64_t) live.size()) && starts_with(live, live_imgs)) {
                 resume = (int64_t) live.size();
                 from_live = true;
@@ -13609,7 +13708,10 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                 }
                 if (!sp_ok) {
-                    if (yielded_at < 0 && (batch_fatal || !stop_req.load())) {
+                    // A STOP racing a native prompt failure must not hide an error, including on the image
+                    // fallback graph. Both native prompt readers return "cancelled" at a safe stop boundary.
+                    const bool native_read_failed = o.native_mtp && err != "cancelled";
+                    if (yielded_at < 0 && (batch_fatal || native_read_failed || !stop_req.load())) {
                         std::fprintf(stderr, "strata serve: %s\n", err.c_str());
                         std::printf("ERR %s\n", err.c_str());
                         // #224: a CUDA fault (an illegal address) poisons the context for the whole process, and
@@ -15549,6 +15651,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
             return 1;
         }
+        enable_gguf_gpu_roles(ver);
+        if (gguf_validation_failed) return 1;
         {   // --pcie-frac 0 without the balance model: the window graphs record no PCIe lane (STRATA_NO_PCIE_LANE=0 keeps it)
             const char* np = std::getenv("STRATA_NO_PCIE_LANE");
             if (o.pcie_frac == 0.0 && !pcie_balance() && (np == nullptr || std::atoi(np) != 0) && ver.set_no_pcie(true))

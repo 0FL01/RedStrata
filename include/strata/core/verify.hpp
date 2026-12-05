@@ -40,6 +40,8 @@
 #include <string>
 #include <vector>
 
+namespace strata::kernels { struct NativeExpertRoles; struct GgufRoleCoverage; }
+
 namespace strata::core {
 
 /// 0.1.43 (STRATA_ADAPT_OVERLAP): the adaptive tier's copies still landing while a decode window runs.  The window's
@@ -352,6 +354,12 @@ public:
     /// flag wait, staging and grouped launches out. Before the first window; the caller also calls
     /// expert_source_force_no_pcie(true). False when refused.
     bool set_no_pcie(bool on);
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    /// Attach after init(), before graph capture. A failed allocation leaves ordinary verification ready to run.
+    bool enable_gguf_gpu_roles(const strata::kernels::NativeExpertRoles* roles, bool validate, std::string& err);
+#endif
+    /// Select the direct or ordinary graph only between requests, after wait_commit().
+    void set_gguf_gpu_roles(bool on) { if (gguf_roles_) ar_off_ = !on; }
     void pause_pcie_balance(bool paused) {
         bal_paused_ = paused;
         if (bal_ != nullptr && m_bal_ != nullptr) bal_->on = !paused;
@@ -460,15 +468,24 @@ private:
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none
     std::atomic<bool> released_{false};  ///< #267: release_gpu_waits ran (maybe on the watchdog thread): no more windows
-    bool all_resident_ = false;           ///< 100% of experts in [lb_, le_) resident in VRAM: zero-doorbell graph
+    bool all_resident_ = false;           ///< all experts reachable from the GPU (VRAM or registered GGUF roles)
     /// #871: the zero-doorbell graph plans from the device residency table alone, so it is only right while every
     /// expert of the stage is in VRAM.  A prompt loan, a VRAM shrink or an adaptive swap marks some -1 for a while:
     /// every window then runs the doorbell graph (exec_nr_ / the batch key's top bit), the same as a stage that never
-    /// was all-resident.  refresh_ar() looks at the host table before each window.
+    /// was all-resident. refresh_ar() looks at the host table unless GGUF registration covers every expert;
+    /// in that case, the server selects the variant for the whole request.
     bool ar_off_ = false;
     bool ar_on() const { return all_resident_ && !ar_off_; }
+    bool gguf_gpu_roles_active() const { return ar_on() && gguf_roles_; }
     void refresh_ar();
-    uint32_t* h_plan_err_ = nullptr; uint32_t* m_plan_err_ = nullptr;   // set by resident_plan on a -1 (all-resident graph)
+    bool check_device_expert_plan(std::string& err) const;
+    uint32_t* h_plan_err_ = nullptr; uint32_t* m_plan_err_ = nullptr;   // error from a zero-doorbell device plan
+    const strata::kernels::NativeExpertRoles* gguf_roles_ = nullptr;  ///< device [layer][expert], owned by FileExpertSource
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    bool validate_gguf_roles_ = false;
+    strata::kernels::NativeExpertRoles* group_roles_ = nullptr;
+    strata::kernels::GgufRoleCoverage* role_coverage_ = nullptr;   ///< owns the device buffer including group_roles_
+#endif
     const int32_t* h_res_ = nullptr;      ///< the host residency table (VerifyHits::h_res)
     bool device_plan_ = false;            ///< E-6: resident-only layers planned on the device (STRATA_VERIFY_DEVICE_PLAN)
     uint32_t* skip_ = nullptr;            ///< E-6: per group, the ring whose plan the device built (0: the host's)
@@ -519,6 +536,9 @@ private:
     const ModelGeometry* g_ = nullptr;
 #if defined(STRATA_USE_HIP)
     bool w2_owner8_ = false;
+#if defined(__linux__)
+    bool w2_role_owner8_ = false;
+#endif
 #endif
     SessionState* ss_ = nullptr;
     VerifyHits hits_;
