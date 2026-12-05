@@ -91,7 +91,16 @@ constexpr float EPS = 1e-6f;
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 const bool g_dbg = std::getenv("STRATA_VERIFY_DEBUG") != nullptr;
-inline bool g_lfuse() { static const bool on = [] { const char* v = std::getenv("STRATA_LFUSE"); return v != nullptr && v[0] == '1'; }(); return on; }
+// S26 STRATA_LFUSE: =1 / =0 force; unset, on for RDNA2 (bitwise; RX 6700 XT Qwen4, see fuse_hits_on), off elsewhere.
+bool device_is_rdna2();
+inline bool g_lfuse() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_LFUSE");
+        if (v != nullptr) return v[0] == '1';
+        return device_is_rdna2();
+    }();
+    return on;
+}
 // STRATA_ROUTE_RESIDENT=<margin logits> (+ STRATA_ROUTE_RESIDENT_RANKS=lo-hi, default 6-9): residency-biased routing.
 struct RouteResidentCfg;
 RouteResidentCfg& route_resident_cfg();
@@ -325,7 +334,10 @@ bool fuse_wait_on() {
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
     if (!per_dev[dev]) {
         cudaDeviceProp p;
-        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ? 2 : 1;
+        // gfx12: measured there first. RDNA2: RX 6700 XT (gfx1031), Qwen4 32K W2, with STRATA_LFUSE: window p50 ~23.3 ->
+        // ~22.9 ms, mean ~24.5 -> ~23.7 ms, window hashes identical (H-qwen4-decode-roofline).
+        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
+                                                                           strata::kernels::gfx_arch_is_rdna2(p.gcnArchName)) ? 2 : 1;
     }
     return per_dev[dev] == 2;
 #else
@@ -358,6 +370,21 @@ bool fuse_convab_on() {
 }
 
 // 143-amdk: STRATA_FUSE_HITS - moe_hit_add folded into the combine (gfx12 default; =0 / 1 forces off / on)
+bool device_is_rdna2() {
+#if defined(STRATA_USE_HIP)
+    static int per_dev[64];   // 0 unknown, 1 no, 2 yes
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (!per_dev[dev]) {
+        cudaDeviceProp p;
+        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_rdna2(p.gcnArchName) ? 2 : 1;
+    }
+    return per_dev[dev] == 2;
+#else
+    return false;
+#endif
+}
+
 bool fuse_hits_on() {
 #if defined(STRATA_USE_HIP)
     static const int env = [] { const char* v = std::getenv("STRATA_FUSE_HITS"); return v != nullptr ? (std::atoi(v) != 0 ? 1 : 0) : -1; }();
@@ -367,7 +394,10 @@ bool fuse_hits_on() {
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
     if (!per_dev[dev]) {
         cudaDeviceProp p;
-        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ? 2 : 1;
+        // gfx12: measured there first. RDNA2: RX 6700 XT (gfx1031), Qwen4 32K W2, with STRATA_LFUSE: window p50 ~23.3 ->
+        // ~22.9 ms, mean ~24.5 -> ~23.7 ms, window hashes identical (H-qwen4-decode-roofline).
+        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
+                                                                           strata::kernels::gfx_arch_is_rdna2(p.gcnArchName)) ? 2 : 1;
     }
     return per_dev[dev] == 2;
 #else
