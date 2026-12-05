@@ -1158,4 +1158,6 @@ LoadStats load_experts_gguf(const std::string& native, uint8_t* dst, const strat
                             int threads, bool unbuffered = false, const std::atomic<int>* ready = nullptr,
                             const PadMap* pad = nullptr);
 
+/// No miss goes to the PCIe lane (the verifier recorded none: Verifier::set_no_pcie).
+void expert_source_force_no_pcie(bool on);
 }  // namespace strata::core

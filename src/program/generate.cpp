@@ -8691,6 +8691,17 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }
+        bool no_pcie_lane = false;   // set below: the serve graphs record no PCIe lane
+        {   // STRATA_NO_PCIE_LANE=1 (opt-in in serve: a request's strata_tune pcie_frac could otherwise ask for the lane),
+            // one GPU, --pcie-frac 0 without the balance model: the window graphs record no PCIe lane
+            const char* np = std::getenv("STRATA_NO_PCIE_LANE");
+            if (np != nullptr && std::atoi(np) != 0 && stages.empty() && o.pcie_frac == 0.0 && !pcie_balance() &&
+                ver.set_no_pcie(true)) {
+                strata::core::expert_source_force_no_pcie(true);
+                no_pcie_lane = true;
+                std::fprintf(stderr, "strata serve: no PCIe expert lane (STRATA_NO_PCIE_LANE=1): a request's pcie_frac is ignored\n");
+            }
+        }
         if (prefill_head_alias_bound) mtp.set_window_R(ver.final_R_all());
         if (pipe) mtp.set_source_R(ver.final_R_all());   // the serial decode's rows (the last stage's even verifier)
         auto free_slot_mtp_rows = [](float* p) { if (p != nullptr) (void) cudaFree(p); };
@@ -13448,6 +13459,12 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "strata serve: aux cpus %s for this request%s\n", strata::aux_cpus::enabled() ? "ON" : "off",
                                  want && !strata::aux_cpus::enabled() ? " (asked for, but no CPU is spare: see the start-up line)" : "");
             }
+            if (no_pcie_lane && req_pcie_set && req_pcie_frac > 0.0) {   // the graphs have no lane to run them on
+                static bool told = false;
+                if (!told) std::fprintf(stderr, "strata serve: pcie_frac %.2f ignored: started without a PCIe lane (STRATA_NO_PCIE_LANE)\n", req_pcie_frac);
+                told = true;
+                req_pcie_frac = 0.0;
+            }
             ver.pause_pcie_balance(req_pcie_set);   // the measured costs keep across requests
             drive.d.pcie_num = std::max(0, std::min(256, (int) (req_pcie_frac * 256.0 + 0.5)));
             // a layer split: CUDA0's share as asked; a later GPU keeps its own (its link) unless the request sets one
@@ -15531,6 +15548,11 @@ int main(int argc, char** argv) {
         if (!ver.init(wt, g, ss, vh, native_head.loaded() ? &native_head : nullptr, o.spec, err)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
             return 1;
+        }
+        {   // --pcie-frac 0 without the balance model: the window graphs record no PCIe lane (STRATA_NO_PCIE_LANE=0 keeps it)
+            const char* np = std::getenv("STRATA_NO_PCIE_LANE");
+            if (o.pcie_frac == 0.0 && !pcie_balance() && (np == nullptr || std::atoi(np) != 0) && ver.set_no_pcie(true))
+                strata::core::expert_source_force_no_pcie(true);
         }
         const bool use_mtp = !o.mtp.empty();
         if (use_mtp && !mtp.bind(wt, &native_head, ver.final_R_all(), err)) {
