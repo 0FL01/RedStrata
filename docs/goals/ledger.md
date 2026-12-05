@@ -1157,3 +1157,8 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Why:** a ~1.5% decode ceiling against 0.4–0.8 GiB pinned RAM, copy cost (0.24 ms/MiB huge, 1–2 ms/MiB not) and a huge-page supply the kernel did not reliably grant.
 - **Revisit:** boot-time hugetlbfs reserve, read-only file THP / large page-cache folios for the GGUF, or a much larger mapped share; a small early-allocated tier was not built and is not ruled out.
 - **Evidence:** [memory-lifecycle goal](2026-12-04-phoenix-memory-lifecycle.md#h2-results).
+
+### H-PHOENIX-NATIVE-QWEN4-UMA — partial (gfx1103)
+
+- **MICRO:** On the 7840HS/780M, eight physical CPU readers and the GPU read separate 256 MiB coherent buffers at **48.03 / 86.29 GB/s isolated**, **71.46 GB/s total simultaneous**. Use measured shared throughput when pricing mixed placement, not the sum of the isolated rates. These are checksum-verified logical bytes, not DRAM counters.
+- **E2E:** For original Qwen4 UD-IQ3_S, 200K Q4_0 and native W2, a 16K ranked draft head preserved target IDs on English and Russian at ~32K, but Russian acceptance fell **51/76 → 25/101** and 128-token decode slowed **6.49 → 8.20 s**. Do not select a global draft vocabulary using an English counting tape alone. [Runs and conditions](H-qwen4-uma-decode-roofline-gfx1103/README.md).
