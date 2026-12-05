@@ -3796,8 +3796,11 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
         // Same per-row reduction, four waves per block and less unrolling: 8.74 -> 4.86 ms
         // on the 780M for the two-column Qwen4 head. Leave W1 (including NextN) alone.
         static const bool wave4_w2 = [] { const char* v = std::getenv("STRATA_RDNA3_Q6_W2"); return v && std::strcmp(v, "1") == 0; }();
+        // Original Q6_K head on gfx1103: W3 8.28 -> 4.90 ms, W4 10.62 -> 4.95 ms.
+        // Independent opt-in: W1 and the qualified W2 schedule keep their existing behavior.
+        static const bool wave4_w34 = [] { const char* v = std::getenv("STRATA_PHOENIX_Q6_W34"); return v && std::strcmp(v, "1") == 0; }();
         rdna3_mmvq::launch_q6k(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream),
-                                ncols == 2 && wave4_w2);
+                                (ncols == 2 && wave4_w2) || ((ncols == 3 || ncols == 4) && wave4_w34));
         launch_check();
         return;
     }
