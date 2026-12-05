@@ -130,6 +130,13 @@ void gr_read_quantized_multi(const float* R, const float* w_norm, GrQuantizedPro
                              GrQuantizedProjection injection, float eps, const GrShapes& s, float* xn, float* lo,
                              float* gated, void* q8_1, float* mixed, float* inject, int n_tok, void* stream);
 
+/// gr_read_quantized_multi with the pending write first (native_gr_post when `apply`, in place on R): the post, norm
+/// and Q8_1 stages in one launch and SiLU + Q8_1 in another (STRATA_HC_FUSE=0: the separate kernels); bitwise the same.
+void gr_read_quantized_multi_post(float* R, const float* bo_prev, const float* inj_prev, bool apply, const float* w_norm,
+                                  GrQuantizedProjection down, GrQuantizedProjection up, GrQuantizedProjection injection,
+                                  float eps, const GrShapes& s, float* xn, float* lo, float* gated, void* q8_1,
+                                  float* mixed, float* inject, int n_tok, void* stream);
+
 void gr_read_multi(const float* R, const float* w_norm, const uint16_t* w_down, const uint16_t* w_up,
                    const uint16_t* w_inject, float eps, const GrShapes& s, const GrWorkspace& ws,
                    float* xn_multi, float* lo_multi, float* gated_multi, float* mixed, float* inject,

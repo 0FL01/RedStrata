@@ -23,7 +23,9 @@
 // SOFTWARE.
 
 #include "strata/kernels/native_gr_postops.hpp"
+#include "strata/kernels/q8_1_finite.hpp"
 #include <cuda_runtime.h>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -94,6 +96,83 @@ __global__ void post_multi(const float* residual, const float* __restrict__ bloc
     // Exact residual/output alias is supported; no other thread reads residual[i].
     output[i] = __fmaf_rn(block_out[d], weight, residual[i]);
 }
+// ---- the hyper-connection read's element-wise stages fused (native multi-token HC read) ----
+struct HcQ81 { half2 ds; int8_t qs[32]; };
+__device__ __forceinline__ float hc_warp_sum(float x) {   // native_mmvq.cu warp_sum / native_gr_norm.cu norm_warp_sum
+#pragma unroll
+    for (int offset = 16; offset > 0; offset >>= 1) x += __shfl_xor_sync(0xffffffffu, x, offset, 32);
+    return x;
+}
+__device__ __forceinline__ float hc_warp_max(float x) {   // native_mmvq.cu warp_max
+#pragma unroll
+    for (int offset = 16; offset > 0; offset >>= 1) x = fmaxf(x, __shfl_xor_sync(0xffffffffu, x, offset, 32));
+    return x;
+}
+// native_quantize_q8_1_kernel's per-element body for element i (a warp holds one whole 32-element block)
+__device__ __forceinline__ void hc_quant_q8_1(float xi, std::size_t i, HcQ81* y) {
+    const float amax = hc_warp_max(fabsf(xi));
+    const float sum = hc_warp_sum(xi);
+    const float d = q8_1_finite(amax / 127.0f);
+    const int8_t q = q8_1_quant(xi, d, amax);
+    y[i / 32].qs[i % 32] = q;
+    if (i % 32 == 0) y[i / 32].ds = q8_1_ds(d, sum);
+}
+// post (optional) + weighted_rms_norm<1024> + native_quantize_q8_1 for one (stream, token) row of n_embd: each stage
+// the same per-element expression and the norm the same per-thread order and block reduction as the separate kernels.
+template<bool Apply>
+__launch_bounds__(1024, 1)
+__global__ void hc_post_norm_q8(float* R, const float* __restrict__ block_out, const float* __restrict__ inject,
+                                const float* __restrict__ gamma, float* __restrict__ xn, HcQ81* __restrict__ q8,
+                                int n_embd, int hc, float scale, float epsilon) {
+    constexpr int BlockSize = 1024;
+    const int tid = threadIdx.x;
+    const int c = blockIdx.x, t = blockIdx.y;
+    const std::size_t row_offset = (std::size_t(t) * hc + c) * n_embd;
+    float* in = R + row_offset;
+    gamma += std::size_t(c) * n_embd;
+    float partial = 0.0f;
+    if constexpr (Apply) {
+        const float weight = scale_zero_bias(sigmoid(scale_zero_bias(inject[std::size_t(t) * hc + c], scale)), 2.0f);
+        for (int col = tid; col < n_embd; col += BlockSize) {
+            const float value = __fmaf_rn(block_out[std::size_t(t) * n_embd + col], weight, in[col]);
+            in[col] = value;
+            partial += value * value;
+        }
+    } else {
+        for (int col = tid; col < n_embd; col += BlockSize) {
+            const float value = in[col];
+            partial += value * value;
+        }
+    }
+    __shared__ float sums[32];
+    partial = hc_warp_sum(partial);
+    const int lane = tid % 32;
+    if (lane == 0) sums[tid / 32] = partial;
+    __syncthreads();
+    partial = 0.0f;
+    if (lane < BlockSize / 32) partial = sums[lane];
+    partial = hc_warp_sum(partial);
+    const float mean = partial / n_embd;
+    const float rscale = rsqrtf(mean + epsilon);
+    for (int col = tid; col < n_embd; col += BlockSize) {
+        // two separately rounded products, as `scale * input[col] * gamma[col]` in weighted_rms_norm. Without the pragma
+        // HIP contracts the product into the Q8_1 block sum's first shuffle-add (v_fmac with an unrounded operand; even
+        // __fmul_rn lowers to `fmul contract`), which changed the sum field's bits.
+#pragma clang fp contract(off)
+        const float v = rscale * in[col] * gamma[col];
+        xn[row_offset + col] = v;
+        hc_quant_q8_1(v, row_offset + col, q8);
+    }
+}
+// down_silu + native_quantize_q8_1 over count contiguous values
+__global__ void hc_silu_q8(float* lo, HcQ81* __restrict__ q8, int count, float scale) {
+    const std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= std::size_t(count)) return;   // count is a multiple of 32: only whole warps return
+    const float x = scale_zero_bias(lo[i], scale);
+    const float v = x / (1.0f + expf(-x));   // down_silu: a quotient, which no contraction touches
+    lo[i] = v;
+    hc_quant_q8_1(v, i, q8);
+}
 void check_pointer(const void* p) {
     if (!p || reinterpret_cast<std::uintptr_t>(p) % alignof(float))
         throw std::invalid_argument("native GR postops require non-null four-byte aligned pointers");
@@ -159,3 +238,30 @@ void native_gr_post_multi(const float* residual, const float* block_out, const f
     check_launch();
 }
 } // namespace strata::kernels
+
+namespace strata::kernels {
+bool native_gr_post_norm_q8_multi(float* R, const float* block_out, const float* inject, bool apply, const float* gamma,
+                                  float* xn, void* q8_1, int n_embd, int hc, int n_tok, float epsilon, void* stream) {
+    if (n_embd < 1024 || n_embd % 32 != 0 || hc <= 0 || n_tok <= 0 || !std::isfinite(epsilon) || epsilon < 0.0f) return false;
+    check_pointer(R); check_pointer(gamma); check_pointer(xn); check_pointer(q8_1);
+    if (apply) { check_pointer(block_out); check_pointer(inject); }
+    const dim3 grid{unsigned(hc), unsigned(n_tok), 1u};
+    const auto st = static_cast<cudaStream_t>(stream);
+    if (apply)
+        hc_post_norm_q8<true><<<grid, 1024, 0, st>>>(R, block_out, inject, gamma, xn, static_cast<HcQ81*>(q8_1), n_embd, hc,
+                                                     1.0f / float(hc), epsilon);
+    else
+        hc_post_norm_q8<false><<<grid, 1024, 0, st>>>(R, block_out, inject, gamma, xn, static_cast<HcQ81*>(q8_1), n_embd,
+                                                      hc, 1.0f / float(hc), epsilon);
+    check_launch();
+    return true;
+}
+bool native_gr_silu_q8(float* lo, void* q8_1, int count, int hc, void* stream) {
+    if (count <= 0 || count % 32 != 0 || hc <= 0) return false;
+    check_pointer(lo); check_pointer(q8_1);
+    hc_silu_q8<<<blocks(count), THREADS, 0, static_cast<cudaStream_t>(stream)>>>(lo, static_cast<HcQ81*>(q8_1), count,
+                                                                                  1.0f / float(hc));
+    check_launch();
+    return true;
+}
+}  // namespace strata::kernels

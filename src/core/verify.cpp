@@ -1255,8 +1255,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 try {
                     if (!wi[half]->native_data) throw std::invalid_argument("missing original HC injection rows");
                     if (n > 1 && native_hc_multi_on()) {   // the window's tokens in one launch set: weights read once
-                        if (apply) native_gr_post_multi(Rt(tb), bo_ + tb * N, inj_prev + tb * HC, Rt(tb), (int) N, (int) HC, n, cs);
-                        gr_read_quantized_multi(Rt(tb), (const float*) wn[half]->data,
+                        gr_read_quantized_multi_post(Rt(tb), bo_ + tb * N, inj_prev + tb * HC, apply, (const float*) wn[half]->data,
                                                 {wd[half]->native_data, wd[half]->native_type},
                                                 {wu[half]->native_data, wu[half]->native_type},
                                                 {wi[half]->native_data, wi[half]->native_type}, EPS, gs,

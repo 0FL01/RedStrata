@@ -1456,19 +1456,14 @@ static bool s26_tsum_on() {
 
 // S26 STRATA_LFUSE (PAIR): blocks n_out.. compute the same rows of w2 into y2 (two matrices of one shape on one
 // input in one launch; each output's code is the single matrix's)
-template<typename F, int NCOLS, int NW, int ROWS, bool TS = false, bool PAIR = false>
-__launch_bounds__(NW * WARP, (ROWS <= 2 ? 4 : 1))
-__global__ void native_mmvq_multi_kernel(const typename F::Block* __restrict__ w, const Q81Block* x_, float* y_,
-                                         int n_in, int n_out,
-                                         const typename F::Block* __restrict__ w2 = nullptr, float* __restrict__ y2 = nullptr) {
+// the multi-column kernel's body for its row block bxi (native_mmvq_multi_kernel, native_mmvq_pair_kernel)
+template<typename F, int NCOLS, int NW, int ROWS, bool TS>
+__device__ __forceinline__ void native_mmvq_multi_body(const typename F::Block* __restrict__ w, const Q81Block* x_,
+                                                       float* y_, int n_in, int n_out, int bxi) {
     const Q81Block* STRATA_PDL_RESTRICT x = x_;   // __restrict__ below sm_70 only (pdl.hpp, #1469)
     float* STRATA_PDL_RESTRICT y = y_;
     constexpr int BPI = F::BPI * NW / WARPS;           // blocks per iteration scale with the warp count
     const int tid = WARP * int(threadIdx.y) + int(threadIdx.x);
-    int bxi = int(blockIdx.x);
-    if constexpr (PAIR) {
-        if (bxi >= n_out / ROWS) { bxi -= n_out / ROWS; w = w2; y = y2; }
-    }
     const int row0 = ROWS * bxi;
     const int blocks_per_row = n_in / F::DIV;
     const int x_stride = n_in / Q8K;                   // Q8_1 blocks per activation column
@@ -1553,6 +1548,29 @@ __global__ void native_mmvq_multi_kernel(const typename F::Block* __restrict__ w
     }
 }
 
+
+template<typename F, int NCOLS, int NW, int ROWS, bool TS = false, bool PAIR = false>
+__launch_bounds__(NW * WARP, (ROWS <= 2 ? 4 : 1))
+__global__ void native_mmvq_multi_kernel(const typename F::Block* __restrict__ w, const Q81Block* x_, float* y_,
+                                         int n_in, int n_out,
+                                         const typename F::Block* __restrict__ w2 = nullptr, float* __restrict__ y2 = nullptr) {
+    int bxi = int(blockIdx.x);
+    if constexpr (PAIR) {
+        if (bxi >= n_out / ROWS) { bxi -= n_out / ROWS; w = w2; y_ = y2; }
+    }
+    native_mmvq_multi_body<F, NCOLS, NW, ROWS, TS>(w, x_, y_, n_in, n_out, bxi);
+}
+
+// Two matrices of one format and input width but different heights on one input in one launch: blocks n_out / ROWS..
+// run w2's rows into y2 (n_out2 rows). Every row is the multi-column kernel's row (the same body).
+template<typename F, int NCOLS, int ROWS, bool TS>
+__launch_bounds__(WARPS * WARP, (ROWS <= 2 ? 4 : 1))
+__global__ void native_mmvq_pair_kernel(const typename F::Block* __restrict__ w, const Q81Block* x, float* y, int n_in,
+                                        int n_out, const typename F::Block* __restrict__ w2, float* y2, int n_out2) {
+    const int bxi = int(blockIdx.x);
+    if (bxi >= n_out / ROWS) native_mmvq_multi_body<F, NCOLS, WARPS, ROWS, TS>(w2, x, y2, n_in, n_out2, bxi - n_out / ROWS);
+    else native_mmvq_multi_body<F, NCOLS, WARPS, ROWS, TS>(w, x, y, n_in, n_out, bxi);
+}
 // MODEL-UPDATE: the dense Q8_0 projections of Unsloth's files (all of attention, SSM and the shared expert are Q8_0
 // there) take one row per block where that was measured faster - the same per-row sums and reduction as two rows per
 // block (each row its own partials), so every output is the same bits.  q8_gemv_bench, 2-4 columns:
@@ -3893,6 +3911,41 @@ void native_q8_0_mmvq(const void* weights, const void* x_q8_1, float* y,
                        int n_in, int n_out, int ncols, void* stream) {
     if (q8_packed_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream)) return;   // STRATA_Q8_PACKED=1 tensors
     small_mmvq<Q80Block, 8>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
+}
+
+template<int NCOLS>
+void q8_0_pair_launch(const Q80Block* w, float* y, int n_out, const Q80Block* w2, float* y2, int n_out2,
+                      const Q81Block* x, int n_in, cudaStream_t s) {
+    using F = SmallTraits<Q80Block, 8>;
+    const unsigned blocks = unsigned(n_out / 2 + (n_out2 + 1) / 2);
+    const dim3 threads(WARP, WARPS);
+    if (s26_tsum_on()) native_mmvq_pair_kernel<F, NCOLS, 2, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out, w2, y2, n_out2);
+    else native_mmvq_pair_kernel<F, NCOLS, 2, false><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out, w2, y2, n_out2);
+}
+
+bool native_q8_0_mmvq_pair(const void* w, float* y, int n_out, const void* w2, float* y2, int n_out2, const void* x_q8_1,
+                           int n_in, int ncols, void* stream) {
+    static const bool on = [] { const char* v = std::getenv("STRATA_Q8_PAIR"); return v == nullptr || std::atoi(v) != 0; }();
+    if (!on || ncols < 2 || ncols > 4 || !g_multi_exact || g_b6_rows > 0 || n_out <= 0 || n_out % 2 != 0 || n_out2 <= 0 ||
+        n_in <= 0 || n_in % 32 != 0)
+        return false;
+#if defined(STRATA_HIP_GFX906)
+    if (!g_wave_off) return false;
+#endif
+    if (q8_packed_registry().count(w) || q8_packed_registry().count(w2)) return false;
+    validate_pointer(w); validate_pointer(w2); validate_pointer(y); validate_pointer(y2); validate_pointer(x_q8_1);
+    validate_stream(stream);
+    const auto* a = static_cast<const Q80Block*>(w);
+    const auto* b = static_cast<const Q80Block*>(w2);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const auto s = static_cast<cudaStream_t>(stream);
+    switch (ncols) {
+        case 2: q8_0_pair_launch<2>(a, y, n_out, b, y2, n_out2, x, n_in, s); break;
+        case 3: q8_0_pair_launch<3>(a, y, n_out, b, y2, n_out2, x, n_in, s); break;
+        default: q8_0_pair_launch<4>(a, y, n_out, b, y2, n_out2, x, n_in, s); break;
+    }
+    launch_check();
+    return true;
 }
 
 void native_q8_0_f32(const void* weights, const float* x, void* scratch_q8_1,

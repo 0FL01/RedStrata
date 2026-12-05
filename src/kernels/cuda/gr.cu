@@ -448,6 +448,35 @@ void gr_read_quantized_multi(const float* R, const float* w_norm, GrQuantizedPro
     native_gr_pre_gated_multi(xn, gated, mixed, n, hc, n_tok, injection.weights != nullptr, stream);
 }
 
+void gr_read_quantized_multi_post(float* R, const float* bo_prev, const float* inj_prev, bool apply, const float* w_norm,
+                                  GrQuantizedProjection down, GrQuantizedProjection up, GrQuantizedProjection injection,
+                                  float eps, const GrShapes& s, float* xn, float* lo, float* gated, void* q8_1,
+                                  float* mixed, float* inject, int n_tok, void* stream) {
+    const int n = (int) s.n_embd, hc = (int) s.hc, rank = (int) s.hc_lr, width = n * hc;
+    static const bool fuse = [] { const char* v = std::getenv("STRATA_HC_FUSE"); return v == nullptr || std::atoi(v) != 0; }();
+    if (!fuse || !native_gr_post_norm_q8_multi(R, bo_prev, inj_prev, apply, w_norm, xn, q8_1, n, hc, n_tok, eps, stream)) {
+        if (apply) native_gr_post_multi(R, bo_prev, inj_prev, R, n, hc, n_tok, stream);
+        gr_read_quantized_multi(R, w_norm, down, up, injection, eps, s, xn, lo, gated, q8_1, mixed, inject, n_tok, stream);
+        return;
+    }
+    if (!R || !w_norm || !down.weights || !up.weights || !q8_1 || !mixed || !xn || !lo || !gated || n_tok <= 0 ||
+        (injection.weights && !inject))
+        throw std::invalid_argument("gr_read_quantized_multi_post: incomplete HC inputs or scratch");
+    const bool paired = injection.weights && down.ggml_type == 8 && injection.ggml_type == 8 &&
+                        native_q8_0_mmvq_pair(down.weights, lo, rank, injection.weights, inject, hc, q8_1, width, n_tok, stream);
+    if (!paired) {
+        native_mmvq(down.ggml_type, down.weights, q8_1, lo, width, rank, n_tok, stream);
+        if (injection.weights)
+            native_mmvq(injection.ggml_type, injection.weights, q8_1, inject, width, hc, n_tok, stream);
+    }
+    if (!native_gr_silu_q8(lo, q8_1, rank * n_tok, hc, stream)) {
+        native_gr_down_silu(lo, rank * n_tok, hc, stream);
+        native_quantize_q8_1(lo, q8_1, rank, n_tok, stream);
+    }
+    native_mmvq(up.ggml_type, up.weights, q8_1, gated, rank, width, n_tok, stream);
+    native_gr_pre_gated_multi(xn, gated, mixed, n, hc, n_tok, injection.weights != nullptr, stream);
+}
+
 static bool no_multi_gr() {
     static const bool off = [] {
         const char* v = std::getenv("STRATA_NO_MULTI_GR");

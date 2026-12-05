@@ -236,6 +236,11 @@ bool native_q6_k_mmvq_warps_cols(const void* weights, const void* x_q8_1, float*
                                  void* stream);
 bool native_q8_0_mmvq_warps_cols(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols,
                                  void* stream);
+/// Two Q8_0 matrices of one input width and different heights on one ncols (2..4) input in one launch (y [ncols][n_out],
+/// y2 [ncols][n_out2]): every row the multi-column kernel's row in its exact layout, so the outputs are what two
+/// native_mmvq(8, ...) calls give. False, nothing launched, where that kernel is not the multi-column path (STRATA_Q8_PAIR=0).
+bool native_q8_0_mmvq_pair(const void* w, float* y, int n_out, const void* w2, float* y2, int n_out2, const void* x_q8_1,
+                           int n_in, int ncols, void* stream);
 bool native_mmvq_supported(int ggml_type) noexcept;
 std::size_t native_mmvq_weight_bytes(int ggml_type, int n_in, int n_out);
 void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* y,

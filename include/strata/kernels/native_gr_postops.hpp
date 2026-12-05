@@ -36,4 +36,11 @@ void native_gr_post_multi(const float* residual, const float* block_out, const f
 void native_gr_post_multi(const float* residual, const float* block_out, const float* inject,
                           float* output, int n_embd, int hc, int n_tok, void* stream);
 
+/// The native multi-token HC read's element-wise stages in two launches: post (when `apply`, in place on R), the
+/// per-stream weighted RMSNorm into xn and its Q8_1 image (n_tok x hc rows of n_embd); and down_silu + Q8_1 over
+/// count values. Bitwise the separate kernels' outputs. False (nothing launched) for an unsupported shape.
+bool native_gr_post_norm_q8_multi(float* R, const float* block_out, const float* inject, bool apply, const float* gamma,
+                                  float* xn, void* q8_1, int n_embd, int hc, int n_tok, float epsilon, void* stream);
+bool native_gr_silu_q8(float* lo, void* q8_1, int count, int hc, void* stream);
+
 } // namespace strata::kernels
