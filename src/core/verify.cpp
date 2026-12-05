@@ -209,6 +209,14 @@ bool env_on(const char* name) {
     const char* e = std::getenv(name);
     return e != nullptr && e[0] != 0 && e[0] != '0';
 }
+bool commit_batch_enabled() {
+#if defined(STRATA_GPU_METAL)
+    return false;
+#else
+    static const bool on = [] { const char* e = std::getenv("STRATA_COMMIT_BATCH"); return !e || e[0] != '0'; }();
+    return on;
+#endif
+}
 #if defined(STRATA_USE_HIP)
 const bool g_coherent = env_on("STRATA_VERIFY_COHERENT");
 const bool g_doorbell_store = env_on("STRATA_DOORBELL_STORE");
@@ -635,6 +643,8 @@ Verifier::~Verifier() {
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
+    if (commit_saved_gdn_exec_) cudaGraphExecDestroy(commit_saved_gdn_exec_);
+    if (saved_gdn_delta_) cudaFree(saved_gdn_delta_);
     for (auto& kv : exec_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
@@ -1054,7 +1064,7 @@ const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) 
 // so the CPU computes A's experts of layer l while the GPU runs B's mixer and router of layer l, and B's experts
 // while the GPU combines A and runs A's layer l+1.  B's mixer only needs A's mixer of the same layer (K/V, GDN
 // state), never A's experts, so nothing waits that did not wait before.  Every token's arithmetic is unchanged.
-bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
+bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_unused]] bool save_gdn) {
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     const WeightTable& wt = *wt_;
@@ -1522,9 +1532,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                             (const float*) wnm->data, EPS, y_ + (size_t) first * ZV,
                                             (int) HK, (int) HV, t - first, keep_rows ? one_ : nullptr, cs, 0);
                     }
-                } else
-                gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
-                                    (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
+                } else {
+#if defined(STRATA_USE_HIP)
+                    if (save_gdn) {
+                        gdn_step_norm_saved_w2(state, hb, gate, beta, z_, (const float*) wnm->data, EPS, y_,
+                                               saved_gdn_delta_ + (size_t) gi * MT * ZV,
+                                               saved_gdn_decay_ + (size_t) gi * MT * HV, cs);
+                    } else
+#endif
+                        gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_,
+                                            (int) HK, (int) HV, te, self_commit ? one_ : nullptr, cs, tb,
+                                            g_qfuse() ? (void*) xq_ : nullptr);
+                }
                 stamp(l, 6, grp);
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
@@ -2370,9 +2389,36 @@ void Verifier::refresh_ar() {
     }
 }
 
-bool Verifier::capture(int T, std::string& err) {
+bool Verifier::prepare_gdn_saved_w2() {
+#if defined(STRATA_USE_HIP) && defined(STRATA_NATIVE_NEXTN)
+    static const bool enabled = [] {
+        const char* flag = std::getenv("STRATA_GDN_SAVE_DELTA");
+        return flag && std::strcmp(flag, "1") == 0;
+    }();
+    if (!enabled || !commit_batch_enabled() || g_qfuse() || split_ || batch_rec_ || !slots_.empty() ||
+        next_ || hand_in_ || hand_out_ || ext_stream_ || always_publish_ || !ss_->gdn_state ||
+        (reinterpret_cast<uintptr_t>(ss_->gdn_state) % 16) != 0 || lb_ != 0 || le_ != g_->n_layers ||
+        !gdn_saved_w2_shape(*g_, max_t_, ss_->layer_lo, ss_->layer_hi, ss_->gdn_ord0, ss_->gdn_alloc)) return false;
+    if (saved_gdn_delta_) return true;
+    if (!strata::kernels::gdn_saved_w2_device(device_)) return false;
+    constexpr size_t deltas = kGdnSavedLayers * kGdnSavedWidth * kGdnSavedValue;
+    constexpr size_t decays = kGdnSavedLayers * kGdnSavedWidth * kGdnSavedVH;
+    if (cudaMalloc((void**) &saved_gdn_delta_, (deltas + decays) * sizeof(float)) != cudaSuccess) {
+        (void) cudaGetLastError();
+        saved_gdn_delta_ = nullptr;
+        return false;
+    }
+    saved_gdn_decay_ = saved_gdn_delta_ + deltas;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool Verifier::capture(int T, std::string& err, bool regular) {
     cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
     if (exec_t != nullptr) return true;
+    const bool save_gdn = regular && T == kGdnSavedWidth && prepare_gdn_saved_w2();
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess)
@@ -2385,7 +2431,7 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     std::string rerr;
-    const bool ok = record_window(T, cs_, rerr);
+    const bool ok = record_window(T, cs_, rerr, save_gdn);
     cudaGraph_t graph = nullptr;
     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
     if (!ok) {
@@ -2499,13 +2545,15 @@ bool Verifier::capture(int T, std::string& err) {
     if (!made) return false;
     const cudaError_t ue = cudaGraphUpload(exec_t, cs_);
     const cudaError_t us = cudaStreamSynchronize(cs_);
+    if (T == kGdnSavedWidth) saved_gdn_graph_[ar_off_] = save_gdn;
     std::fprintf(stderr, "strata verify: captured the %d-token window (upload %s, sync %s)\n", T,
                  cudaGetErrorString(ue), cudaGetErrorString(us));
     return true;
 }
 
-bool Verifier::capture_commit(std::string& err) {
-    if (commit_exec_ != nullptr) return true;
+bool Verifier::capture_commit(std::string& err, bool save_gdn) {
+    auto& exec = save_gdn ? commit_saved_gdn_exec_ : commit_exec_;
+    if (exec != nullptr) return true;
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     SessionState& ss = *ss_;
@@ -2527,11 +2575,7 @@ bool Verifier::capture_commit(std::string& err) {
         // engine-latency (STRATA_COMMIT_BATCH, default on; =0 keeps the per-layer loop): every GDN layer's conv history and
         // state in two launches instead of two per layer (~70 graph nodes fewer; the same arithmetic per layer, bitwise).
         // The commit runs between a window and the draft round, which on HIP waits for it.
-#if defined(STRATA_GPU_METAL)   // no batched commit kernels on Metal: the per-layer loop (the Mac engine's gated path)
-        static const bool commit_batch = false;
-#else
-        static const bool commit_batch = [] { const char* e = std::getenv("STRATA_COMMIT_BATCH"); return !e || e[0] != '0'; }();
-#endif
+        const bool commit_batch = commit_batch_enabled();
         bool gdn_batched = false;
         if (commit_batch) {
             int64_t n_gdn = 0;
@@ -2542,13 +2586,20 @@ bool Verifier::capture_commit(std::string& err) {
                     norms_ok = need(LayerView(*wt_, l), "ssm_norm.weight", err) != nullptr;
                 }
             if (!norms_ok) ok = false;
-            else if (n_gdn > 0)
-                gdn_batched = gdn_commit_layers(
-                    ss.gdn_state + (size_t) (gdn_index - ss.gdn_ord0) * gdn_floats, (int64_t) gdn_floats,
-                    (int64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size, qkv_L_ + (size_t) gdn_index * MT * C,
-                    MT * C, h_L_ + (size_t) gdn_index * MT * C, MT * C, gate_L_ + (size_t) gdn_index * MT * HV,
-                    beta_L_ + (size_t) gdn_index * MT * HV, MT * HV, (int) C, (int) g.ssm_k_heads, (int) HV, (int) MT,
-                    (int) n_gdn, commit_, cs_);
+            else if (n_gdn > 0) {
+#if defined(STRATA_USE_HIP)
+                if (save_gdn) {
+                    gdn_commit_layers_saved_w2(ss.gdn_state, qkv_L_, h_L_, saved_gdn_delta_, saved_gdn_decay_, commit_, cs_);
+                    gdn_batched = true;
+                } else
+#endif
+                    gdn_batched = gdn_commit_layers(
+                        ss.gdn_state + (size_t) (gdn_index - ss.gdn_ord0) * gdn_floats, (int64_t) gdn_floats,
+                        (int64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size, qkv_L_ + (size_t) gdn_index * MT * C,
+                        MT * C, h_L_ + (size_t) gdn_index * MT * C, MT * C, gate_L_ + (size_t) gdn_index * MT * HV,
+                        beta_L_ + (size_t) gdn_index * MT * HV, MT * HV, (int) C, (int) g.ssm_k_heads, (int) HV, (int) MT,
+                        (int) n_gdn, commit_, cs_);
+            }
         }
         // the QSA layers' tail restore + indexer append, one launch for all of them (one block per layer)
         bool qsa_batched = false;
@@ -2624,12 +2675,13 @@ bool Verifier::capture_commit(std::string& err) {
         if (graph) cudaGraphDestroy(graph);
         return false;
     }
-    if (ce != cudaSuccess || cudaGraphInstantiate(&commit_exec_, graph, 0) != cudaSuccess) {
+    if (ce != cudaSuccess || cudaGraphInstantiate(&exec, graph, 0) != cudaSuccess) {
         if (graph) cudaGraphDestroy(graph);
         err = std::string("verify: commit capture: ") + cudaGetErrorString(ce);
         return false;
     }
     cudaGraphDestroy(graph);
+    if (save_gdn) std::fprintf(stderr, "strata verify: saved-delta GDN commit enabled (gfx1103 W2)\n");
     return true;
 }
 
@@ -2744,6 +2796,7 @@ bool Verifier::chain_overlap() const {
 }
 
 bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
+    saved_gdn_window_.invalidate();
     const OnDevice on_device(device_);
     prelaunched_ = 0;
     cudaGraphExec_t exec_t = ar_off_ ? exec_nr_[T] : exec_[T];   // #871: the variant the previous stage refreshed
@@ -2771,6 +2824,7 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
 
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
+    saved_gdn_window_.invalidate();
 #if defined(STRATA_GPU_METAL)
     (void) pool;
     (void) user;
@@ -2790,7 +2844,9 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     prelaunched_ = 0;
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
-    if (!capture(T, err) || !capture_commit(err)) return false;
+    if (!capture(T, err, !pre) || !capture_commit(err)) return false;
+    const bool saved_gdn = !pre && T == kGdnSavedWidth && saved_gdn_graph_[ar_off_];
+    if (saved_gdn && !capture_commit(err, true)) return false;
     const bool chain = chain_overlap();
     if (chain) {   // capture the next stage's window here, on this thread, so the helper only stages and launches
         const OnDevice on_next(next_->device_);
@@ -3105,6 +3161,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         }
     }
     VDBG("window done\n");
+    if (saved_gdn) saved_gdn_window_.complete(ss.gdn_state, pos0);
     ++windows;
     progress_at("decode");
     progress_beat();
@@ -3274,6 +3331,7 @@ bool Verifier::commit(int n_keep, std::string& err) {
     return strata::metal_engine::window_commit(metal_, n_keep, err);
 #endif
     const OnDevice on_device(device_);
+    const bool saved_gdn = saved_gdn_window_.take(ss_->gdn_state, last_pos0_, last_t_, n_keep);
     if (n_keep < 1 || n_keep > last_t_) { err = "verify: commit count out of range"; return false; }
     const Clock::time_point t0 = Clock::now();
     h_commit_[0] = n_keep;
@@ -3303,7 +3361,7 @@ bool Verifier::commit(int n_keep, std::string& err) {
                              (long long) ct.n);
         }
         if (ct.on) cudaEventRecord(ct.b, cs_);
-        const cudaError_t le = cudaGraphLaunch(commit_exec_, cs_);
+        const cudaError_t le = cudaGraphLaunch(saved_gdn ? commit_saved_gdn_exec_ : commit_exec_, cs_);
         if (le != cudaSuccess) { err = std::string("verify: commit launch: ") + cudaGetErrorString(le); return false; }
 #if defined(STRATA_NATIVE_NEXTN)
         // The commit graph restores the raw tail and replays kept rows. A pool completed by a rejected
@@ -3352,6 +3410,8 @@ bool Verifier::commit(int n_keep, std::string& err) {
 }
 
 bool Verifier::wait_commit(std::string& err) {
+    // This is the caller's fence before touching the committed state from another stream or restoring it.
+    saved_gdn_window_.invalidate();
 #if defined(STRATA_GPU_METAL)
     (void) err;
     return true;
@@ -3369,6 +3429,7 @@ bool Verifier::wait_commit(std::string& err) {
 // ================================ BATCH WINDOWS (see init_slots) ================================
 
 bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& err) {
+    saved_gdn_window_.invalidate();
     const OnDevice on_device(device_);
     if (g_ == nullptr || ss_ == nullptr) { err = "verify: init_slots before init"; return false; }
     if (slots.empty()) {
@@ -3607,6 +3668,7 @@ bool Verifier::instantiate_evicting(cudaGraphExec_t& ex, cudaGraph_t graph, cons
 
 bool Verifier::stage_batch(const int* rows, int S, int hbase, const int32_t* tokens, const int64_t* pos,
                            std::string& err) {
+    saved_gdn_window_.invalidate();
     using namespace strata::kernels;
     // the row layout: a slot may own a contiguous group of rows (--batch-mtp), also across the stages of a layer split,
     // whose hand-off buffers hold kVerifyMaxT rows, or set_handoff_rows' (a stage that hands rows on or takes them)
@@ -4128,6 +4190,7 @@ void Verifier::pl_stage(int T, const int32_t* tokens, int64_t pos0, const int32_
 }
 
 bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_t ple_prev[2], std::string& err) {
+    saved_gdn_window_.invalidate();
     if (fl_active_) { err = "verify: a window is in flight on this verifier"; return false; }
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
     if (pl_ple_rows_.empty()) { err = "verify: pipelined window not prepared (capture_all)"; return false; }
@@ -4139,6 +4202,7 @@ bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_
 }
 
 bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
+    saved_gdn_window_.invalidate();
     const OnDevice on_device(device_);
     if (fl_active_) { err = "verify: a window is already in flight on this verifier"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }

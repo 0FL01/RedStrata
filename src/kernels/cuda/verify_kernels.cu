@@ -8,6 +8,10 @@
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
 #include "strata/kernels/dp4a.hpp"
 #include "strata/kernels/pdl.hpp"
+#if defined(STRATA_USE_HIP)
+#include "strata/core/gdn_saved_w2.hpp"
+#include "strata/kernels/gfx_arch.hpp"
+#endif
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -282,8 +286,8 @@ __device__ __forceinline__ void gdn_q8_1_store(GdnQ81* __restrict__ xq, size_t i
     if (idx % 32 == 0) xq[idx / 32].ds = q8_1_ds(d, sum);   // #606: clamped (the QFUSE path bypassed the finite helper)
 }
 
-template <bool ALL_OUT, bool Q>
-__global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __restrict__ state,
+template <bool ALL_OUT, bool Q, bool SAVE>
+__device__ __forceinline__ void gdn_step_norm_multi_body(float* __restrict__ state,
                                                                      const float* __restrict__ hbuf, int C,
                                                                      const float* __restrict__ gate,
                                                                      const float* __restrict__ beta,
@@ -291,7 +295,9 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
                                                                      const float* __restrict__ gamma, float eps,
                                                                      float* __restrict__ y, int h_k, int h_v, int T,
                                                                      const int32_t* __restrict__ n_keep, int t_out_begin,
-                                                                     GdnQ81* __restrict__ xq, GdnGroups grp = {}) {
+                                                                      GdnQ81* __restrict__ xq, GdnGroups grp,
+                                                                      float* __restrict__ saved_delta,
+                                                                      float* __restrict__ saved_decay) {
     if (grp.n > 0) {   // group blockIdx.y - its slot's state and its rows of the window's buffers
         const int gi = blockIdx.y, f = grp.first[gi];
         state = grp.state[gi];
@@ -373,6 +379,10 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
             const float yv = oc * scale * gam * (1.0f / (1.0f + __expf(-zz)));
             y[(size_t) t * value_dim + head * S + col] = yv;
             if constexpr (Q) gdn_q8_1_store(xq, (size_t) (t - t_out_begin) * value_dim + head * S + col, yv);
+            if constexpr (SAVE) {
+                saved_delta[(size_t) t * value_dim + head * S + col] = delta;
+                if (col == 0) saved_decay[(size_t) t * h_v + head] = g;
+            }
         }
     }
     if (!ALL_OUT && n_keep != nullptr && n > 0) {
@@ -380,6 +390,80 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
         for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
     }
 }
+
+template <bool ALL_OUT, bool Q>
+__global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __restrict__ state,
+    const float* __restrict__ h, int C, const float* __restrict__ gate, const float* __restrict__ beta,
+    const float* __restrict__ z, const float* __restrict__ gamma, float eps, float* __restrict__ y,
+    int h_k, int h_v, int T, const int32_t* __restrict__ n_keep, int t_out_begin,
+    GdnQ81* __restrict__ xq, GdnGroups grp = {}) {
+    gdn_step_norm_multi_body<ALL_OUT, Q, false>(state, h, C, gate, beta, z, gamma, eps, y, h_k, h_v, T,
+                                                n_keep, t_out_begin, xq, grp, nullptr, nullptr);
+}
+
+#if defined(STRATA_USE_HIP)
+using core::kGdnSavedChannels;
+using core::kGdnSavedKH;
+using core::kGdnSavedLayers;
+using core::kGdnSavedRows;
+using core::kGdnSavedValue;
+using core::kGdnSavedVH;
+using core::kGdnSavedWidth;
+static_assert(S == kGdnSavedRows);
+constexpr int SavedRecurrent = S * kGdnSavedValue;
+constexpr int SavedStateStride = SavedRecurrent + 3 * kGdnSavedChannels;
+constexpr int SavedInputStride = kGdnSavedWidth * kGdnSavedChannels;
+constexpr int SavedHeadsPerBlock = 4, SavedRowsPerTile = 4;
+
+__global__ void __launch_bounds__(S * RG) gdn_step_norm_saved_w2_kernel(float* __restrict__ state,
+    const float* __restrict__ h, int C, const float* __restrict__ gate, const float* __restrict__ beta,
+    const float* __restrict__ z, const float* __restrict__ gamma, float eps, float* __restrict__ y,
+    int h_k, int h_v, int T, float* __restrict__ delta, float* __restrict__ decay) {
+    gdn_step_norm_multi_body<true, false, true>(state, h, C, gate, beta, z, gamma, eps, y, h_k, h_v, T,
+                                                nullptr, 0, nullptr, {}, delta, decay);
+}
+
+using GdnSavedVec = float __attribute__((ext_vector_type(4)));
+
+__device__ __forceinline__ GdnSavedVec gdn_apply_saved(float g, GdnSavedVec s, float k, GdnSavedVec delta) {
+    GdnSavedVec next;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) next[i] = fmaf(g, s[i], k * delta[i]);
+    return next;
+}
+
+// Wave32 reads one head's 128 contiguous columns and reuses delta for four
+// state rows. The live state layout and the two-token FP32 operation order are unchanged.
+__global__ void __launch_bounds__(32 * SavedHeadsPerBlock) gdn_commit_saved_w2_kernel(float* __restrict__ state,
+    const float* __restrict__ h, const float* __restrict__ delta, const float* __restrict__ decay,
+    const int32_t* __restrict__ n_keep) {
+    const int keep = *n_keep;
+    if (keep < 1 || keep > kGdnSavedWidth) return;
+    const int layer = blockIdx.z;
+    const int head = blockIdx.x * SavedHeadsPerBlock + threadIdx.x / 32;
+    const int c = (threadIdx.x % 32) * 4;
+    const int row = blockIdx.y * SavedRowsPerTile;
+    auto* out = reinterpret_cast<GdnSavedVec*>(state + layer * SavedStateStride + row * kGdnSavedValue + head * S + c);
+    const float* k = h + layer * SavedInputStride + (kGdnSavedKH + head % kGdnSavedKH) * S + row;
+    const auto* d = reinterpret_cast<const GdnSavedVec*>(delta + layer * kGdnSavedWidth * kGdnSavedValue + head * S + c);
+    const float* g = decay + layer * kGdnSavedWidth * kGdnSavedVH + head;
+    constexpr int stride = kGdnSavedValue / 4;
+    const auto d0 = *d;
+    const float g0 = *g;
+    if (keep == 1) {
+#pragma unroll
+        for (int r = 0; r < SavedRowsPerTile; ++r) out[r * stride] = gdn_apply_saved(g0, out[r * stride], k[r], d0);
+    } else {
+        const auto d1 = d[stride];
+        const float g1 = g[kGdnSavedVH];
+#pragma unroll
+        for (int r = 0; r < SavedRowsPerTile; ++r) {
+            const auto s = gdn_apply_saved(g0, out[r * stride], k[r], d0);
+            out[r * stride] = gdn_apply_saved(g1, s, k[kGdnSavedChannels + r], d1);
+        }
+    }
+}
+#endif
 
 // S25 (STRATA_GDN_SPLIT=1): the same recurrence with each head's 128 state columns over 4 blocks of 32 columns
 // (128 threads: the same (column, row group) threads, each with the same 32 state rows), so 4x the blocks of
@@ -1037,17 +1121,53 @@ void gdn_conv_commit(float* history, const float* qkv, int channels, const int32
     check("gdn_conv_commit");
 }
 
-bool gdn_commit_layers(float* state, int64_t state_stride, int64_t conv_off, const float* qkv, int64_t qkv_stride,
-                       const float* h, int64_t h_stride, const float* gate, const float* beta, int64_t gb_stride,
-                       int conv_channels, int h_k, int h_v, int n_max, int n_layers, const int32_t* n_keep, void* stream) {
-    // the per-layer commit's kernel choice (gdn_step_norm_multi below): only its state-only kernel is batched here
+// The per-layer commit's kernel choice: only its state-only kernel can be batched.
+static bool gdn_commit_per_layer() {
     static const bool per_layer = [] {
         const char* sp = std::getenv("STRATA_GDN_SPLIT");
         const char* cs = std::getenv("STRATA_GDN_COMMIT_SPLIT");
         const char* dbg = std::getenv("STRATA_DBG_GDN");
         return (sp && sp[0] == '1') || (cs && cs[0] == '0') || (dbg && dbg[0] == '1');
     }();
-    if (per_layer || n_layers <= 0 || n_layers > 65535 || n_max < 1 || n_max > kVerifyMaxT || n_keep == nullptr ||
+    return per_layer;
+}
+
+#if defined(STRATA_USE_HIP)
+bool gdn_saved_w2_device(int device) {
+    if (gdn_commit_per_layer()) return false;
+    cudaDeviceProp p{};
+    if (cudaGetDeviceProperties(&p, device) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    // The W2 exactness and timings have been checked only on the 780M.
+    return p.warpSize == 32 && gfx_arch_is(p.gcnArchName, "gfx1103");
+}
+
+void gdn_step_norm_saved_w2(float* state, const float* h, const float* gate, const float* beta,
+                            const float* z, const float* gamma, float eps, float* y,
+                            float* delta, float* decay, void* stream) {
+    gdn_step_norm_saved_w2_kernel<<<kGdnSavedVH, dim3(S, RG), 0, (cudaStream_t) stream>>>(
+        state, h, kGdnSavedChannels, gate, beta, z, gamma, eps, y, kGdnSavedKH, kGdnSavedVH, kGdnSavedWidth,
+        delta, decay);
+    check("gdn_step_norm_saved_w2");
+}
+
+void gdn_commit_layers_saved_w2(float* state, const float* qkv, const float* h, const float* delta,
+                                const float* decay, const int32_t* n_keep, void* stream) {
+    const auto st = (cudaStream_t) stream;
+    gdn_conv_commit_layers_kernel<<<dim3(kGdnSavedChannels / 256, kGdnSavedLayers), 256, 0, st>>>(
+        state + SavedRecurrent, SavedStateStride, qkv, SavedInputStride, kGdnSavedChannels, n_keep);
+    const dim3 grid(kGdnSavedVH / SavedHeadsPerBlock, S / SavedRowsPerTile, kGdnSavedLayers);
+    gdn_commit_saved_w2_kernel<<<grid, 32 * SavedHeadsPerBlock, 0, st>>>(state, h, delta, decay, n_keep);
+    check("gdn_commit_layers_saved_w2");
+}
+#endif
+
+bool gdn_commit_layers(float* state, int64_t state_stride, int64_t conv_off, const float* qkv, int64_t qkv_stride,
+                       const float* h, int64_t h_stride, const float* gate, const float* beta, int64_t gb_stride,
+                       int conv_channels, int h_k, int h_v, int n_max, int n_layers, const int32_t* n_keep, void* stream) {
+    if (gdn_commit_per_layer() || n_layers <= 0 || n_layers > 65535 || n_max < 1 || n_max > kVerifyMaxT || n_keep == nullptr ||
         h_v <= 0 || h_k <= 0 || h_v % h_k != 0)
         return false;
     cudaStream_t st = (cudaStream_t) stream;

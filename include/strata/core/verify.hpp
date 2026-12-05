@@ -21,6 +21,8 @@
 // selection, native indexer) and a profile-filled VRAM expert tier with its residency table on the device.
 #pragma once
 
+#include "strata/core/gdn_saved_w2.hpp"
+
 #include <cstdio>
 
 #include "strata/core/expert_source.hpp"
@@ -364,7 +366,8 @@ public:
 
 private:
     RemoteExpertOpt* remote_opt_ = nullptr;
-    bool capture(int T, std::string& err);
+    bool capture(int T, std::string& err, bool regular = false);
+    bool prepare_gdn_saved_w2();
     // batch windows (see init_slots)
     std::vector<SessionState*> slots_;
     bool batch_rec_ = false;               ///< record_window is capturing a batch window
@@ -496,8 +499,8 @@ private:
     void stage_inputs(int T, const int32_t* tokens, int64_t pos0);
     bool staged_ = false;
     bool copy_used_ = false;
-    bool capture_commit(std::string& err);
-    bool record_window(int T, cudaStream_t cs, std::string& err);
+    bool capture_commit(std::string& err, bool save_gdn = false);
+    bool record_window(int T, cudaStream_t cs, std::string& err, bool save_gdn = false);
     // #649: STRATA_VERIFY_TRACE=1 - a host event ring (trace_ev) and GPU breadcrumbs: the profiler's stamp points,
     // per layer and token group, written to mapped memory (null when the trace is off)
     void trace_ev(const char* what, int64_t step, int64_t layer, int64_t aux) const;
@@ -546,6 +549,11 @@ private:
     cudaStream_t side2_ = nullptr;
     cudaEvent_t pfork_ = nullptr, pjoin_ = nullptr;
     cudaGraphExec_t commit_exec_ = nullptr;
+    cudaGraphExec_t commit_saved_gdn_exec_ = nullptr;
+    bool saved_gdn_graph_[2] = {};  ///< the two W2 window captures: routing on and off
+    GdnSavedWindow saved_gdn_window_;
+    float* saved_gdn_delta_ = nullptr;
+    float* saved_gdn_decay_ = nullptr;
 
     // mapped staging (host pointer, device alias)
     int32_t* h_tok_ = nullptr;   int32_t* m_tok_ = nullptr;     // T

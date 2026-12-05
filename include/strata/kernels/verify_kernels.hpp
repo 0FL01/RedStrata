@@ -55,6 +55,14 @@ void gdn_step_norm_groups(const GdnGroups& groups, const float* h, int conv_chan
 void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const float* gate, const float* beta,
                          const float* z, const float* gamma, float eps, float* y, int h_k, int h_v, int n_tok,
                          const int32_t* n_keep, void* stream, int t_out_begin = 0, void* xq_out = nullptr);
+#if defined(STRATA_USE_HIP)
+bool gdn_saved_w2_device(int device);
+void gdn_step_norm_saved_w2(float* state, const float* h, const float* gate, const float* beta,
+                            const float* z, const float* gamma, float eps, float* y,
+                            float* delta, float* decay, void* stream);
+void gdn_commit_layers_saved_w2(float* state, const float* qkv, const float* h, const float* delta,
+                                const float* decay, const int32_t* n_keep, void* stream);
+#endif
 /// The commit of `n_layers` GDN layers in two launches (engine-latency): layer i's conv history is
 /// `state + i * state_stride + conv_off` and its qkv rows `qkv + i * qkv_stride`, as gdn_conv_commit; its recurrence
 /// state `state + i * state_stride` over the first *n_keep rows of `h + i * h_stride` / `gate|beta + i * gb_stride`, as
