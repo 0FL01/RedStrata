@@ -1850,6 +1850,57 @@ __global__ void __launch_bounds__(256) native_down_multi_kernel(const unsigned l
     }
 }
 
+// native_down_multi_kernel for downs whose row is 16 calls (n_ff 512 with a 256-block format of 8 calls per block:
+// UD-IQ3_S's IQ3_S / IQ4_XS downs). There a warp's row leaves lanes 16..31 without a call; here each half-warp owns a
+// row (16 rows per 256-thread block). Per row and entry the arithmetic is row_dot_multi's: lane t does call t into a
+// zero sum, the full warp's first XOR step (which added the idle half's zeros) becomes `+= 0.0f`, then the same
+// 8/4/2/1 steps (which stay inside a half). STRATA_DOWN_HALF=0 keeps the full-warp rows.
+template<int TD>
+__global__ void __launch_bounds__(256) native_down_half_kernel(const unsigned long long* __restrict__ grp_ptr,
+                                                               const int32_t* __restrict__ grp_start,
+                                                               const int32_t* __restrict__ n_groups,
+                                                               const int32_t* __restrict__ ent_dst,
+                                                               const block_q8_1* __restrict__ hq, NativeExpertLayout L,
+                                                               float* __restrict__ out) {
+    using F = Fmt<TD>;
+    using S = Split<TD>;
+    const int ng = *n_groups;
+    if (blockIdx.y >= ng) return;
+    const int lane = threadIdx.x & 31, t = lane & 15;
+    const int r = blockIdx.x * 16 + (threadIdx.x >> 5) * 2 + (lane >> 4);
+    const bool valid_r = r < L.n_embd;
+    const size_t w_off = L.down_off + (size_t) (valid_r ? r : 0) * L.d_row;
+    const int hb = (int) (L.n_ff / 32);
+    const int kbx = t / F::ipb, iqs = F::step * (t % F::ipb);
+    for (int g = blockIdx.y; g < ng; g += gridDim.y) {
+        const uint8_t* wr = (const uint8_t*) grp_ptr[g] + w_off;
+        const float sd = L.tail_off ? ((const float*) (grp_ptr[g] + L.tail_off))[2] : 1.0f;
+        const int e0 = grp_start[g], e1 = grp_start[g + 1];
+        const typename S::W w = S::load(wr, kbx, iqs);
+        for (int e = e0; e < e1; e += GRP_NC) {
+            const int n = min(GRP_NC, e1 - e);
+            float sv[GRP_NC];
+#pragma unroll
+            for (int c = 0; c < GRP_NC; ++c) {
+                sv[c] = 0.0f;
+                if (c < n) sv[c] += S::apply(w, hq + (size_t) (e + c) * hb + kbx * (F::qk / 32), iqs);
+            }
+#pragma unroll
+            for (int c = 0; c < GRP_NC; ++c) {
+                if (c < n) {
+                    float v = sv[c] + 0.0f;
+#pragma unroll
+                    for (int o = 8; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+                    sv[c] = v;
+                }
+            }
+#pragma unroll
+            for (int c = 0; c < GRP_NC; ++c)
+                if (valid_r && c < n && t == c) out[(size_t) ent_dst[e + c] * L.n_embd + r] = sv[c] * sd;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- EXPDEC (STRATA_EXPDEC=1): the group's activations
 // in shared memory, R rows per lane
 //
@@ -3558,6 +3609,14 @@ template<int TD>
 void launch_down(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, const int32_t* grp_start,
                  const int32_t* n_groups, const int32_t* ent_dst, const block_q8_1* hq, const NativeExpertLayout& L,
                  float* out) {
+    if constexpr (kSplit<TD> && Fmt<TD>::qk == 256 && Fmt<TD>::ipb == 8) {
+        static const bool half = [] { const char* v = std::getenv("STRATA_DOWN_HALF"); return v == nullptr || std::atoi(v) != 0; }();
+        if (half && !g_old_kernels && L.n_ff == 512 && L.n_embd % 16 == 0) {
+            const dim3 g2((unsigned) (L.n_embd / 16), grid.y);
+            native_down_half_kernel<TD><<<g2, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+            return;
+        }
+    }
     if constexpr (!kSplit<TD>) native_down_kernel<TD><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
     else if (g_old_kernels) native_down_kernel<TD><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
     else if (g_no_sub16_gu) native_down_multi_kernel<TD, false><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
