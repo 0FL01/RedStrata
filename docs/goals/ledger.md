@@ -132,6 +132,14 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Follow-up leaves only:** batched NextN Q8_0 writer/ordered index **495–496→86–97 µs** at 64 cells, exact write-only cache bytes (no projections). TopK: the existing wide dispatch wins at 32,769/49,501 blocks; forcing the smaller register threshold is only **0.034 ms** better at 4,097. Do not change TopK defaults.
 - **Near-cap / production:** at 198,000 input IDs, cold PP **255.42→269.11**, native first ID **775.250→735.826 s**, 35/18/2 exact cold/warm/tool IDs. Promoted both flags on `96e246b9` with unchanged 200,000-cell service, Q8_0/direct Engram and original vision/native W2. Follow-up test prompts are limited to 64K by the operator. [Cutover and measurements](qwen4-prefill-gfx1031/qualification.md#production-and-further-test-budget).
 
+## Qwen4-35B-A3B on gfx1103
+
+- **Q4_0 + direct PLE (E2E, deployed 2026-12-05):** On the Radeon 780M with ROCm 10.2, original UD-IQ3_S,
+  W1, T2048 and 289 resident expert slots, 198,051 fresh input IDs ran at **185.4 prefill tok/s** with
+  2,457.9 MiB minimum free VRAM and no disk swap-out after startup. Q4_0 matched its own restored
+  continuation IDs, not the Q8_0 greedy tape. Use this placement as the 780M baseline, not the gfx1031
+  W2/Q8_0 profile. [Conditions and cutover](2026-12-05-qwen4-nxm.md).
+
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
 ### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8
