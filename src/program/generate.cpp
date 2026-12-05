@@ -3436,18 +3436,26 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "strata generate: qwen4exp intake supports one embedded NextN block on one GPU; do not pass an external --mtp pack\n");
                     return 2;
                 }
-                if (g.n_mtp_layers && (strata::kernels::KV_Q8_GROUP != 32 || o.kv != "int8" || (kv_rot && kv_rot[0] == '1'))) {
-                    std::fprintf(stderr, "strata generate: Qwen4 embedded NextN requires unrotated --kv q8_0 (int8 in the q4_lite build)\n");
-                    return 2;
-                }
                 if (g.n_mtp_layers) {
+                    // This is the artifact's layout, even when --native-mtp is off. Both the trunk and the
+                    // resident NextN state use the selected QSA format, including its prefill and decode writers.
+                    const bool kv_q4 = o.kv == "q4_0";
+                    const bool kv_q8 = o.kv == "int8" && !(kv_rot && kv_rot[0] == '1');
+                    if (strata::kernels::KV_Q8_GROUP != 32 || !(kv_q4 || kv_q8)) {
+                        std::fprintf(stderr, "strata generate: Qwen4 requires --kv q4_0 or unrotated --kv q8_0 (int8 in the q4_lite build)\n");
+                        return 2;
+                    }
                     if (o.ple_io != "direct" || o.ple_row_cache > (1 << 20)) {
                         std::fprintf(stderr, "strata generate: Qwen4 engram requires --ple-io direct with at most 1048576 cached rows\n");
                         return 2;
                     }
                     o.ple_io_explicit = true;   // never fall back to mmap even with STRATA_PLE_AUTO_MMAP=1
-                    std::fprintf(stderr, "strata generate: Q8_0 K/V (%llu B/cell/layer, 32 codes per FP16 scale); engram direct SSD, up to %lld cached rows\n",
-                                 (unsigned long long) strata::kernels::kv_q8_bytes_per_cell(strata::core::qsa_shapes(g)),
+                    const auto shape = strata::core::qsa_shapes(g);
+                    std::fprintf(stderr, "strata generate: %s K/V (%llu B/cell/layer, %s); engram direct SSD, up to %lld cached rows\n",
+                                 kv_q4 ? "Q4_0" : "Q8_0",
+                                 (unsigned long long) (kv_q4 ? strata::kernels::kv_q4_bytes_per_cell(shape)
+                                                            : strata::kernels::kv_q8_bytes_per_cell(shape)),
+                                 kv_q4 ? "Hadamard-rotated" : "32 codes per FP16 scale",
                                  (long long) o.ple_row_cache);
                 }
                 if (g.n_mtp_layers && !strata::core::check_gguf_layout(strata::GgufModel(o.native_shards), g, gerr)) {
