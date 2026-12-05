@@ -123,6 +123,13 @@ void gr_read_quantized(const float* R, const float* w_norm, GrQuantizedProjectio
                        GrQuantizedProjection injection, float eps, const GrShapes& s, const GrWorkspace& ws,
                        void* q8_1, float* mixed, float* inject, void* stream);
 
+/// `gr_read_quantized` for n_tok contiguous tokens (R, xn, gated: n_tok x hc*n_embd; lo: n_tok x hc_lr;
+/// mixed: n_tok x n_embd; inject: n_tok x hc). Each projection reads its weights once for all tokens.
+/// `q8_1` must fit n_tok * max(hc*n_embd, hc_lr) activations.
+void gr_read_quantized_multi(const float* R, const float* w_norm, GrQuantizedProjection down, GrQuantizedProjection up,
+                             GrQuantizedProjection injection, float eps, const GrShapes& s, float* xn, float* lo,
+                             float* gated, void* q8_1, float* mixed, float* inject, int n_tok, void* stream);
+
 void gr_read_multi(const float* R, const float* w_norm, const uint16_t* w_down, const uint16_t* w_up,
                    const uint16_t* w_inject, float eps, const GrShapes& s, const GrWorkspace& ws,
                    float* xn_multi, float* lo_multi, float* gated_multi, float* mixed, float* inject,

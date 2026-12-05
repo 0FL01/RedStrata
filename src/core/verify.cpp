@@ -253,6 +253,20 @@ bool sh_stream_on() {
 // HIP keeps the commit graph after every window (STRATA_ONE_TOKEN_COMMIT=0 does too).
 // The head's hyper-connection read for the window's tokens in one launch set (CUDA; HIP keeps gr_read per token;
 // STRATA_HEAD_MIX_MULTI=0 does too): bitwise the same sums.
+// A native pack's hyper-connection read for a window's tokens in one launch set (gr_read_quantized_multi): each HC
+// projection reads its weights once per window, and the window graph loses ~18 nodes per layer at T=2. Bitwise the
+// same sums as the per-token loop (same kernels per column with exact multi-column MMVQ; window hashes and an
+// independent graph-level test on gfx1031). STRATA_HC_MULTI=0 or STRATA_NO_MULTI_GR=1 restores the per-token loop.
+bool native_hc_multi_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_HC_MULTI");
+        const char* off = std::getenv("STRATA_NO_MULTI_GR");
+        if (off != nullptr && off[0] != '\0' && off[0] != '0') return false;
+        return v == nullptr || std::atoi(v) != 0;
+    }();
+    return on;
+}
+
 bool head_mix_multi_enabled() {
 #if defined(STRATA_USE_HIP)
     static const bool on = [] {
@@ -784,6 +798,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         staging_ = b.take<uint8_t>((uint64_t) kStagingBlobs * strata::kernels::cpu::expert_layout().max_blob);
         hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
         nat_xq_ = b.take<uint8_t>(T * (N / 32) * 36);
+        hcg_ = b.take<float>(T * HC * N);
+        hcq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes((int) (HC * N), (int) T));
         hit_scratch_ = b.take<uint8_t>(std::max<uint64_t>(
             strata::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff),
             strata::kernels::native_expert_scratch_bytes((int64_t) (T * K), g.n_ff)));
@@ -1231,6 +1247,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (wd[half]->native_data || wu[half]->native_data || wi[half]->native_data) {
                 try {
                     if (!wi[half]->native_data) throw std::invalid_argument("missing original HC injection rows");
+                    if (n > 1 && native_hc_multi_on()) {   // the window's tokens in one launch set: weights read once
+                        if (apply) native_gr_post_multi(Rt(tb), bo_ + tb * N, inj_prev + tb * HC, Rt(tb), (int) N, (int) HC, n, cs);
+                        gr_read_quantized_multi(Rt(tb), (const float*) wn[half]->data,
+                                                {wd[half]->native_data, wd[half]->native_type},
+                                                {wu[half]->native_data, wu[half]->native_type},
+                                                {wi[half]->native_data, wi[half]->native_type}, EPS, gs,
+                                                xn_ + (size_t) tb * HC * N, lo_ + (size_t) tb * g.hc_lr, hcg_, hcq_,
+                                                mixed_ + tb * N, inj_out + tb * HC, n, cs);
+                        return false;
+                    }
                     for (int t = tb; t < te; ++t) {
                         if (apply) gr_write(Rt(t), bo_ + t * N, inj_prev + t * HC, gs, Rt(t), cs);
                         gr_read_quantized(Rt(t), (const float*) wn[half]->data,

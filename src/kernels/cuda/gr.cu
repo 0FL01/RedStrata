@@ -430,6 +430,24 @@ void gr_read_quantized(const float* R, const float* w_norm, GrQuantizedProjectio
     native_gr_pre_gated(ws.xn, ws.gated, mixed, n, hc, injection.weights != nullptr, stream);
 }
 
+void gr_read_quantized_multi(const float* R, const float* w_norm, GrQuantizedProjection down, GrQuantizedProjection up,
+                             GrQuantizedProjection injection, float eps, const GrShapes& s, float* xn, float* lo,
+                             float* gated, void* q8_1, float* mixed, float* inject, int n_tok, void* stream) {
+    if (!R || !w_norm || !down.weights || !up.weights || !q8_1 || !mixed || !xn || !lo || !gated || n_tok <= 0 ||
+        (injection.weights && !inject))
+        throw std::invalid_argument("gr_read_quantized_multi: incomplete HC inputs or scratch");
+    const int n = (int) s.n_embd, hc = (int) s.hc, rank = (int) s.hc_lr, width = n * hc;
+    native_gr_rms_norm_weighted_multi(R, w_norm, xn, n, hc, n_tok, eps, stream);
+    native_quantize_q8_1(xn, q8_1, width, n_tok, stream);
+    native_mmvq(down.ggml_type, down.weights, q8_1, lo, width, rank, n_tok, stream);
+    if (injection.weights)
+        native_mmvq(injection.ggml_type, injection.weights, q8_1, inject, width, hc, n_tok, stream);
+    native_gr_down_silu(lo, rank * n_tok, hc, stream);
+    native_quantize_q8_1(lo, q8_1, rank, n_tok, stream);
+    native_mmvq(up.ggml_type, up.weights, q8_1, gated, rank, width, n_tok, stream);
+    native_gr_pre_gated_multi(xn, gated, mixed, n, hc, n_tok, injection.weights != nullptr, stream);
+}
+
 static bool no_multi_gr() {
     static const bool off = [] {
         const char* v = std::getenv("STRATA_NO_MULTI_GR");

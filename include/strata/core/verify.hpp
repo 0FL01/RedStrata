@@ -607,6 +607,8 @@ private:
     static constexpr int64_t kStagingBlobs = 16;
     static constexpr int64_t kPcieGroupRows = 4;                  // the PCIe call's groups side by side (of <= 16)
     uint8_t* hit_xq_ = nullptr;
+    float* hcg_ = nullptr;        // native multi-token HC read: the window's gated rows (T x hc*n_embd)
+    uint8_t* hcq_ = nullptr;      // and its q8_1 activations (T x hc*n_embd)
     uint8_t* nat_xq_ = nullptr;   // plan v0.3 P6: q8_1 activations for a native pack's grouped experts
     float* hit_xs_ = nullptr;
     void* hit_scratch_ = nullptr;
