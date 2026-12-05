@@ -245,11 +245,17 @@ bool batch_self_commits(const int* rows, int S) { return g_batch_self_commit && 
 // gfx1030 (RX 6800, Windows, 42.5 -> 56.4 t/s).  STRATA_SH_STREAM overrides either default: `=1` forks, `=0` does not.
 // Strix Halo (gfx1151, unified memory) is the exception: the fork pays there (+1.8% UD-IQ4_XS, +6.7% UD-Q4_K_XL decode
 // at 8K, ids identical), so the gfx1151 arch table sets STRATA_SH_STREAM=1.  Read on first use, after that table ran.
+// RDNA2 on Linux forks too: RX 6700 XT (gfx1031), Qwen4 UD-IQ3_S 32K W2, three ABAB pairs: window p50 21.90/21.94/22.72
+// -> 20.61/20.62/20.52 ms, window hashes unchanged. Windows keeps it off (#816: RX 6800 lost with the fork there).
 bool sh_stream_on() {
     static const bool on = [] {
         if (const char* v = std::getenv("STRATA_SH_STREAM")) return v[0] != '0';
 #if defined(STRATA_USE_HIP)
+#if defined(_WIN32)
         return false;
+#else
+        return device_is_rdna2();
+#endif
 #else
         return true;
 #endif
