@@ -135,6 +135,7 @@ update an entry when comparable evidence changes it, retaining the old condition
 ## Qwen4-35B-A3B on gfx1103
 
 - **Mapped CPU expert rows, W2:** at 16K on 7840HS/780M, eliminating assembly of 774 MB of native GGUF slices per round raised decode **9.87/10.12 → 19.62/19.59 tok/s**; 96 identical greedy IDs. The dot kernels alone became slower. Not a measurement of cold disk throughput. [Paired runs and conditions](780m-qwen4-decode/README.md).
+- **Q6_K W2 launch geometry:** four waves and unroll 2 instead of eight waves and unroll 4, bit-identical FP32 on all six Qwen4 Q6 matrix shapes. Stock GGUF head **8.74 → 4.86 ms** for two columns; real-model decode **19.68 → 21.52 tok/s** at 16K, matched IDs. Do not substitute the packed layout: slower W1 and different FP32. [Micro and E2E](780m-qwen4-decode/README.md).
 
 - **Q4_0 + direct PLE (E2E, deployed 2026-12-05):** On the Radeon 780M with ROCm 10.2, original UD-IQ3_S,
   W1, T2048 and 289 resident expert slots, 198,051 fresh input IDs ran at **185.4 prefill tok/s** with

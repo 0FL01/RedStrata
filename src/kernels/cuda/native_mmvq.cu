@@ -3743,7 +3743,11 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     validate_stream(stream);
 #if defined(__HIP_PLATFORM_AMD__)
     if (ncols >= 1 && ncols <= 8 && rdna3_mmvq::enabled()) {
-        rdna3_mmvq::launch_q6k(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream));
+        // Same per-row reduction, four waves per block and less unrolling: 8.74 -> 4.86 ms
+        // on the 780M for the two-column Qwen4 head. Leave W1 (including NextN) alone.
+        static const bool wave4_w2 = [] { const char* v = std::getenv("STRATA_RDNA3_Q6_W2"); return v && std::strcmp(v, "1") == 0; }();
+        rdna3_mmvq::launch_q6k(weights, x_q8_1, y, n_in, n_out, ncols, static_cast<cudaStream_t>(stream),
+                                ncols == 2 && wave4_w2);
         launch_check();
         return;
     }
