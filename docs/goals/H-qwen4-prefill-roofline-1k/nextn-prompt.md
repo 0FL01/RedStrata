@@ -61,3 +61,24 @@ Deployment `qwen4-pp1k-3d3285b1` (binary SHA-256 `31f338bc…`), HTTP on the sam
 - STOP by closing a streaming request 4 s into a ~25K prompt; the next request answers normally.
 
 Receipts: `polystrata-runs/qwen4-pp1k-20261205/{n1-16k,n2-16k,n3-64k,n4-16k,v1-serve,v2-warm}`.
+
+## Profile after the change (64K, `STRATA_PREFILL_TIMING=1`)
+
+1,032.44 tok/s with timing on. GPU timeline 63,357 ms vs 63,393 ms wall: the prompt path is now
+GPU-bound; the host spends 555 ms after chunks (the batched NextN append) and 359 ms waiting.
+
+| Bucket | ms | ms/token |
+|---|---:|---:|
+| GDN projections / conv+gates / recurrence / out | 8,415 / 620 / 4,271 / 3,385 | 0.255 |
+| QSA projections / select / attention | 4,759 / 2,087 / 8,481 | 0.234 |
+| Expert gate/up / down / group gather ("dequant") / combine / gather+grouping | 7,457 / 3,995 / 2,059 / 1,165 / 369 | 0.230 |
+| HC read | 11,023 | 0.168 |
+| Router + shared | 3,769 | 0.058 |
+| PLE / embed+steps / `wait copy` | 855 / 555 / 86 | 0.023 |
+
+With MMQ on, the "dequant" bucket is the copy of each expert into the group buffers, not FP16
+dequantization. Existing same-bytes knobs on the 16K tape, one pass each: base 1,048.94 / 1,041.41,
+`STRATA_MMQ_DIRECT=1` 1,057.28, `STRATA_MMQ_GROUP_SORT=1` 1,063.38 tok/s, all with equal IDs. That
+is within ~1–2% of a base spread of 0.7%; not adopted without repeats. The next candidates are the
+HC read (two separate input quantizations for down and inject, FP32 and FP16 copies of the
+normalized rows) and the GDN and QSA products, each about a quarter of the time.
