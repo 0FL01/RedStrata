@@ -27,6 +27,13 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ## Qwen4-35B-A3B on gfx1031
 
+### H-qwen4-decode-roofline — residency, graph size and the CPU leg
+
+- **Residency (E2E, deployed candidate):** the shipped profile was ID order with `--adapt-every 0` (24% hits at 32K). Decode routing is concentrated per request and per task type (prompt routing does not predict it). Mix-6 decode-trained profile + `--adapt-every 1 --adapt-swaps 32` + `--expert-cache 2560`: 88% hits. Moving experts between CPU (Q8_K) and GPU (Q8_1) changes greedy tapes; teacher-forced KL 3.6e-3 equals a same-share placement reshuffle (perturbation floor). [Report](H-qwen4-decode-roofline/README.md).
+- **Exact verify work (E2E, committed):** per-window native HC read, Q6_K n_in=256 kernel, 256×8 window router, fused HC element-wise stages + Q8_0 pair launch, half-warp n_ff-512 IQ downs, RDNA2 defaults for FUSE_HITS/FUSE_WAIT/LFUSE and the forked shared expert. 32K W2 42.1 → ~80 tok/s, 64K 41.0 → 73–82 tok/s on RX 6700 XT with the candidate config.
+- **Critical path:** per layer GPU pre-work (~200 µs) + max(CPU misses ~45 µs each + 10 µs, GPU resident experts) + combine. Empty graph node ~2.8 µs in a serial chain, but node cuts stopped paying once the shared expert forked (QFUSE −80 nodes: 0). The GPU waiting for the host plan is not critical (device hit plan neutral). Dense GEMVs are within 10–15% of a 338 GB/s streaming ceiling.
+- **Native W3/W4 with the target-anchored chain (prototype):** draft-3 conditional acceptance 0.21 → 0.55 (draft 2 unchanged ~0.5); still loses (12.0 / 12.7 / 14.4 ms per token for W2/W3/W4) because a third verify column costs +2.3 ms of ALU-bound multi-column GEMV plus CPU and proposal. Revisit when per-column GEMV cost drops.
+
 ### H-qwen4-prefill-roofline-1k — compute and transport are different limits
 
 - **Batched NextN prompt append (E2E, accepted 2026-12-05):** `Prefill::nextn_prompt` writes the native NextN block's prompt K/V and indexer keys per chunk with batched MMQ products instead of per-row MMVQ. MMQ + T4096, same build: 64K **914.62→1,056.67**, 16K **916.82→1,028.87** tok/s; target IDs equal, W2 acceptance unchanged (16/18; 109/146 vs 110/145). Draft K/V are not bit-identical to the old path. Removed `STRATA_NEXTN_PROMPT_CHUNK`. [Report](H-qwen4-prefill-roofline-1k/nextn-prompt.md).
