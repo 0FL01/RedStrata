@@ -31,3 +31,19 @@ Measured effective read bandwidth, decimal GB/s, five repetitions, coherent mapp
 | 256 / 8 | 48.03 | 86.29 | 23.45 | 48.18 | 71.46 |
 
 `bandwidth/run-20261205T191400Z-3565661/` has code hashes, controls and each guard. Adding isolated 48+86 would overstate the measured concurrent roof by ~1.9×. The main CPU pool reports **20.4 logical GB/s** across row phases: 42% of the isolated CPU read rate or 87% of the simultaneous CPU share in this particular synthetic mix. Neither ratio measures memory-controller occupancy during inference. Read-only GPU mapping can improve elapsed time even where simultaneous CPU+GPU readers reduce aggregate throughput. Use actual expert multiplicities and exposed waits to select placement.
+
+## Where time goes at 32K
+
+`guard-trace`, rocprofv3 on unmodified main: 98 graph launches for 49 rounds, traced decode 20.33 tok/s vs 21.99 untraced. A steady 20-launch span (ten two-launch intervals) took **91.46 ms per two launches**, of which 84.25 ms had at least one dispatch in flight, 7.21 ms had none. Dispatch residency is **not** shader occupancy. The wait-flag kernels accounted for 34.31 ms; do not add them to the host's 39.49 ms CPU pool. Two Q6 heads accounted for 9.22 ms per interval (10 target calls and 9 proposal calls within the selected span, not ten of each). Target Q5 GDN projections took 11.50 ms per two launches for 692.06 MB of original tensor payload (~60.2 GB/s effective). At 86.3 GB/s a single payload pass would take 8.02 ms; even reaching that synthetic streaming rate saves only ~3.48 ms here. GDN state commit alone took 3.21 ms (128 VGPR, 1,024 B LDS, zero scratch). QSA attention chunks took 2.91 ms (40 VGPR, 10,752 B LDS); pooled block scoring took 1.24 ms (64 VGPR, 16,896 B LDS, 48 B scratch). Scoring **already shares pooled key loads across W2 rows**. Counts cover only the named kernels, not every operation of each layer.
+
+## Placement changes the critical path
+
+Same 32K tape, ELF `fd60b38c`, original weights, prefix draft head 65,536 + control tail, trained `profile-mix6.bin` (`b537f8cf…`), 32 swaps per adaptation. All 96 IDs equal to the original control and 47/47 accepted in each arm. These cache slots are **copied device weights**, not the direct-GGUF prototype.
+
+| `--expert-cache` / adapt every | Hit rate | CPU distinct per layer | CPU pool ms/round | PP / TG tok/s |
+|---|---:|---:|---:|---:|
+| 256 / never | 5.28% | 12.74 | 39.11 | 241.06 / 21.89 |
+| 1024 / never | 14.50% | 11.52 | 36.56 | 239.12 / 23.60 |
+| 1024 / 4 | 38.33% | 8.74 | 27.58 | 243.28 / **25.87** |
+
+`guard-mix256`, `guard-mix1024`, `guard-mixadapt`. The adaptive path charged 582.2 MB of logical reads across 49 rounds, not necessarily SSD traffic. This is +9.6% decode from the matched 1024 static arm, rather than a universal speedup from increasing hit rate. Check reverse order, independent continuations and process memory before deployment.
