@@ -32,6 +32,8 @@
 #include "strata/core/layer.hpp"
 #include "strata/core/native_dense.hpp"
 #include "strata/core/native_head.hpp"
+#include "strata/core/native_nextn.hpp"
+#include "strata/kernels/native_gr_norm.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
@@ -2293,6 +2295,161 @@ bool bf16_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y, 
 }
 
 }  // namespace
+
+bool Prefill::nextn_prompt(core::NativeNextn& nextn, const int64_t* tokens, const float* target_rows,
+                           const float* const* images, int64_t count, int64_t pos, std::string& err, const char** why) {
+    Impl& m = *impl_;
+    auto decline = [&](const char* reason) { if (why != nullptr) *why = reason; return false; };
+#if defined(STRATA_GPU_METAL)
+    (void) m; (void) nextn; (void) tokens; (void) target_rows; (void) images; (void) count; (void) pos; (void) err;
+    return decline("Metal");
+#else
+    if (count <= 0) return true;
+    if (m.g == nullptr || m.region == nullptr) return decline("no prompt scratch region on this path");
+    const core::NativeEmbed* nemb = core::native_embed();
+    if (nemb == nullptr) return decline("the token embedding is not the GGUF-form table");
+    const core::OnDevice on_device(m.device);
+    const core::ModelGeometry& g = *m.g;
+    const int64_t KV = g.n_head_kv * g.head_dim, IK = g.idx_key_dim;
+    const float eps = g.rms_eps;
+    // per row: emb (N) + en16 (N half), hn (D) + hn16 (D half), pair16 ([e | h] per stream: 2D half), residual (D),
+    // xn (D) + xn16 (D half), lo (LR) + lo16 (LR half), gated (D), mixed (N) + mixed_bf/mixed_bf_lo/mixed_h (N half
+    // each), K and V (KV each), the raw indexer key (IK) and the token id
+    const uint64_t per_row = 4 * (N + D + D + D + D + LR + N + 2 * KV + IK + 1) + 2 * (N + D + 2 * D + D + LR + 3 * N) +
+                             64;
+    int64_t B = std::min<int64_t>(count, (int64_t) (m.region_bytes / per_row) & ~(int64_t) 63);
+    if (B < std::min<int64_t>(count, 64)) return decline("too little scratch for a 64-row batch");
+    if (B <= 0) B = count;
+    uint8_t* q = m.region;
+    auto carve = [&](size_t bytes) { void* p = q; q += (bytes + 255) & ~(size_t) 255; return p; };
+    float* emb = (float*) carve((size_t) B * N * 4);
+    uint16_t* en16 = (uint16_t*) carve((size_t) B * N * 2);
+    float* hn = (float*) carve((size_t) B * D * 4);
+    uint16_t* hn16 = (uint16_t*) carve((size_t) B * D * 2);
+    uint16_t* pair16 = (uint16_t*) carve((size_t) B * 2 * D * 2);
+    float* resid = (float*) carve((size_t) B * D * 4);
+    float* xn = (float*) carve((size_t) B * D * 4);
+    uint16_t* xn16 = (uint16_t*) carve((size_t) B * D * 2);
+    float* lo = (float*) carve((size_t) B * LR * 4);
+    uint16_t* lo16 = (uint16_t*) carve((size_t) B * LR * 2);
+    float* gated = (float*) carve((size_t) B * D * 4);
+    float* mixed = (float*) carve((size_t) B * N * 4);
+    uint16_t* mixed_bf = (uint16_t*) carve((size_t) B * N * 2);
+    uint16_t* mixed_bf_lo = (uint16_t*) carve((size_t) B * N * 2);
+    uint16_t* mixed_h = (uint16_t*) carve((size_t) B * N * 2);
+    float* Kc = (float*) carve((size_t) B * KV * 4);
+    float* Vc = (float*) carve((size_t) B * KV * 4);
+    float* idx_raw = (float*) carve((size_t) B * IK * 4);
+    int32_t* tok = (int32_t*) carve((size_t) B * 4);
+    if ((uint64_t) (q - m.region) > m.region_bytes) return decline("the batch buffers do not fit the scratch region");
+
+    core::NativeNextn::PromptView nv;
+    if (!nextn.prompt_begin(pos, count, nv, err)) return false;
+    // From here an error leaves the frontier unsealed; drain this stream first, so no queued work still reads the
+    // scratch (or lent cache slots) when the caller recovers.
+    struct Drain {
+        cudaStream_t s;
+        bool on = true;
+        ~Drain() { if (on) (void) cudaStreamSynchronize(s); }
+    } drain{m.cs};
+    uint16_t* bf_lo = bf16x2(m.f16_io) ? mixed_bf_lo : nullptr;   // the trunk's QSA layers' rule for the BF16 low part
+    const core::QsaState& st = *nv.state;
+    if (st.kv_mode != 0 || st.kv_hybrid) {
+        err = "prefill: the NextN K/V is not paged";   // load() refuses any other mode; the frontier is now unsealed
+        return false;
+    }
+    const core::LayerView v(*nv.table, nv.layer);
+    const core::WeightRef *wen = need(v, "nextn.enorm.weight", err), *whn = need(v, "nextn.hnorm.weight", err),
+                          *weh = need(v, "nextn.eh_proj.weight", err), *wn = need(v, "hc_attn_norm.weight", err),
+                          *wd = need(v, "hc_attn_down.weight", err), *wu = need(v, "hc_attn_up.weight", err),
+                          *wk = need(v, "attn_k.weight", err), *wv = need(v, "attn_v.weight", err),
+                          *wkn = need(v, "attn_k_norm.weight", err), *wik = need(v, "indexer.k_proj.weight", err),
+                          *wikn = need(v, "indexer.k_norm.weight", err);
+    if (!wen || !whn || !weh || !wn || !wd || !wu || !wk || !wv || !wkn || !wik || !wikn) return false;
+    const strata::kernels::QsaShapes s = core::qsa_shapes(g);
+    const strata::kernels::QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
+    std::vector<int32_t> tk((size_t) B);
+    try {
+        for (int64_t b0 = 0; b0 < count; b0 += B) {
+            const int64_t nb = std::min(B, count - b0), c0 = pos + b0;
+            for (int64_t i = 0; i < nb; ++i) tk[(size_t) i] = (int32_t) tokens[b0 + i];
+            if (m.up_ring.h2d(tok, tk.data(), (size_t) nb * 4, m.cs) != cudaSuccess) {
+                err = "prefill: the NextN prompt tokens' upload failed";
+                return false;
+            }
+            // the input branches: this cell's token embedding (or image row), and the preceding cell's target rows
+            nemb->gather_dev(tok, nb, emb, m.cs);
+            for (int64_t i = 0; images != nullptr && i < nb; ++i)   // pageable host rows go up through pinned slots
+                if (images[b0 + i] != nullptr && m.up_ring.h2d(emb + i * N, images[b0 + i], N * 4, m.cs) != cudaSuccess) {
+                    err = "prefill: staging a NextN image row failed";
+                    return false;
+                }
+            // the single-row norms' kernel, per token: one gamma row for the embedding, one per stream for the residual
+            strata::kernels::native_gr_rms_norm_weighted_multi(emb, (const float*) wen->data, emb, (int) N, 1, (int) nb,
+                                                               eps, m.cs);
+            if (b0 == 0) {
+                strata::kernels::native_gr_rms_norm_weighted_multi(nv.previous, (const float*) whn->data, hn, (int) N,
+                                                                   (int) HC, 1, eps, m.cs);
+                if (nb > 1)
+                    strata::kernels::native_gr_rms_norm_weighted_multi(target_rows, (const float*) whn->data, hn + D,
+                                                                       (int) N, (int) HC, (int) (nb - 1), eps, m.cs);
+            } else {
+                strata::kernels::native_gr_rms_norm_weighted_multi(target_rows + (b0 - 1) * D, (const float*) whn->data,
+                                                                   hn, (int) N, (int) HC, (int) nb, eps, m.cs);
+            }
+            strata::kernels::f32_to_f16_bulk(emb, en16, nb * N, m.cs);
+            strata::kernels::f32_to_f16_bulk(hn, hn16, nb * D, m.cs);
+            // [e | h_s] for every stream s: the embedding half repeats per stream
+            for (int64_t h = 0; h < HC; ++h)
+                if (cudaMemcpy2DAsync(pair16 + h * 2 * N, (size_t) HC * 2 * N * 2, en16, (size_t) N * 2, (size_t) N * 2,
+                                      (size_t) nb, cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess) {
+                    err = "prefill: packing the NextN embedding rows failed";
+                    return false;
+                }
+            if (cudaMemcpy2DAsync(pair16 + N, (size_t) 2 * N * 2, hn16, (size_t) N * 2, (size_t) N * 2, (size_t) (nb * HC),
+                                  cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess) {
+                err = "prefill: packing the NextN hidden rows failed";
+                return false;
+            }
+            if (!native_proj(m.gemm, weh, pair16, resid, nb * HC, v.name("nextn.eh_proj.weight"), err)) return false;
+            // the attention hyper-connection's read; prompt rows use only its mixed input (no inject, no write-back)
+            gr_norm(resid, (const float*) wn->data, eps, xn, xn16, nb, m.cs);
+            strata::kernels::f32_to_f16_bulk(xn, xn16, nb * D, m.cs);
+            if (!native_proj(m.gemm, wd, xn16, lo, nb, v.name("hc_attn_down.weight"), err)) return false;
+            gr_silu_f16(lo, lo16, nb, m.cs);
+            if (!native_proj(m.gemm, wu, lo16, gated, nb, v.name("hc_attn_up.weight"), err)) return false;
+            gr_mix(xn, gated, mixed, mixed_bf, nb, m.cs, mixed_h, bf_lo);
+            // K, V and the raw indexer key, as the prompt path's QSA layers append theirs
+            if (!native_proj(m.gemm, wk, mixed_h, Kc, nb, v.name("attn_k.weight"), err) ||
+                !native_proj(m.gemm, wv, mixed_h, Vc, nb, v.name("attn_v.weight"), err) ||
+                !bf16_proj(m.gemm, wik, mixed_bf, idx_raw, nb, v.name("indexer.k_proj.weight"), err, 0, bf_lo))
+                return false;
+            rms_rows(Kc, (const float*) wkn->data, nb * g.n_head_kv, g.head_dim, g.head_dim, eps, m.cs);
+            rope(Kc, nb, g.n_head_kv, g.head_dim, KV, c0, strata::kernels::rope_scaling(), m.cs);
+            if (st.kv_rot) {
+                strata::kernels::fwht256_inplace_cuda(Kc, nb * g.n_head_kv, m.cs);
+                strata::kernels::fwht256_inplace_cuda(Vc, nb * g.n_head_kv, m.cs);
+            }
+            if (st.kv_q4)
+                strata::kernels::kv_append_q4(st.k_q4, st.v_q4, st.page_table, c0, nb, Kc, Vc, s, m.cs, &st.host);
+            else
+                kv_append(Kc, Vc, nb, c0, st.page_table, s.page_size, st.kv_int8 ? nullptr : st.k_pool,
+                          st.kv_int8 ? nullptr : st.v_pool, st.k_q, st.v_q, st.k_scale, st.v_scale, m.cs, &st.host);
+            strata::kernels::native_qsa_indexer_append_batch(idx_raw, nb, c0, 0, (const float*) wikn->data, eps, ib, s,
+                                                             st.max_cells, strata::kernels::rope_scaling(), m.cs);
+        }
+    } catch (const std::exception& e) {
+        err = std::string("prefill: the NextN prompt batch: ") + e.what();
+        return false;
+    }
+    if (cudaMemcpyAsync(nv.previous, target_rows + (count - 1) * D, D * 4, cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess) {
+        err = "prefill: saving the NextN prompt frontier failed";
+        return false;
+    }
+    drain.on = false;   // prompt_end synchronizes the stream itself
+    return nextn.prompt_end(pos + count, m.cs, err);
+#endif
+}
 
 namespace {
 // STRATA_PREFILL_TIMING=1: the prompt path's GPU time by phase.  Events are recorded on the compute stream in order;

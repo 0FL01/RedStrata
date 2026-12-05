@@ -42,7 +42,7 @@ struct PrefillStats {
 };
 
 }  // namespace strata::prefill
-namespace strata::core { class MtpDrafter; }
+namespace strata::core { class MtpDrafter; class NativeNextn; }
 namespace strata::prefill {
 
 class Prefill {
@@ -55,6 +55,14 @@ public:
     /// `why` (optional): on a decline (false, `err` empty) the reason, a static string.
     bool draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0,
                   std::string& err, const char** why = nullptr);
+    /// The native qwen4exp NextN block's K/V and indexer keys for prompt cells [pos, pos + count), batched through
+    /// this path's GEMMs and idle scratch - call it from on_chunk with the chunk's final residual rows (device).
+    /// Row t pairs the token at pos + t (or its image row, host) with target row t - 1 (the block's sealed residual
+    /// for t = 0). Prompt rows need no attention output, so the block stops after the indexer append, as the
+    /// single-row prompt append does. false with `err` empty: not applicable (`why`), use NativeNextn::append_prompt.
+    bool nextn_prompt(core::NativeNextn& nextn, const int64_t* tokens, const float* target_rows,
+                      const float* const* images, int64_t count, int64_t pos, std::string& err,
+                      const char** why = nullptr);
     Prefill();
     ~Prefill();
     Prefill(const Prefill&) = delete;

@@ -34,6 +34,18 @@ public:
     /// and target rows are borrowed only until this call returns. `images` is local to this chunk.
     bool append_prompt(const int64_t* tokens, const float* target_rows, const float* const* images,
                        int64_t count, int64_t pos, std::string& err);
+    /// The prompt path's batched append (Prefill::nextn_prompt) borrows the block's weights, indexed K/V and
+    /// preceding target residual from prompt_begin(pos, count) until prompt_end(pos + count, stream). prompt_begin
+    /// requires a sealed frontier at `pos` and leaves the drafter's stream idle; until prompt_end the frontier is
+    /// unsealed. prompt_end synchronizes `stream`, the producer of the appended rows.
+    struct PromptView {
+        const WeightTable* table = nullptr;
+        int64_t layer = 0;
+        QsaState* state = nullptr;
+        float* previous = nullptr;
+    };
+    bool prompt_begin(int64_t pos, int64_t count, PromptView& view, std::string& err);
+    bool prompt_end(int64_t frontier, void* stream, std::string& err);
     /// True only at a committed frontier with both indexed K/V and the preceding target residual available.
     bool sealed_at(int64_t cells) const;
     /// Read-only pointers for the sealed-state witness. Usable only while sealed_at(cells) is true.
@@ -56,6 +68,14 @@ private:
     bool append(int32_t, int64_t, int32_t*, std::string&, const float* = nullptr) { return false; }
     bool seal(const float*, std::string&) { return false; }
     bool append_prompt(const int64_t*, const float*, const float* const*, int64_t, int64_t, std::string&) { return false; }
+    struct PromptView {
+        const WeightTable* table = nullptr;
+        int64_t layer = 0;
+        QsaState* state = nullptr;
+        float* previous = nullptr;
+    };
+    bool prompt_begin(int64_t, int64_t, PromptView&, std::string&) { return false; }
+    bool prompt_end(int64_t, void*, std::string&) { return false; }
     bool sealed_at(int64_t) const { return false; }
     const QsaState* kv_state() const { return nullptr; }
     const float* previous_residual() const { return nullptr; }

@@ -329,11 +329,13 @@ original Qwen4 UD-IQ3_S, replay of captured FP32 queries and keys at 4,161–4,3
 same score bits and TopK selections, and reduced the scorer from 0.744–0.778 ms to 0.264–0.265 ms.
 It does not change TopK, short calls or decode. See the [Phoenix results](goals/qwen4-prefill-gfx1031/p5-qsa.md).
 
-For native embedded NextN on the `q4_lite` build, `STRATA_NEXTN_PROMPT_CHUNK=1` publishes the prompt's
-cell positions in groups of up to 64 and replaces eight row copies with one pack kernel. It still runs
-the original per-cell projections and cache writers in order. With the opt-in unset, NextN uses the
-serial prompt path. Neither mode changes decode or the native v2 session format; see the
-[state comparison](goals/qwen4-prefill-gfx1031/p4-nextn.md).
+For native embedded NextN on the `q4_lite` build, the prompt path writes the NextN block's K/V and
+indexer keys for a whole chunk with its own batched products (`Prefill::nextn_prompt`), the same
+building blocks as the trunk's QSA layers; prompt rows need no attention output. On RX 6700 XT with
+the original Qwen4 UD-IQ3_S, MMQ and 4,096-token chunks this read a 64K prompt at 914.62→1,056.67
+tok/s with the same 36 IDs and draft counts. The products are MMQ rather than the per-row MMVQ, so
+draft K/V differ slightly; target tokens do not. It does not change the native v2 session format; see
+the [report](goals/H-qwen4-prefill-roofline-1k/nextn-prompt.md).
 
 ## Deep contexts: the prompt's top-k selection (0.1.45, #1749)
 
