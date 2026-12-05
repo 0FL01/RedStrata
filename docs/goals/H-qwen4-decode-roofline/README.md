@@ -119,3 +119,57 @@ experts per round (12.06 routed misses) at 31.5 GB/s. W1/W2/routing-dump IDs are
   across rows but do not cut bytes. PolyStrata's `q4_gdn_decode_fused` (8→3 launches/layer) is
   absent locally. The donors rank placement as the top lever, then CPU gate/up fusion, then Q6_K
   head reuse across W2 rows.
+
+### Wave 1 tail (committed after the record above)
+
+- `41854924` opt-in `STRATA_NEXTN_HEAD_ROWS=R` (draft head scores IDs < R plus the control tail): 32K proposals
+  2.25 → 1.35 ms at R = 65,536, acceptance unchanged on code (107/147); target output untouched by design.
+- `59d8a119` `STRATA_FUSE_HITS` / `STRATA_FUSE_WAIT` / `STRATA_LFUSE` default on for RDNA2 (bitwise; mean window
+  ~24.5 → ~23.7 ms at 32K). `195fffcd` shared expert on its own stream on RDNA2/Linux: window p50
+  21.90/21.94/22.72 → 20.61/20.62/20.52 ms (three ABAB pairs, hashes unchanged).
+- `64d8d769` half-warp rows for n_ff-512 IQ expert downs: kernel 61.5 → 24.8 µs per call, window p50
+  22.85/23.03 → 22.10/22.02 ms (bitwise for finite inputs; NaN payloads may differ).
+- Rejected: fewer pool workers (3/5 worse), `--pcie-frac` 0.25/0.5 (no gain), arena THP (load fine, pool 28.8 GB/s,
+  slower), `STRATA_ARENA_THP` load needs compaction. CPU read ceiling on this host: 42.5 GB/s (4 threads), 40 GB/s
+  (8); the pool reaches 31–33 GB/s, ~45 µs per missed expert + ~10 µs per layer.
+
+## Wave 2 (living plan, 2026-12-05 evening)
+
+Request: [wave 2](request.md#wave-2-verbatim-2026-12-05-evening). Donors cloned into the goal's donors dir:
+QEngine `e836bdd`, GCNStrata `9ea8f0f8`; two general-purpose RECON reports (MTP lifecycle/vocab; kernels/VRAM).
+
+Plan (clay): P1 target-anchored chain → measure acceptance and cost; P2 NextN lifecycle; P3 ranked draft vocab;
+P4 router chain; P5 Q6_K/head; P6 QSA/GDN; P7 VRAM. Order follows the measured critical path, not the list.
+
+### Wave 2 results so far
+
+- **Critical path model (32K, W2, ~20.7 ms window):** per layer GPU pre-work (HC, mixer, router) ≈ 200 µs, then
+  max(CPU misses ≈ 125 µs, GPU resident experts) and the combine; plus head 1.3 ms and NextN 1.9 ms per round.
+  Dense GEMVs run within 10–15% of a measured streaming ceiling (338 GB/s at 12 MB, 287 at 4 MB, 376 large).
+- **P1 target-anchored chain (prototype, not committed):** conditional acceptance by depth at 32K —
+  W3 main 0.71 / 0.47, W3 pre 0.70 / 0.49; W4 main 0.71 / 0.56 / **0.55**, W4 pre 0.70 / 0.51 / 0.21. The chain
+  fixes draft 3 as in the donor; draft 2 is unchanged. Cost: window p50 20.7 (W2) → 26.1 (W3) → 33.5 ms (W4);
+  ms per token 12.0 / 12.7 / 14.4. Per extra row: dense multi-column GEMVs +2.3 ms (18.4 → 25.7 µs per call: ALU-bound
+  at 3 columns), CPU wait +1.3, experts +0.7, QSA +0.3, second proposal +1.35. Break-even needs the W3 window
+  ≤ 24.5 ms, W4 ≤ 27.9 ms. Deferred until per-column GEMV cost and the proposal fall. Patch kept in the run dir.
+- **P2 NextN lifecycle:** removing the seal/append host waits (lazy fences) saved 0.04 ms per round and raced
+  (mapped QSA step staging reused by the host): NextN is GPU-bound, not host-bound. Not pursued.
+- **Device-side hit plan (own hypothesis):** exact (warp kernel, after the doorbell) but neutral — the GPU's wait
+  for the host plan is not on the critical path; it then waits for the CPU rows instead. A first single-thread
+  version placed before the doorbell cost +4.7 ms (it delayed the CPU pool). Not committed.
+- **Fused pre_gated + Q8_1 of `mixed` (native QFUSE):** exact, 1,894 → 1,814 nodes, no measured gain; reverted.
+  Node count no longer maps to time once the shared expert runs on its own stream.
+- **LDS-staged two-row gate/up:** exact, slower (2.23 → 2.58 ms per round). Reverted.
+- **Residency:** `--expert-cache 2560` (2,881 slots): 32K 512-ID ABAB window p50 20.79/20.49 → 20.08/19.88 ms, p90
+  23.8/22.8 → 21.8/21.4, TG 77.4/80.9 → 81.2/85.3 tok/s, min free VRAM 2,043 MiB. Larger caches move the
+  critical leg to the GPU's resident experts (2,800: pool 2.9 ms, rings +1.4 ms). Q4_0 KV + 3,000 MiB cache
+  (90% hits): p50 −0.27 ms vs Q8_0/2,048 — not worth its quality change at this point.
+
+### Candidate deployment and 64K control
+
+`~/.local/share/strata-deployments/qwen4-decode-59d8a119` with the `195fffcd` binary: mix-6 decode-trained profile,
+`--adapt-every 1 --adapt-swaps 32`, `--expert-cache 2560`, `STRATA_NEXTN_HEAD_ROWS=65536`; `~/.config/strata/server.env`
+points at it (previous env kept as `server.env.pre-decode-59d8a119`; the service was stopped before this goal and is
+left stopped). 64K: production 41.01 tok/s (p50 41.73 ms) → candidate 73.39 / 81.84 tok/s (p50 20.63 / 20.51 ms);
+min free VRAM 2,001 MiB. Serve smoke (long prompt, warm turn, image, SAVE/RESTORE, STOP, Russian): all pass; Russian
+400 IDs at 73.2 tok/s served.
