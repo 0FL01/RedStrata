@@ -19,10 +19,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <cstdio>
 #include <utility>
+#include <vector>
 
 namespace strata::core {
 namespace {
+// Qwen4-35B-A3B's control/special tokens occupy IDs 248044.. (token_type != normal); a draft head subset keeps them.
+constexpr int64_t kSpecialFirst = 248044;
+
 
 using namespace strata::kernels;
 constexpr int N = 2048, HC = 4, FF = 512, K = 8, NE = 256;
@@ -96,6 +101,7 @@ struct NativeNextn::Impl {
     bool pending = false;
     float *previous = nullptr, *residual = nullptr, *embedding = nullptr, *en = nullptr, *hn = nullptr,
           *pair = nullptr, *mixed = nullptr, *inject = nullptr, *block = nullptr, *parts = nullptr, *logits = nullptr;
+    int head_rows = 0;   // STRATA_NEXTN_HEAD_ROWS: draft head prefix rows (0 = the whole vocabulary)
     int32_t* pick = nullptr;
     uint32_t* nonfinite = nullptr;
     ExpertPlan* plan = nullptr;
@@ -223,6 +229,19 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
         d->block = d->alloc<float>(N);
         d->parts = d->alloc<float>(K * N);
         d->logits = d->alloc<float>((size_t) g.n_vocab);
+        {   // STRATA_NEXTN_HEAD_ROWS=R (opt-in): the draft head scores only token IDs below R and the special tail
+            //  (IDs >= kSpecialFirst); every other logit stays at a large finite negative value written here once
+            const char* e = std::getenv("STRATA_NEXTN_HEAD_ROWS");
+            const int64_t r = e ? std::atoll(e) : 0;
+            if (r > 0 && r < kSpecialFirst && kSpecialFirst < g.n_vocab) {
+                d->head_rows = (int) r;
+                std::vector<float> fill((size_t) g.n_vocab, -3.0e38f);
+                checked(cudaMemcpy(d->logits, fill.data(), fill.size() * sizeof(float), cudaMemcpyHostToDevice),
+                        "filling the NextN draft logits");
+                std::fprintf(stderr, "native NextN: draft head scores IDs < %d and >= %d (%d of %lld rows)\n", d->head_rows,
+                             (int) kSpecialFirst, d->head_rows + (int) (g.n_vocab - kSpecialFirst), (long long) g.n_vocab);
+            }
+        }
         d->pick = d->alloc<int32_t>(1);
         d->nonfinite = d->alloc<uint32_t>(kNonfiniteBlocks);
         d->plan = d->alloc<ExpertPlan>(1);
@@ -328,7 +347,12 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
                               d.projection("nextn.hc_head_up.weight"), {}, g.rms_eps, d.shape, d.gr, d.scratch, d.mixed,
                               nullptr, cs);
             native_quantize_q8_1(d.mixed, d.scratch, N, 1, cs);
-            native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, (int) g.n_vocab, 1, cs);
+            if (d.head_rows > 0) {
+                native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, d.head_rows, 1, cs);
+                native_mmvq(d.head->type(), (const uint8_t*) d.head->weights() + (size_t) kSpecialFirst * d.head->row_bytes(),
+                            d.scratch, d.logits + kSpecialFirst, N, (int) (g.n_vocab - kSpecialFirst), 1, cs);
+            } else
+                native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, (int) g.n_vocab, 1, cs);
             SamplerParams greedy;
             greedy.greedy = true;
             sample_tokens(d.logits, 1, (int) g.n_vocab, nullptr, 0, greedy, d.pick, cs);
