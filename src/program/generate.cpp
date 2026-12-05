@@ -15921,6 +15921,19 @@ int main(int argc, char** argv) {
             if (o.native_mtp && eos_id(outv[0])) a = 0;
             native_retry_t1 = o.native_mtp && a > 0 && ver.nonfinite_in(1);
             if (native_retry_t1) a = 0;
+            {   // R&D: STRATA_VERIFY_LOGITS=PATH writes (int64 position, n_vocab f32 logits) for every kept row
+                static std::FILE* vl = [] { const char* e = std::getenv("STRATA_VERIFY_LOGITS"); return e ? std::fopen(e, "wb") : nullptr; }();
+                if (vl != nullptr) {
+                    std::vector<float> row((size_t) n_vocab);
+                    for (int i = 0; i <= a; ++i)
+                        if (ver.copy_logits(i, row.data())) {
+                            const int64_t at = p + i;
+                            std::fwrite(&at, sizeof at, 1, vl);
+                            std::fwrite(row.data(), sizeof(float), row.size(), vl);
+                        }
+                    std::fflush(vl);
+                }
+            }
             if (first_window) {
                 first_window = false;
                 ttft_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();

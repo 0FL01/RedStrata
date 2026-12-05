@@ -3719,6 +3719,19 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                           l, p0);
                         cudaStreamSynchronize(m.cs);
                         core::progress_at("reading the prompt (batched): layer", l, p0);
+                        {   // R&D: STRATA_PREFILL_ROUTING=PATH appends --dump-routing records (layer, k, ids, zero weights)
+                            static std::FILE* pr = [] { const char* e = std::getenv("STRATA_PREFILL_ROUTING"); return e ? std::fopen(e, "wb") : nullptr; }();
+                            if (pr != nullptr) {
+                                const int32_t zeros[64] = {};
+                                for (int64_t t = 0; t < T; ++t) {
+                                    const int32_t rec[2] = {(int32_t) l, (int32_t) K};
+                                    std::fwrite(rec, sizeof rec, 1, pr);
+                                    std::fwrite(ids_h + t * K, sizeof(int32_t), (size_t) K, pr);
+                                    std::fwrite(zeros, sizeof(int32_t), (size_t) K, pr);
+                                }
+                                std::fflush(pr);
+                            }
+                        }
                         if (cpu_maybe) {   // the rows buffer, once, at its largest (an expert takes at most MAXT tokens' rows)
                             const size_t cap = (size_t) std::min<int64_t>(T * K, (int64_t) strata::kernels::cpu::MAXT * m.g->n_expert) * N;
                             if (m.cpu_rows_n < cap) {
