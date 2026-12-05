@@ -1,0 +1,121 @@
+# Goal: H-qwen4-decode-roofline
+
+Status: active · 2026-12-05 · [Operator request (verbatim)](request.md)
+
+## Objective
+
+Speed up single-stream decode of the original Qwen4-35B-A3B UD-IQ3_S on Phoenix (RX 6700 XT
+gfx1031 + Ryzen 7 5700X, 32 GB DDR4, PCIe 4.0 x16) as far as the hardware allows. The 39–45 tok/s
+starting range gives way to 50 and then 60 tok/s waypoints, not ceilings. Primary test: 32K prompt; 64K is
+the control. Production capacity stays 200,000 cells, Q8_0 KV, direct SSD PLE, native MTP.
+
+## Initial plan (clay, not rails)
+
+1. **P0/P1 RECON + profile.** Measure the production binary on a 32K prompt with a long decode.
+   Split the round into GPU ring wait, CPU expert pool, NextN proposal, append/seal and commit.
+   Read the decode call chain and donors (Strata, PolyStrata, llama.cpp, ik_llama.cpp).
+2. **P2 residency.** Check the uniform profile/22% hit hypothesis; trace routing; simulate placement
+   policies (frequency, online LRU, prompt-informed); try the existing adaptive tier; then target
+   the exposed per-layer CPU critical path, not just the hit rate.
+3. **P3 verifier kernels.** Once the CPU path shrinks, GPU kernel time dominates. Profile per-kernel time
+   (rocprofv3) and compare with a bandwidth model. Candidates: multi-row reuse in W2 GEMV, Q6_K head,
+   GDN/QSA decode, launch count, and handshakes.
+4. **P4 native MTP.** Two D2H syncs + one H2D plan per proposal (2.18 ms); GPU-side expert plan.
+5. **P6/P7.** Independent arithmetic review by a `general-purpose` subagent; integrate, rebuild
+   production, re-profile.
+
+## Measurement setup
+
+- Production `qwen4-pp1k-3d3285b1` (source = `main` `1c0d12e1`, docs-only after `3d3285b1`).
+  Flags: `--expert-cache 2048 --adapt-every 0 --pcie-frac 0 --spec 2 --native-mtp --max-context
+  200000 --prefill 4096 --kv q8_0 --ple-io direct`, `STRATA_IQ_MT_MIN=1 STRATA_MMQ_KQ=1 STRATA_DENSE_MMQ=1`.
+- Tapes: `gen32k` = 32,700 IDs from the 64K RedStrata-source tape + an open "explain and rewrite"
+  request (32,746 IDs); `gen64k` (65,516) is the same request after 65,470 IDs. Greedy, 256 new IDs.
+  The earlier "17 times 19" tapes stop after ~36 IDs and are too short for decode.
+- Guarded with `rdna2-rnd/scripts/run_guarded.py`; runs in
+  `~/.cache/opencode-tmp/opencode/polystrata-runs/H-qwen4-decode-roofline/`.
+
+## Results so far
+
+### P1 baseline (32K, production, 256 IDs)
+
+| Arm | TG tok/s | Round ms | GPU ring wait | CPU pool | Hits | Accepted |
+|---|---:|---:|---:|---:|---:|---:|
+| W1 | 36.79 | 27.2 | — | 11.46 | 24.4% | — |
+| W2 | 42.12 | 41.9 | 18.30 | 19.00 | 24.4% | 111/144 |
+
+W2 round: NextN proposal 2.18 ms, append/seal 0.54 ms. Per layer, the CPU handles 9.75 distinct
+experts per round (12.06 routed misses) at 31.5 GB/s. W1/W2/routing-dump IDs are identical.
+
+### P2 residency
+
+- **Hypothesis confirmed.** The production `expert-profile.bin` is byte-identical to
+  `profile-uniform-40x256.bin`, which ranks experts in ID order. The global prefix of 2,303 slots holds
+  experts 0..~57 of each layer, giving a 24.4% hit rate at 32K.
+- **Routing is concentrated within one request** (decode trace, 289 rows × 40 layers). Effective
+  experts per layer are 40–118 out of 256. A profile from the first half gives an **85.9%** hit rate on
+  the second half; per-layer LRU at 57 slots gives **84.6%**.
+- **Existing adaptive tier (E2E, arithmetic change):**
+
+| Arm | TG tok/s | Hits | CPU pool | Ring wait | First ID diff vs W2 prod |
+|---|---:|---:|---:|---:|---:|
+| `--adapt-every 4` (96 swaps) | 53.50 | 74.8% | 6.79 | 20.94 | 61 |
+| `--adapt-every 1 --adapt-swaps 32` | **54.64** | 74.3% | 6.95 | 20.76 | 118 |
+| `--adapt-every 2 --adapt-swaps 64 --adapt-min-gain 1.1` | 53.92 | 77.6% | 6.03 | 21.27 | 84 |
+
+  Moving an expert between CPU (Q8_K activations, ggml dot order) and GPU (Q8_1) changes its
+  rounding, so the greedy tape diverges after 61–118 IDs. This is not an exact optimization; it
+  needs a quality measurement (KL/teacher-forced), as the MMQ prefill change did. After this
+  change the GPU ring wait (~21 ms/round) is the largest term.
+- **Quality of placement (teacher-forced, `STRATA_VERIFY_LOGITS`, 256 positions at 32K):** W1 and W2 logits
+  are bitwise identical. Adaptive vs production placement: mean KL 3.65e-3 (median 1.7e-3), top-1 96.9%,
+  dNLL +0.0075 ± 0.0034 on production's own text and +0.0050 ± 0.0036 on the adaptive arm's own text. The
+  control (same 22% GPU share, experts in reversed ID order) gives the same KL (3.3–3.6e-3) and a larger dNLL
+  (+0.0136/+0.0085), and a static high-hit profile +0.0126/+0.0098. Placement changes are inside the
+  perturbation floor of any reshuffle; production's ID-order placement simply scores lowest on these texts.
+  `--prefill 2048` vs 4096 gives bit-identical logits (not a jitter arm).
+- **Prompt routing does not predict decode routing:** a 2,303-slot profile ranked by the 32K prompt's routing
+  hits 24% of decode lookups (= ID order); only the last 128 prompt tokens reach 47%. Decode-trained profiles
+  generalize within a task type (code explanation 32K↔64K: 86–87%) but not across (math, Russian: 35–62%);
+  leave-one-out mixtures 55–72%. E2E with adaptation: uniform 74.3%, math+ru profile 80.8%, code+math+ru 82.5%
+  hits; a static code+math+ru profile alone 69.3%. Window p50 moves only ~1 ms: pool time falls, ring time rises.
+
+### P3 verifier kernels and graph size
+
+- An empty graph node costs ~2.8 µs (STRATA_DUMMY_NODES=40: window p50 32.80 → 37.25 ms for 1,600 nodes).
+  The W2 window graph had 3,130 nodes (~8.7 ms); rocprofv3 showed 3,329 kernels/round, `wait_flag` (GPU idle on
+  the CPU pool) 5.7 ms/round, the Q6_K HC-up GEMV at ~54 GB/s, and the head read twice (verify + draft).
+- Committed, all bitwise exact (window hashes, W1/W2 IDs, independent reviews with differential tests):
+  - `ab5f4faa` native HC read per window (`gr_read_quantized_multi`): 4K fixed placement window p50
+    41.26 → 38.15 ms; 32K with adapt 54.60 → 60.06 tok/s.
+  - `a8fcea67` Q6_K n_in=256 kernel using every warp: 38.78 → 36.83 ms (4K, back-to-back).
+  - `a3204266` window router for 256×8 (one BF16 GEMV + one top-k).
+  - `698b2832` fused post+norm+Q8_1 and SiLU+Q8_1, HC down+inject in one launch; 2,332 → 2,014 nodes.
+    The first version was not exact: HIP contracted the norm's output product into the Q8_1 sum reduction
+    (even `__fmul_rn` lowers to `fmul contract`); `#pragma clang fp contract(off)` fixed it (reviewer ISA check).
+- Combined, 32K, decode-trained profile + `--adapt-every 1 --adapt-swaps 32`, same binary, ABBA, all 256 IDs
+  identical: window p50 30.50/30.61 → 25.84/24.71 ms, TG 44.25/41.60 → 61.47/63.82 tok/s (CPU contention from
+  other processes in the off arms; split approximate).
+
+### Measurement hazards found
+
+- Other agents on the host compile (`rustc`) or run CPU prototypes (`guardtax`, `census-walk`); one core busy
+  costs ~15% at 32K because the CPU pool is on the critical path. `bench.sh` now waits until the 1-min load is
+  below 2.5 and no foreign process exceeds 40% CPU, and logs the load per arm. A 64K run under `rustc` load fell
+  to 15.55 tok/s (CPU pool at 7.8 GB/s): discarded.
+
+## RECON notes
+
+- Decode call chain, handshakes and kernels (general-purpose subagent, file:line): per layer the
+  GPU mixer + router publishes IDs through a mapped doorbell; the host splits hits and misses,
+  publishes the GPU plan (A), runs the CPU misses, then raises the final flag. The GPU runs the shared
+  expert, then the hits, then waits for the flag and combines. The next layer depends on that join. One HIP
+  graph per window width covers all trunk layers and the head. Native packs support adaptive same-layer
+  swaps; `--kv-grow` is rejected with native MTP (no HIP VMM). Each NextN proposal makes 2 D2H syncs and
+  1 H2D plan; its 256 experts are all resident.
+- Donors (commits: Strata `f60fcb31`, PolyStrata `df2c3ff3`, llama.cpp `4066b9d4`, ik_llama.cpp
+  `22b378fe`): Strata's interleaved-activation MMVQ falls back on HIP in both trees. llama.cpp's
+  indexed MoE MMVQ has no cross-token weight reuse. ik's R4/R8 CPU repacks share activations
+  across rows but do not cut bytes. PolyStrata's `q4_gdn_decode_fused` (8→3 launches/layer) is
+  absent locally. The donors rank placement as the top lever, then CPU gate/up fusion, then Q6_K
+  head reuse across W2 rows.
