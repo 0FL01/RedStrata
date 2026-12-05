@@ -49,9 +49,26 @@ __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
 }
 // unpack_ksigns() for the packed-sign paths: the same word, the byte broadcast by v_perm rather than a
 // quarter-rate v_mul_lo_u32 (selector byte 0 takes byte 0 of the second operand). Measured on gfx1103.
+#if defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1033__) || \
+    defined(__gfx1034__) || defined(__gfx1035__) || defined(__gfx1036__)
+#define STRATA_IQ_RDNA2_DEVICE 1
+#endif
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(STRATA_IQ_RDNA2_DEVICE)
+#define STRATA_IQ_PERM_SIGNS 1   // RDNA2 / RDNA3: v_perm_b32 (selector 0x0C -> 0x00, 0x0D -> 0xFF)
+#endif
+// RDNA2 (gfx1030-gfx1036): the IQ2/IQ3 decoders apply their sign bits as packed bytes (negate_grid4) by default instead
+// of HIP's byte-by-byte __vcmpne4 / __vsub4 emulation - the same int8 values, so the same dot products and floats.
+// native_expert_bench, RX 6700 XT, 12 experts of Qwen4-35B-A3B UD-IQ3_S at one token: gate/up IQ3_XXS 52.1 -> 47.5 us,
+// IQ3_S 53.4 -> 46.3 us.  (-DSTRATA_IQ_NO_PACKED_SIGNS builds the emulated path for an A/B; RDNA3 keeps its opt-in.)
+#if defined(STRATA_IQ_RDNA2_DEVICE) && !defined(STRATA_IQ_NO_PACKED_SIGNS)
+constexpr bool kIqPackedSigns = true;
+#else
+constexpr bool kIqPackedSigns = false;
+#endif
 template <bool Packed>
 __device__ __forceinline__ uint32_t unpack_ksigns_for(const uint8_t v) {
-#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+#if defined(STRATA_IQ_PERM_SIGNS)
     if constexpr (Packed) {
         const uint32_t p = __popc(v) & 1;
         return __builtin_amdgcn_perm(0u, uint32_t(v ^ p << 7), 0x00000000u);
@@ -60,9 +77,12 @@ __device__ __forceinline__ uint32_t unpack_ksigns_for(const uint8_t v) {
     return unpack_ksigns(v);
 }
 __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_t* table) {
-#if defined(STRATA_HIP_GFX906)
+#if defined(STRATA_HIP_GFX906) || (defined(STRATA_IQ_RDNA2_DEVICE) && !defined(STRATA_IQ_TABLE16_BYTEPERM))
     // AMD: llama.cpp's HIP lookup (vecdotq.cuh) - v_perm_b32 takes 3-bit byte indices, so the low and high halves
-    // of the table are looked up and the index MSB picks between them: 4 perms per 8 values.
+    // of the table are looked up and the index MSB picks between them: 4 perms per 8 values.  RDNA2 too: HIP's
+    // __byte_perm with a variable selector is a byte-by-byte emulation (the same bytes either way).
+    // native_expert_bench, RX 6700 XT, 12 IQ4_XS experts at one token: gate/up 55.8 -> 39.0 us, down 29.9 -> 24.3 us.
+    // (-DSTRATA_IQ_TABLE16_BYTEPERM builds the __byte_perm path for an A/B.)
     const uint32_t* v32 = reinterpret_cast<const uint32_t*>(table);
     const uint32_t q_even = (uint32_t) q4, q_odd = (uint32_t) q4 >> 4;
     const uint32_t el = __builtin_amdgcn_perm(v32[1], v32[0], q_even & 0x07070707u);
@@ -92,7 +112,7 @@ __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_
 // individual ones implements packed negation without a carry between bytes.
 __device__ __forceinline__ int negate_grid4(int grid, uint32_t bits) {
     const uint32_t one = ((bits & 15u) * 0x00204081u) & 0x01010101u;
-#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+#if defined(STRATA_IQ_PERM_SIGNS)
     // 255 * one without a quarter-rate multiply: v_perm selector byte 0x0C gives 0x00 and 0x0D gives 0xFF
     // (LLVM folds (one << 8) - one back into the multiply). The same mask, so the same result.
     return (uint32_t(grid) ^ __builtin_amdgcn_perm(0u, 0u, 0x0C0C0C0Cu + one)) + one;
@@ -125,7 +145,7 @@ __device__ __forceinline__ float vec_dot_q2_0_q8_1(const void* __restrict__ vbq,
     return d2 * d8 * sumi;
 }
 
-template <bool PackedSigns = false>
+template <bool PackedSigns = kIqPackedSigns>
 __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                       const int& kbx, const int& iqs) {
     const block_iq2_xxs* bq2 = (const block_iq2_xxs*) vbq + kbx;
@@ -152,7 +172,7 @@ __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(const void* __restrict__ v
     return d * sumi;
 }
 
-template <bool PackedSigns = false>
+template <bool PackedSigns = kIqPackedSigns>
 __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                      const int& kbx, const int& iqs) {
     const block_iq2_xs* bq2 = (const block_iq2_xs*) vbq + kbx;
@@ -184,7 +204,7 @@ __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(const void* __restrict__ vb
     return d * sumi;
 }
 
-template <bool PackedSigns = false>
+template <bool PackedSigns = kIqPackedSigns>
 __device__ __forceinline__ float vec_dot_iq2_s_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                     const int& kbx, const int& iqs) {
     const block_iq2_s* bq2 = (const block_iq2_s*) vbq + kbx;
@@ -219,7 +239,7 @@ __device__ __forceinline__ float vec_dot_iq2_s_q8_1(const void* __restrict__ vbq
     return d * sumi;
 }
 
-template <bool PackedSigns = false>
+template <bool PackedSigns = kIqPackedSigns>
 __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                       const int& kbx, const int& iqs) {
     const block_iq3_xxs* bq3 = (const block_iq3_xxs*) vbq + kbx;
@@ -246,7 +266,7 @@ __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(const void* __restrict__ v
     return d * sumi;
 }
 
-template <bool PackedSigns = false>
+template <bool PackedSigns = kIqPackedSigns>
 __device__ __forceinline__ float vec_dot_iq3_s_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                     const int& kbx, const int& iqs) {
     const block_iq3_s* bq3 = (const block_iq3_s*) vbq + kbx;
@@ -756,7 +776,7 @@ __device__ __forceinline__ float rdna3_slot_sum(float v) {
 }
 
 // One row against one q8_1 activation, the whole warp: call k = (block, part) is lane-strided.
-template<int TY, bool PackedSigns = false>
+template<int TY, bool PackedSigns = kIqPackedSigns>
 __device__ __forceinline__ float row_dot(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
     using F = Fmt<TY>;
     float s = 0.0f;
@@ -807,7 +827,7 @@ template<int TY> inline constexpr bool kStageIqGrid = (TY == 16 || TY == 17 || T
 template<> inline constexpr bool kSplit<16> = true;
 template<> struct Split<16> {   // IQ2_XXS
     struct W { int g[8]; int ls; float dw; };
-    template<bool STAGE_GRID = false, bool PackedSigns = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = kIqPackedSigns>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq2_xxs* bq2 = (const block_iq2_xxs*) vbq + kbx;
         const int q2 = get_int_b2(bq2->qs, iqs);
@@ -875,7 +895,7 @@ struct SplitLs2 {
 };
 template<> inline constexpr bool kSplit<17> = true;
 template<> struct Split<17> : SplitLs2 {   // IQ2_XS
-    template<bool STAGE_GRID = false, bool PackedSigns = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = kIqPackedSigns>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq2_xs* bq2 = (const block_iq2_xs*) vbq + kbx;
         const int2 q2_packed = make_int2(get_int_b2(bq2->qs, iqs + 0), get_int_b2(bq2->qs, iqs + 1));
@@ -901,7 +921,7 @@ template<> struct Split<17> : SplitLs2 {   // IQ2_XS
 };
 template<> inline constexpr bool kSplit<22> = true;
 template<> struct Split<22> : SplitLs2 {   // IQ2_S
-    template<bool STAGE_GRID = false, bool PackedSigns = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = kIqPackedSigns>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq2_s* bq2 = (const block_iq2_s*) vbq + kbx;
         const int qs_packed = get_int_b2(bq2->qs, iqs / 2);
@@ -931,7 +951,7 @@ template<> struct Split<22> : SplitLs2 {   // IQ2_S
 template<> inline constexpr bool kSplit<18> = true;
 template<> struct Split<18> {   // IQ3_XXS
     struct W { int g[8]; int ls; float dw; };
-    template<bool STAGE_GRID = false, bool PackedSigns = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = kIqPackedSigns>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq3_xxs* bq3 = (const block_iq3_xxs*) vbq + kbx;
         const int2 q3_packed = make_int2(get_int_b2(bq3->qs, iqs), get_int_b2(bq3->qs, iqs + 1));
@@ -974,7 +994,7 @@ template<> struct Split<18> {   // IQ3_XXS
 template<> inline constexpr bool kSplit<21> = true;
 template<> struct Split<21> {   // IQ3_S
     struct W { int g[8]; int ls; float dw; };
-    template<bool STAGE_GRID = false, bool PackedSigns = false>
+    template<bool STAGE_GRID = false, bool PackedSigns = kIqPackedSigns>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
         const block_iq3_s* bq3 = (const block_iq3_s*) vbq + kbx;
         const int2 qs_packed = make_int2(get_int_b2(bq3->qs, iqs + 0), get_int_b2(bq3->qs, iqs + 1));
@@ -3745,7 +3765,7 @@ void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n
 
 namespace {
 // mmvq_kernel for one column, with the matrix, its column and its output taken from blockIdx.y's slot.
-template<int TY, typename S, bool PackedSigns = false>
+template<int TY, typename S, bool PackedSigns = kIqPackedSigns>
 __global__ void __launch_bounds__(128) mmvq_slots_kernel(S slots, size_t row_bytes, int n_in, int n_out) {
     const int row = blockIdx.x * 4 + threadIdx.y;
     if (row >= n_out) return;
@@ -4755,7 +4775,7 @@ bool native_expert_w2_owner8_enabled() {
         return false;
     }
     // The benefit is measured only on the 780M. Keep the stock kernel if a compiler lowers block residency.
-    return gfx_arch_is(p.gcnArchName, "gfx1103") && p.warpSize == 32 &&
+    return (gfx_arch_is(p.gcnArchName, "gfx1103") || gfx_arch_is_rdna2(p.gcnArchName)) && p.warpSize == 32 &&
            owner8_keeps_occupancy<18>() && owner8_keeps_occupancy<21>() && owner8_keeps_occupancy<23>();
 #else
     return false;
