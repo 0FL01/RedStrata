@@ -177,6 +177,9 @@ public:
     /// its destination instead of `blob_stable` assembling a staging copy first.  0: not available for this
     /// (layer, expert) - take `blob_stable`.  The pointers stay valid as long as the source is open.
     virtual int blob_parts(int64_t layer, int64_t expert, BlobPart* out) { (void) layer; (void) expert; (void) out; return 0; }
+    /// Whole gate/up/down tensors in one stable mapping, in forward address order. False for sources
+    /// that require assembly, have another tier, or do not match the CPU kernel's row geometry.
+    virtual bool mapped_cpu_roles(int64_t, const strata::kernels::cpu::NativeFmt&, const uint8_t* [3]) const { return false; }
     /// The caller has queued an asynchronous copy out of `blob` (a pointer this source handed out) on `stream` (a
     /// cudaStream_t): the source must not overwrite or recycle that memory until the copy has finished.  A source whose
     /// pointers are never recycled ignores it.  (#1237: a page-locked stage buffer is read by the DMA after the copy call
@@ -549,6 +552,7 @@ struct ExpertDispatch {
     /// Plan v0.3 P6: a native pack's per-token activations (MAXT x kNativeActBytes).
     std::vector<uint8_t> nact_multi;
     std::vector<strata::kernels::cpu::ExpertJobMulti> jobs_multi;
+    std::vector<strata::kernels::cpu::NativeFmt> mapped_formats;
     std::vector<int16_t> job_of;
     /// Plan v0.3 P6: the verify window's GPU plan (VRAM hits + the PCIe share of the misses); `pcie_num`/256 of
     /// each layer's distinct missed experts (the last ones in routing order) are read by the GPU over PCIe.
@@ -816,6 +820,7 @@ public:
     /// With io prefetch in the experts.bin tier, the mapping itself (blob() may hand out a recycled staging buffer).
     const uint8_t* blob_stable(int64_t layer, int64_t expert) override;
     int blob_parts(int64_t layer, int64_t expert, BlobPart* out) override;
+    bool mapped_cpu_roles(int64_t layer, const strata::kernels::cpu::NativeFmt& f, const uint8_t* roles[3]) const override;
     void note_async_read(const uint8_t* blob, void* stream) override;
     /// Windows, opt-in with STRATA_FILE_RELEASE=1: trim the file mapping's full pages after their expert reaches
     /// VRAM. Never touches the resident complement or staging buffers. Disabled by default.

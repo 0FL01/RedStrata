@@ -3543,6 +3543,22 @@ const uint8_t* FileExpertSource::blob_stable(int64_t layer, int64_t expert) {
     return blob(layer, expert);
 }
 
+bool FileExpertSource::mapped_cpu_roles(int64_t layer, const strata::kernels::cpu::NativeFmt& f,
+                                        const uint8_t* roles[3]) const {
+    if (role_ptr_.empty() || unmapped_ || !base_ || !direct_.empty() || io_pf_ || complement_ready_ ||
+        !override_.empty() || f.tail_off || layer < 0 || layer >= n_layers_) return false;
+    const size_t i = 3 * (size_t) layer;
+    if (role_file_[i] != role_file_[i + 1] || role_file_[i] != role_file_[i + 2] ||
+        role_bytes_[i] != f.up_off || role_bytes_[i + 1] != f.down_off - f.up_off ||
+        role_bytes_[i + 2] != f.bytes - f.down_off) return false;
+    // The existing kernels add unsigned offsets to gate. Don't manufacture wrapped offsets or
+    // subtract pointers in different mappings: fall back if gate isn't the first complete tensor.
+    const auto* end_gate = role_ptr_[i] + role_bytes_[i] * n_expert_;
+    if (role_ptr_[i + 1] < end_gate || role_ptr_[i + 2] < end_gate) return false;
+    for (size_t r = 0; r < 3; ++r) roles[r] = role_ptr_[i + r];
+    return true;
+}
+
 int FileExpertSource::blob_parts(int64_t layer, int64_t expert, BlobPart* out) {
     // the GGUF mapped in place only (three tensors per expert); the RAM copy, an exchange override, the unbuffered
     // reads, a closed mapping and the I/O prefetch (STRATA_IO_PREFETCH: it preads the ranges the page cache lacks, which a copy out
@@ -4012,7 +4028,17 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         }
     }
     const auto c2 = std::chrono::steady_clock::now();
-    if (any_cpu) {   // CS-T: the experts the CPU computes, fetched together (the GGUF in place reads them on several threads)
+    // Strata's zero-copy cold mode: keep exactly the same CPU dot kernels, but read their three
+    // weights at the GGUF offsets. Let Linux fault pages in rather than assembling each expert.
+    static const bool allow_mapped = [] { const char* v = std::getenv("STRATA_MAPPED_CPU_EXPERTS"); return v && std::atoi(v) == 1; }();
+    const uint8_t* roles[3];
+    const auto* f = native ? &lay.fmt[(size_t) d.layers] : nullptr;
+    const bool mapped = any_cpu && allow_mapped && f && d.src->mapped_cpu_roles(d.layers, *f, roles);
+    if (mapped && d.mapped_formats.size() < d.jobs_multi.size()) {
+        if (d.mapped_formats.empty()) std::fprintf(stderr, "strata: CPU expert rows read directly from the GGUF (STRATA_MAPPED_CPU_EXPERTS=1)\n");
+        d.mapped_formats.resize(d.jobs_multi.size());
+    }
+    if (any_cpu && !mapped) {   // CS-T: fetch the CPU experts together
         static thread_local std::vector<int64_t> miss;
         miss.clear();
         for (int64_t i = 0; i < n_tok * k; ++i)
@@ -4053,7 +4079,7 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
             ++d.cache_refused;
             int16_t& jo = d.job_of[(size_t) e];
             if (jo < 0) {
-                const uint8_t* b = d.src->blob(d.layers, e);
+                const uint8_t* b = mapped ? roles[0] + (size_t) e * f->up_off : d.src->blob(d.layers, e);
                 if (b == nullptr) {
                     d.failed = true;
                     d.fail = "the expert source could not produce a blob";
@@ -4065,6 +4091,16 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                 jo = (int16_t) njobs++;
                 ExpertJobMulti& nj = d.jobs_multi[(size_t) jo];
                 nj.blob = b;
+                nj.mapped_fmt = nullptr;
+                if (mapped) {
+                    auto& fmt = d.mapped_formats[(size_t) jo];
+                    fmt = *f;
+                    const auto* up = roles[1] + (size_t) e * (fmt.down_off - fmt.up_off);
+                    const auto* down = roles[2] + (size_t) e * (fmt.bytes - fmt.down_off);
+                    fmt.up_off = (size_t) (up - b);
+                    fmt.down_off = (size_t) (down - b);
+                    nj.mapped_fmt = &fmt;
+                }
                 nj.nt = 0;
             }
             ExpertJobMulti& jb = d.jobs_multi[(size_t) jo];

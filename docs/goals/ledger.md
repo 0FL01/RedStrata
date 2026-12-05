@@ -134,6 +134,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 ## Qwen4-35B-A3B on gfx1103
 
+- **Mapped CPU expert rows, W2:** at 16K on 7840HS/780M, eliminating assembly of 774 MB of native GGUF slices per round raised decode **9.87/10.12 → 19.62/19.59 tok/s**; 96 identical greedy IDs. The dot kernels alone became slower. Not a measurement of cold disk throughput. [Paired runs and conditions](780m-qwen4-decode/README.md).
+
 - **Q4_0 + direct PLE (E2E, deployed 2026-12-05):** On the Radeon 780M with ROCm 10.2, original UD-IQ3_S,
   W1, T2048 and 289 resident expert slots, 198,051 fresh input IDs ran at **185.4 prefill tok/s** with
   2,457.9 MiB minimum free VRAM and no disk swap-out after startup. Q4_0 matched its own restored
