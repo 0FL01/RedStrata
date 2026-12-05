@@ -22,8 +22,11 @@ public:
     ~NativeNextn();
 
     bool load(const std::vector<std::string>& shards, const ModelGeometry& geometry, const WeightTable& trunk,
-              const NativeHead& head, const QsaState& trunk_qsa, std::string& err);
+              const NativeHead& head, const QsaState& trunk_qsa, std::string& err,
+              const std::string& draft_vocab = {});
     bool reset(std::string& err);
+    /// Begin a ranked-draft request from its complete prompt, including any reused or restored prefix.
+    void set_draft_context(const std::vector<int64_t>& tokens);
     /// Append the known token at `pos`. Non-null `proposal` requests the full layer and a greedy output.
     /// A nonfinite draft head returns -1, with the anchor already appended and still requiring seal().
     /// A projected image row replaces the token embedding, but not the token's cell index.
@@ -63,8 +66,9 @@ private:
 #else
     static constexpr bool available = false;
     bool load(const std::vector<std::string>&, const ModelGeometry&, const WeightTable&, const NativeHead&,
-              const QsaState&, std::string&) { return false; }
+              const QsaState&, std::string&, const std::string& = {}) { return false; }
     bool reset(std::string&) { return false; }
+    void set_draft_context(const std::vector<int64_t>&) {}
     bool append(int32_t, int64_t, int32_t*, std::string&, const float* = nullptr) { return false; }
     bool seal(const float*, std::string&) { return false; }
     bool append_prompt(const int64_t*, const float*, const float* const*, int64_t, int64_t, std::string&) { return false; }

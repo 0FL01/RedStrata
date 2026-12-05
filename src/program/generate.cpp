@@ -773,7 +773,7 @@ struct Options {
     bool mtp_hnorm_stream = false;
     /// --mtp-q4 (opt-in): the draft layer's projections and draft head from 4-bit copies (fewer bytes per draft step)
     std::string mtp_q4;   ///< "" (off), all, proj (the projections only) or head (the draft head only)
-    /// --mtp-draft-vocab FILE (opt-in): the draft head's token subset from FILE instead of <mtp>/draft_vocab.bin
+    /// --mtp-draft-vocab FILE (opt-in): native NextN's base subset, or a sidecar draft_vocab.bin override
     std::string mtp_draft_vocab;
     /// A control vector on the residual stream (strata/kernels/cvec.hpp), with llama.cpp's flags: the
     /// `experimental-speed-projection` profile passes `--control-vector-scaled FILE:1.0 --control-vector-layer-range
@@ -928,7 +928,7 @@ void usage() {
                  "  --mtp-hnorm pooled|stream  the draft layer's hidden-input norm: one RMS over all four streams\n"
                  "                       (default) or one per stream (llama.cpp's MTP graph)\n"
                  "  --mtp-q4 all|proj|head  opt-in: the draft layer's projections and/or draft head as 4-bit copies\n"
-                 "  --mtp-draft-vocab FILE  opt-in: the draft head's token subset (default <mtp>/draft_vocab.bin)\n"
+                 "  --mtp-draft-vocab FILE  opt-in int32 subset: native NextN adds prompt and special IDs; sidecar overrides draft_vocab.bin\n"
                  "  --control-vector-scaled FILE:SCALE[,...]  a control vector GGUF on the residual stream (llama.cpp's\n"
                  "                       format; --control-vector FILE = scale 1).  --serve: requests switch it (cvec=0|1)\n"
                  "  --control-vector-layer-range A B  the layers it follows (inclusive; default 1 .. the last)\n"
@@ -5348,7 +5348,7 @@ int main(int argc, char** argv) {
         if (native_live_prefix)
             std::fprintf(stderr, "strata generate: native MTP reuses and saves only the complete live prefix; no checkpoint rewind\n");
         const auto start = Clock::now();
-        if (!native_nextn.load(o.native_shards, g, wt, native_head, ss.qsa_states[ss.qsa_primary()], err)) {
+        if (!native_nextn.load(o.native_shards, g, wt, native_head, ss.qsa_states[ss.qsa_primary()], err, o.mtp_draft_vocab)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
             return 1;
         }
@@ -13641,6 +13641,8 @@ int main(int argc, char** argv) {
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count());
             }
             tr("prompt done (slots refilled)");
+            // GEN/GENI supply the whole logical prompt even after prefix reuse or disk RESTORE.
+            if (!cancelled && o.native_mtp && !o.mtp_draft_vocab.empty()) native_nextn.set_draft_context(ids);
             if (il_parts > 0)
                 std::fprintf(stderr, "strata batch: the prompt was read in %lld parts, the slots decoding %.0f ms between "
                                      "them\n", (long long) il_parts + 1, il_ms);
@@ -15757,6 +15759,7 @@ int main(int argc, char** argv) {
         // plan v0.3 P6: with a native pack the first window is the last prompt token alone (it produces the first
         // generated token and the MTP's first cell); otherwise the token loop already did that.
         bool first_window = native_pack;
+        if (o.native_mtp && !o.mtp_draft_vocab.empty()) native_nextn.set_draft_context(o.tokens);
         if (use_mtp && !first_window &&
             !mtp.draft_first(o.spec, ss.R, x, p - 1, drafts.data(), err, dprob.data(), (float) o.spec_min_p)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());

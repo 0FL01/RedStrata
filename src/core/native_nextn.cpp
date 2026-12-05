@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <stdexcept>
 #include <cstdio>
 #include <utility>
@@ -27,6 +28,7 @@ namespace strata::core {
 namespace {
 // Qwen4-35B-A3B's control/special tokens occupy IDs 248044.. (token_type != normal); a draft head subset keeps them.
 constexpr int64_t kSpecialFirst = 248044;
+constexpr int kVocabSize = 248320;
 
 
 using namespace strata::kernels;
@@ -40,6 +42,77 @@ void checked(cudaError_t status, const char* step) {
 struct ExpertPlan {
     unsigned long long ptr[K];
     int32_t starts[K + 1], count, dst[K], tok[K];
+};
+
+// Leave space for up to 8K request-specific rows on top of a 64K file and the special tail.
+// A larger union scores the original full head, so a long diverse prompt cannot grow the allocation.
+constexpr size_t kContextRows = 8192;
+constexpr size_t kMaxCompactRows = 65536 + kContextRows + (kVocabSize - kSpecialFirst);
+
+struct DraftVocabulary {
+    explicit DraftVocabulary(const std::string& path) : base(kVocabSize, 0), members(kVocabSize, 0) {
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        if (!in) throw std::runtime_error("cannot open draft vocabulary " + path);
+        const auto size = in.tellg();
+        if (size <= 0 || size % 4 != 0 || size > 4 * kVocabSize)
+            throw std::runtime_error("draft vocabulary must contain 1 to 248320 little-endian int32 IDs: " + path);
+        std::vector<unsigned char> bytes(static_cast<size_t>(size));
+        in.seekg(0);
+        if (!in.read(reinterpret_cast<char*>(bytes.data()), size))
+            throw std::runtime_error("cannot read draft vocabulary " + path);
+        for (size_t i = 0; i < bytes.size(); i += 4) {
+            const uint32_t id = uint32_t(bytes[i]) | (uint32_t(bytes[i + 1]) << 8) |
+                                (uint32_t(bytes[i + 2]) << 16) | (uint32_t(bytes[i + 3]) << 24);
+            if (id >= kVocabSize) throw std::runtime_error("invalid token ID in draft vocabulary " + path);
+            base[id] = 1;
+        }
+        std::fill(base.begin() + kSpecialFirst, base.end(), 1);
+        base_rows = std::count(base.begin(), base.end(), 1);
+        if (base_rows <= kMaxCompactRows) {
+            capacity = std::min(kMaxCompactRows, base_rows + kContextRows);
+            row_ids.reserve(capacity);
+        }
+    }
+
+    void begin_request(const std::vector<int64_t>& tokens) {
+        active = true;
+        dirty = true;
+        rows = base_rows;
+        if (!compact()) return;
+        std::copy(base.begin(), base.end(), members.begin());
+        for (int64_t id : tokens) {
+            include(id);
+            if (!compact()) break;
+        }
+    }
+
+    void include(int64_t id) {
+        if (!compact() || id < 0 || id >= kSpecialFirst || members[(size_t) id]) return;
+        members[(size_t) id] = 1;
+        ++rows;
+        dirty = true;
+    }
+
+    bool compact() const { return active && rows <= capacity; }
+
+    // Called on the proposal stream. The host IDs stay valid through append()'s final stream fence.
+    void gather(const NativeHead& head, cudaStream_t cs) {
+        if (!dirty) return;
+        row_ids.clear();
+        for (int id = 0; id < kVocabSize; ++id)
+            if (members[(size_t) id]) row_ids.push_back(id);
+        checked(cudaMemcpyAsync(device_ids, row_ids.data(), row_ids.size() * sizeof(int32_t), cudaMemcpyHostToDevice, cs),
+                "uploading ranked NextN draft IDs");
+        gather_rows(static_cast<const uint8_t*>(head.weights()), head.row_bytes(), device_ids, (int64_t) row_ids.size(), weights, cs);
+        dirty = false;
+    }
+
+    std::vector<uint8_t> base, members;
+    std::vector<int32_t> row_ids;
+    size_t base_rows = 0, rows = 0, capacity = 0;
+    bool active = false, dirty = false;
+    int32_t* device_ids = nullptr;
+    uint8_t* weights = nullptr;
 };
 
 } // namespace
@@ -102,6 +175,7 @@ struct NativeNextn::Impl {
     float *previous = nullptr, *residual = nullptr, *embedding = nullptr, *en = nullptr, *hn = nullptr,
           *pair = nullptr, *mixed = nullptr, *inject = nullptr, *block = nullptr, *parts = nullptr, *logits = nullptr;
     int head_rows = 0;   // STRATA_NEXTN_HEAD_ROWS: draft head prefix rows (0 = the whole vocabulary)
+    std::unique_ptr<DraftVocabulary> draft_vocab;
     int32_t* pick = nullptr;
     uint32_t* nonfinite = nullptr;
     ExpertPlan* plan = nullptr;
@@ -114,7 +188,8 @@ NativeNextn::~NativeNextn() = default;
 uint64_t NativeNextn::bytes() const { return p_ ? p_->allocated : 0; }
 
 bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeometry& g, const WeightTable& trunk,
-                       const NativeHead& head, const QsaState& trunk_qsa, std::string& err) {
+                       const NativeHead& head, const QsaState& trunk_qsa, std::string& err,
+                       const std::string& draft_vocab) {
     if (p_ || g.n_layers != 40 || g.n_mtp_layers != 1 || g.n_embd != N || g.hc != HC || g.hc_lr != 256 ||
         g.n_expert != NE || g.n_expert_used != K || g.n_ff != FF || g.n_ff_shexp != FF || !head.loaded() ||
         head.type() != 14 || !native_expert_supported(Q4_K, Q4_K, N, FF)) {
@@ -122,12 +197,22 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
         return false;
     }
     try {
+        const char* prefix_rows = std::getenv("STRATA_NEXTN_HEAD_ROWS");
+        const int64_t r = prefix_rows ? std::atoll(prefix_rows) : 0;
+        const bool prefix = r > 0 && r < kSpecialFirst && kSpecialFirst < g.n_vocab;
+        if (!draft_vocab.empty() && prefix)
+            throw std::runtime_error("--mtp-draft-vocab and STRATA_NEXTN_HEAD_ROWS cannot be used together");
         GgufModel model(shards);
         auto d = std::make_unique<Impl>();
         d->allocations.reserve(64);
         d->g = &g;
         d->trunk = &trunk;
         d->head = &head;
+        if (!draft_vocab.empty()) {
+            if (g.n_vocab != kVocabSize)
+                throw std::runtime_error("--mtp-draft-vocab requires the 248320-token Qwen4 vocabulary");
+            d->draft_vocab = std::make_unique<DraftVocabulary>(draft_vocab);
+        }
         d->prefix = "blk." + std::to_string(g.n_layers) + '.';
         d->shape = {N, HC, g.hc_lr};
         checked(cudaStreamCreateWithFlags(&d->cs, cudaStreamNonBlocking), "creating NextN stream");
@@ -229,18 +314,24 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
         d->block = d->alloc<float>(N);
         d->parts = d->alloc<float>(K * N);
         d->logits = d->alloc<float>((size_t) g.n_vocab);
-        {   // STRATA_NEXTN_HEAD_ROWS=R (opt-in): the draft head scores only token IDs below R and the special tail
-            //  (IDs >= kSpecialFirst); every other logit stays at a large finite negative value written here once
-            const char* e = std::getenv("STRATA_NEXTN_HEAD_ROWS");
-            const int64_t r = e ? std::atoll(e) : 0;
-            if (r > 0 && r < kSpecialFirst && kSpecialFirst < g.n_vocab) {
-                d->head_rows = (int) r;
-                std::vector<float> fill((size_t) g.n_vocab, -3.0e38f);
-                checked(cudaMemcpy(d->logits, fill.data(), fill.size() * sizeof(float), cudaMemcpyHostToDevice),
-                        "filling the NextN draft logits");
-                std::fprintf(stderr, "native NextN: draft head scores IDs < %d and >= %d (%d of %lld rows)\n", d->head_rows,
-                             (int) kSpecialFirst, d->head_rows + (int) (g.n_vocab - kSpecialFirst), (long long) g.n_vocab);
+        // STRATA_NEXTN_HEAD_ROWS=R: scores only IDs below R and the special tail; mask all other logits once.
+        if (prefix) {
+            d->head_rows = (int) r;
+            std::vector<float> fill((size_t) g.n_vocab, -3.0e38f);
+            checked(cudaMemcpy(d->logits, fill.data(), fill.size() * sizeof(float), cudaMemcpyHostToDevice),
+                    "filling the NextN draft logits");
+            std::fprintf(stderr, "native NextN: draft head scores IDs < %d and >= %d (%d of %lld rows)\n", d->head_rows,
+                         (int) kSpecialFirst, d->head_rows + (int) (g.n_vocab - kSpecialFirst), (long long) g.n_vocab);
+        }
+        if (auto* vocab = d->draft_vocab.get()) {
+            const size_t bytes = vocab->capacity * head.row_bytes();
+            if (vocab->capacity) {
+                vocab->device_ids = d->alloc<int32_t>(vocab->capacity);
+                vocab->weights = d->alloc(bytes);
             }
+            std::fprintf(stderr, "native NextN: ranked draft vocabulary: %zu base IDs including special tokens; "
+                                 "full head beyond %zu rows (%.1f MiB compact weights)\n",
+                         vocab->base_rows, vocab->capacity, bytes / 1048576.0);
         }
         d->pick = d->alloc<int32_t>(1);
         d->nonfinite = d->alloc<uint32_t>(kNonfiniteBlocks);
@@ -261,8 +352,13 @@ bool NativeNextn::reset(std::string& err) {
         checked(cudaStreamSynchronize(d.cs), "resetting NextN");
         d.pending = false;
         d.frontier = 0;
+        if (d.draft_vocab) d.draft_vocab->active = false;
         return true;
     } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
+}
+
+void NativeNextn::set_draft_context(const std::vector<int64_t>& tokens) {
+    if (p_->draft_vocab) p_->draft_vocab->begin_request(tokens);
 }
 
 bool NativeNextn::Impl::enqueue_attention(int32_t token, const float* prev, int64_t pos, const QsaState& kv,
@@ -311,6 +407,9 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
     }
     const auto cs = d.cs;
     try {
+        // append() consumes only a known anchor or a target-accepted row; rejected guesses never enter the set.
+        auto* vocab = d.draft_vocab.get();
+        if (vocab) vocab->include(token);
         if (!d.enqueue_attention(token, d.previous, pos, d.state, proposal ? d.block : nullptr, image_row, err))
             return false;
         if (proposal) {
@@ -347,7 +446,13 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
                               d.projection("nextn.hc_head_up.weight"), {}, g.rms_eps, d.shape, d.gr, d.scratch, d.mixed,
                               nullptr, cs);
             native_quantize_q8_1(d.mixed, d.scratch, N, 1, cs);
-            if (d.head_rows > 0) {
+            int rows = (int) g.n_vocab;
+            const bool compact = vocab && vocab->compact();
+            if (compact) {
+                vocab->gather(*d.head, cs);
+                rows = (int) vocab->row_ids.size();
+                native_mmvq(d.head->type(), vocab->weights, d.scratch, d.logits, N, rows, 1, cs);
+            } else if (d.head_rows > 0) {
                 native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, d.head_rows, 1, cs);
                 native_mmvq(d.head->type(), (const uint8_t*) d.head->weights() + (size_t) kSpecialFirst * d.head->row_bytes(),
                             d.scratch, d.logits + kSpecialFirst, N, (int) (g.n_vocab - kSpecialFirst), 1, cs);
@@ -355,8 +460,8 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
                 native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, (int) g.n_vocab, 1, cs);
             SamplerParams greedy;
             greedy.greedy = true;
-            sample_tokens(d.logits, 1, (int) g.n_vocab, nullptr, 0, greedy, d.pick, cs);
-            logits_nonfinite_rows(d.logits, 1, (int) g.n_vocab, d.nonfinite, cs);
+            sample_tokens(d.logits, 1, rows, nullptr, 0, greedy, d.pick, cs);
+            logits_nonfinite_rows(d.logits, 1, rows, d.nonfinite, cs);
             std::array<uint32_t, kNonfiniteBlocks> flags;
             checked(cudaMemcpyAsync(proposal, d.pick, sizeof(*proposal), cudaMemcpyDeviceToHost, cs), "reading NextN greedy draft");
             checked(cudaMemcpyAsync(flags.data(), d.nonfinite, sizeof flags, cudaMemcpyDeviceToHost, cs), "checking NextN logits");
@@ -364,6 +469,8 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
             checked(cudaStreamSynchronize(cs), "finishing NextN proposal");
             if (std::any_of(flags.begin(), flags.end(), [](uint32_t flag) { return flag != 0; }))
                 *proposal = -1;   // already appended the anchor; no speculative row to send to the target
+            else if (compact)
+                *proposal = vocab->row_ids.at((size_t) *proposal);   // sorted rows give ties to the lowest global ID
         } else checked(cudaStreamSynchronize(cs), "appending NextN K/V and index");
         ++d.frontier;
         d.pending = true;
@@ -453,6 +560,7 @@ bool NativeNextn::snapshot_state_restore(int64_t cells, const std::vector<uint8_
         checked(cudaStreamSynchronize(p_->cs), "finishing NextN restore");
         p_->frontier = cells;
         p_->pending = false;
+        if (p_->draft_vocab) p_->draft_vocab->active = false;
         return true;
     } catch (const std::exception& e) {
         (void) cudaStreamSynchronize(p_->cs);   // input is owned by the caller, even on a failed transfer
