@@ -190,6 +190,11 @@ update an entry when comparable evidence changes it, retaining the old condition
   state. The minimum paired 32K PP saving (0.321 s) is below within-stock spread (1.214 s); median 93.829 → 92.792 s
   is not a resolved engine gain. Do not deploy on the leaf result. [Evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#exact-iq3_s-role-loader-screen).
 
+- **Phoenix FP16 WMMA over integer expert codes (offline, not pursued):** fitting the K32 integer sum in FP32
+  does not establish hardware rounding. IQ3_S J48–J128 needs 26.5–30.4 extra vector instructions per WMMA;
+  J96 uses 253 vs 198 VGPRs. None of the 48 full-row real groups selected J16/J32. Revisit only if a real
+  independent trace shows material time in small tiles. [Arithmetic and build evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#exact-iq3_s-role-loader-screen).
+
 
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
