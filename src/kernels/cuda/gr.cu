@@ -469,11 +469,16 @@ void gr_read_quantized_multi_post(float* R, const float* bo_prev, const float* i
         if (injection.weights)
             native_mmvq(injection.ggml_type, injection.weights, q8_1, inject, width, hc, n_tok, stream);
     }
-    if (!native_gr_silu_q8(lo, q8_1, rank * n_tok, hc, stream)) {
-        native_gr_down_silu(lo, rank * n_tok, hc, stream);
-        native_quantize_q8_1(lo, q8_1, rank, n_tok, stream);
+    // the SiLU + q8_1 of lo inside the Q6_K up projection's launch (HIP RDNA, STRATA_HC_SILU_UP=0: separate): one node
+    // fewer on the verify window's serial chain, twice a layer; lo is scratch nothing reads after this
+    if (!(up.ggml_type == 14 && rank == 256 &&
+          native_q6_k256_silu_mmvq(up.weights, lo, 1.0f / float(hc), gated, width, n_tok, stream))) {
+        if (!native_gr_silu_q8(lo, q8_1, rank * n_tok, hc, stream)) {
+            native_gr_down_silu(lo, rank * n_tok, hc, stream);
+            native_quantize_q8_1(lo, q8_1, rank, n_tok, stream);
+        }
+        native_mmvq(up.ggml_type, up.weights, q8_1, gated, rank, width, n_tok, stream);
     }
-    native_mmvq(up.ggml_type, up.weights, q8_1, gated, rank, width, n_tok, stream);
     native_gr_pre_gated_multi(xn, gated, mixed, n, hc, n_tok, injection.weights != nullptr, stream);
 }
 

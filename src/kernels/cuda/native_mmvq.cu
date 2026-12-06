@@ -926,6 +926,46 @@ __global__ void native_q6_k_k256_kernel(const Q6KBlock* __restrict__ w, const Q8
     }
 }
 
+// gr.cu's hc_silu_q8 and the Q6_K up projection (n_in 256) in one launch (native_q6_k256_silu_mmvq): every block makes
+// the window's q8_1 image of SiLU(lo / hc) in shared memory - hc_silu_q8's per-element expression (scale_zero_bias,
+// then a quotient) and native_quantize_q8_1's block quantization, a warp one 32-value block - then runs
+// native_q6_k_k256_kernel's rows on it: the same input blocks, the same sums.  NCOLS * 256 values, so every warp of
+// the prologue is whole.
+template<int NCOLS, int RPW>
+__launch_bounds__(256, 1)
+__global__ void native_q6_k_k256_silu_kernel(const Q6KBlock* __restrict__ w, const float* __restrict__ lo, float scale,
+                                             float* __restrict__ y, int n_out) {
+    __shared__ Q81Block xs[NCOLS * 8];
+    const int tid = int(threadIdx.y) * WARP + int(threadIdx.x);
+    for (int i = tid; i < NCOLS * 256; i += WARP * 8) {
+        const float xv = __fmaf_rn(scale, lo[i], 0.0f);
+        const float v = xv / (1.0f + expf(-xv));
+        const float amax = warp_max(fabsf(v));
+        const float sum = warp_sum(v);
+        const float d = q8_1_finite(amax / 127.0f);
+        const int8_t q = q8_1_quant(v, d, amax);
+        xs[i / Q8K].qs[i % Q8K] = q;
+        if (i % Q8K == 0) xs[i / Q8K].ds = q8_1_ds(d, sum);
+    }
+    __syncthreads();
+    const int lane = int(threadIdx.x);
+    const int row0 = (int(blockIdx.x) * int(blockDim.y) + int(threadIdx.y)) * RPW;
+#pragma unroll
+    for (int r = 0; r < RPW; ++r) {
+        const int row = row0 + r;
+        if (row >= n_out) return;
+#pragma unroll
+        for (int j = 0; j < NCOLS; ++j) {
+            float t = 0.0f;
+            t += q6_q8_dot(w + row, xs + j * 8, lane);
+#pragma unroll
+            for (int l = 0; l < WARPS - 1; ++l) t += 0.0f;
+            t = warp_sum(t);
+            if (lane == 0) y[std::size_t(j) * n_out + row] = t;
+        }
+    }
+}
+
 bool q6_k256_on() {
     static const bool on = [] { const char* v = std::getenv("STRATA_Q6_K256"); return v == nullptr || std::atoi(v) != 0; }();
     return on;
@@ -3955,6 +3995,31 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
         native_q6_k_mmvq_kernel<false><<<unsigned(n_out), threads, 0, s>>>(w, x, y, n_in, n_out);
     }
     launch_check();
+}
+
+bool native_q6_k256_silu_mmvq(const void* weights, const float* lo, float scale, float* y, int n_out, int ncols,
+                              void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && !defined(STRATA_HIP_GFX906)
+    static const bool on = [] { const char* v = std::getenv("STRATA_HC_SILU_UP"); return v == nullptr || v[0] != '0'; }();
+    if (!on || ncols < 1 || ncols > 4 || n_out <= 0 || !q6_k256_on() || !weights || !lo || !y || !stream) return false;
+    if (q6_packed_registry().count(weights) || rdna3_mmvq::enabled()) return false;   // native_q6_k_mmvq takes another kernel
+    constexpr int RPW = 4;
+    const dim3 threads(WARP, 8);
+    const unsigned blocks = unsigned((std::size_t(n_out) + 8 * RPW - 1) / (8 * RPW));
+    const auto* w = static_cast<const Q6KBlock*>(weights);
+    const auto s = static_cast<cudaStream_t>(stream);
+    switch (ncols) {
+        case 1: native_q6_k_k256_silu_kernel<1, RPW><<<blocks, threads, 0, s>>>(w, lo, scale, y, n_out); break;
+        case 2: native_q6_k_k256_silu_kernel<2, RPW><<<blocks, threads, 0, s>>>(w, lo, scale, y, n_out); break;
+        case 3: native_q6_k_k256_silu_kernel<3, RPW><<<blocks, threads, 0, s>>>(w, lo, scale, y, n_out); break;
+        default: native_q6_k_k256_silu_kernel<4, RPW><<<blocks, threads, 0, s>>>(w, lo, scale, y, n_out); break;
+    }
+    launch_check();
+    return true;
+#else
+    (void) weights; (void) lo; (void) scale; (void) y; (void) n_out; (void) ncols; (void) stream;
+    return false;
+#endif
 }
 
 void native_q6_k_f32(const void* weights, const float* x, void* scratch_q8_1,
