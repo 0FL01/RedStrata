@@ -1418,10 +1418,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         };
         const bool q8_attn = gr_read_group(0, pending, inj2_, inj_);   // true: xq_ holds mixed's q8_1 (STRATA_QFUSE)
         if (!hc_ok) return false;
-        {   // measurement only: STRATA_DUMMY_NODES=k adds k empty kernel nodes per layer (what one node costs in a window)
-            static const int dummy = [] { const char* e = std::getenv("STRATA_DUMMY_NODES"); return e != nullptr ? std::atoi(e) : 0; }();
-            for (int d = 0; d < dummy; ++d) gpu_noop(cs);
-        }
         if (inputs_pending) {   // the window's steps and positions, before the first mixer reads them
             join(1);
             inputs_pending = false;

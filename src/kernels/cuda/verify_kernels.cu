@@ -1767,10 +1767,6 @@ __global__ void gpu_stamp_kernel(unsigned long long* buf, int i) {
     buf[i] = t;
 }
 }  // namespace
-namespace {
-__global__ void noop_kernel() {}
-}  // namespace
-void gpu_noop(void* stream) { noop_kernel<<<1, 32, 0, (cudaStream_t) stream>>>(); }
 void gpu_stamp(unsigned long long* buf, int i, void* stream) {
     if (pdl_scope()) launch_pdl(gpu_stamp_kernel<true>, dim3(1), dim3(1), 0, (cudaStream_t) stream, buf, i);
     else gpu_stamp_kernel<false><<<1, 1, 0, (cudaStream_t) stream>>>(buf, i);
