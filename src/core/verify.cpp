@@ -2104,6 +2104,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         }
         stamp(l, 17, grp);
         bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
+        // STRATA_EXPERTS_FIRST (default on RDNA2, where it was measured; =0 / 1 forces off / on): with the forked shared
+        // expert, the experts' q8_1 rows are captured before the shared expert.  HIP's graph scheduler keeps a node's
+        // first child on the parent's queue and moves the others to new queues, so the experts' chain (the critical
+        // one) stays on the main queue and the shared expert takes the side queue.  Separate buffers (nat_xq_ vs
+        // sh_xq_): same kernels, same bytes.
+        static const bool experts_first_env = [] {
+            if (const char* e = std::getenv("STRATA_EXPERTS_FIRST")) return e[0] != '0';
+            return device_is_rdna2();
+        }();
+        const bool xq_first = experts_first_env && sh_fork && strata::kernels::cpu::expert_layout().native && !q8_ffn;
+        if (xq_first) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
         {
             const WeightRef *wgi = need(v, "ffn_gate_inp_shexp.weight", err), *wsg = need(v, "ffn_gate_shexp.weight", err),
                             *wsu = need(v, "ffn_up_shexp.weight", err), *wsd = need(v, "ffn_down_shexp.weight", err);
@@ -2138,7 +2149,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             if (sh_fork) cudaEventRecord(ev_join_, sh_cs_);
         }
         if (strata::kernels::cpu::expert_layout().native) {
-            if (!qdedup)
+            if (!qdedup && !xq_first)
                 if (!q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
