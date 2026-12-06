@@ -22,7 +22,6 @@
 #include <hip/hip_fp16.h>
 #include <hip/hip_bfloat16.h>
 
-#include <cstdlib>
 #include "strata/kernels/gfx_arch.hpp"
 
 #include <atomic>
@@ -689,9 +688,8 @@ bool strata_pf_gemm_f16_ld(const uint16_t* X, int64_t ldx, const uint16_t* W, in
     hipStream_t s = static_cast<hipStream_t>(stream);
     const int acc = beta == 1.0f ? 1 : 0;
     const int64_t mt = (T + pfg::BM - 1) / pfg::BM;
-    // STRATA_PF_BK64=0: the BK 32 kernel for the wide shapes too (the A/B; the same bits)
-    static const bool bk64 = [] { const char* v = std::getenv("STRATA_PF_BK64"); return !v || v[0] != '0'; }();
-    if (N >= 1024 && bk64 && K % 64 == 0) {
+    // Keep BK 32 for narrow matrices and wide matrices whose K is not a multiple of 64.
+    if (N >= 1024 && K % 64 == 0) {
         const unsigned grid = (unsigned) (mt * ((N + 255) / 256));
         pfg::kernel_bk64<<<grid, 256, 0, s>>>((const _Float16*) X, (const _Float16*) W, Y, (int) T, (int) N, (int) K,
                                               (int) ldy, acc, (int) ldx, (int) ldw);
