@@ -14,6 +14,10 @@
 #include "strata/kernels/shared_expert.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 
+#ifdef STRATA_NATIVE_EXPERTS
+#include "ggml.h"   // STRATA_NEXTN_HEAD_QUANT: the draft head rows requantized at load
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -22,6 +26,7 @@
 #include <stdexcept>
 #include <cstdio>
 #include <utility>
+#include <thread>
 #include <vector>
 
 namespace strata::core {
@@ -175,6 +180,11 @@ struct NativeNextn::Impl {
     float *previous = nullptr, *residual = nullptr, *embedding = nullptr, *en = nullptr, *hn = nullptr,
           *pair = nullptr, *mixed = nullptr, *inject = nullptr, *block = nullptr, *parts = nullptr, *logits = nullptr;
     int head_rows = 0;   // STRATA_NEXTN_HEAD_ROWS: draft head prefix rows (0 = the whole vocabulary)
+    // STRATA_NEXTN_HEAD_QUANT: the draft head's scored rows (the prefix, then the special tail) requantized at load;
+    // only the drafts read it (the verify head is the model's own), so the emitted tokens do not change
+    const uint8_t* dh_weights = nullptr;
+    int dh_type = 0;
+    size_t dh_row_bytes = 0;
     std::unique_ptr<DraftVocabulary> draft_vocab;
     int32_t* pick = nullptr;
     uint8_t* arg_scratch = nullptr;   // argmax_rows (RDNA2): its partials and counter
@@ -193,8 +203,10 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                        const std::string& draft_vocab) {
     if (p_ || g.n_layers != 40 || g.n_mtp_layers != 1 || g.n_embd != N || g.hc != HC || g.hc_lr != 256 ||
         g.n_expert != NE || g.n_expert_used != K || g.n_ff != FF || g.n_ff_shexp != FF || !head.loaded() ||
-        head.type() != 14 || !native_expert_supported(Q4_K, Q4_K, N, FF)) {
-        err = "native NextN requires the original Qwen4-35B-A3B Q4_K tail and Q6_K head";
+        (head.type() != 14 && head.type() != 8) || !native_expert_supported(Q4_K, Q4_K, N, FF)) {
+        // the head is read through native_mmvq by its own type and row size: the original Q6_K head, or a Q8_0 one
+        // (a merged-adapter head, e.g. the Abliterated Multilingual v2 file)
+        err = "native NextN requires the original Qwen4-35B-A3B Q4_K tail and a Q6_K or Q8_0 head";
         return false;
     }
     try {
@@ -323,6 +335,49 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                     "filling the NextN draft logits");
             std::fprintf(stderr, "native NextN: draft head scores IDs < %d and >= %d (%d of %lld rows)\n", d->head_rows,
                          (int) kSpecialFirst, d->head_rows + (int) (g.n_vocab - kSpecialFirst), (long long) g.n_vocab);
+            // STRATA_NEXTN_HEAD_QUANT=q4_k|q5_k|q6_k: a smaller copy of exactly those rows for the drafts (a Q8_0 head
+            // reads 2,176 bytes a row, Q6_K 1,680, Q4_K 1,152); 0 or unset: the head itself
+            const char* hq = std::getenv("STRATA_NEXTN_HEAD_QUANT");
+#ifdef STRATA_NATIVE_EXPERTS
+            const int qt = !hq ? -1 : !std::strcmp(hq, "q4_k") ? (int) GGML_TYPE_Q4_K : !std::strcmp(hq, "q5_k") ? (int) GGML_TYPE_Q5_K
+                         : !std::strcmp(hq, "q6_k") ? (int) GGML_TYPE_Q6_K : -1;
+            if (qt >= 0 && qt != head.type()) {
+                const auto* src_tt = ggml_get_type_traits((ggml_type) head.type());
+                if (!src_tt || !src_tt->to_float) throw std::runtime_error("NextN draft head: cannot dequantize the head type");
+                const int64_t tail = g.n_vocab - kSpecialFirst, rows = d->head_rows + tail;
+                const size_t in_row = head.row_bytes(), out_row = ggml_row_size((ggml_type) qt, N);
+                std::vector<uint8_t> src((size_t) rows * in_row), dst((size_t) rows * out_row);
+                const auto* hw = static_cast<const uint8_t*>(head.weights());
+                checked(cudaMemcpy(src.data(), hw, (size_t) d->head_rows * in_row, cudaMemcpyDeviceToHost), "reading the head prefix");
+                checked(cudaMemcpy(src.data() + (size_t) d->head_rows * in_row, hw + (size_t) kSpecialFirst * in_row,
+                                   (size_t) tail * in_row, cudaMemcpyDeviceToHost), "reading the head tail");
+                const unsigned nt = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+                struct Joiner {
+                    std::vector<std::thread> v;
+                    ~Joiner() { for (auto& t : v) if (t.joinable()) t.join(); }   // also when a later start throws
+                } joiner;
+                auto& th = joiner.v;
+                for (unsigned w = 0; w < nt; ++w)
+                    th.emplace_back([&, w] {
+                        std::vector<float> row(N);
+                        for (int64_t r = w; r < rows; r += nt) {
+                            src_tt->to_float(src.data() + (size_t) r * in_row, row.data(), N);
+                            ggml_quantize_chunk((ggml_type) qt, row.data(), dst.data() + (size_t) r * out_row, 0, 1, N, nullptr);
+                        }
+                    });
+                for (auto& t : th) t.join();
+                auto* dw = d->alloc(dst.size());
+                checked(cudaMemcpy(dw, dst.data(), dst.size(), cudaMemcpyHostToDevice), "uploading the NextN draft head");
+                d->dh_weights = static_cast<const uint8_t*>(dw);
+                d->dh_type = qt;
+                d->dh_row_bytes = out_row;
+                std::fprintf(stderr, "native NextN: draft head rows requantized %s -> %s (%.1f MiB)\n",
+                             ggml_type_name((ggml_type) head.type()), ggml_type_name((ggml_type) qt), dst.size() / 1048576.0);
+            }
+#else
+            if (hq && std::strcmp(hq, "0") != 0)
+                throw std::runtime_error("STRATA_NEXTN_HEAD_QUANT needs a build with STRATA_NATIVE_EXPERTS (ggml)");
+#endif
         }
         if (auto* vocab = d->draft_vocab.get()) {
             const size_t bytes = vocab->capacity * head.row_bytes();
@@ -458,6 +513,10 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
                 vocab->gather(*d.head, cs);
                 rows = (int) vocab->row_ids.size();
                 native_mmvq(d.head->type(), vocab->weights, d.scratch, d.logits, N, rows, 1, cs);
+            } else if (d.head_rows > 0 && d.dh_weights != nullptr) {   // STRATA_NEXTN_HEAD_QUANT: prefix rows, then the tail
+                native_mmvq(d.dh_type, d.dh_weights, d.scratch, d.logits, N, d.head_rows, 1, cs);
+                native_mmvq(d.dh_type, d.dh_weights + (size_t) d.head_rows * d.dh_row_bytes, d.scratch, d.logits + kSpecialFirst,
+                            N, (int) (g.n_vocab - kSpecialFirst), 1, cs);
             } else if (d.head_rows > 0) {
                 native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, d.head_rows, 1, cs);
                 native_mmvq(d.head->type(), (const uint8_t*) d.head->weights() + (size_t) kSpecialFirst * d.head->row_bytes(),
