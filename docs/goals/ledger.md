@@ -151,6 +151,18 @@ update an entry when comparable evidence changes it, retaining the old condition
   continuation IDs, not the Q8_0 greedy tape. Use this placement as the 780M baseline, not the gfx1031
   W2/Q8_0 profile. [Conditions and cutover](2026-12-05-qwen4-nxm.md).
 
+- **UMA-native prefill roofline (E2E, opt-in, 2026-12-06):** On Radeon 780M (`gfx1103`, ROCm 10.2, `low-power`),
+  FP16 WMMA measures **11.12 TFLOPS** vs **5.78 TOPS** INT8 WMMA. Combining direct GGUF role-pointer MoE FP16 WMMA
+  (`STRATA_UMA_MOE_WMMA=1`, 0.0 MB prompt copies, 0.0 ms host stager), single-pass padded 2-block Q4_0 WMMA attention
+  (`STRATA_ATTN_Q4_WMMA=1`, 23.03 → 6.76 s), direct FP16→Q8_1 dense MMQ with `kRows=4096` + shared `xq`
+  (`STRATA_DENSE_MMQ_F16_DIRECT=1`), fused FP16 HC write+norm (`STRATA_HC_FUSE_F16=1`), and gfx1103 enablement for
+  chunked GDN (`STRATA_GDN_CHUNKED=1`) and WMMA QSA scoring (`STRATA_SELECT_WMMA=1`) raised fresh 32K prefill from
+  **285.79 → 571.98 tok/s** (114.65 → 57.29 s, **2.001×**) with 96/96 exact greedy IDs on the counting tape and
+  **284.5 → 566.6 tok/s** (1.991×) on the 32,680-token English/code prefix with SAVE/RESTORE parity and 82.2% vs 79.6%
+  MTP acceptance across 3×128 holdout completions (35.73 vs 34.89 tok/s decode). Rejected: `dense_q_wmma_128x64_4w` on
+  Q8_0 HC, `STRATA_DENSE_MMQ_NO_Q8`, single-buffered `raw_lds` MoE staging, `--prefill 8192`, and `STRATA_PF_BK64=0`.
+  [Report](H-qwen4-uma-prefill-roofline-gfx1103/README.md).
+
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
 ### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8
