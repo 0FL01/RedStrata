@@ -9154,9 +9154,7 @@ int main(int argc, char** argv) {
                 if (phoenix_exact_qsa && !phoenix_w2) c.switches.emplace_back("phoenix_qsa_select", phoenix_exact_qsa_mode);
 #if defined(STRATA_NATIVE_NEXTN)
                 if (phoenix_w2) {
-                    // This is the startup policy, not an execution trace. Lazy MMQ allocation and
-                    // request-time CPU share / loan decisions are not certified by this fingerprint.
-                    // Legacy base and fast states could share the same ELF and file identity.
+                    // This policy does not certify request-time CPU share, placement or loan decisions.
                     auto one = [](const char* name) { const char* v = std::getenv(name); return v && v[0] == '1'; };
                     auto mode = [](const char* name) { const char* v = std::getenv(name); return v ? std::atoi(v) : 0; };
                     auto on = [](const char* v) { return v && v[0] != '\0' && v[0] != '0'; };
@@ -9205,6 +9203,23 @@ int main(int argc, char** argv) {
                         {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
                         {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
                     });
+                    if (dense_mmq && native_pack && !o.native_shards.empty()) {
+                        // The persistent Gemm keeps its first outcome across relayout. The head-alias path
+                        // instead destroys that Gemm around each prompt, so it cannot make this guarantee.
+                        if (o.prefill_head_alias) {
+                            e = "Phoenix dense MMQ session files do not support --prefill-head-alias";
+                            return false;
+                        }
+                        const int64_t rows = sp.admit_qwen4_dense_mmq();
+                        if (rows < 0) {
+                            e = "cannot resolve Phoenix dense MMQ without prompt workspace";
+                            return false;
+                        }
+                        // Absent when explicitly off. An enabled worker that exhausted both allocations
+                        // keeps the existing non-MMQ arithmetic, with a different identity from explicit off.
+                        c.switches.emplace_back("phoenix_dense_mmq_rows", rows);
+                        std::fprintf(stderr, "strata serve: Phoenix session dense MMQ rows=%lld\n", (long long) rows);
+                    }
                 }
 #endif
 #endif
@@ -11812,6 +11827,9 @@ int main(int argc, char** argv) {
                 if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
                 if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
                 if (o.prompt_cache <= 0 && !native_live_prefix) { refuse("session files need --prompt-cache > 0"); continue; }
+                if (save && (!live_ok || live.empty() || (o.native_mtp && !native_nextn.sealed_at((int64_t) live.size())))) {
+                    refuse("no complete session to save"); continue;
+                }
                 if (!ver.wait_commit(err)) {
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
@@ -11832,9 +11850,6 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (save) {
-                    if (!live_ok || live.empty() || (o.native_mtp && !native_nextn.sealed_at((int64_t) live.size()))) {
-                        refuse("no complete session to save"); continue;
-                    }
                     size_t bytes = 0, kept = 0;
                     double capture_ms = 0;
                     try {

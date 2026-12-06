@@ -88,6 +88,12 @@ public:
     bool relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::string& err);
     int64_t chunk() const;
 
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+    /// Keep a prior dense-MMQ admission, or resolve it for disk sessions using the Qwen4 HC activation image.
+    /// Returns -1 if prefill has no workspace, 0 if MMQ is disabled or exhausted.
+    int64_t admit_qwen4_dense_mmq();
+#endif
+
     /// The share of the streamed experts' bytes DMA-able straight from pinned RAM (1 = all).  Sizes the streamed
     /// ring (a big one only pays when the copy engine, not the host copies, is the limit); set before bytes_needed.
     static void set_pinned_share(double share);

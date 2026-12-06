@@ -1565,6 +1565,13 @@ bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::
 
 int64_t Prefill::chunk() const { return impl_->T; }
 
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+int64_t Prefill::admit_qwen4_dense_mmq() {
+    const uint16_t* x = impl_->xn16;
+    return x ? impl_->gemm.admit_dense_mmq(x) : -1;
+}
+#endif
+
 bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0,
                        std::string& err, const char** why) {
     Impl& m = *impl_;

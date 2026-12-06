@@ -1135,40 +1135,41 @@ void Gemm::f16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_
 }
 
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
-bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int64_t T, int64_t N, int64_t K,
-                      int64_t ldy, bool reuse_xq) {
-    namespace mmq = strata::prefill::mmq;
-    constexpr int64_t kMaxK = 8192;
-    constexpr int64_t kBaseRows = 1024, kDirectRows = 4096;
+namespace {
+constexpr int64_t kDenseMmqMaxK = 8192;
+constexpr int64_t kDenseMmqBaseRows = 1024, kDenseMmqDirectRows = 4096;
+
+bool dense_mmq_enabled() {
     static const bool enabled = [] {
         const char* e = std::getenv("STRATA_DENSE_MMQ");
         return e && e[0] == '1';
     }();
-    if (!enabled || mmq_failed_ || !mmq::built() || !mmq::fits(type, N)) return false;
-    // K must be a multiple of 256: llama.cpp's MMQ loads the weights in 256-value K chunks, and the
-    // chunk past a partial row reads past the row (the next row's bytes - or, for the last weight
-    // row, bytes past the tensor, which no caller guarantees to be zeros). The MoE path is safe
-    // because its gather buffers carry a zeroed tail; a dense tensor is passed as-is, so a K that
-    // is not a full chunk multiple (e.g. the 640-value shared-expert down: 20 blocks of 32) stays on
-    // the dequantize + cuBLAS path.
-    if (T <= 0 || K <= 0 || K > kMaxK || K % 256 != 0) return false;
+    return enabled && mmq::built();
+}
+
+bool dense_mmq_direct(const uint16_t* X) {
     static const bool direct_f16 = [] {
         const char* e = std::getenv("STRATA_DENSE_MMQ_F16_DIRECT");
         return e && e[0] == '1';
     }();
-    const bool use_direct_f16 = direct_f16 && (((uintptr_t) X & 7u) == 0);
-    // The widening path also has to fit its FP32 activations in the FP16 dequant scratch.
-    const int64_t input_rows = use_direct_f16 ? T : scratch_elems_ / (2 * K);
-    if (input_rows < 1) return false;
-    if (ldy <= 0) ldy = N;
+    return direct_f16 && (reinterpret_cast<uintptr_t>(X) & 7u) == 0;
+}
 
-    const auto align = [](size_t v) { return (v + 255) & ~(size_t) 255; };
-    const auto ident_offset = [&](int64_t rows) { return align(mmq::q8_bytes(rows, kMaxK)); };
-    const auto bounds_offset = [&](int64_t rows) { return ident_offset(rows) + align((size_t) rows * sizeof(int32_t)); };
+size_t dense_mmq_align(size_t v) { return (v + 255) & ~(size_t) 255; }
+size_t dense_mmq_ident(int64_t rows) { return dense_mmq_align(mmq::q8_bytes(rows, kDenseMmqMaxK)); }
+size_t dense_mmq_bounds(int64_t rows) { return dense_mmq_ident(rows) + dense_mmq_align((size_t) rows * sizeof(int32_t)); }
+}  // namespace
+#endif
+
+int64_t Gemm::admit_dense_mmq(const uint16_t* X) {
+#if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+    if (!dense_mmq_enabled() || mmq_failed_) return 0;
     if (!mmq_buf_) {
+        // Disk operations can catch host allocation failures and retry; do not publish a buffer without its context.
+        auto context = std::make_unique<mmq::Context>();
         auto allocate = [&](int64_t rows) {
             void* buffer = nullptr;
-            const auto rc = cudaMalloc(&buffer, bounds_offset(rows) + 256);
+            const auto rc = cudaMalloc(&buffer, dense_mmq_bounds(rows) + 256);
             if (rc == cudaErrorMemoryAllocation) {
                 (void) cudaGetLastError();
                 return false;
@@ -1182,19 +1183,39 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
             return true;
         };
         // Only a direct input can justify the larger buffer. Keep the first admitted capacity for this instance.
-        if (!(use_direct_f16 && allocate(kDirectRows)) && !allocate(kBaseRows)) {
+        const bool direct_f16 = dense_mmq_direct(X);
+        if (!(direct_f16 && allocate(kDenseMmqDirectRows)) && !allocate(kDenseMmqBaseRows)) {
             mmq_failed_ = true;
-            return false;
+            return 0;
         }
-        mmq_ctx_ = new mmq::Context();
-        mmq::iota((int32_t*) ((uint8_t*) mmq_buf_ + ident_offset(mmq_cap_rows_)), mmq_cap_rows_, stream_);
+        mmq_ctx_ = context.release();
+        mmq::iota((int32_t*) ((uint8_t*) mmq_buf_ + dense_mmq_ident(mmq_cap_rows_)), mmq_cap_rows_, stream_);
         std::fprintf(stderr, "prefill gemm: dense MMQ on (STRATA_DENSE_MMQ=1%s, rows=%lld)\n",
                      direct_f16 ? ", direct_f16=1" : "", (long long) mmq_cap_rows_);
     }
+    return mmq_cap_rows_;
+#else
+    (void) X;
+    return 0;
+#endif
+}
+
+#if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int64_t T, int64_t N, int64_t K,
+                      int64_t ldy, bool reuse_xq) {
+    if (!dense_mmq_enabled() || mmq_failed_ || !mmq::fits(type, N)) return false;
+    // The pin loads full 256-value K chunks. Dense weights do not have a guaranteed zero tail after a partial row.
+    if (T <= 0 || K <= 0 || K > kDenseMmqMaxK || K % 256 != 0) return false;
+    const bool use_direct_f16 = dense_mmq_direct(X);
+    // The widening path also has to fit its FP32 activations in the FP16 dequant scratch.
+    const int64_t input_rows = use_direct_f16 ? T : scratch_elems_ / (2 * K);
+    if (input_rows < 1) return false;
+    if (ldy <= 0) ldy = N;
+    if (!mmq_buf_ && admit_dense_mmq(X) == 0) return false;
     const int64_t R = std::min({T, input_rows, mmq_cap_rows_});
     void* xq = mmq_buf_;
-    const int32_t* ident = (const int32_t*) ((uint8_t*) mmq_buf_ + ident_offset(mmq_cap_rows_));
-    int32_t* bounds = (int32_t*) ((uint8_t*) mmq_buf_ + bounds_offset(mmq_cap_rows_));
+    const int32_t* ident = (const int32_t*) ((uint8_t*) mmq_buf_ + dense_mmq_ident(mmq_cap_rows_));
+    int32_t* bounds = (int32_t*) ((uint8_t*) mmq_buf_ + dense_mmq_bounds(mmq_cap_rows_));
     float* xf = (float*) scratch_;
     auto* ctx = static_cast<mmq::Context*>(mmq_ctx_);
 
