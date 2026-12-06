@@ -220,3 +220,47 @@ Measured and not adopted:
 
 Node cuts pay about 1 µs per node, not the ~4 µs gap a trace shows between dependent kernels (80 fewer HC launches:
 −0.08 ms). The next levers are the NextN proposal (head bandwidth, per-call launches) and the CPU-row tail.
+
+## Wave 3 (2026-12-06): ROCm 10.2 / LLVM 24
+
+Request: [wave 3](request.md#wave-3-verbatim-2026-12-06-rocm-102--llvm-24). 7.13 stays as the control baseline and
+rollback only.
+
+### P1 migration (done: 10.2 is the baseline)
+
+- **Install:** `rocm[libraries,devel,device-gfx1031]==10.2.0` from `https://stable.repo.amd.com/rocm/whl-next/` (the
+  stable `repo.amd.com/rocm/whl/gfx103X-all` index stops at 7.13.0; nightly `whl-next` has only 10.xa builds) into
+  its own venv `~/.local/share/strata-sdk/rocm102-gfx1031/.venv` (6.6 GB, Python 3.13). AMD clang 24.0.0git
+  (`bdc35841`), HIP 7.17.26434, ROCr 1.21, rocBLAS 5 (142 gfx1031 files). [tools/](tools/): `env102.sh` (only the
+  10.2 lib dir on the path), `build102.sh` (the 7.13 build's CMake flags, only the SDK root changed).
+- **Build:** commit `f7750436` builds unchanged on 10.2 (warnings only: `nodiscard` on `hipGraph*Destroy`).
+  RUNPATH and `ldd` name only 10.2 directories.
+- **No SDK mixing:** `bench.sh` now records each run's `/proc/<pid>/maps`; every 7.13 arm maps only the 7.13 venv,
+  every 10.2 arm only the 10.2 venv. The live 10.2 serve engine: 135 ROCm mappings, all from the 10.2 venv.
+- **32K ABBA (A=7.13, B=10.2, same commit, same forced continuation `--spec-follow` so both arms walk the same
+  tokens), A B B A ×2:**
+
+  | | 7.13 | 10.2 |
+  |---|---|---|
+  | window p50 | 18.46 / 18.37 / 18.40 / 18.38 ms | 17.68 / 17.62 / 18.04 / 17.74 ms (−0.63 ms, −3.4%) |
+  | decode | 90.9 / 91.0 / 91.3 / 90.4 tok/s | 89.3 / 95.1 / 92.5 / 94.2 tok/s |
+  | prefill 32,745 | 1,049 / 947 / 1,070 / 1,060 tok/s | 976 / 1,047 / 1,046 / 998 tok/s (same range) |
+  | CPU pool | 3.17 / 3.20 / 3.19 / 3.13 ms/position | 2.90 / 2.79 / 3.28 / 2.84 ms/position |
+  | acceptance (forced) | 218 / 292 drafts | 216 / 294 drafts |
+
+  rocprofv3 (each SDK's own): decode GEMVs 2–6% faster (4-row 39.9 → 38.3 µs, head 1,224 → 1,198 µs, Q4_K down
+  32.8 → 30.8 µs); slower: `block_topk_wide` 35 → 37 µs, GDN commit 326 → 373 µs. Traced gaps unchanged.
+- **Numerics:** the 10.2 build's own picks differ from the 7.13 tokens at 17 of 512 positions (4K: 3 of 96). Not the
+  runtime: the 7.13 binary on 10.2 libraries is identical to 7.13 (0 of 96); the 10.2 binary on 7.13 libraries keeps
+  the 3. Hybrid links (10.2 build with single objects from the 7.13 build, `tools/hyb.py`) isolate one object:
+  `src/prefill/kernels.cu` (prefill element-wise kernels). Decode kernels are bit-identical across the compilers. ISA
+  review (general agent, 55 kernels): no FP32 contraction/reduction change; the prefill RoPE calls OCML's precise
+  `cosf`/`sinf` (this file is not built with fast math; decode RoPE is, and uses the hardware instructions), and the
+  10.2 OCML moved its range-reduction guard; FP16 signed zero `0 → -0` at four sites. With the float64 angle table
+  (`STRATA_ROPE_TABLE=1`) on both builds the difference drops to 1 of 96. Teacher-forced at 32K, 256 positions:
+  KL mean 5.0e-3, median 2.2e-3, top-1 96.9%, dNLL +0.0033 ± 0.0037: the placement-reshuffle floor of this model
+  (3.65e-3 / 1.7e-3 / 96.9%), not a quality change.
+- **Release:** `~/.local/share/strata-deployments/qwen4-decode-f7750436-r102` (10.2 binary, `lib_dirs` = 10.2 only,
+  `STRATA_NO_PCIE_LANE=1`); serve smoke (long prompt, warm turn, image, SAVE/RESTORE, STOP, Russian 400 IDs in
+  4.53 s) passes; `~/.config/strata/server.env` points at it. Rollback: `server.env.pre-r102` → the 7.13
+  `qwen4-decode-f7750436` deployment (same commit, smoke passed); the service is left stopped as before.
