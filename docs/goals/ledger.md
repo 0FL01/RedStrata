@@ -166,6 +166,12 @@ update an entry when comparable evidence changes it, retaining the old condition
   final residual rows and all 384 output IDs. Baseline vs fast relative residual L2 was 0.458 before SAVE. Removing
   early FP16 rounding of MoE role scales alone improved it to 0.431, but free-running divergences moved earlier on
   all three holdouts. Do not use counting or one forced decision to qualify this change. [Replay and conditions](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md).
+- **Phoenix QSA scoring (partial, TRACE/E2E, LLVM 24):** the 6-term WMMA scorer displaced 190 cells over
+  306,280 real sparse selections. Both weighted-cutoff rescore and an explicit per-head FP32 contraction matched
+  full warp scoring on the 32K and independent 64K target rows and 688 continuation IDs. At 64K, PP took 120.16 s
+  with rescore, 125.85 s with exact-order FP32 and 146.03 s with warp. Do not infer bit parity from matching
+  selected IDs on a microbenchmark or from source-level reduction order across compilers. [Evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md).
+
 
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
