@@ -19,6 +19,7 @@
 #include <dpct/dpct.hpp>
 #include "strata/kernels/f16_bits.hpp"
 #include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/iq_test_control.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 
 #include <algorithm>

@@ -28,8 +28,8 @@ Q2_0 at n_ff 640; IQ4_NL with `STRATA_EXPDEC_D20=1`) instead:
 - gate/up `__launch_bounds__(256, STRATA_EXPDEC_MINB)`, default 4 (up to 64 registers, 4 blocks per SM like the
   default kernels; `2` allows 128).
 
-Formats outside the list keep the default kernel for that role; `STRATA_OLD_IQ_MMVQ=1` turns EXPDEC off as it turns
-the multi kernels off. The down is behind `STRATA_EXPDEC_DOWN=1`: in the engine the Q2_0 down with EXPDEC was about
+Formats outside the list keep the default kernel for that role. The down is behind `STRATA_EXPDEC_DOWN=1`: in the
+engine the Q2_0 down with EXPDEC was about
 10% slower than the default kernel although the micro-bench alone had it at 0.78x (the default down already keeps the
 group's h rows in shared memory), so by default EXPDEC takes the gate/up only.
 

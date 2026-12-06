@@ -1,19 +1,6 @@
-// src/kernels/iq_multi_parity.cpp - the IQ kernels that decode each weight part once for every
-// column / entry, against the older kernels that decode it again per column.  Synthetic blocks, no model.
-//
-//     build/iq_multi_parity            the checks (a ctest; needs the GPU)
-//     build/iq_multi_parity --bench    the checks, then old/new timings of both paths
-//
-// (1) iq_mmvq, every format it takes, ncols 1..8 and 11 (the > 8 split): the new output must be BITWISE equal to
-//     the old one (iq_set_old_kernels), and within float rounding of a double reference built from the GPU's own
-//     dequantizer (validated against gguf-py by iq_parity) and the dequantized q8_1 activations - a gross-error
-//     guard, not the contract.
-// (2) native_expert_grouped, every gate/up format with the down formats: groups of 0..11 entries (more than a pass
-//     of GRP_NC), unused grid rows (cap_groups > groups), scattered destinations; bitwise, new vs old, the rows it
-//     must not write included.
-//
-// Random bytes are valid codes for every format here (all grid indices are in range); only the fp16 block scales
-// are set, small enough that the grouped path's SwiGLU output keeps a finite fp16 q8_1 scale.
+// Batched IQ products must match one-column or one-entry calls bitwise, including padding,
+// partial passes and groups with no entries. A double dot from the dequantized operands also
+// checks dense products for gross errors. Synthetic blocks, no model; runs as a GPU ctest.
 #include "strata/kernels/f16_bits.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -21,13 +8,14 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <numeric>
 #include <random>
-#include <string>
+#include <utility>
 #include <vector>
 
 namespace k = strata::kernels;
@@ -126,24 +114,23 @@ void check_mmvq(int t, int n_in, int n_out, cudaStream_t s, std::mt19937& rng) {
     std::vector<uint8_t> xq(xq_bytes);
     ck(cudaMemcpy(xq.data(), dxq, xq_bytes, cudaMemcpyDeviceToHost), "xq");
     const auto xd = dequant_q8_1(xq, (size_t) max_cols * n_in);
-    float* dy_old = dalloc<float>((size_t) max_cols * n_out);
+    float* dy_single = dalloc<float>((size_t) max_cols * n_out);
     float* dy_new = dalloc<float>((size_t) max_cols * n_out);
-    std::vector<float> y_old((size_t) max_cols * n_out), y_new(y_old.size());
+    std::vector<float> y_single((size_t) max_cols * n_out), y_new(y_single.size());
     const int cols[] = {1, 2, 3, 4, 5, 6, 7, 8, 11};
     int bad = 0;
     double worst = 0.0;
     for (int nc : cols) {
-        ck(cudaMemset(dy_old, 0xFF, y_old.size() * 4), "memset");
+        ck(cudaMemset(dy_single, 0xFF, y_single.size() * 4), "memset");
         ck(cudaMemset(dy_new, 0xFF, y_new.size() * 4), "memset");
-        k::iq_set_old_kernels(true);
-        k::iq_mmvq(t, dw, dxq, dy_old, n_in, n_out, nc, s);
-        k::iq_set_old_kernels(false);
+        for (int c = 0; c < nc; ++c)
+            k::iq_mmvq(t, dw, dxq + (size_t) c * (n_in / 32) * 36, dy_single + (size_t) c * n_out, n_in, n_out, 1, s);
         k::iq_mmvq(t, dw, dxq, dy_new, n_in, n_out, nc, s);
         ck(cudaStreamSynchronize(s), "sync");
-        ck(cudaMemcpy(y_old.data(), dy_old, y_old.size() * 4, cudaMemcpyDeviceToHost), "y_old");
+        ck(cudaMemcpy(y_single.data(), dy_single, y_single.size() * 4, cudaMemcpyDeviceToHost), "y_single");
         ck(cudaMemcpy(y_new.data(), dy_new, y_new.size() * 4, cudaMemcpyDeviceToHost), "y_new");
         size_t diff = 0;
-        for (size_t i = 0; i < y_old.size(); ++i) diff += std::memcmp(&y_old[i], &y_new[i], 4) != 0;
+        for (size_t i = 0; i < y_single.size(); ++i) diff += std::memcmp(&y_single[i], &y_new[i], 4) != 0;
         double num = 0, den = 0;
         bool finite = true;
         for (int c = 0; c < nc; ++c)
@@ -158,15 +145,15 @@ void check_mmvq(int t, int n_in, int n_out, cudaStream_t s, std::mt19937& rng) {
         const double rel = num / (den + 1e-30);
         worst = std::max(worst, rel);
         if (diff != 0 || !finite || !(rel < 1e-2)) {
-            std::printf("  %-8s %5d x %5d  ncols %2d: %zu outputs differ from the old kernel, ref rel %.2e%s  FAIL\n",
+            std::printf("  %-8s %5d x %5d  ncols %2d: %zu outputs differ from single-column calls, ref rel %.2e%s  FAIL\n",
                         name_of(t), n_out, n_in, nc, diff, rel, finite ? "" : ", non-finite");
             ++bad;
         }
     }
     std::printf("%-8s type %2d  %5d x %5d  iq_mmvq ncols 1..8, 11: %s (ref rel <= %.2e)\n", name_of(t), t, n_out, n_in,
-                bad ? "FAIL" : "bitwise equal to the old kernel", worst);
+                bad ? "FAIL" : "bitwise equal to single-column calls", worst);
     g_fail += bad;
-    cudaFree(dw); cudaFree(dwf); cudaFree(dx); cudaFree(dxq); cudaFree(dy_old); cudaFree(dy_new);
+    cudaFree(dw); cudaFree(dwf); cudaFree(dx); cudaFree(dxq); cudaFree(dy_single); cudaFree(dy_new);
 }
 
 // Native IQ4_XS's single-column row geometry against the unchanged exact
@@ -220,6 +207,8 @@ struct Grouped {
     k::NativeExpertLayout L;
     int n_groups = 0, n_ent = 0, cap_groups = 0, cap_ent = 0, n_tok = 0;
     std::vector<uint8_t*> blobs;
+    std::vector<unsigned long long> grouped_ptr, single_ptr;
+    std::vector<int32_t> grouped_start, single_start;
     unsigned long long* dptr = nullptr;
     int32_t *dstart = nullptr, *dn = nullptr, *ddst = nullptr, *dtok = nullptr;
     float* dx = nullptr;
@@ -230,18 +219,17 @@ struct Grouped {
     Grouped(int gu, int dt, int64_t H, int64_t FF, const std::vector<int>& counts, int tokens, std::mt19937& rng) {
         L = k::native_expert_layout(gu, dt, H, FF);
         n_groups = (int) counts.size();
-        cap_groups = n_groups + 2;              // the extra grid rows must exit
         n_tok = tokens;
         std::vector<int32_t> start(1, 0), tok, dst;
         for (int c : counts) start.push_back(start.back() + c);
         n_ent = start.back();
         cap_ent = n_ent + 3;
+        cap_groups = std::max(n_groups, n_ent) + 2;   // unused grid rows in both calls
         std::uniform_int_distribution<int> tk(0, tokens - 1);
         for (int e = 0; e < n_ent; ++e) tok.push_back(tk(rng));
         dst.resize(n_ent);
         std::iota(dst.begin(), dst.end(), 0);
         std::shuffle(dst.begin(), dst.end(), rng);
-        std::vector<unsigned long long> ptr;
         for (int g = 0; g < n_groups; ++g) {
             // one blob per group: gate rows | up rows (format gu, H values) | down rows (format dt, FF values)
             auto b = random_rows(gu, 2 * FF, H, rng);
@@ -251,16 +239,17 @@ struct Grouped {
             uint8_t* db = dalloc<uint8_t>(b.size());
             ck(cudaMemcpy(db, b.data(), b.size(), cudaMemcpyHostToDevice), "blob");
             blobs.push_back(db);
-            ptr.push_back((unsigned long long) db);
+            grouped_ptr.push_back((unsigned long long) db);
+            single_ptr.insert(single_ptr.end(), counts[g], (unsigned long long) db);
         }
         dptr = dalloc<unsigned long long>(cap_groups);
         dstart = dalloc<int32_t>(cap_groups + 1);
         dn = dalloc<int32_t>(1);
         ddst = dalloc<int32_t>(cap_ent);
         dtok = dalloc<int32_t>(cap_ent);
-        ck(cudaMemcpy(dptr, ptr.data(), ptr.size() * 8, cudaMemcpyHostToDevice), "ptr");
-        ck(cudaMemcpy(dstart, start.data(), start.size() * 4, cudaMemcpyHostToDevice), "start");
-        ck(cudaMemcpy(dn, &n_groups, 4, cudaMemcpyHostToDevice), "n");
+        grouped_start = std::move(start);
+        single_start.resize(n_ent + 1);
+        std::iota(single_start.begin(), single_start.end(), 0);
         if (n_ent) {
             ck(cudaMemcpy(ddst, dst.data(), dst.size() * 4, cudaMemcpyHostToDevice), "dst");
             ck(cudaMemcpy(dtok, tok.data(), tok.size() * 4, cudaMemcpyHostToDevice), "tok");
@@ -278,16 +267,17 @@ struct Grouped {
         cudaFree(dptr); cudaFree(dstart); cudaFree(dn); cudaFree(ddst); cudaFree(dtok);
         cudaFree(dx); cudaFree(dxq); cudaFree(dscr); cudaFree(dout);
     }
-    void run(bool old, cudaStream_t s) {
-        k::iq_set_old_kernels(old);
+    std::vector<float> result(bool single, cudaStream_t s) {
+        const auto& ptr = single ? single_ptr : grouped_ptr;
+        const auto& start = single ? single_start : grouped_start;
+        const int ng = (int) ptr.size();
+        if (ng) ck(cudaMemcpy(dptr, ptr.data(), ptr.size() * sizeof(ptr[0]), cudaMemcpyHostToDevice), "ptr");
+        ck(cudaMemcpy(dstart, start.data(), start.size() * sizeof(start[0]), cudaMemcpyHostToDevice), "start");
+        ck(cudaMemcpy(dn, &ng, sizeof(ng), cudaMemcpyHostToDevice), "n");
+        ck(cudaMemset(dout, 0xFF, out_floats * 4), "memset");      // unwritten rows must retain their bytes
+        ck(cudaMemset(dscr, 0, k::native_expert_scratch_bytes(cap_ent, L.n_ff)), "memset");
         k::quantize_q8_1_rows(dx, n_tok, L.n_embd, dxq, s);
         k::native_expert_grouped(L, dptr, dstart, dn, ddst, dtok, cap_groups, cap_ent, dxq, dscr, dout, s);
-        k::iq_set_old_kernels(false);
-    }
-    std::vector<float> result(bool old, cudaStream_t s) {
-        ck(cudaMemset(dout, 0xFF, out_floats * 4), "memset");      // NaN rows: must stay NaN where nothing writes
-        ck(cudaMemset(dscr, 0, k::native_expert_scratch_bytes(cap_ent, L.n_ff)), "memset");
-        run(old, s);
         ck(cudaStreamSynchronize(s), "sync");
         std::vector<float> o(out_floats);
         ck(cudaMemcpy(o.data(), dout, o.size() * 4, cudaMemcpyDeviceToHost), "out");
@@ -299,76 +289,20 @@ void check_grouped(int gu, int dt, int64_t H, int64_t FF, cudaStream_t s, std::m
     // 0..11 entries per group: one pass, a partial pass, two passes and three passes of GRP_NC = 4
     Grouped G(gu, dt, H, FF, {1, 3, 4, 5, 0, 8, 2, 11, 1}, 8, rng);
     const auto a = G.result(true, s), b = G.result(false, s);
-    size_t diff = 0, written = 0;
-    bool finite = true;
+    size_t diff = 0;
+    bool valid = true;
     for (size_t i = 0; i < a.size(); ++i) {
         diff += std::memcmp(&a[i], &b[i], 4) != 0;
-        if (i < (size_t) G.n_ent * H) { ++written; finite = finite && std::isfinite(b[i]); }
+        if (i < (size_t) G.n_ent * H) valid &= std::isfinite(b[i]);
+        else valid &= std::bit_cast<uint32_t>(b[i]) == 0xFFFFFFFFu;
     }
-    const bool ok = diff == 0 && finite;
+    const bool ok = diff == 0 && valid;
     std::printf("%-8s/%-7s %5lld x %4lld  native_expert_grouped, %d groups, %d entries: %s\n", name_of(gu),
                 name_of(dt), (long long) H, (long long) FF, G.n_groups, G.n_ent,
-                ok ? "bitwise equal to the old kernels" : "FAIL");
+                ok ? "bitwise equal to single-entry calls" : "FAIL");
     if (!ok) {
-        std::printf("  %zu of %zu floats differ%s\n", diff, a.size(), finite ? "" : ", non-finite outputs");
+        std::printf("  %zu of %zu floats differ%s\n", diff, a.size(), valid ? "" : ", invalid live/padding outputs");
         ++g_fail;
-    }
-}
-
-// ------------------------------------------------------------------------------------------------ --bench
-float time_ms(cudaStream_t s, int it, const auto& fn) {
-    cudaEvent_t e0, e1;
-    cudaEventCreate(&e0);
-    cudaEventCreate(&e1);
-    fn();
-    cudaEventRecord(e0, s);
-    for (int i = 0; i < it; ++i) fn();
-    cudaEventRecord(e1, s);
-    ck(cudaEventSynchronize(e1), "bench");
-    float ms = 0;
-    cudaEventElapsedTime(&ms, e0, e1);
-    cudaEventDestroy(e0);
-    cudaEventDestroy(e1);
-    return ms / it;
-}
-
-void bench(cudaStream_t s, std::mt19937& rng) {
-    std::printf("\n--bench: microseconds per call, old (per-column decode) / new (decode once), idle GPU assumed\n");
-    const int n_in = 2560, n_out = 8192, it = 200;
-    for (int t : {16, 17, 18, 21, 22, 29}) {
-        const auto w = random_rows(t, n_out, n_in, rng);
-        uint8_t* dw = dalloc<uint8_t>(w.size());
-        ck(cudaMemcpy(dw, w.data(), w.size(), cudaMemcpyHostToDevice), "w");
-        const auto x = random_x((size_t) 8 * n_in, rng);
-        float* dx = dalloc<float>(x.size());
-        ck(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "x");
-        uint8_t* dxq = dalloc<uint8_t>((size_t) 8 * (n_in / 32) * 36);
-        k::quantize_q8_1_rows(dx, 8, n_in, dxq, s);
-        float* dy = dalloc<float>((size_t) 8 * n_out);
-        std::printf("%-8s iq_mmvq %d x %d:", name_of(t), n_out, n_in);
-        for (int nc = 1; nc <= 8; ++nc) {
-            float us[2];
-            for (int old = 1; old >= 0; --old) {
-                k::iq_set_old_kernels(old != 0);
-                us[old] = 1e3f * time_ms(s, it, [&] { k::iq_mmvq(t, dw, dxq, dy, n_in, n_out, nc, s); });
-            }
-            std::printf("  %d: %.1f/%.1f", nc, us[1], us[0]);
-        }
-        std::printf("\n");
-        k::iq_set_old_kernels(false);
-        cudaFree(dw); cudaFree(dx); cudaFree(dxq); cudaFree(dy);
-    }
-    // the verify window's shape: 2560 x 640 experts, 16 groups of m entries each
-    for (int gu : {16, 17, 18, 21, 22, 29}) {
-        std::printf("%-8s/Q2_0 grouped, 16 groups of m entries:", name_of(gu));
-        for (int m : {1, 2, 3, 4, 8}) {
-            Grouped G(gu, 42, 2560, 640, std::vector<int>(16, m), 8, rng);
-            float us[2];
-            for (int old = 1; old >= 0; --old)
-                us[old] = 1e3f * time_ms(s, 50, [&] { G.run(old != 0, s); });
-            std::printf("  m=%d: %.1f/%.1f", m, us[1], us[0]);
-        }
-        std::printf("\n");
     }
 }
 
@@ -450,8 +384,7 @@ void check_q8_1_finite(cudaStream_t s, std::mt19937& rng) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    const bool do_bench = argc > 1 && std::string(argv[1]) == "--bench";
+int main() {
     cudaStream_t s;
     ck(cudaStreamCreate(&s), "stream");
     std::mt19937 rng(18);
@@ -465,7 +398,6 @@ int main(int argc, char** argv) {
     }
     check_q8_1_finite(s, rng);
     check_native_iq4_rows(s, rng);
-    if (do_bench) bench(s, rng);
     std::printf("iq_multi_parity: %d failures\n", g_fail);
     cudaStreamDestroy(s);
     return g_fail ? 1 : 0;

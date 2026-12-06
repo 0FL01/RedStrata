@@ -332,19 +332,6 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
         strata::kernels::native_expert_grouped(L, dptr, dstart, dn, ddst, dtok, 1, NT, dxq, dscr, dout, s);
         cudaStreamSynchronize(s);
         cudaMemcpy(got_g.data(), dout, got_g.size() * 4, cudaMemcpyDeviceToHost);
-        {   // the kernels that decode a weight part once for the NT entries, bitwise vs the per-entry ones (#242;
-            // the formats without a decode-once split take the per-entry kernels either way)
-            std::vector<float> old_g(got_g.size());
-            const bool was = strata::kernels::iq_old_kernels();
-            strata::kernels::iq_set_old_kernels(!was);
-            strata::kernels::native_expert_grouped(L, dptr, dstart, dn, ddst, dtok, 1, NT, dxq, dscr, dout, s);
-            strata::kernels::iq_set_old_kernels(was);
-            cudaStreamSynchronize(s);
-            cudaMemcpy(old_g.data(), dout, old_g.size() * 4, cudaMemcpyDeviceToHost);
-            const bool same = std::memcmp(old_g.data(), got_g.data(), got_g.size() * 4) == 0;
-            std::printf("          gpu decode-once vs per-entry kernels: %s\n", same ? "bitwise equal" : "MISMATCH");
-            if (!same) ++failures;
-        }
         {   // (d) the GPU dequantizers (prompt path: iq_dequant_f32/_f16; embedding: iq_embed_rows) against to_float
             float* dq = nullptr;
             uint16_t* dh = nullptr;

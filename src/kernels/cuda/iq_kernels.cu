@@ -815,12 +815,10 @@ __global__ void __launch_bounds__(128) mmvq_kernel(const uint8_t* __restrict__ w
 // `load` (everything that depends only on the weight: the signed grid words, the integer scales, the fp16 block
 // scale as a float) and `apply` (the activation loads, the dp4a chain in the same order, the same integer scale
 // step and the same float expression).  `apply(load(...))` does the dot's integer and float operations in the same
-// order on the same values, so a column of the kernels below is BITWISE equal to the same column of mmvq_kernel /
-// native_gu_kernel / native_down_kernel (iq_multi_parity checks it; STRATA_OLD_IQ_MMVQ=1 keeps the old kernels).
+// order on the same values. iq_multi_parity checks the batched calls against single-column or single-entry calls.
 template<int TY> struct Split;
-// Formats with a Split below take the decode-once kernels; the others (Q4_K, Q5_K, Q5_1, Q8_0: UD-Q4_K_XL) the
-// per-entry ones, which call Fmt<TY>::dot per column exactly as before #242 (the launchers test kSplit at compile
-// time, so the multi kernels are never instantiated for a type without a Split).
+// Only formats with a Split take the decode-once kernels. The others (e.g. Q4_K, Q5_K, Q5_1, Q8_0) use the
+// per-entry kernels. The launchers test kSplit at compile time so only the relevant templates are instantiated.
 template<int TY> inline constexpr bool kSplit = false;
 template<int TY> inline constexpr bool kStageIqGrid = (TY == 16 || TY == 17 || TY == 22 || TY == 29);
 
@@ -2928,8 +2926,6 @@ bool env_on(const char* name) {
     const char* v = std::getenv(name);
     return v != nullptr && v[0] != '\0' && v[0] != '0';
 }
-// STRATA_OLD_IQ_MMVQ=1 keeps the per-column kernels (bitwise equal to the new ones; kept for A/B timing)
-bool g_old_kernels = env_on("STRATA_OLD_IQ_MMVQ");
 bool g_slot_lanes = false;   // iq_set_slot_lanes()
 bool g_no_sub16_gu = env_on("STRATA_NO_SUB16_GU");
 // STRATA_IQ_STAGE_GRID=0 disables staging 64-bit i-quant codebook tables into shared memory
@@ -2967,7 +2963,6 @@ void launch_mmvq(const uint8_t* W, size_t rb, const block_q8_1* X, float* y, int
                  cudaStream_t s) {
     const dim3 grid((unsigned) ((n_out + 3) / 4)), block(32, 4);
     if constexpr (!kSplit<TY>) mmvq_kernel<TY><<<grid, block, 0, s>>>(W, rb, X, y, n_in, n_out, ncols);
-    else if (g_old_kernels) mmvq_kernel<TY><<<grid, block, 0, s>>>(W, rb, X, y, n_in, n_out, ncols);
     else if constexpr (kStageIqGrid<TY>) {
         if (!g_stage_grid_mmvq) {
             launch_mmvq_multi_nc<TY, false>(grid, block, s, W, rb, X, y, n_in, n_out, ncols);
@@ -3738,7 +3733,7 @@ void expdec_note(const NativeExpertLayout& L, bool gu, bool taken, cudaStream_t 
 bool expdec_gu(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cudaStream_t s, const unsigned long long* grp_ptr,
                const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X, float* gate,
                float* up) {
-    if (!g_expdec || g_old_kernels) return false;
+    if (!g_expdec) return false;
     if (!expdec_gu_ok(L)) { expdec_note(L, true, false, s, gy, cap_groups); return false; }
     expdec_note(L, true, true, s, gy, cap_groups);
     switch (L.gu_type) {
@@ -3770,7 +3765,7 @@ void expdec_down_t(int64_t gy, int64_t cap_groups, cudaStream_t s, const unsigne
 }
 bool expdec_down(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cudaStream_t s, const unsigned long long* grp_ptr,
                  const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_dst, const block_q8_1* hq, float* out) {
-    if (!g_expdec || g_old_kernels) return false;
+    if (!g_expdec) return false;
     if (!expdec_down_ok(L)) { expdec_note(L, false, false, s, gy, cap_groups); return false; }
     expdec_note(L, false, true, s, gy, cap_groups);
     if (L.d_type == 20) expdec_down_t<20>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
@@ -3783,7 +3778,6 @@ void launch_gu(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, con
                const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X, const NativeExpertLayout& L,
                float* gate, float* up) {
     if constexpr (!kSplit<TG>) native_gu_kernel<TG><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up);
-    else if (g_old_kernels) native_gu_kernel<TG><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up);
     else if constexpr (kStageIqGrid<TG>) {
         if (!g_stage_grid) {
             if (g_no_sub16_gu) native_gu_multi_kernel<TG, false, false><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up);
@@ -3804,23 +3798,20 @@ void launch_down(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, c
                  float* out) {
     if constexpr (kSplit<TD> && Fmt<TD>::qk == 256 && Fmt<TD>::ipb == 8) {
         static const bool half = [] { const char* v = std::getenv("STRATA_DOWN_HALF"); return v == nullptr || std::atoi(v) != 0; }();
-        if (half && !g_old_kernels && L.n_ff == 512 && L.n_embd % 16 == 0) {
+        if (half && L.n_ff == 512 && L.n_embd % 16 == 0) {
             const dim3 g2((unsigned) (L.n_embd / 16), grid.y);
             native_down_half_kernel<TD><<<g2, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
             return;
         }
     }
     if constexpr (!kSplit<TD>) native_down_kernel<TD><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
-    else if (g_old_kernels) native_down_kernel<TD><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
     else if (g_no_sub16_gu) native_down_multi_kernel<TD, false><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
     else native_down_multi_kernel<TD, true><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
 }
 
 }  // namespace
 
-void iq_set_old_kernels(bool old) { g_old_kernels = old; }
 void iq_set_slot_lanes(bool on) { g_slot_lanes = on; }
-bool iq_old_kernels() { return g_old_kernels; }
 
 bool iq_supported(int t) noexcept { return is_iq(t); }
 bool embed_type_supported(int t) noexcept { return is_iq(t) || t == 30; }
@@ -4973,7 +4964,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
     }
     const bool v1 = g_grouped_v1;
     const int64_t gy = (v1 || grid_groups <= 0 || grid_groups > cap_groups) ? cap_groups : grid_groups;
-    const int gu_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_embd == 2560 && gu_split(L.gu_type)) ? 16 : GU_ROWS;
+    const int gu_rows = (!g_no_sub16_gu && L.n_embd == 2560 && gu_split(L.gu_type)) ? 16 : GU_ROWS;
     const dim3 ggu((unsigned) ((2 * L.n_ff + gu_rows - 1) / gu_rows), (unsigned) gy);
 #if STRATA_EXP_LAYOUTS
 #if defined(STRATA_HIP_GFX906)
@@ -5005,7 +4996,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
 #endif
     bool owner8_used = false;
 #if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
-    if (w2_owner8 && !v1 && !g_old_kernels && !g_expdec && grid_groups == 0 && cap_groups == 16 && cap_entries == 16 &&
+    if (w2_owner8 && !v1 && !g_expdec && grid_groups == 0 && cap_groups == 16 && cap_entries == 16 &&
         L.n_embd == kOwner8Width && L.n_ff == kOwner8Ff && L.tail_off == 0) {
         owner8_used = launch_qwen4_owner8(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
     }
@@ -5070,7 +5061,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
     check("native_expert_grouped/swiglu");
     }
     if (g_exp_phase == 1) return;
-    const int d_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_ff == 640) ? (L.d_type == 20 || L.d_type == 40 ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
+    const int d_rows = (!g_no_sub16_gu && L.n_ff == 640) ? (L.d_type == 20 || L.d_type == 40 ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
     const dim3 gd((unsigned) ((L.n_embd + d_rows - 1) / d_rows), (unsigned) gy);
 #if STRATA_EXP_LAYOUTS
     const int em0d = sm75_down_em(em0, cap_groups);
@@ -5131,7 +5122,7 @@ bool qwen4_expert_roles_supported(const NativeExpertLayout& L) noexcept {
         const char* v = std::getenv("STRATA_DOWN_HALF");
         return v == nullptr || std::atoi(v) != 0;
     }();
-    return L.n_embd == 2048 && L.n_ff == 512 && L.tail_off == 0 && !g_old_kernels && !g_grouped_v1 && !g_expdec &&
+    return L.n_embd == 2048 && L.n_ff == 512 && L.tail_off == 0 && !g_grouped_v1 && !g_expdec &&
            g_exp_phase == 0 && stock_half &&
            ((L.gu_type == 18 && L.d_type == 21) || (L.gu_type == 21 && L.d_type == 23) ||
             (L.gu_type == 23 && L.d_type == 12));
