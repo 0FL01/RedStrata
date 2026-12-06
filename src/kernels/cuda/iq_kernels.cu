@@ -4884,7 +4884,8 @@ bool native_expert_w2_owner8_enabled([[maybe_unused]] bool direct_roles) {
         (void) cudaGetLastError();
         return false;
     }
-    // The benefit is measured only on the 780M. Keep the stock kernel if a compiler lowers block residency.
+    // Measured on the 780M and on RDNA2 (RX 6700 XT: same window hashes, faster with TSUM; the RDNA2 arch defaults turn it
+    // on). Keep the stock kernel if a compiler lowers block residency.
     const bool phoenix = gfx_arch_is(p.gcnArchName, "gfx1103");
     if (p.warpSize != 32 || (!phoenix && !gfx_arch_is_rdna2(p.gcnArchName))) return false;
 #if defined(__linux__)

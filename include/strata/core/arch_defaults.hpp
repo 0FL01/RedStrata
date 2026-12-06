@@ -7,6 +7,9 @@
 // Switches that change bits (STRATA_PF_GEMM, STRATA_PF_FUSED, STRATA_HC_UPMIX, STRATA_PA_FAST, STRATA_HIP_WMMA,
 // STRATA_SELECT_WMMA, STRATA_HC_Q8: rounding-level, KL-gated) stay opt-in; docs/STRIX_HALO.md lists them.
 //
+// gfx12 (RDNA4) takes the prompt half of that table (STRATA_GFX12_DEFAULTS=0 turns it off). RDNA2 (gfx1030-gfx1036)
+// takes two decode switches measured with the same window hashes and token ids on an RX 6700 XT
+// (STRATA_RDNA2_DEFAULTS=0 turns them off).
 // A switch the user set (to anything) is never overridden; STRATA_GFX1151_DEFAULTS=0 turns the whole table off.
 #pragma once
 

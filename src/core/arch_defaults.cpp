@@ -29,6 +29,18 @@ std::vector<std::pair<std::string, std::string>> arch_default_env(const char* gc
         };
         return t;
     }
+    if (strata::kernels::gfx_arch_is_rdna2(gcn_arch)) {
+        // gfx1030-gfx1036 (RDNA2): decode switches measured on an RX 6700 XT (gfx1031), Qwen4-35B-A3B UD-IQ3_S, native
+        // MTP W2, 32K: the same window hashes and the same 512 token IDs with and without them; together -0.37 / -0.39 ms
+        // of a ~19 ms verify window in two ABAB series (docs/goals/H-qwen4-decode-roofline).
+        const char* off2 = std::getenv("STRATA_RDNA2_DEFAULTS");
+        if (off2 != nullptr && off2[0] == '0') return t;
+        t = {
+            {"STRATA_TSUM", "1"},                  // several warp sums as one transposed butterfly (S26)
+            {"STRATA_RDNA3_IQ_W2_OWNER8", "1"},    // the W2 IQ gate/up rows, one owner per 8 rows (2048 x 512 experts only)
+        };
+        return t;
+    }
     if (!strata::kernels::gfx_arch_is_gfx1151(gcn_arch)) return t;
     const char* off = std::getenv("STRATA_GFX1151_DEFAULTS");
     if (off != nullptr && off[0] == '0') return t;
@@ -72,10 +84,11 @@ std::vector<std::string> apply_arch_defaults(const char* gcn_arch) {
     }
     if (!set.empty()) {
         const bool g12 = strata::kernels::gfx_arch_is_gfx12(gcn_arch);
+        const bool r2 = strata::kernels::gfx_arch_is_rdna2(gcn_arch);
         std::fprintf(stderr, "strata: %s: %zu exact speed switches on by default (%s=0 turns "
                              "them off; a switch you set is kept): ",
-                     g12 ? "gfx12 (RDNA4)" : "gfx1151 (Strix Halo)", set.size(),
-                     g12 ? "STRATA_GFX12_DEFAULTS" : "STRATA_GFX1151_DEFAULTS");
+                     g12 ? "gfx12 (RDNA4)" : r2 ? "RDNA2" : "gfx1151 (Strix Halo)", set.size(),
+                     g12 ? "STRATA_GFX12_DEFAULTS" : r2 ? "STRATA_RDNA2_DEFAULTS" : "STRATA_GFX1151_DEFAULTS");
         for (size_t i = 0; i < set.size(); ++i) std::fprintf(stderr, "%s%s", i ? " " : "", set[i].c_str() + 7);
         std::fprintf(stderr, "\n");
     }

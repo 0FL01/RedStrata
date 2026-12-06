@@ -55,6 +55,16 @@ int main() {
                   kv.first != "STRATA_PF_FUSED");
         }
     }
+    // RDNA2 (every gfx103x): TSUM and the W2 owner8 rows; the opt-out
+    unset("STRATA_RDNA2_DEFAULTS");
+    for (const char* a : {"gfx1030", "gfx1031", "gfx1036", "gfx1031:xnack-"}) {
+        const auto t = arch_default_env(a);
+        CHECK(t.size() == 2);
+        for (const auto& kv : t) CHECK(kv.first == "STRATA_TSUM" || kv.first == "STRATA_RDNA3_IQ_W2_OWNER8");
+    }
+    put("STRATA_RDNA2_DEFAULTS", "0");
+    CHECK(arch_default_env("gfx1031").empty());
+    unset("STRATA_RDNA2_DEFAULTS");
     CHECK(arch_default_env("gfx12010").empty());
     put("STRATA_GFX12_DEFAULTS", "0");
     CHECK(arch_default_env("gfx1201").empty());
