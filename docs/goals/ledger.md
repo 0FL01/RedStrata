@@ -185,6 +185,11 @@ update an entry when comparable evidence changes it, retaining the old condition
   **93.658 → 90.092 s** in same-ELF ABBA, with equal logits, state, and 384 IDs. Not a qualification of WY or of
   the full fast profile. [Isolated evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#separate-moe-operand-changes-from-wy-recurrence).
 
+- **Phoenix exact IQ3_S role sign packing (not promoted):** real mapped-GGUF gate/up/down leaves match all words
+  and save 6.7–8.1% isolated on full/ragged tiles. Actual worker retains all 384 IDs, full target rows and native
+  state. The minimum paired 32K PP saving (0.321 s) is below within-stock spread (1.214 s); median 93.829 → 92.792 s
+  is not a resolved engine gain. Do not deploy on the leaf result. [Evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#exact-iq3_s-role-loader-screen).
+
 
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
