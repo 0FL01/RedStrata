@@ -295,3 +295,22 @@ rollback only.
   expert plan (fewer launches and host round trips), the round-time tail (mean − p50 ≈ 0.8 ms: CPU-miss-heavy
   windows), QSA scoring/top-k codegen on LLVM 24 (`block_scores_multi` scalarized), wider verify only if the
   three-column GEMV cost falls.
+
+### Production: Abliterated Multilingual v2 weights on ROCm 10.2 (2026-12-06)
+
+- The v2 GGUF (`Qwen4-35B-A3B-UD-IQ3_S-Abliterated-Multilingual-v2`) differs from the original only in
+  `output.weight`: Q8_0, 540 MB (merged adapter) instead of Q6_K, 417 MB. Native NextN refused any head but Q6_K
+  (speculation off, ~half the decode). `52559479` accepts a Q8_0 head and adds `STRATA_NEXTN_HEAD_QUANT`: the draft
+  head's scored rows requantized at load; drafts only, emitted tokens are the target's (static placement: 256/256 IDs
+  identical with the copy off / q5_k / q4_k; original weights: window hashes unchanged).
+- Head cost per round (rocprofv3): verify head 1,204 µs (Q6_K) → 1,455 µs (Q8_0, at the ~372 GB/s streaming
+  ceiling); draft head 442 µs (Q6_K) → 528 µs (Q8_0) → **368 µs with the Q5_K copy** (acceptance on a forced 32K
+  continuation 213/297 with and without it; q4_k 208/302, q6_k 212/298). Net per round vs the original weights:
+  about +0.18 ms (~1%), all of it the larger verify head. 32K window p50 old / v2: 17.59 / 17.84 vs 17.90 / 17.99 ms.
+  One- and two-column Q5_0/Q4_0/Q5_K draft variants were slower or lossier.
+- Deployment `~/.local/share/strata-deployments/qwen4-ablitv2-r102`: binary `ad4f8dcf…` (tree `eb658aab` + the
+  NextN change, ROCm 10.2, `lib_dirs` 10.2 only), pack rebuilt from v2 by `tools/iq_pack.py` (80 exact conversions),
+  v2 `mmproj`, env `STRATA_NEXTN_HEAD_ROWS=65536 STRATA_NEXTN_HEAD_QUANT=q5_k STRATA_NO_PCIE_LANE=1`, API id unchanged
+  (`qwen4-35b-a3b`). Serve smoke passed; `strata.service` started; live `/proc`: this ELF, the v2 GGUF, 135 ROCm
+  mappings all from 10.2; HTTP reply with 24/24 drafts accepted. Rollback: `~/.config/strata/server.env.pre-ablitv2`
+  (original weights on 10.2), then `server.env.pre-r102` (7.13).
