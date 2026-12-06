@@ -671,6 +671,10 @@ public:
     /// Roll back startup registration before falling back. No graph may hold the returned role table.
     void unregister_gpu_roles();
     bool validate_gpu_roles(const std::vector<std::string>& shards, std::string& err) const;
+    /// A single contiguous GPU alias for the original role (0=gate, 1=up, 2=down), including its last expert.
+    /// Null on unregistered pages, disjoint aliases, or a mismatch with the checked GGUF stride/count.
+    /// The caller must finish reading before unregister_gpu_roles() or close().
+    const uint8_t* gguf_gpu_role_span(int64_t layer, int role, int64_t experts, size_t expert_bytes) const;
 #endif
     /// Pin a compact host mirror of experts absent from a fully filled static GPU cache. The mmap remains open
     /// as a fallback for later cache reloads. This is opt-in because the complement may still be a large allocation.

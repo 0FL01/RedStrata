@@ -1308,6 +1308,14 @@ const strata::kernels::NativeExpertRoles* FileExpertSource::register_gpu_roles(c
     return d_roles_ = device;
 }
 
+const uint8_t* FileExpertSource::gguf_gpu_role_span(int64_t layer, int role, int64_t experts, size_t expert_bytes) const {
+    if (!role_registration_ || unmapped_ || layer < 0 || layer >= n_layers_ || role < 0 || role >= 3 ||
+        experts <= 0 || experts != n_expert_ || !expert_bytes || expert_bytes > SIZE_MAX / (size_t) experts) return nullptr;
+    const size_t r = (size_t) layer * 3 + role;
+    if (role_bytes_[r] != expert_bytes) return nullptr;
+    return role_registration_->alias(role_ptr_[r], expert_bytes * (size_t) experts);
+}
+
 bool FileExpertSource::validate_gpu_roles(const std::vector<std::string>& native_shards, std::string& err) const {
     using namespace strata::kernels;
     if (!d_roles_ || !role_registration_ || unmapped_ || n_layers_ != 40 || n_expert_ != 256) {

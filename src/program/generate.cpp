@@ -8132,9 +8132,9 @@ int main(int argc, char** argv) {
         return false;
 #endif
     };
+    const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
+    const bool uma_prompt_requested = uma_pf && uma_pf[0] == '1';
     if (o.serve) {
-        const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
-        const bool uma_prompt_requested = uma_pf && uma_pf[0] == '1';
         if (o.spec < 2 || o.prefill_chunk <= 0 ||
             (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {
             std::fprintf(stderr, "strata serve: needs --spec T and --prefill CHUNK (and a fillable "
@@ -8891,7 +8891,11 @@ int main(int argc, char** argv) {
             return 1;
         }
         const bool gguf_gpu_roles = enable_gguf_gpu_roles(ver, &sp);
-        const auto* text_prefill_roles = gguf_gpu_roles && uma_prompt_requested ? cached_gguf_roles : nullptr;
+        bool role_mmq = false;
+#if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_NATIVE_NEXTN)
+        role_mmq = gguf_gpu_roles && !uma_prompt_requested && sp.admit_gguf_role_mmq(src);
+#endif
+        const auto* text_prefill_roles = gguf_gpu_roles && (uma_prompt_requested || role_mmq) ? cached_gguf_roles : nullptr;
         // Static placement is an admission condition. Include its initial expert-to-slot map in the
         // disk identity because images use the ordinary mixed graph and CPU/GPU quantize differently.
         const uint64_t gguf_image_placement = gguf_gpu_roles ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
@@ -9280,7 +9284,9 @@ int main(int argc, char** argv) {
                         {"phoenix_prefill_chunk", phoenix_prompt_chunk},
                         {"phoenix_short_read", std::getenv("STRATA_CKPT_REREAD") ? 0 : o.short_read},
                         {"phoenix_equal_chunks", equal_chunks},
-                        {"phoenix_text_prefill_roles", text_prefill_roles != nullptr},
+                        // 0/1 keep the staged/explicit FP16 identities. The old staged key did not exclude
+                        // CPU share (not GPU-bit-equivalent), so the mapped INT8 path must not read its files.
+                        {"phoenix_text_prefill_roles", role_mmq ? 2 : text_prefill_roles != nullptr},
                         {"phoenix_fallback_placement", (int64_t) phoenix_fallback_placement},
                         {"phoenix_mmq_kquants", mmq_kq}, {"phoenix_dense_mmq", dense_mmq}, {"phoenix_routed_mmq", routed_mmq},
                         {"phoenix_dense_mmq_direct", dense_mmq && one("STRATA_DENSE_MMQ_F16_DIRECT")},
@@ -15560,12 +15566,9 @@ int main(int argc, char** argv) {
         if (borrow == nullptr)
             std::fprintf(stderr, "strata generate: prompt path allocates its own buffers (no cache slots to borrow)\n");
         if (!multi_gpu && !o.no_pool) prefill.set_cpu_pool(&pool);
-        if (!multi_gpu) {
-            const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
-            if (uma_pf && uma_pf[0] == '1') {
-                if (const auto* roles = prepare_gguf_gpu_roles()) prefill.set_gguf_gpu_roles(roles);
-                if (gguf_validation_failed) return 1;
-            }
+        if (!multi_gpu && uma_prompt_requested) {
+            if (const auto* roles = prepare_gguf_gpu_roles()) prefill.set_gguf_gpu_roles(roles);
+            if (gguf_validation_failed) return 1;
         }
         if (!prefill.init(wt, g, ss, srcp, o.expert_cache > 0 ? &xcache : nullptr,
                           host_res.empty() ? nullptr : host_res.data(), o.prefill_chunk, main_cs, err, borrow,
@@ -15573,6 +15576,13 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
             return 1;
         }
+#if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_NATIVE_NEXTN)
+        if (!multi_gpu && !uma_prompt_requested) {
+            if (prefill.admit_gguf_role_mmq(src, [&] { return prepare_gguf_gpu_roles() != nullptr; }))
+                prefill.set_gguf_gpu_roles(cached_gguf_roles);
+            if (gguf_validation_failed) return 1;
+        }
+#endif
         if (!o.mtp.empty()) {
             if (!mtp.bind(wt, &native_head, nullptr, err)) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());

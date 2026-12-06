@@ -92,6 +92,10 @@ public:
     /// Keep a prior dense-MMQ admission, or resolve it for disk sessions using the Qwen4 HC activation image.
     /// Returns -1 if prefill has no workspace, 0 if MMQ is disabled or exhausted.
     int64_t admit_qwen4_dense_mmq();
+    /// Called after init, on the registration's GPU. For CLI prefill, register_roles first runs after the layout checks.
+    /// Cache only role bases and strides, not weights.
+    /// set_gguf_gpu_roles(nullptr) disables their use (e.g. vision); the registration must outlive the readers.
+    bool admit_gguf_role_mmq(const core::FileExpertSource& source, const std::function<bool()>& register_roles = {});
 #endif
 
     /// The share of the streamed experts' bytes DMA-able straight from pinned RAM (1 = all).  Sizes the streamed

@@ -1780,6 +1780,14 @@ if(STRATA_NATIVE_EXPERTS)
     if(NOT EXISTS "${_strata_mmq}/common.cuh" OR NOT EXISTS "${_strata_mmq}/quantize.cu")
       message(FATAL_ERROR "The selected GGML source is missing the ggml-cuda MMQ sources: ${_strata_mmq}")
     endif()
+    if(_strata_hip_phoenix_qualified AND STRATA_MMQ_KQUANTS)
+      include(cmake/phoenix_role_mmq.cmake)
+      strata_phoenix_role_mmq_donor("${_strata_gg}" _strata_role_mmq_donor_ok)
+      if(_strata_role_mmq_donor_ok)
+        set_property(SOURCE src/prefill/prefill.cpp src/program/generate.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_ROLE_MMQ=1)
+      endif()
+    endif()
     # Aurora: moe_fused.cu's gfx11 and moe_fused_iq.cu's gfx11 / gfx12 WMMA kernels for the prompt experts (opt-in STRATA_PF_FUSED=1)
     set(_strata_mmq_sources
       src/prefill/moe_mmq.cu

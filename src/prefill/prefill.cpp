@@ -50,6 +50,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -994,6 +995,13 @@ struct Prefill::Impl {
     cudaEvent_t kv_released = nullptr, kv_ready = nullptr;
     fused::RoleTile* role_tiles_dev = nullptr;
     size_t role_tiles_cap = 0;
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+    struct RoleLayer {
+        kernels::NativeExpertRoles base;
+        size_t gu_stride, down_stride;
+    };
+    std::vector<RoleLayer> role_mmq;
+#endif
     // layer split: the device, and the hand-off to the next stage (two pinned chunk buffers, used in turn)
     int device = -1;
     float* hand[2] = {};
@@ -1130,6 +1138,13 @@ uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_ba
 // is converted to GGUF Q2_0 blocks on the gather), whether any layer keeps the FP16 path (IQ1_M), and the largest
 // gate/up and down matrices a group buffer slot holds.  STRATA_PREFILL_MMQ=0: the FP16 path everywhere (the A/B).
 constexpr int MMQ_GROUP = 16;                  // experts per MMQ launch (the gather is per expert, as blobs arrive)
+// The pinned MMQ loads the whole J-wide destination-ID tile before masking writes; J <= 128.
+// q8_bytes already reserves a full 128-block activation tail, but the ID allocation needs its own guard.
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+constexpr size_t MMQ_ID_PAD = 128;
+#else
+constexpr size_t MMQ_ID_PAD = 0;
+#endif
 // MMQ reads up to one 256-value tile past a matrix's last row when the row length is not a multiple of it (the down
 // product: 640 values).  Those bytes meet zero activations, which is harmless only if they decode to finite numbers -
 // llama.cpp zero-pads after every tensor, and so does a group buffer: this many zeroed bytes follow its last expert.
@@ -1497,7 +1512,7 @@ bool Prefill::carve(size_t T, void* alloc) {
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(kFF2 * kEmbd, ok); m.dq_d[i] = o.take<uint16_t>(kEmbd * kFF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
-        m.ids_identity = o.take<int32_t>(T * K, ok);
+        m.ids_identity = o.take<int32_t>(T * K + MMQ_ID_PAD, ok);
         m.bounds_dev = o.take<int32_t>((size_t) (2 * (m.g->n_expert + m.g->n_expert / MMQ_GROUP + 2)), ok);
         m.grp_gu = o.take<uint8_t>(MMQ_GROUP * mp.gu_max + MMQ_TAIL, ok);
         m.grp_d = o.take<uint8_t>(MMQ_GROUP * mp.d_max + MMQ_TAIL, ok);
@@ -2211,7 +2226,7 @@ uint64_t Prefill::bytes_needed_impl(const core::ModelGeometry& g, const core::Se
     for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(kFF2 * kEmbd, ok); o.take<uint16_t>(kEmbd * kFF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
-        o.take<int32_t>(T * K, ok);
+        o.take<int32_t>(T * K + MMQ_ID_PAD, ok);
         o.take<int32_t>((size_t) (2 * (g.n_expert + g.n_expert / MMQ_GROUP + 2)), ok);
         o.take<uint8_t>(MMQ_GROUP * mp.gu_max + MMQ_TAIL, ok);
         o.take<uint8_t>(MMQ_GROUP * mp.d_max + MMQ_TAIL, ok);
@@ -2255,6 +2270,56 @@ int64_t Prefill::ring_max_slots() {
 int64_t Prefill::ring_slots_for(int64_t chunk) { return ring_slots((size_t) chunk); }
 void Prefill::set_cpu_pool(kernels::cpu::ExpertPool* pool) { cpu_pool_ = pool; }
 void Prefill::set_gguf_gpu_roles(const kernels::NativeExpertRoles* roles) { gguf_gpu_roles_ = roles; }
+
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+bool Prefill::admit_gguf_role_mmq(const core::FileExpertSource& source, const std::function<bool()>& register_roles) {
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+    auto& m = *impl_;
+    m.role_mmq.clear();
+    const auto& layout = kernels::cpu::expert_layout();
+    const auto& mp = mmq_plan();
+    if (m.src != &source || !source.gguf_mode() || !m.g || m.g->n_layers != 40 || m.g->n_expert != 256 || m.g->n_expert_used != K ||
+        N != 2048 || kFF != 512 || K != 8 || m.g->n_embd != N || m.g->n_ff != kFF ||
+        !layout.native || layout.fmt.size() != (size_t) m.g->n_layers || !mp.any || mp.fallback ||
+        cpu_share_on() || detail::mmq_resident_sort_requested() ||
+        std::any_of(mp.group_sort.begin(), mp.group_sort.end(), [](char on) { return on != 0; }) ||
+        core::peer_portable() || m.pp || next_ || stage_lb_ != 0 || stage_le_ != m.g->n_layers ||
+        m.fused_bufs || !m.mmq_ctx || !m.mixed || !m.GU || !m.H || !m.Dm || !m.Xq || !m.Hq ||
+        !m.slot_dev || !m.src_dev || !m.bounds_dev || !m.ids_identity || m.T <= 0 ||
+        m.T > (INT_MAX - (int64_t) MMQ_ID_PAD) / (K * N)) return false;
+
+    std::vector<Impl::RoleLayer> layers;
+    layers.reserve(layout.fmt.size());
+    for (const auto& f : layout.fmt) {
+        const auto shape = kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+        if (f.tail_off || f.n_embd != N || f.n_ff != kFF || !kernels::qwen4_expert_roles_supported(shape) ||
+            fused::native_supported(f.gu_type, f.d_type) || !mmq::fits(f.gu_type, kFF) ||
+            !mmq::whole_tiles(f.gu_type, kFF, MMQ_GROUP) || !mmq::whole_tiles(f.d_type, N, MMQ_GROUP) ||
+            mmq::overread_bytes(f.gu_type, N) != 0 || mmq::overread_bytes(f.d_type, kFF) != 0) return false;
+        const size_t gu = mmq::matrix_bytes(f.gu_type, kFF, N), d = mmq::matrix_bytes(f.d_type, N, kFF);
+        if (!gu || !d || f.up_off != gu || f.down_off != 2 * gu || f.bytes != 2 * gu + d ||
+            f.gu_row * kFF != gu || f.d_row * N != d || ((gu | d) & 15)) return false;
+        layers.push_back({{}, gu, d});
+    }
+    if (register_roles && !register_roles()) return false;
+    for (int64_t l = 0; l < m.g->n_layers; ++l) {
+        auto& role = layers[(size_t) l];
+        const auto ne = m.g->n_expert;
+        const auto* gate = source.gguf_gpu_role_span(l, 0, ne, role.gu_stride);
+        const auto* up = source.gguf_gpu_role_span(l, 1, ne, role.gu_stride);
+        const auto* down = source.gguf_gpu_role_span(l, 2, ne, role.down_stride);
+        if (!gate || !up || !down || (((uintptr_t) gate | (uintptr_t) up | (uintptr_t) down) & 15)) return false;
+        role.base = {gate, up, down};
+    }
+    m.role_mmq = std::move(layers);
+    std::fprintf(stderr, "strata: prompt experts use Q8_1 MMQ on registered GGUF roles\n");
+    return true;
+#else
+    (void) source; (void) register_roles;
+    return false;
+#endif
+}
+#endif
 void Prefill::arm_cpu_share(bool applies, bool by_default) {
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
     if (applies && by_default && cpu_share_explicit() == -2.0 && !g_share_default) {
@@ -2632,7 +2697,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     const cudaStream_t cs = (cudaStream_t) m.cs;
     // the MMQ row table lives in the borrowed cache slots, which the refill after a prompt overwrites with experts:
     // write it again for every prompt (a layout is reused as long as the chunk and the slots are the same)
-    if (m.ids_identity != nullptr) mmq::iota(m.ids_identity, m.T * K, m.cs);
+    if (m.ids_identity != nullptr) mmq::iota(m.ids_identity, m.T * K + MMQ_ID_PAD, m.cs);
     // The PLE rows of a chunk are read from the model file on the host (an SSD read per missed row): the chunk
     // after this one is read on a thread while the GPU runs this one, into the other of two buffers.  The rows
     // depend only on the tokens (the two before a position name its n-grams), so this is the same data.
@@ -2873,14 +2938,19 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
             }
         }
-        const bool stream_all = !uma_all && m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+        const bool role_mmq_all = gguf_gpu_roles_ && !uma_moe_env && !m.role_mmq.empty() && !m.fused_bufs;
+#else
+        constexpr bool role_mmq_all = false;
+#endif
+        const bool stream_all = !uma_all && !role_mmq_all && m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
         // the CPU share: this chunk takes the pool if no other stage of a layer split has it now (released at the end
         // of the chunk, after the last layer's CPU thread is joined)
         struct PoolHold {
             bool held = false;
             ~PoolHold() { if (held) g_cpu_pool_busy.store(false, std::memory_order_release); }
         } pool_hold;
-        if (cpu_pool_ != nullptr && cpu_share_on() && !stream_all && !pipe_chunked) {
+        if (cpu_pool_ != nullptr && cpu_share_on() && !stream_all && !role_mmq_all && !pipe_chunked) {
             bool expect = false;
             pool_hold.held = g_cpu_pool_busy.compare_exchange_strong(expect, true, std::memory_order_acq_rel);
         }
@@ -4101,6 +4171,56 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                              m.role_tiles_dev, (int) rtiles.size(), m.mixed_h, m.src_dev,
                                                              m.H, m.Dm, N, kFF, m.cs);
                             }
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+                        } else if (role_mmq_all) {
+                            // Same expert order, group maxima, Q8_1 activation bytes and split GU layout as staged MMQ.
+                            // The bounds include unused experts: equal endpoints make their tiles return before loads.
+                            pt.mark(kPfGather, cs);
+                            if (grp_mapped) {
+                                int32_t* bh = m.grp_host + 3 * m.grp_tk;
+                                std::copy(m.off.begin(), m.off.end(), bh);
+                                copy_i32(m.bounds_dev, m.grp_dev + 3 * m.grp_tk, (int64_t) m.off.size(), m.cs);
+                            } else if (m.up_ring.h2d(m.bounds_dev, m.off.data(), m.off.size() * sizeof(int32_t), m.cs) != cudaSuccess) {
+                                err = "prefill: the mapped-role bounds upload failed";
+                                return false;
+                            }
+                            mmq::quantize_scatter(m.mixed, m.slot_dev, m.src_dev, m.Xq, mmq_gt, N, N, T, (int) K, m.cs);
+                            const auto& role = m.role_mmq[(size_t) l];
+                            auto products = [&](bool down) {
+                                mmq::Product p;
+                                p.type = down ? mmq_dt : mmq_gt;
+                                p.w_rows = down ? N : kFF;
+                                p.w_cols = down ? kFF : N;
+                                p.expert_bytes = down ? role.down_stride : role.gu_stride;
+                                p.xq = down ? m.Hq : m.Xq;
+                                p.ids = m.ids_identity;
+                                p.total_rows = T * K;
+                                p.ld_dst = down ? N : kFF2;
+                                for (size_t j = 0; j < order.size(); j += MMQ_GROUP) {
+                                    const size_t end = std::min(order.size(), j + MMQ_GROUP);
+                                    const int32_t e0 = order[j];
+                                    p.n = order[end - 1] - e0 + 1;
+                                    p.bounds = m.bounds_dev + e0;
+                                    p.max_rows = 0;
+                                    for (size_t i = j; i < end; ++i) p.max_rows = std::max<int64_t>(p.max_rows, m.cnt[order[i]]);
+                                    const size_t offset = (size_t) e0 * p.expert_bytes;
+                                    p.w = (down ? role.base.down : role.base.gate) + offset;
+                                    p.dst = down ? m.Dm : m.GU;
+                                    m.mmq_ctx->run(p, m.cs);
+                                    if (!down) {
+                                        p.w = role.base.up + offset;
+                                        p.dst = m.GU + kFF;
+                                        m.mmq_ctx->run(p, m.cs);
+                                    }
+                                }
+                            };
+                            pt.mark(kPfGemmGU, cs);
+                            products(false);
+                            mmq::swiglu(m.GU, m.H, T * K, kFF, false, m.cs);
+                            pt.mark(kPfGemmD, cs);
+                            mmq::quantize(m.H, nullptr, m.Hq, mmq_dt, kFF, kFF, T * K, m.cs);
+                            products(true);
+#endif
                         } else {
                         pt.mark(kPfGather, cs);
                         if (use_mmq) {
