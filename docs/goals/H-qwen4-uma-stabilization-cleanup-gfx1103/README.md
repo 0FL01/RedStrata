@@ -1,6 +1,6 @@
 # H-qwen4-uma-stabilization-cleanup-gfx1103
 
-Status: active. [Operator request](request.md), 2026-12-06. Baseline: [prefill](../H-qwen4-uma-prefill-roofline-gfx1103/README.md), [verifier](../H-qwen4-uma-decode-roofline-gfx1103/README.md). Work in a separate checkout from the RX 6700 XT campaign.
+Status: active. [Exact profile in production](#production-cutover-2026-12-06). [Operator request](request.md), 2026-12-06. Baseline: [prefill](../H-qwen4-uma-prefill-roofline-gfx1103/README.md), [verifier](../H-qwen4-uma-decode-roofline-gfx1103/README.md). Work in a separate checkout from the RX 6700 XT campaign.
 
 ## Finish line
 
@@ -316,3 +316,40 @@ At those first affected layers, raw-score relative L2 over the 256×256 sampled 
 `mapped-steady/price-32`, separate dump-free ABBA: 93.545 / 86.794 / 87.019 / 93.676 s. Median 93.610 → 86.907 s (**349.1 → 376.0 tok/s**, 7.16% less PP time); smaller paired gap 6.656 s vs 0.225 s maximum within-arm spread. Unlike the earlier private role-table-readback prototype this is a resolved throughput gain against matched staged **INT8** prefill. It is not parity with the faster approximate WMMA profile or a production HTTP rate. This candidate still needs the fresh-process batch-append/vision/fallback qualification before changing normal dispatch.
 
 `mapped-role-qual/bounded4k`: nine guarded phases passed on the same donor-qualified ELF pair. After fresh-process RESTORE, each worker appended 423, 552 or 681 fresh input IDs past a 4096-ID prefix; the receipts required batched prefill, not short verifier reads. The seven staged/mapped target rows, six continuation rows after same-policy restart, committed state and save payloads match. Four cross-policy restores refused before state install without changing the source file or previously live state. A 1 MiB registration budget selected ordinary staging. Text → synthetic image → text selected ordinary roles for the image and recovered the original text continuation. This tests placement/lifetime, not image quality. Mapped Q8_1 is now normal for eligible text in the qualified old-MMQ profile; explicit FP16 role WMMA and the fallback remain unchanged. Admission is gated on the actual GGML source fingerprints and complete registered roles. No service cutover.
+
+## Production cutover, 2026-12-06
+
+Phoenix (Radeon 780M gfx1103, ROCm 10.2), original Qwen4-35B-A3B UD-IQ3_S GGUF, native W2. The operator chose the
+exact profile despite the expected prefill loss against approximate WMMA. `strata.service` is active with
+`80-exact-profile.conf` loading `qwen4-780m-exact-mapped-b0f0895d/service.paths`. The live worker (PID 259345 at
+verification) resolves to `qwen4-780m-exact-mapped-b0f0895d/strata`, built from `b0f0895d`, with SHA-256
+`222a7906d22f6468b0f7b631c36b5dccf2f2cf66a0a739945dba0a8f76c38c5b`. The listener is still only `127.0.0.1:8080`;
+`/health` returned `loaded=true`, `max_context=200000`, `images=true`. The new engine log admits direct GGUF verifier
+roles on all 40 layers and reports `prompt experts use Q8_1 MMQ on registered GGUF roles`.
+
+Paired production HTTP `/v1/chat/completions`, one cold counting request per arm (`cache_n=0`, greedy, seed 45,
+reasoning off). PP and TG are server-reported rates; wall time is measured by the HTTP client.
+
+| Deployment | Input / output tokens | PP tok/s | TG tok/s | HTTP wall time |
+|---|---:|---:|---:|---:|
+| `qwen4-780m-uma-prefill-8fbaac69` (approximate WMMA) | 32,720 / 96 | 562.4 | 28.6 | 61.57 s |
+| `qwen4-780m-exact-mapped-b0f0895d` | 32,720 / 96 | 377.6 | 35.6 | 89.41 s |
+
+PP was 32.9% lower and TG 24.5% higher on this pair. Both returned the same answer text and accepted all 47 W2 drafts;
+these HTTP receipts do not contain raw generated IDs. The 768/768 ID match and 349.1 → 376.0 PP tok/s above are
+separate native-worker comparisons against staged exact INT8, not against approximate WMMA. The exact HTTP smoke
+returned `323` for 17 × 19, `green` for the solid image, and `323` again after the image. The log confirms ordinary
+CPU/VRAM role placement for the image request.
+
+Receipts on Phoenix: `prod-exact/{baseline.json,exact.json,guard-baseline/,guard-exact/}` under this goal's run
+directory. Both recovery-aware guards recorded `PASS` and empty stop reasons. The historical GPU memory fault
+required a HIP health probe, which passed in both arms. The interrupted SSH wait did not report the outcome;
+the completed receipts match the still-live exact worker. No deploy or guard process remained, the GPU lock was
+unheld, and confirmation neither restarted the service nor replayed the already completed smoke.
+
+Rollback, only for a functional problem: run `~/.local/share/strata-deployments/qwen4-780m-exact-mapped-b0f0895d/rollback.sh`
+on Phoenix **without already holding the GPU lock**. It takes the shared lock, checks the drop-in points at its own
+`service.paths`, removes only that override and starts `strata.service` with the previous configuration. Then check
+`/health` and verify `/proc/<worker-pid>/exe` resolves to `qwen4-780m-uma-prefill-8fbaac69/strata`. The script was read
+and syntax-checked, not run. Each deployment keeps its own `slots/`; the previous deployment and its slots were not
+moved or rewritten. An incompatible old SAVE can be refused by its policy key; do not rewrite it or bypass the check.
