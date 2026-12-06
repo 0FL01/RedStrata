@@ -4169,6 +4169,39 @@ class ThinkingEngine(MockEngine):
             yield t
 
 
+class SessionThinkingEngine(ThinkingEngine):
+    """The real engine's #123 contract: a request that ends at its max_new keeps the session, so a prompt that extends
+    the last prompt plus its output continues the same reply (the wrap-up included).  Counts passes the service ended
+    early (a STOP, which the engine treats as a cancelled request) and records each pass's max_new."""
+    thinking_passes_end_by_length = True
+
+    def __init__(self, tok):
+        super().__init__(tok)
+        self.max_news, self.closed_early, self.base = [], 0, None
+
+    def generate(self, ids, max_new, sampling, cancel, embeddings=None):
+        self.prompts.append(list(ids))
+        self.max_news.append(max_new)
+        if self.base is None or ids[:len(self.base)] != self.base:
+            self.base = list(ids)                       # a new conversation
+        said = self.tok.decode(ids[len(self.base):])
+        full = self.THOUGHT + "</think>\n\n" + self.ANSWER
+        text = self.ANSWER if said.endswith("</think>\n\n") else full[len(said):]
+        toks = (self.tok.encode(text) + self.tok.encode("<|im_end|>", parse_special=True))[:max_new]
+        end = self.tok.encode("<|im_end|>", parse_special=True)[-1]
+        last, finished = None, False
+        try:
+            for t in toks:
+                if cancel.is_set():
+                    return
+                last = t
+                yield t
+            finished = True                             # (StrataEngine: DONE read; a close before it sends STOP)
+        finally:
+            if not finished and last != end:            # a close after the end-of-turn token is the usual break
+                self.closed_early += 1
+
+
 class EndsInsideThinkingEngine(ThinkingEngine):
     """The #1053 reply: one sentence of reasoning, then the end-of-turn token, no </think>.  A prompt that ends the
     thinking (the retry) gets the answer."""
@@ -4287,6 +4320,41 @@ class ThinkingBudget(unittest.TestCase):
         self.assertEqual(second, first + self.tok.encode(ThinkingEngine.THOUGHT[:20]) + extra)   # a prefix + more
         self.assertEqual(b["usage"]["completion_tokens"], 20 + len(extra) + len(ThinkingEngine.ANSWER) + 1)
         self.assertEqual(b["usage"]["prompt_tokens"], len(first))
+
+    def test_an_engine_that_keeps_its_session_ends_the_thinking_pass_at_the_budget(self):
+        """#123: with an engine whose session survives a request that ends at max_new, the thinking pass is capped at
+        the budget (no STOP), and the wrap-up pass extends that prompt and output, so the engine reads only the
+        wrap-up instead of the whole conversation again."""
+        from serve.server import REASONING_WRAP_UP
+        self.engine = SessionThinkingEngine(self.tok)
+        self.svc.engine = self.engine
+        code, b = self.openai(reasoning_budget_tokens=20)
+        self.assertEqual(code, 200, b)
+        msg = b["choices"][0]["message"]
+        self.assertEqual(msg["reasoning_content"], ThinkingEngine.THOUGHT[:20] + REASONING_WRAP_UP.split("</think>")[0])
+        self.assertEqual(msg["content"], ThinkingEngine.ANSWER)
+        first, second = self.engine.prompts
+        extra = self.tok.encode(REASONING_WRAP_UP, parse_special=True)
+        self.assertEqual(second, first + self.tok.encode(ThinkingEngine.THOUGHT[:20]) + extra)
+        self.assertEqual(self.engine.max_news[0], 20)
+        self.assertEqual(self.engine.closed_early, 0)       # no pass was stopped: the session was kept
+        self.assertEqual(b["usage"]["completion_tokens"], 20 + len(extra) + len(ThinkingEngine.ANSWER) + 1)
+
+    def test_an_engine_that_keeps_its_session_and_a_thinking_under_the_budget(self):
+        """The thinking (184 tokens) closes on its own under the budget; the capped pass ends inside the answer and
+        the next pass goes on from there: the reply is the uncapped one."""
+        self.engine = SessionThinkingEngine(self.tok)
+        self.svc.engine = self.engine
+        code, b = self.openai(reasoning_budget_tokens=200)
+        self.assertEqual(code, 200, b)
+        msg = b["choices"][0]["message"]
+        self.assertEqual((msg["reasoning_content"], msg["content"]), (ThinkingEngine.THOUGHT, ThinkingEngine.ANSWER))
+        self.assertEqual(b["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(self.engine.max_news[0], 200)
+        self.assertEqual(self.engine.closed_early, 0)
+        for i in range(1, len(self.engine.prompts)):        # every later pass extends the one before it
+            prev = self.engine.prompts[i - 1]
+            self.assertEqual(self.engine.prompts[i][:len(prev)], prev)
 
     def test_a_stop_string_is_found_in_the_answer_after_the_wrap_up(self):
         """#454: the continuation after the thinking budget is cut at a stop string too."""

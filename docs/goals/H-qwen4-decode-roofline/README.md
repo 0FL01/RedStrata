@@ -354,6 +354,15 @@ rollback only.
   hang with no suspension still ends at 20 s. Each serve request with suspensions logs one `strata serve: KFD:` line
   (count, SVM/USERPTR, total, longest, restore retries), so the next incident is visible in `engine.log`. Same 512 IDs
   as before (md5 `d6b82d31`); 512-token decode 88.22 vs 89.11 tok/s against the previous build in one session.
+- Re-read after the thinking budget (same session, 16:01): the wrap-up pass read `prompt 25487 = 0 reused` (24.2 s)
+  and the next agent turn read 25,602 tokens again. Cause 1: the service stopped the engine at the budget (STOP), the
+  native-MTP serve path treats a stopped request as `cancel` and drops its live session (it keeps no checkpoints since
+  `fab8ea0a`). Fix: for `StrataEngine` a pass inside the thinking gets `max_new` = what is left of the budget, so it
+  ends as `length` and the session stays; the wrap-up pass then read `368 = 349 reused + 19` instead of `0 + 368` on
+  the 300-token-budget probe; reasoning identical, the answer diverges at char 193 (decode-written instead of
+  prefill-read K/V, as any warm vs cold continuation), the new path is deterministic run to run. Cause 2 (not fixed):
+  the agent's 468-token side request (2 output tokens) replaced the only live session, and native MTP has no parking,
+  so the next turn read from token 0.
 - Harness: run dir `probes/kfdab.sh` (KFD listener `prefill-stuck.oqhuSJ/kfd-trace.so`, `/tmp/kfdmon/hog.py`).
   Keep the hog below free RAM plus what the other processes can swap: 14 GiB beside the engine ran the host out
   of memory once.

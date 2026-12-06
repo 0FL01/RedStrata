@@ -809,6 +809,9 @@ class StrataEngine:
     gpu_busy = None                      # #1317: () -> bool, "the GPU is working" (the telemetry's reading); a GPU at work is not frozen
     last_err = None                      # #997: an ERR that was its last stdout line (death_note says it)
     batch = 0                            # --batch: the engine's batch slots (0: one request at a time)
+    # #123: a request that ends at its max_new keeps the engine's session (a STOPped one is "cancel" and does not),
+    # so the service ends a pass inside the thinking at the budget by max_new instead of a STOP
+    thinking_passes_end_by_length = True
     turn_ids = frozenset()               # Service: the tokens that open a chat turn (turn_key()); survives restart()
     inkling_prefix_end_token: int | None = None  # opt-in: the first user opener follows all system/tool blocks
     # Service: the tokens the engine itself ends a reply on (its default --eos-ids); survives restart().  A slot request
@@ -5031,19 +5034,34 @@ class Service:
                     before = getattr(self.engine, "last", None)
                     last_print = time.time()
                     prompt, thought = ids, 0            # thought: the reasoning tokens so far (the budget's count)
+                    unclean_passes = 0                  # #123: one-token passes past the budget, waiting for a clean point
                     for ev in opening:
                         yield "event", ev
                     while True:
                         segment_before = getattr(self.engine, "last", None)
                         segments_before = len(segments)     # (#879: a pass sent again leaves no segment)
+                        # #123: a pass inside the thinking ends at the budget by itself ("length"), not by a STOP:
+                        # a stopped request is "cancel" to the engine, which then drops its live session (native
+                        # MTP keeps no checkpoints), and the wrap-up pass read the whole conversation again (25,487
+                        # tokens, 24 s).  Past the budget at an unclean point (a tag or character split), one token
+                        # a pass until the wrap-up can follow.
+                        pass_n0, pass_cap = n, max_new - n
+                        if budget and parser.state == "reasoning" and getattr(self.engine,
+                                                                              "thinking_passes_end_by_length", False):
+                            if thought < budget:
+                                pass_cap = min(pass_cap, budget - thought)
+                            elif unclean_passes < 8:        # (then as before: the next clean point, and a STOP)
+                                unclean_passes += 1
+                                pass_cap = min(pass_cap, 1)
+                        capped = pass_cap < max_new - n
                         if emb:
-                            gen = self.engine.generate(prompt, max_new - n, sampling, cancel, embeddings=emb)
+                            gen = self.engine.generate(prompt, pass_cap, sampling, cancel, embeddings=emb)
                         elif (self.keep_public_prompt_end and prompt is ids and self.call_format == "inkling"
                               and isinstance(self.engine, StrataEngine)):
                             # Synthesized continuations must not replace the original client prompt's mark.
-                            gen = self.engine.generate(prompt, max_new - n, sampling, cancel, public_end=True)
+                            gen = self.engine.generate(prompt, pass_cap, sampling, cancel, public_end=True)
                         else:
-                            gen = self.engine.generate(prompt, max_new - n, sampling, cancel)
+                            gen = self.engine.generate(prompt, pass_cap, sampling, cancel)
                         recover_prompt = None
                         seg, wrap, leaving = [], False, False   # this pass's tokens; the budget is reached; closed
                         nonfinite = False               # #879: the engine ended this pass on non-finite logits
@@ -5116,7 +5134,8 @@ class Service:
                                     # at a clean point: no tag held back, no character split across tokens
                                     if thought >= budget and not parser.buf and not detok.pending():
                                         wrap = True
-                                        break
+                                        if not (capped and n - pass_n0 >= pass_cap):
+                                            break       # (a capped pass's last token: it ends by itself, no STOP)
                                 if force:
                                     if any(ev.kind in ("tool_start", "tool_call") for ev in evs):
                                         force = None    # the model is writing a call of its own
@@ -5212,6 +5231,18 @@ class Service:
                                         yield "event", ev
                                 prompt = prompt + seg + extra
                                 finish = "length"
+                                continue
+                        engine_finish = segments[-1].get("finish") if len(segments) > segments_before else None
+                        if (capped and not wrap and not opens and finish == "length" and not cancel.is_set()
+                                and not looped and not repeated and n - pass_n0 >= pass_cap and n < max_new
+                                and engine_finish in (None, "length")):   # (not an end-of-turn of the engine's own)
+                            # the pass ended at the budget's cap, not on its own: the engine kept its session, so the
+                            # next pass reads only what is new (the wrap-up, or the rest of an unclean point)
+                            if parser.state == "reasoning" and thought >= budget and not parser.buf \
+                                    and not detok.pending():
+                                wrap = True
+                            else:
+                                prompt = prompt + seg
                                 continue
                         if not (wrap or opens) or cancel.is_set():
                             break

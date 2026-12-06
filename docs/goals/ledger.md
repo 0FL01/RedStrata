@@ -675,6 +675,9 @@ update an entry when comparable evidence changes it, retaining the old condition
   minute at ~1 GiB free) and a verify window timed out again. The engine now listens to its own KFD queue events and
   verify waits count only unsuspended time toward the 20 s hang limit (cap 300 s). Per-layer registration and a THP
   arena were measured and not kept (no consistent gain; THP worse).
+- **Thinking budget re-read:** a STOP at the budget made the native-MTP engine drop its live session (finish `cancel`);
+  the service now ends thinking passes by `max_new` for `StrataEngine`, and the wrap-up pass reuses the session
+  (300-token probe: 349 of 368 reused vs 0). Interleaved side requests still evict the only native-MTP session.
 - **Revisit:** a host where the arena can be pinned without moving (hugetlb, `vm.compact_unevictable_allowed=0` with
   mlock) would not see these suspensions at all; driver-allocated host memory was not tried (GTT limit 15.6 GiB).
 - **Evidence:** [incident section](H-qwen4-decode-roofline/README.md#production-incident-verify-timeout-while-the-expert-arena-was-swapped-2026-12-06).
