@@ -264,3 +264,17 @@ rollback only.
   `STRATA_NO_PCIE_LANE=1`); serve smoke (long prompt, warm turn, image, SAVE/RESTORE, STOP, Russian 400 IDs in
   4.53 s) passes; `~/.config/strata/server.env` points at it. Rollback: `server.env.pre-r102` → the 7.13
   `qwen4-decode-f7750436` deployment (same commit, smoke passed); the service is left stopped as before.
+
+### P2/P3 on 10.2 (living log)
+
+- **LLVM 23 → 24 ISA (general agent, 519 matched gfx1031 kernels):** no spills on either side; LDS, `v_dot4` and
+  `v_perm_b32` counts unchanged everywhere (the hand-written perms are not in the way of LLVM 24). Grew:
+  `block_scores_multi` (VGPR 47 → 61, SGPR 42 → 90, 486 → 744 instructions), `block_topk_wide` (SALU 163 → 314),
+  `attn_chunk_pre75` Q4/Q8 (+6% / +3%), `bf16_f32_mmvf_multi` (SALU +50%). Shrank: IQ4_XS gate/up multi (2,762 →
+  2,533), owner8 IQ3_S (VGPR 74 → 68, 12 → 14 waves). Register pressure moved both ways in the multi-row GEMVs
+  (Q3_K 55 → 111 VGPRs, Q4_K 91 → 43). Dumps and tables: run dir `isa/`.
+- **One-column Q6_K draft head through the multi-column kernel** (opt-in experiment): 434 → 446 µs, slower; dropped.
+- **Draft-head prefix on the forced 32K continuation:** 65,536 / 49,152 / 32,768 rows → drafts accepted 216 / 212 /
+  209 of ~294; window p50 within noise. 65,536 stays.
+- **More CPU pool workers:** 11 / 15 workers (pinned onto the same 7 cores) 18.63–19.18 / 20.86 ms vs 17.82 ms with
+  the default 7. Rejected.
