@@ -294,3 +294,15 @@ Remove `STRATA_OLD_IQ_MMVQ` and its split-format-only default-off branches in HI
 ## Omit unreachable persistent HC from built-in Qwen4
 
 The HIP persistent BF16 verifier read requires rank 320. Built-in `q4_lite` has rank 256; the old initializer returned before changing state. Compile out its two verifier call sites and 16 device instantiations (T1…8, FP32/FP64); keep the two public stubs, ordinary/typed HC and the Flash-Next/custom-geometry implementation. The affected gfx1103 object now has 111 instead of 127 kernels; retained instruction bytes and resources match. Matched linked ELF is 74,880 bytes smaller. Flash-Next gfx1030 HC/test objects still build and both parity registrations remain; no Flash-Next device speed test. `p4-hc-persist/results-780m`, original 32,707-ID tape, native W2, 65,536 test cap, stale `STRATA_HC_PERSIST=1` in both arms: the entire first target row, all 96 generated IDs and 43/51 accepted/offered match; guard clean. This is a geometry-specific binary reduction, not a global runtime-switch deletion or a throughput claim.
+
+## When a score difference changes the routed expert
+
+`router-diff/first-chunk`, original English/code inputs, same private exact-role ELF. Capture all 256 pre-softmax router scores, eight selected IDs and weights for the first 256 positions of the first 4096-row chunk at every layer. Compare each single intervention independently to exact MMQ + ordinary recurrence + SIMT attention. The table shows the earliest sampled layer, then row, whose **expert set** changes, not merely its order. Gap is the score of the displaced expert minus that of its replacement. All eight selected IDs in each witness were checked against the entire score vector of the corresponding arm.
+
+| Only change | Layer / row | Expert replaced | Reference → modified gap | Changed sets / 10,240 layer-rows |
+|---|---|---|---|---:|
+| FP16 role MoE | 1 / 12 | 226 → 223 | +0.0068541 → −0.0000987 | 5,837 |
+| WY GDN | 0 / 15 | 100 → 63 | +0.0009546 → −0.0037928 | 5,958 |
+| Q4 WMMA attention | 3 / 0 | 55 → 122 | +0.0017910 → −0.0004025 | 5,293 |
+
+At those first affected layers, raw-score relative L2 over the 256×256 sampled scores was 0.0014523 / 0.0007419 / 0.0005114 respectively. Membership changed on 21 / 17 / 4 of the 256 rows there. This is a downstream structural consequence of altered upstream arithmetic: the unchanged router selects different experts. It is not evidence that the router kernel is wrong, nor does it attribute the eventual target flip to one displaced expert. No routes or tokens were forced in the operator capture.
