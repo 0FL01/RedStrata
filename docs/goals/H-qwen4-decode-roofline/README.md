@@ -173,3 +173,50 @@ points at it (previous env kept as `server.env.pre-decode-59d8a119`; the service
 left stopped). 64K: production 41.01 tok/s (p50 41.73 ms) → candidate 73.39 / 81.84 tok/s (p50 20.63 / 20.51 ms);
 min free VRAM 2,001 MiB. Serve smoke (long prompt, warm turn, image, SAVE/RESTORE, STOP, Russian): all pass; Russian
 400 IDs at 73.2 tok/s served.
+
+### Wave 2 continuation (2026-12-06): node cuts, queue placement, RDNA2 defaults
+
+All on the RX 6700 XT (gfx1031) with the candidate config (mix-6 profile, `--adapt-every 1 --adapt-swaps 32`,
+`--expert-cache 2560`, `STRATA_NEXTN_HEAD_ROWS=65536`, Q8_0 KV, 200K capacity), 32K gen tape, 512 tokens, window
+p50 per run. Every change below: 4K-tape window hashes identical on and off, and all 512 IDs identical in every
+32K run. The host was shared with other agents' builds, so single pairs move by ±0.3 ms; each figure is ABAB.
+
+| Commit | Change | 32K window p50 (off → on) |
+| --- | --- | --- |
+| `65d01b2c` | no empty PCIe-lane nodes at `--pcie-frac 0` (CLI default; serve `STRATA_NO_PCIE_LANE=1`) | 20.01/20.56/19.97 → 19.43/19.82/19.34 ms |
+| `1b30d2a9` | IQ3 signs and IQ4 tables through `v_perm` on RDNA2 (HIP emulated them byte by byte) | −0.19 ms; IQ4_XS gate/up 55.8 → 39.0 µs, IQ3_S 53.4 → 46.3, IQ3_XXS 52.1 → 47.5, downs 30 → 24 µs |
+| `1f72297a` | top-k and residency doorbell in one launch (`STRATA_ROUTE_DOORBELL`) | 19.39/19.41/19.07 → 19.16/19.02/18.95 ms |
+| `feeb8a09` | experts' q8_1 rows captured before the forked shared expert (`STRATA_EXPERTS_FIRST`) | 19.79/19.20/19.60 → 19.27/19.14/19.22 ms |
+| `b5f5f094` | RDNA2 arch defaults: `STRATA_TSUM=1`, `STRATA_RDNA3_IQ_W2_OWNER8=1` | 19.16/19.02/18.95 → 18.80/18.66/18.49 ms |
+| `7d6b7e49` | HC read's SiLU + q8_1 inside the Q6_K up projection (`STRATA_HC_SILU_UP`), 80 launches fewer | 18.66/18.67/18.57/18.58 → 18.49/18.56/18.53/18.57 ms |
+| `f7750436` | verify and NextN greedy picks over many blocks on RDNA2 (`STRATA_MULTI_BLOCK_ARGMAX`) | 19.13/18.73/18.64/18.61 → 18.55/18.65/18.56/18.48 ms |
+
+Session start 19.4 ms / ~86 tok/s; after rebasing everything: **18.47 ms p50, 89.96 tok/s** (32K, 512 IDs). The
+three commits `1f72297a`..`b5f5f094` together against all three off: 19.15/19.31/19.11 → 18.98/18.70 ms.
+
+Why the expert chain moved: HIP's graph scheduler keeps a node's first child on the parent's queue and starts the
+others on new queues. The shared expert was captured first, so it held the main queue and the routed-expert chain
+(the critical one) paid a cross-queue start; rocprofv3 showed the gate/up, down and row-copy kernels on queue 2.
+After `feeb8a09` they run on the main queue; median router-end to first expert kernel 24.0 → 15.9 µs per layer.
+
+Round breakdown after these commits (host timers, untraced, 32K): 19.1 ms per round = window launch-to-sync
+~16.9 ms + ~0.4 ms in `run()` before the graph launch + NextN proposal ~1.33 ms + NextN append/seal ~0.55 ms. The
+proposal is GPU-bound (its syncs return in 15 µs): the 65,536-row Q6_K draft head alone is 437 µs at ~250 GB/s.
+In rocprofv3 traces layer 0's plan wait looks like 0.9 ms per round, but untraced the host waits 160 µs for that
+ring: a profiler artifact. Traced CPU-row waits (`copy_rows_from_mapped`) are median 6.6 µs, p90 153 µs.
+
+Measured and not adopted:
+
+- `--spec-split` (one token per group at W2): 29.2 ms p50, dense weights read twice.
+- `HSA_ENABLE_INTERRUPT=0`: 18.58/18.55 vs 18.68/18.48 ms (neutral; it was slower on the 780M).
+- `STRATA_Q6_PACKED=1`: exact, +398 MiB VRAM and slower (18.88/18.89 vs 18.48/18.51 ms).
+- Saved-delta GDN commit (`STRATA_GDN_SAVE_DELTA=1`, admitted on RDNA2 for the test): exact, neutral
+  (18.43/18.45/18.38 vs 18.43/18.48/18.46 ms): the commit runs beside the NextN work, off the critical path.
+- Several rows per block for the one-column Q6_K head: exact, slower (485 µs at 4 rows, 440 at 2, vs 437 µs).
+- Owner8 alone, one-row and RPW gate/up variants, expert cache 2,800 (same as 2,560) / 3,000 (stalls) / 3,400
+  (OOM), HIP launch knobs, threaded graph launch (the host spends 0.13 ms per launch; the 1 ms gap seen in a trace
+  was rocprof's), gfx1151's decode switches other than TSUM: no gain.
+- PLE gather at layer 0: 51 µs per window on average (9% above 100 µs); it delays layer 0's CPU flag but is small.
+
+Node cuts pay about 1 µs per node, not the ~4 µs gap a trace shows between dependent kernels (80 fewer HC launches:
+−0.08 ms). The next levers are the NextN proposal (head bandwidth, per-call launches) and the CPU-row tail.
