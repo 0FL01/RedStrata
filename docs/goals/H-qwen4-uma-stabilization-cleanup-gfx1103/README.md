@@ -139,3 +139,7 @@ Same 32,680-ID tape, placement, direct-role MMQ ELF, original GGUF, W2 and teach
 | densehc + GDN chunk/head/PP/NOY/CONVL2 settings | 370.2 | – / 69 / 0 | .05119 / .01133 / .11538 |
 
 The dense/HC pair alone reproduces the original DB decision (2972 rather than 328) without FP16 MoE, Q4 WMMA or chunked GDN. Either additional intervention restores all three original forced winners, yet neither restores all trajectories or distributions. The GDN arm changes multiple GDN settings and cannot isolate WY alone. Next split the dense/HC pair on identical layer inputs; do not infer a quantizer defect from changing the slice length or subsequent projections.
+
+## Near-capacity restore and request rejection
+
+`guard-near198k`: unchanged production ELF, original 198,000-ID fixture, 200,000 capacity, native W2, `--short-read 0`, chunk 4096. Prefill took 402.547 s (491.9 tok/s), zero streamed experts. Private SAVE/RESTORE agreed on 198,000 cells and 1,600,324,956 bytes (2.162 / 6.628 s). After RESTORE the worker rejected a 198,014-token prompt with `max_new=2000` as exceeding the context. The next valid request on that worker reused 198,000 cells and reproduced all 24 pre-restore greedy IDs and 11/11 accepted/offered drafts. Guard clean; all 14,800 MiB unregistered without error. This measures a same-worker, same-policy round trip and error recovery, not cross-policy compatibility or HTTP throughput.
