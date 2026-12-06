@@ -179,6 +179,12 @@ update an entry when comparable evidence changes it, retaining the old condition
   cold cross-restore works both ways. Normal exact prefill only; no approximate WMMA, TG or merge policy change.
   [Evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#exact-order-q4-prefill-attention).
 
+- **Phoenix WY versus exact recurrence (E2E, gfx1103):** WY alone reproduced old→fast target flips at Python 6
+  and review 53 on identical token histories; FP16 role MoE alone changed all three free runs but none of those
+  original forced winners. The exact two-column recurrence halves its 4096-row leaf time and cuts 32K PP
+  **93.658 → 90.092 s** in same-ELF ABBA, with equal logits, state, and 384 IDs. Not a qualification of WY or of
+  the full fast profile. [Isolated evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#separate-moe-operand-changes-from-wy-recurrence).
+
 
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)

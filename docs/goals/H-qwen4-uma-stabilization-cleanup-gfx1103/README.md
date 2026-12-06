@@ -10,7 +10,7 @@ Status: active. [Operator request](request.md), 2026-12-06. Baseline: [prefill](
 
 ## Current experiment
 
-Exact-order Q4 attention passed the original 32K leaf and worker gates; qualify its engine dispatch on the independent code tape. The fast profile as a whole still diverges. Separately, compare process-local KFD events under bounded Phoenix memory load with and without swap permitted. Keep new Phoenix tests within 64K, leave the 200K service configuration and user slots alone, and do not infer a deploy fix from the RX 6700 XT arena result.
+Track the exact 32K/near-64K attention dispatch, and qualify the two-column FP32 GDN alternative on the current engine. The fast profile as a whole still diverges. Single-factor MoE and WY replays below distinguish effects that compound in the full profile; preserve GGUF zero-copy backing while testing faster exact leaves. New Phoenix runs stay within 64K. The 200K service configuration and user slots are unchanged. The bounded KFD comparison found no evidence to change the Phoenix unit.
 
 ## Matched 32K replay, 2026-12-06
 
@@ -254,3 +254,15 @@ Phoenix ROCm 10.2, `p4-old-sampler/guard-{parity,sampled}`: both sampler parity 
 `conv-4k-01` uses the real original GGUF, direct-role exact MMQ and 4097 IDs; conv+L2 alone matched the full target row, 64 residual samples and first ID, with zero streamed experts and 9727.4 / 9744.8 ms PP. Timer spread is not established by this pair. Keep the two-column recurrence as the larger exact candidate for state and dump-free pricing on the real 32K tape. Do not infer this makes the WMMA WY recurrence exact.
 
 `gdn-exact/quad-{4k-01,check32,price32}` isolates the existing two-column FP32 schedule with all other GDN settings, including WY, held off. Real same-ELF 4K leaf and 32,680-ID worker: same 384 free IDs, three forced target decisions, all seven target rows, sampled residual, live trunk/NextN hashes and complete independently written session files. The private control predates the new Phoenix session keys, so equal headers here are not a current-engine compatibility test; no cross-restore attempted. Same-work dump-free ABBA PP 93.887 / 90.484 / 89.699 / 93.430 s (median 93.658 → 90.092 s, 3.81% less time). The next gate is the qualified current-engine dispatch and an independent near-64K replay; no change to default GDN yet.
+
+## Separate MoE operand changes from WY recurrence
+
+`moe-wy-isolate/isolates32`, one private ELF and the original 32,680-ID mixed tape, 65,536 test capacity, W2, direct SSD PLE and Q4_0 KV. The corrected-HC exact reference matched `base-rs-densehc`: all 384 free IDs, seven entire FP32 target rows and 511 residual samples. Both interventions read the same registered original-GGUF placements and stream zero expert weights. Each changes **one** operator family; all three forced decisions use the reference trajectory, `chunk=0` and no draft proposals.
+
+| Arm | PP tok/s (one diagnostic run) | Prefix residual relative L2 | First free mismatch, DB / Python / review | Forced winners at 32 / 6 / 53 | Forced KL(base‖arm) |
+|---|---:|---:|---|---|---|
+| Exact reference | 348.2 | 0 | – / – / – | 328 / 36760 / 7151 | 0 / 0 / 0 |
+| Only direct-role FP16 WMMA MoE | 358.4 | .43820 | 53 / 0 / 23 | 328 / 36760 / 7151 | .01375 / .02340 / .05228 |
+| Only WMMA WY recurrence | 371.3 | .42323 | 0 / 0 / 0 | 328 / 22306 / 5614 | .07622 / .04671 / .12912 |
+
+WY alone reproduces the original forced **review 53** flip and also the **Python 6** flip previously reproduced by Q4 attention alone. It does not reproduce the original forced DB 32 flip; the pre-fix fused-HC path sufficed for that witness. This is causal sufficiency on measured histories, not proof of a single necessary operator in the full fast profile. FP16 MoE alone perturbs all three target distributions and changes every free trajectory without flipping those particular forced decisions. The first observed operator differences remain the role weight/activation precision contract and the GDN recurrent step on identical inputs, not CPU placement or draft proposals. The unchunked two-column alternative retains the FP32 state update instead of trying to compensate a different precision/order WY algorithm. Neither approximate kernel was promoted here.
