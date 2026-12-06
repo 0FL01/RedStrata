@@ -166,10 +166,80 @@ __global__ void iota_kernel(int32_t* dst, int64_t n) {
     if (i < n) dst[i] = (int32_t) i;
 }
 
-#if defined(__HIPCC__)   // #820: only the HIP dense-MMQ path (Gemm::native_mmq) uses these two
+#if defined(__HIPCC__)   // #820: only the HIP dense-MMQ path (Gemm::native_mmq) uses these
 __global__ void f16_to_f32_kernel(const uint16_t* __restrict__ x, float* __restrict__ y, int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) y[i] = __half2float(__ushort_as_half(x[i]));
+}
+
+template <mmq_q8_1_ds_layout ds_layout>
+__global__ void quantize_mmq_q8_1_f16_kernel(
+        const uint16_t* __restrict__ x, void* __restrict__ vy,
+        const int64_t ne00, const int64_t ne0, const int ne1) {
+    constexpr int vals_per_scale = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 ? 64 : 32;
+    constexpr int vals_per_sum   = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 ? 16 : 32;
+
+    const int64_t i0 = ((int64_t) blockDim.x * blockIdx.y + threadIdx.x) * 4;
+    if (i0 >= ne0) return;
+
+    const int64_t base_idx = (int64_t) blockIdx.x * ne00;
+    block_q8_1_mmq* y = (block_q8_1_mmq*) vy;
+
+    const int64_t k_block = i0 / QK8_1_MMQ;
+    const int64_t iqs     = i0 % QK8_1_MMQ;
+
+    float4 xi = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (i0 < ne00) {
+        const uint2 h4 = reinterpret_cast<const uint2*>(x)[(base_idx + i0) / 4];
+        const half2 lo = __builtin_bit_cast(half2, h4.x);
+        const half2 hi = __builtin_bit_cast(half2, h4.y);
+        xi = make_float4(__half2float(lo.x), __half2float(lo.y), __half2float(hi.x), __half2float(hi.y));
+    }
+    float amax = fabsf(xi.x);
+    amax = fmaxf(amax, fabsf(xi.y));
+    amax = fmaxf(amax, fabsf(xi.z));
+    amax = fmaxf(amax, fabsf(xi.w));
+
+#pragma unroll
+    for (int offset = vals_per_scale / 8; offset > 0; offset >>= 1) {
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, WARP_SIZE));
+    }
+
+    float sum = 0.0f;
+    if (ds_layout != MMQ_Q8_1_DS_LAYOUT_D4) {
+        sum = xi.x + xi.y + xi.z + xi.w;
+#pragma unroll
+        for (int offset = vals_per_sum / 8; offset > 0; offset >>= 1) {
+            sum += __shfl_xor_sync(0xFFFFFFFF, sum, offset, WARP_SIZE);
+        }
+    }
+
+    const float d_inv = amax > 0.0f ? (127.0f / amax) : 0.0f;
+    char4 q;
+    q.x = (int8_t) roundf(xi.x * d_inv);
+    q.y = (int8_t) roundf(xi.y * d_inv);
+    q.z = (int8_t) roundf(xi.z * d_inv);
+    q.w = (int8_t) roundf(xi.w * d_inv);
+    const float d = amax > 0.0f ? (1.0f / d_inv) : 0.0f;
+
+    const int64_t ib = k_block * ne1 + blockIdx.x;
+    char4* yqs4 = (char4*) y[ib].qs;
+    yqs4[iqs / 4] = q;
+
+    if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
+        if (iqs % 16 == 0 && iqs < 96) {
+            y[ib].d2s6[2 + iqs / 16] = sum;
+            if (iqs % 64 == 0) {
+                y[ib].d2s6[iqs / 64] = d;
+            }
+        }
+    } else if (iqs % 32 == 0) {
+        if (ds_layout == MMQ_Q8_1_DS_LAYOUT_DS4) {
+            y[ib].ds4[iqs / 32] = make_half2(d, sum);
+        } else {
+            y[ib].d4[iqs / 32] = d;
+        }
+    }
 }
 
 __global__ void set_bounds_kernel(int32_t* d, int32_t rows) {
@@ -662,6 +732,30 @@ void f16_to_f32(const uint16_t* x, float* y, int64_t n, void* stream) {
     if (n <= 0) return;
     f16_to_f32_kernel<<<blocks(n), 256, 0, (cudaStream_t) stream>>>(x, y, n);
     ck(cudaGetLastError(), "f16_to_f32");
+}
+
+void quantize_f16(const uint16_t* x, void* xq, int t, int64_t cols, int64_t rows, void* stream) {
+    if (rows <= 0) return;
+    const int64_t ne0 = pad512(cols);
+    const int64_t block_num_y = (ne0 + 4 * CUDA_QUANTIZE_BLOCK_SIZE_MMQ - 1) / (4 * CUDA_QUANTIZE_BLOCK_SIZE_MMQ);
+    const dim3 grid((unsigned) rows, (unsigned) block_num_y, 1);
+    const dim3 block(CUDA_QUANTIZE_BLOCK_SIZE_MMQ, 1, 1);
+    const cudaStream_t s = (cudaStream_t) stream;
+    switch (mmq_get_q8_1_ds_layout((ggml_type) t)) {
+        case MMQ_Q8_1_DS_LAYOUT_D4:
+            quantize_mmq_q8_1_f16_kernel<MMQ_Q8_1_DS_LAYOUT_D4><<<grid, block, 0, s>>>(x, xq, cols, ne0, (int) rows);
+            break;
+        case MMQ_Q8_1_DS_LAYOUT_DS4:
+            quantize_mmq_q8_1_f16_kernel<MMQ_Q8_1_DS_LAYOUT_DS4><<<grid, block, 0, s>>>(x, xq, cols, ne0, (int) rows);
+            break;
+        case MMQ_Q8_1_DS_LAYOUT_D2S6:
+            quantize_mmq_q8_1_f16_kernel<MMQ_Q8_1_DS_LAYOUT_D2S6><<<grid, block, 0, s>>>(x, xq, cols, ne0, (int) rows);
+            break;
+        default:
+            std::fprintf(stderr, "prefill mmq: quantize_f16 unsupported ds_layout for type %d\n", t);
+            std::exit(1);
+    }
+    ck(cudaGetLastError(), "quantize_f16");
 }
 
 void set_bounds(int32_t* dst, int32_t rows, void* stream) {

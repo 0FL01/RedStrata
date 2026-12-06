@@ -133,6 +133,8 @@ void iota(int32_t* dst, int64_t n, void* stream);
 
 /// y[i] = float(x[i]) for FP16 bits x.
 void f16_to_f32(const uint16_t* x, float* y, int64_t n, void* stream);
+/// Quantize contiguous FP16 rows [rows, cols] directly into MMQ Q8_1 blocks (bitwise identical to f16_to_f32 + quantize).
+void quantize_f16(const uint16_t* x, void* xq, int t, int64_t cols, int64_t rows, void* stream);
 /// dst = {0, rows} (the bounds of one matrix; dst on the device).
 void set_bounds(int32_t* dst, int32_t rows, void* stream);
 

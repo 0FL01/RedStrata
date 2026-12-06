@@ -1228,7 +1228,7 @@ ThreadScoreArch scores_thread_arch() {
         arch = ThreadScoreArch::Other;
         if (cudaGetDeviceProperties(&properties, device) == cudaSuccess) {
             if (gfx_arch_is_gfx12(properties.gcnArchName)) arch = ThreadScoreArch::Rdna4;
-            else if (gfx_arch_is(properties.gcnArchName, "gfx1100")) arch = ThreadScoreArch::Gfx1100;
+            else if (gfx_arch_is_gfx11_wmma(properties.gcnArchName)) arch = ThreadScoreArch::Gfx1100;
             else if (gfx_arch_is_rdna2(properties.gcnArchName)) arch = ThreadScoreArch::Rdna2;
         }
         cached_device = device;

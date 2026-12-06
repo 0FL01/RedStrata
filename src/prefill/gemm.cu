@@ -1135,9 +1135,9 @@ void Gemm::f16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_
 
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
 bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int64_t T, int64_t N, int64_t K,
-                      int64_t ldy) {
+                      int64_t ldy, bool reuse_xq) {
     namespace mmq = strata::prefill::mmq;
-    constexpr int64_t kRows = 1024, kMaxK = 8192;
+    constexpr int64_t kMaxK = 8192;
     static const bool enabled = [] {
         const char* e = std::getenv("STRATA_DENSE_MMQ");
         return e && e[0] == '1';
@@ -1150,24 +1150,32 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     // is not a full chunk multiple (e.g. the 640-value shared-expert down: 20 blocks of 32) stays on
     // the dequantize + cuBLAS path.
     if (K > kMaxK || K % 256 != 0) return false;
-    int64_t R = scratch_elems_ / (2 * K);   // FP32 activations for a chunk fit in the FP16 dequant scratch
-    if (R > kRows) R = kRows;
+    static const bool direct_f16 = [] {
+        const char* e = std::getenv("STRATA_DENSE_MMQ_F16_DIRECT");
+        return e && e[0] == '1';
+    }();
+    const bool use_direct_f16 = direct_f16 && (((uintptr_t) X & 7u) == 0);
+    const int64_t cap_rows = direct_f16 ? 4096 : 1024;
+    int64_t R = use_direct_f16 ? cap_rows : (scratch_elems_ / (2 * K));   // FP32 activations for a chunk fit in the FP16 dequant scratch
+    if (R > cap_rows) R = cap_rows;
     if (R > T) R = T;
     if (R < 1) return false;
     if (ldy <= 0) ldy = N;
 
     const auto up = [](size_t v) { return (v + 255) & ~(size_t) 255; };
-    const size_t ident_off = up(mmq::q8_bytes(kRows, kMaxK));
-    const size_t bounds_off = ident_off + up((size_t) kRows * 4);
+    const size_t ident_off = up(mmq::q8_bytes(cap_rows, kMaxK));
+    const size_t bounds_off = ident_off + up((size_t) cap_rows * 4);
     if (!mmq_buf_) {
         if (cudaMalloc(&mmq_buf_, bounds_off + 256) != cudaSuccess) {
             cudaGetLastError();
             mmq_failed_ = true;
             return false;
         }
+        mmq_cap_rows_ = cap_rows;
         mmq_ctx_ = new mmq::Context();
-        mmq::iota((int32_t*) ((uint8_t*) mmq_buf_ + ident_off), kRows, stream_);
-        std::fprintf(stderr, "prefill gemm: dense MMQ on (STRATA_DENSE_MMQ=1)\n");
+        mmq::iota((int32_t*) ((uint8_t*) mmq_buf_ + ident_off), cap_rows, stream_);
+        std::fprintf(stderr, "prefill gemm: dense MMQ on (STRATA_DENSE_MMQ=1%s, rows=%lld)\n",
+                     direct_f16 ? ", direct_f16=1" : "", (long long) cap_rows);
     }
     void* xq = mmq_buf_;
     const int32_t* ident = (const int32_t*) ((uint8_t*) mmq_buf_ + ident_off);
@@ -1175,11 +1183,21 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     float* xf = (float*) scratch_;
     auto* ctx = static_cast<mmq::Context*>(mmq_ctx_);
 
+    const bool can_reuse = reuse_xq && T <= R && mmq_last_x_ == X && mmq_last_type_ == type &&
+                           mmq_last_t_ == T && mmq_last_k_ == K;
+    if (!can_reuse) mmq_last_x_ = nullptr;
+
     for (int64_t r0 = 0; r0 < T; r0 += R) {
         const int64_t rows = (T - r0 < R) ? T - r0 : R;
-        mmq::f16_to_f32(X + r0 * K, xf, rows * K, stream_);
-        mmq::quantize(xf, nullptr, xq, type, K, K, rows, stream_);
-        mmq::set_bounds(bounds, (int32_t) rows, stream_);
+        if (!can_reuse) {
+            if (use_direct_f16) {
+                mmq::quantize_f16(X + r0 * K, xq, type, K, rows, stream_);
+            } else {
+                mmq::f16_to_f32(X + r0 * K, xf, rows * K, stream_);
+                mmq::quantize(xf, nullptr, xq, type, K, K, rows, stream_);
+            }
+            mmq::set_bounds(bounds, (int32_t) rows, stream_);
+        }
         mmq::Product p;
         p.w = W;
         p.type = type;
@@ -1195,6 +1213,14 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
         p.dst = Y + r0 * ldy;
         p.ld_dst = ldy;
         ctx->run(p, stream_);
+    }
+    if (T <= R) {
+        mmq_last_x_ = X;
+        mmq_last_type_ = type;
+        mmq_last_t_ = T;
+        mmq_last_k_ = K;
+    } else {
+        mmq_last_x_ = nullptr;
     }
     return true;
 }
@@ -1229,7 +1255,8 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
 }
 
 void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float* Y, int64_t T, int64_t N, int64_t K,
-                  int64_t ldy, float beta, int64_t ldx) {
+                  int64_t ldy, float beta, int64_t ldx, bool reuse_xq) {
+    if (!reuse_xq) mmq_last_x_ = nullptr;
 #ifdef STRATA_USE_HIP
     // S23 (opt-in STRATA_PF_PAD=1, with STRATA_PF_GEMM=1 on chunks of STRATA_PF_SWITCH_MIN_T+ tokens): the weight
     // dequantized into the scratch with row stride K + 64 halves, so no 4 KB-multiple stride camps on the memory
@@ -1264,7 +1291,7 @@ void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float*
         std::exit(1);
     }
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
-    if (beta == 0.0f && (ldx == 0 || ldx == K) && native_mmq(X, ggml_type, W_blocks, Y, T, N, K, ldy)) return;
+    if (beta == 0.0f && (ldx == 0 || ldx == K) && native_mmq(X, ggml_type, W_blocks, Y, T, N, K, ldy, reuse_xq)) return;
 #endif
     if (N * K > scratch_elems_) {
         // Too large for the scratch at once: in row slices.
