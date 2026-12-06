@@ -52,10 +52,17 @@ bool qsa_block_scores_slots(const float* const* pooled, const float* const* dead
 bool qsa_block_scores_rows(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                            int64_t max_blocks, const QsaShapes& s, float* scores, void* stream);
 
-/// The same scores on tensor cores (3xTF32, FP32-level accuracy but another summation order: not bitwise; the tail
-/// block n_bid is the warp kernel's arithmetic). For the prompt path; false (nothing launched) on another geometry.
-/// On AMD it is the gfx12 (RDNA4) WMMA kernel (a three-way bf16 split, six products); false on any other AMD target.
-/// On CUDA below sm_80 (no TF32 tensor cores) it is an FP32 tiled kernel, also not bitwise, and only with STRATA_SELECT_SIMT=1 (otherwise false).
+/// Whether this device/build uses the exact-order Phoenix prefill scorer policy, before shape or diagnostic overrides.
+/// If supplied, device_known is false only when a qualified build could not identify the device.
+bool qsa_prefill_phoenix_exact_policy(int device, bool* device_known = nullptr);
+
+/// Minimum live extent and batch for the gfx11/gfx12 thread scorer. At startup callers can pass the configured maxima.
+constexpr bool qsa_long_thread_score_shape(int64_t nq, int64_t active_blocks) {
+    return nq >= 64 && active_blocks >= 16385;
+}
+
+/// Prompt scorer: bitwise to the warp scorer on qualified Phoenix shapes/builds. The optional WMMA/TF32 and tiled
+/// SIMT alternatives elsewhere change the summation order; the tail uses the warp arithmetic. False means no launch.
 bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                          int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks);
 

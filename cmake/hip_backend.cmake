@@ -112,6 +112,25 @@ endif()
 if(CMAKE_HIP_ARCHITECTURES MATCHES "gfx11")
   target_compile_definitions(strata_hip_runtime INTERFACE STRATA_WMMA_GFX11=1)
 endif()
+# The unmodified warp scorer's first FP32 multiply depends on contraction/codegen. The grouped scorer reproduces
+# the gfx1103 ROCm 10.2 Release object we qualified. A different compiler or custom HIP math flags keep prior dispatch.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103"
+    AND STRATA_GEOMETRY STREQUAL "q4_lite" AND NOT STRATA_GEOMETRY_FILE
+    AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_CONFIGURATION_TYPES
+    AND CMAKE_HIP_FLAGS_RELEASE STREQUAL "-O3 -DNDEBUG"
+    AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE)
+  separate_arguments(_strata_qsa_hip_flags UNIX_COMMAND "${CMAKE_HIP_FLAGS}")
+  list(FILTER _strata_qsa_hip_flags EXCLUDE REGEX "^--rocm-(path|device-lib-path)=.+$")
+  if(NOT _strata_qsa_hip_flags)
+    execute_process(COMMAND "${CMAKE_HIP_COMPILER}" --version OUTPUT_VARIABLE _strata_qsa_compiler
+                    RESULT_VARIABLE _strata_qsa_compiler_status TIMEOUT 5)
+    if(_strata_qsa_compiler_status STREQUAL "0" AND _strata_qsa_compiler MATCHES
+        "AMD clang version 24\\.0\\.0git \\(https://github\\.com/ROCm/llvm-project\\.git bdc35841c97ff51400273b91d7bc05c96e19c2d9\\)")
+      set_property(SOURCE src/kernels/cuda/qsa_select.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_QSA_EXACT=1)
+      message(STATUS "Strata: exact-order Phoenix QSA prefill scorer enabled (qualified LLVM 24 Release build)")
+    endif()
+  endif()
+endif()
 target_link_libraries(strata_hip_runtime INTERFACE hip::host)
 # The shim renames the CUDA runtime to HIP, force-included into every host and device source. On Windows the host
 # compiler is ROCm's clang++ too (tools/hip/build_windows.bat: CMake refuses to mix cl.exe with Clang HIP), which takes

@@ -59,6 +59,7 @@
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/qsa.hpp"
+#include "strata/kernels/qsa_select.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/mtp.hpp"
@@ -8805,7 +8806,24 @@ int main(int argc, char** argv) {
         // disk identity because images use the ordinary mixed graph and CPU/GPU quantize differently.
         const uint64_t gguf_image_placement = gguf_gpu_roles ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
         if (gguf_validation_failed) return 1;
-#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+        constexpr int64_t serve_context_slack = 8;
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+        bool qsa_policy_device_known = true;
+        const bool phoenix_exact_qsa = strata::kernels::qsa_prefill_phoenix_exact_policy(primary_device, &qsa_policy_device_known);
+        const int phoenix_exact_qsa_mode = [&] {
+            if (!phoenix_exact_qsa) return 0;
+            const char* simt = std::getenv("STRATA_SELECT_SIMT");
+            if (!std::getenv("STRATA_SELECT_OLD") && simt && simt[0] == '1') return 1;
+            const char* thread = std::getenv("STRATA_SCORES_THREAD");
+            // GEN/GENI reserve slack and at least one generated token; the last prompt token goes to the verifier.
+            // Use the largest live n_bid + 1, not the score buffer's padded extent.
+            const int64_t max_prefilled = std::min(o.max_context - serve_context_slack - 2,
+                                                  ss.qsa_states[ss.qsa_primary()].max_cells);
+            const int64_t max_active = max_prefilled / strata::core::qsa_shapes(g).idx_block + 1;
+            if (thread && std::atoi(thread) == 1 && strata::kernels::qsa_long_thread_score_shape(sp.chunk(), max_active)) return 3;
+            return 0;   // exact grouped and reference warp share an arithmetic contract
+        }();
+#if defined(STRATA_NATIVE_NEXTN)
         // Scope the new identity to the Phoenix native-W2 worker. Include ordinary fallback workers:
         // successful role registration was never required for the dense or recurrent arithmetic to change.
         const bool native_w2_qwen4 = native_live_prefix && o.spec == 2 && g.family == strata::ModelFamily::Qwen4Exp &&
@@ -8820,6 +8838,9 @@ int main(int argc, char** argv) {
         const bool phoenix_prompt_f16 = phoenix_w2 && strata::prefill::prompt_f16();
         const uint64_t phoenix_fallback_placement = phoenix_w2 && !gguf_gpu_roles
             ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
+#else
+        constexpr bool phoenix_w2 = false;
+#endif
 #endif
         bool no_pcie_lane = false;   // set below: the serve graphs record no PCIe lane
         {   // STRATA_NO_PCIE_LANE=1 (opt-in in serve: a request's strata_tune pcie_frac could otherwise ask for the lane),
@@ -9037,11 +9058,17 @@ int main(int argc, char** argv) {
         std::optional<uint64_t> model_fp, config_fp;
         auto session_identity = [&](strata::core::SessionFileIdentity& id, std::string& e,
                                     const std::function<void()>& next_file) -> bool {
-#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+            if (!qsa_policy_device_known) {
+                e = "cannot identify the session's QSA scorer device";
+                return false;
+            }
+#if defined(STRATA_NATIVE_NEXTN)
             if (unknown_session_device) {
                 e = "cannot identify the native W2 session's GPU";
                 return false;
             }
+#endif
 #endif
             if (!model_fp) {
                 // what the loaders actually resolved: the CLI inputs, the pack's files and - from the expert source
@@ -9116,7 +9143,11 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back("direct_gguf_gpu_roles", 1);
                     c.switches.emplace_back("direct_gguf_image_placement", (int64_t) gguf_image_placement);
                 }
-#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+                // Ordinary workers also use this scorer and can save. Their old fingerprints did not distinguish
+                // WMMA, tiled SIMT, and warp scoring, so none of those untagged files can be certified here.
+                if (phoenix_exact_qsa && !phoenix_w2) c.switches.emplace_back("phoenix_qsa_select", phoenix_exact_qsa_mode);
+#if defined(STRATA_NATIVE_NEXTN)
                 if (phoenix_w2) {
                     // This is the startup policy, not an execution trace. Lazy MMQ allocation and
                     // request-time CPU share / loan decisions are not certified by this fingerprint.
@@ -9137,6 +9168,10 @@ int main(int argc, char** argv) {
                     const char* wmma_bf16 = std::getenv("STRATA_WMMA_BF16");
                     const int bf16x2 = phoenix_prompt_f16 ? 0 : mode("STRATA_PREFILL_BF16X2");
                     const bool old_select = std::getenv("STRATA_SELECT_OLD") != nullptr;
+                    int qsa_select_mode = phoenix_exact_qsa_mode;
+                    if (!phoenix_exact_qsa && !old_select) {
+                        qsa_select_mode = on(std::getenv("STRATA_SELECT_WMMA")) ? 2 : one("STRATA_SELECT_SIMT") ? 1 : 0;
+                    }
                     const bool serial_gdn = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;
                     const bool head_gdn = !serial_gdn && mode("STRATA_GDN_HEAD") != 0;
                     const int gdn_pp = head_gdn ? mode("STRATA_GDN_PP") : 0;
@@ -9155,14 +9190,14 @@ int main(int argc, char** argv) {
                         {"phoenix_wmma_gemm", wmma_gemm}, {"phoenix_wmma_bf16", !phoenix_prompt_f16 && wmma_gemm && (!wmma_bf16 || on(wmma_bf16))},
                         {"phoenix_prompt_f16_io", phoenix_prompt_f16},
                         {"phoenix_bf16x2", bf16x2 == 1 ? 1 : bf16x2 != 0 ? 2 : 0},
-                        {"phoenix_qsa_select", old_select ? 0 : on(std::getenv("STRATA_SELECT_WMMA")) ? 2
-                                                              : one("STRATA_SELECT_SIMT") ? 1 : 0},
+                        {"phoenix_qsa_select", qsa_select_mode},
                         {"phoenix_q4_attention_wmma", ss.qsa_states[ss.qsa_primary()].kv_q4 && one("STRATA_ATTN_Q4_WMMA")},
                         {"phoenix_gdn_chunked", !serial_gdn && mode("STRATA_GDN_CHUNKED") != 0},
                         {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
                         {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
                     });
                 }
+#endif
 #endif
                 config_fp = strata::core::session_config_fingerprint(c);
             }
@@ -12168,7 +12203,7 @@ int main(int argc, char** argv) {
                 mrope_identity = !geni;
             }
             sp.embd_rows = geni ? row_ptr.data() : nullptr;
-            if (n + max_new + 8 > o.max_context) {
+            if (n + max_new + serve_context_slack > o.max_context) {
                 std::printf("ERR prompt (%lld tokens) + max_new (%lld) exceeds the context (%lld)\n", (long long) n,
                             (long long) max_new, (long long) o.max_context);
                 continue;

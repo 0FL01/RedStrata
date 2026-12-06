@@ -94,8 +94,16 @@ int main(int argc, char** argv) {
         return 0;
     }
     auto run_old = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, active); };
-    // a device without the tensor-core scorer (HIP other than gfx12): time the warp scorer and the top-k only
-    const bool have_tc = k::qsa_block_scores_tc(d_pooled, d_dead, d_q, d_steps, 1, max_blocks, s, sc_new, nullptr, active);
+    int device = -1;
+    ck(cudaGetDevice(&device), "device");
+    const char* simt = std::getenv("STRATA_SELECT_SIMT");
+    const bool phoenix_exact = k::qsa_prefill_phoenix_exact_policy(device) && !(simt && simt[0] == '1');
+    if (phoenix_exact) {
+        ck(cudaMemset(sc_old, 0xa5, (size_t) (nq * max_blocks) * 4), "poison reference scores");
+        ck(cudaMemset(sc_new, 0xa5, (size_t) (nq * max_blocks) * 4), "poison candidate scores");
+    }
+    // Test the actual batch: the grouped scorer can decline single-row calls.
+    const bool have_tc = k::qsa_block_scores_tc(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_new, nullptr, active);
     auto run_new = [&] {
         if (!k::qsa_block_scores_tc(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_new, nullptr, active)) {
             std::fprintf(stderr, "tc scorer refused\n");
@@ -155,6 +163,34 @@ int main(int argc, char** argv) {
         std::set_symmetric_difference(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(d));
         cells_diff += (int64_t) d.size() / 2;
         cells_all += w;
+    }
+    if (phoenix_exact && have_tc) {
+        constexpr uint32_t poison = 0xa5a5a5a5u;
+        int64_t scores = 0, differences = 0, inactive_writes = 0;
+        for (int64_t i = 0; i < nq; ++i) {
+            const int64_t nbid = steps[(size_t) (i * k::kStepCount + k::kStepNBid)];
+            for (int64_t j = 0; j < max_blocks; ++j) {
+                const size_t at = i * max_blocks + j;
+                uint32_t ref, got;
+                std::memcpy(&ref, &a[at], sizeof(ref));
+                std::memcpy(&got, &b[at], sizeof(got));
+                if (j <= nbid) {
+                    ++scores;
+                    if (ref != got || ref == poison || !std::isfinite(a[at])) {
+                        if (differences++ == 0)
+                            std::fprintf(stderr, "first mismatch: query %lld block %lld: %08x vs %08x\n",
+                                         (long long) i, (long long) j, ref, got);
+                    }
+                } else if (ref != poison || got != poison) {
+                    ++inactive_writes;
+                }
+            }
+        }
+        const bool exact = differences == 0 && inactive_writes == 0 && same_sel == nq && reg_same == nq;
+        std::printf("%s Phoenix exact scorer: %lld/%lld score words (including tail), %lld/%lld selected rows, "
+                    "%lld inactive writes\n", exact ? "PASS" : "FAIL", (long long) (scores - differences),
+                    (long long) scores, (long long) same_sel, (long long) nq, (long long) inactive_writes);
+        if (!exact) return 1;
     }
     // accuracy against an FP64 host reference on a sample (blocks below n_bid; the tail block is the warp kernel's own
     // arithmetic in both scorers). Gate, as the prompt-attention harness's: the scorer under test is no worse than 4x

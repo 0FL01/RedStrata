@@ -502,6 +502,93 @@ __global__ void __launch_bounds__(32) block_scores_tail_kernel(const float* __re
     }
 }
 
+#ifdef STRATA_PHOENIX_QSA_EXACT
+constexpr int PHOENIX_SCORE_WAVES = 4;
+constexpr int PHOENIX_SCORE_QUERIES = 4;
+constexpr int PHOENIX_SCORE_KEYS = 64;
+
+template <int Offset>
+__device__ __forceinline__ float phoenix_score_xor(float value) {
+#if defined(__gfx1103__)
+    // DS bit mode: destination lane l reads source (l & 31) ^ Offset.
+    return __uint_as_float(__builtin_amdgcn_ds_swizzle(__float_as_uint(value), 31 | (Offset << 10)));
+#else
+    return __shfl_xor_sync(0xffffffffu, value, Offset);
+#endif
+}
+
+__device__ __forceinline__ float phoenix_score(const float4 k, const float4 (&q)[IDX_HEADS], int lane) {
+    float d[IDX_HEADS];
+#pragma unroll
+    for (int h = 0; h < IDX_HEADS; ++h) {
+        const float4 v = q[h];
+        // The qualified LLVM 24 warp kernel rounds x first for heads 0/2 and y first for heads 1/3.
+        // Writing the same expression as block_scores_kernel let the compiler contract a different product.
+        const float xy = (h & 1) == 0 ? __fmaf_rn(k.y, v.y, __fmul_rn(k.x, v.x))
+                                      : __fmaf_rn(k.x, v.x, __fmul_rn(k.y, v.y));
+        d[h] = __fmaf_rn(k.w, v.w, __fmaf_rn(k.z, v.z, xy));
+    }
+    // Keep the warp scorer's XOR pairings (16/8/4/2/1), but scatter the four heads
+    // so the last three exchanges run just once. Lane 0 gathers heads 1/2/3.
+    const bool hi16 = (lane & 16) != 0, hi8 = (lane & 8) != 0;
+    const float d0 = (hi16 ? d[2] : d[0]) + phoenix_score_xor<16>(hi16 ? d[0] : d[2]);
+    const float d1 = (hi16 ? d[3] : d[1]) + phoenix_score_xor<16>(hi16 ? d[1] : d[3]);
+    float r = (hi8 ? d1 : d0) + phoenix_score_xor<8>(hi8 ? d0 : d1);
+    r += phoenix_score_xor<4>(r);
+    r += phoenix_score_xor<2>(r);
+    r += phoenix_score_xor<1>(r);
+    const float h1 = phoenix_score_xor<8>(r);
+    const float h2 = phoenix_score_xor<16>(r);
+    const float h3 = phoenix_score_xor<24>(r);
+    float score = 0.0f;
+    score += r > 0.0f ? r : 0.0f;
+    score += h1 > 0.0f ? h1 : 0.0f;
+    score += h2 > 0.0f ? h2 : 0.0f;
+    score += h3 > 0.0f ? h3 : 0.0f;
+    return score;
+}
+
+// Every wave holds four queries in registers while walking up to sixteen pooled keys.
+// The dead key and partial-block bonus are handled by block_scores_tail_kernel.
+__global__ void __launch_bounds__(PHOENIX_SCORE_WAVES * 32) block_scores_phoenix_grouped_kernel(
+        const float* __restrict__ pooled, const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
+        int nq, int64_t max_blocks, int64_t reach, float* __restrict__ out) {
+    const int lane = threadIdx.x & 31;
+    const int q0 = blockIdx.y * PHOENIX_SCORE_QUERIES;
+    const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
+    const int64_t b0 = (int64_t) blockIdx.x * PHOENIX_SCORE_KEYS + wave;
+    int bid[PHOENIX_SCORE_QUERIES];
+    int64_t stop = b0;
+#pragma unroll
+    for (int qi = 0; qi < PHOENIX_SCORE_QUERIES; ++qi) {
+        bid[qi] = q0 + qi < nq ? steps[(q0 + qi) * kStepCount + kStepNBid] : -1;
+        if (bid[qi] > stop) stop = bid[qi];
+    }
+    if (stop > reach) stop = reach;
+    const int64_t tile_end = b0 + PHOENIX_SCORE_KEYS;
+    if (stop > tile_end) stop = tile_end;
+    if (b0 >= stop) return;
+
+    float4 qr[PHOENIX_SCORE_QUERIES][IDX_HEADS];
+#pragma unroll
+    for (int qi = 0; qi < PHOENIX_SCORE_QUERIES; ++qi) {
+        const int row = q0 + qi < nq ? q0 + qi : q0;
+        const auto* src = reinterpret_cast<const float4*>(q_idx + (int64_t) row * IDX_HEADS * IDX_DIM);
+#pragma unroll
+        for (int h = 0; h < IDX_HEADS; ++h) qr[qi][h] = src[h * (IDX_DIM / 4) + lane];
+    }
+    for (int64_t b = b0; b < stop; b += PHOENIX_SCORE_WAVES) {
+        const float4 key = reinterpret_cast<const float4*>(pooled + b * IDX_DIM)[lane];
+#pragma unroll
+        for (int qi = 0; qi < PHOENIX_SCORE_QUERIES; ++qi) {
+            if (b >= bid[qi]) continue;   // whole wave; this query's tail uses the dead key
+            const float score = phoenix_score(key, qr[qi], lane);
+            if (lane == 0) out[(int64_t) (q0 + qi) * max_blocks + b] = score;
+        }
+    }
+}
+#endif
+
 // ---- the block scores as an FP32 tiled GEMM for cards without a matrix-core scorer (CUDA below sm_80; HIP, opt-in):
 // rows (query, indexer head) x columns (blocks), K = 128 through shared memory, 2 queries x 4 heads x TN blocks per
 // thread, relu per head summed in registers.  The warp kernel spends 5 shuffles per 4 products and reached ~1 TFLOPS
@@ -1218,6 +1305,13 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
 
 // gfx1100 and RDNA2 are opt-in. gfx12 retains the default exact-thread path. Neither selection nor attention changes.
 enum class ThreadScoreArch { Other, Gfx1100, Rdna4, Rdna2 };
+int scores_thread_mode() {
+    static const int mode = [] {
+        const char* value = std::getenv("STRATA_SCORES_THREAD");
+        return value == nullptr ? -1 : (std::atoi(value) == 1 ? 1 : 0);
+    }();
+    return mode;
+}
 ThreadScoreArch scores_thread_arch() {
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) { cudaGetLastError(); return ThreadScoreArch::Other; }
@@ -1747,17 +1841,15 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
     const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
 #if defined(__HIPCC__)
     // STRATA_SCORES_THREAD: 1 = opt in on supported parts, 0 = off, unset = on for gfx12 only.
-    static const int thread_env = [] {
-        const char* value = std::getenv("STRATA_SCORES_THREAD");
-        return value == nullptr ? -1 : (std::atoi(value) == 1 ? 1 : 0);
-    }();
+    const int thread_env = scores_thread_mode();
     // The bound is the ACTUAL live extent. A reserved 256K context never enables this by itself.
     const bool may_be_rdna2 = thread_env == 1 && nq == 256 && active_blocks >= 4097;
-    const auto arch = thread_env != 0 && (active_blocks >= 16385 || may_be_rdna2) && active_blocks <= max_blocks && nq >= 64
+    const bool long_shape = qsa_long_thread_score_shape(nq, active_blocks);
+    const auto arch = thread_env != 0 && (long_shape || may_be_rdna2) && active_blocks <= max_blocks
                     ? scores_thread_arch() : ThreadScoreArch::Other;
     // RX 6700 XT micro: exact at nq=256 and 4097..49501 live blocks. Leave shorter calls on the warp path.
     const bool rdna2_long = arch == ThreadScoreArch::Rdna2 && may_be_rdna2;
-    const bool other_long = active_blocks >= 16385 &&
+    const bool other_long = long_shape &&
                             (arch == ThreadScoreArch::Rdna4 || (thread_env == 1 && arch == ThreadScoreArch::Gfx1100));
     if (rdna2_long || other_long) {
         static thread_local bool logged = false;
@@ -1828,13 +1920,39 @@ void qsa_block_scores_rows(const QsaScoreRows& rows, const float* q_idx, const i
     if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_scores_rows: %s\n", cudaGetErrorString(e)); std::exit(1); }
 }
 
+bool qsa_prefill_phoenix_exact_policy(int device, bool* device_known) {
+    if (device_known) *device_known = true;
+#ifdef STRATA_PHOENIX_QSA_EXACT
+    static thread_local int cached_device = -1;
+    static thread_local bool supported = false;
+    if (device < 0) {
+        if (device_known) *device_known = false;
+        return false;
+    }
+    if (device != cached_device) {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, device) != cudaSuccess) {
+            if (device_known) *device_known = false;
+            (void) cudaGetLastError();
+            return false;
+        }
+        supported = prop.integrated && prop.warpSize == 32 && gfx_arch_is(prop.gcnArchName, "gfx1103");
+        cached_device = device;
+    }
+    return supported;
+#else
+    (void) device;
+    return false;
+#endif
+}
+
 bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                          int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
     if (nq <= 0) return true;
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535 * TC_QT) return false;
 #if defined(__HIPCC__)
-    // AMD: the gfx12 (RDNA4) WMMA scorer, opt-in (STRATA_SELECT_WMMA=1): it selects slightly differently from the warp
-    // kernel (254/256 queries the same), so the default keeps the warp kernel; every other target keeps it too (false)
+    // The opt-in WMMA scorer can choose other cells than the warp scorer. The qualified Phoenix policy below
+    // replaces it with exact scoring, including for services that still export STRATA_SELECT_WMMA=1.
     static const bool wmma_on = [] {
         const char* v = std::getenv("STRATA_SELECT_WMMA");
         return v != nullptr && v[0] != '\0' && v[0] != '0';
@@ -1845,7 +1963,31 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
         const char* v = std::getenv("STRATA_SELECT_SIMT");
         return v != nullptr && v[0] == '1';
     }();
-    if (simt_on && !(wmma_on && sel_gfx12_device())) {
+#ifdef STRATA_PHOENIX_QSA_EXACT
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    const bool phoenix_exact = qsa_prefill_phoenix_exact_policy(device);
+    if (phoenix_exact && !simt_on) {
+        // STRATA_SELECT_OLD bypasses this entry. STRATA_SCORES_THREAD=1 takes priority only for a live thread-scorer shape.
+        // Unsupported batches keep the warp scorer, including with a legacy STRATA_SELECT_WMMA=1 in the environment.
+        constexpr int64_t qualified_max_blocks = 200000 / R + 2;
+        if ((scores_thread_mode() == 1 && qsa_long_thread_score_shape(nq, active_blocks)) ||
+            nq < 16 || nq > 256 || active_blocks < 1024 || active_blocks > max_blocks ||
+            max_blocks > qualified_max_blocks) return false;
+        const dim3 grid((unsigned) ((active_blocks + PHOENIX_SCORE_KEYS - 1) / PHOENIX_SCORE_KEYS),
+                        (unsigned) ((nq + PHOENIX_SCORE_QUERIES - 1) / PHOENIX_SCORE_QUERIES));
+        const auto st = (cudaStream_t) stream;
+        block_scores_phoenix_grouped_kernel<<<grid, PHOENIX_SCORE_WAVES * 32, 0, st>>>(pooled, q_idx, steps, (int) nq,
+                                                                                      max_blocks, active_blocks, scores);
+        block_scores_tail_kernel<<<(unsigned) nq, 32, 0, st>>>(dead, q_idx, steps, max_blocks, scores);
+        const auto e = cudaGetLastError();
+        if (e != cudaSuccess) { std::fprintf(stderr, "qsa Phoenix scores: %s\n", cudaGetErrorString(e)); std::exit(1); }
+        return true;
+    }
+#else
+    constexpr bool phoenix_exact = false;
+#endif
+    if (simt_on && (phoenix_exact || !(wmma_on && sel_gfx12_device()))) {
         const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
         const bool rdna2 = sel_gfx103_device();
         static std::atomic<bool> said{false};
