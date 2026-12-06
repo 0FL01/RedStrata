@@ -275,7 +275,7 @@ down_kernel(const uint8_t *__restrict__ blob_base,
     if (lane == 0) out[(size_t) dst_index[h] * H + r] = s;
 }
 
-// ---- THE SAME INTEGERS FROM FEWER INSTRUCTIONS.  `STRATA_OLD_GROUPED=1` keeps the kernels above.
+// ---- THE SAME INTEGERS FROM FEWER INSTRUCTIONS.
 //
 // **INSIDE A CHUNK, WHICH CODE MEETS WHICH ACTIVATION IN A `dp4a` WORD IS FREE.**  `s = sum_e code_e * x_e` and
 // `hx = sum_e x_e` are exact integer sums (|s| <= 32 * 3 * 128), so any grouping of the 32 products into words
@@ -725,22 +725,10 @@ void check(const char* who, void* stream) {
     (void) stream;
 }
 
-// The previous kernels stay selectable for A/B - `STRATA_OLD_GROUPED=1` in the environment, or
-// `moe_grouped_select_old` (the parity test runs both in one process).  The environment is read once, on first use;
-// the choice is made at each launch, so a captured graph keeps the kernels it was captured with.
+// The parity test selects both paths in one process. A captured graph keeps the kernels chosen at capture.
 std::atomic<int> g_select_old{-1};
 // Which kernels the last launch of an entry point used: 1 = new, 0 = previous, -1 = none since the last query.
 std::atomic<int> g_last_path{-1};
-
-bool old_kernels() {
-    const int s = g_select_old.load(std::memory_order_relaxed);
-    if (s >= 0) return s != 0;
-    static const bool env = [] {
-        const char* e = std::getenv("STRATA_OLD_GROUPED");
-        return e != nullptr && e[0] == '1';
-    }();
-    return env;
-}
 
 // `STRATA_GROUPED_PAIR_MIN_HITS=N`: the per-hit path keeps the previous one-warp-per-row kernels below N hits of
 // capacity.  The new per-hit kernels launch half the warps (two rows each), so one hit's gate/up is 80 blocks - fewer
@@ -760,7 +748,8 @@ long long pair_min_hits() {
 // needs an 8-byte aligned arena and slot size (the grouped kernels above already did).  Anything else keeps the
 // previous kernels rather than issuing a misaligned load.
 bool new_grouped(const void* x_q8_0, const void* scratch) {
-    const bool fast = !old_kernels() && ((uintptr_t) x_q8_0 & 3) == 0 && ((uintptr_t) scratch & 3) == 0;
+    const bool fast = g_select_old.load(std::memory_order_relaxed) != 1 &&
+                      ((uintptr_t) x_q8_0 & 3) == 0 && ((uintptr_t) scratch & 3) == 0;
     g_last_path.store(fast ? 1 : 0, std::memory_order_relaxed);
     return fast;
 }
