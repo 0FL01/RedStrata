@@ -635,4 +635,25 @@ bool NativeNextn::snapshot_state_restore(int64_t cells, const std::vector<uint8_
     }
 }
 
+bool NativeNextn::rewind(int64_t cells, const std::vector<uint8_t>& input, std::string& err) {
+    if (!p_ || cells <= 0 || !sealed_at(p_->frontier) || cells > p_->frontier ||
+        cells / p_->g->idx_block >= p_->state.idx_pooled_rows) {
+        err = "native NextN: rewind requires a resident prefix of the sealed state";
+        return false;
+    }
+    if (!snapshot_state_restore(cells, input, err)) return false;
+    auto& d = *p_;
+    // Later tokens may have completed the pool that was open at `cells`. Its
+    // row must again be the dead key, just as on a target checkpoint restore.
+    const int64_t row = cells / d.g->idx_block;
+    const size_t key = (size_t) d.g->idx_key_dim;
+    if (cudaMemcpyAsync(d.state.idx_pooled + row * key, d.state.idx_dead, key * sizeof(float),
+                        cudaMemcpyDeviceToDevice, d.cs) != cudaSuccess || cudaStreamSynchronize(d.cs) != cudaSuccess) {
+        d.frontier = -1;
+        err = "native NextN: restoring the rewind index's open row failed";
+        return false;
+    }
+    return true;
+}
+
 } // namespace strata::core

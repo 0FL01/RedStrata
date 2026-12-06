@@ -36,8 +36,10 @@ Run `python -m serve.server --engine strata --host 127.0.0.1 --config PATH`; the
 `--mtp-max-t 1` is the matched serial control. Greedy and ordinary sampled requests can speculate. With
 bias, active repetition/presence/frequency penalties or a draft probability floor, the server stays at W1.
 Use `--prompt-cache 1` to reuse the complete live prefix and enable whole-live-prefix SAVE/RESTORE.
-Periodic checkpoint rewind, parked conversations and batch slots are not supported in this path. You can run the worker directly
-with `ENC image.png output.sve` and `QUIT` on stdin.
+With [`--native-turn-cache`](../2026-12-06-qwen4-long-horizon.md), a changed last reply can also restart from
+one verified prompt-end checkpoint, and a retry can reuse a committed prompt after STOP. This does not
+support periodic checkpoints, parked conversations or batch slots. You can run the worker directly with
+`ENC image.png output.sve` and `QUIT` on stdin.
 For new engine runs use `--kv q8_0 --ple-io direct` in the engine's `args`; the original vision result below
 predates that scope update.
 

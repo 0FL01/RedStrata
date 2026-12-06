@@ -58,6 +58,8 @@ public:
     size_t snapshot_state_bytes() const;
     bool snapshot_state_save(int64_t cells, std::vector<uint8_t>& out, std::string& err) const;
     bool snapshot_state_restore(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
+    /// Restore running state at an earlier frontier whose K/V and completed pools are still resident.
+    bool rewind(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
     uint64_t bytes() const;
 
 private:
@@ -86,6 +88,7 @@ private:
     size_t snapshot_state_bytes() const { return 0; }
     bool snapshot_state_save(int64_t, std::vector<uint8_t>&, std::string&) const { return false; }
     bool snapshot_state_restore(int64_t, const std::vector<uint8_t>&, std::string&) { return false; }
+    bool rewind(int64_t, const std::vector<uint8_t>&, std::string&) { return false; }
     uint64_t bytes() const { return 0; }
 #endif
 };

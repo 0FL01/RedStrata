@@ -1121,6 +1121,15 @@ follows the reused prefix (or the root) is read in one run, and its session is n
 It still starts from a checkpoint it matches, and still saves the system-prompt root when that reaches
 `--prompt-cache-root`. Without the field (or with `true`) nothing changes.
 
+**Qwen4 native MTP tool turns (opt-in, `--native-turn-cache`).** With `--serve --native-mtp --prompt-cache 1`,
+keep one point just before decode, with the target and NextN running state. The earlier K/V and completed index
+rows stay in the worker's existing buffers. A matching live tip still wins; if OpenCode renders the last reply or
+its tool call differently, an exact token/image match up to the saved point allows the worker to reread just the
+tail. On STOP, a committed prompt prefix can be kept for a matching retry. `STRATA_NATIVE_CACHE_TRACE=1` logs the
+match length, decision and save/restore time without logging prompt text or IDs. The mark is in memory only;
+manual SAVE/RESTORE still transfers a whole sealed prefix. Another conversation can replace the mark, so send
+independent title/subagent requests elsewhere if they must not displace a long conversation.
+
 **Checkpoints spread back from the end (opt-in, `--prompt-cache-spread`).** Least recent use keeps the newest points:
 every turn adds a checkpoint at its start, so after a few short turns the 6 sit within the last 1-2K tokens. An agent
 client that rewrites its history a few thousand tokens back (it trims an old tool output, drops a step) then matches

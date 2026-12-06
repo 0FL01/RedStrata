@@ -718,6 +718,7 @@ struct Options {
     /// prompt again, the v0.1.2 behaviour).  One is the GDN recurrence of the 36 layers, the QSA indexer tails and
     /// the PLE history (~118 MB of host RAM); the KV cache itself is positional and stays where it is.
     int prompt_cache = 6;
+    bool native_turn_cache = false;
     int64_t conversation_cache_mib = 0; // opt-in host RAM for independent conversations
     int conversation_cache_slots = 4;
     int64_t conversation_cache_min_free_mib = 2560;
@@ -922,7 +923,9 @@ void usage() {
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
                  "  --native-mtp        original Qwen4-35B-A3B blk.40; --spec 2 on one GPU. With --serve,\n"
-                 "                       --prompt-cache > 0 reuses only the complete live prefix.\n"
+                 "                       --prompt-cache > 0 reuses the complete live prefix.\n"
+                 "  --native-turn-cache  Qwen4 native MTP serve: also rewind to the last prompt end and retain a\n"
+                 "                       committed prefix after STOP (needs --prompt-cache > 0).\n"
                  "  --mtp-max-t M        cap the MTP's windows at M tokens (0 = --spec; longer ones come from suffixes)\n"
                  "  --spec N             the MTP drafter's verify window: how many tokens it proposes per check (setup\n"
                  "                       writes 4; --suffix-draft lets it grow by 2, up to 8, where a repeat is likely)\n"
@@ -2561,6 +2564,7 @@ int main(int argc, char** argv) {
         else if (a == "--vision") o.vision = true;
         else if (a == "--session-save-reclaim") o.session_save_reclaim = true;
         else if (a == "--prompt-cache") o.prompt_cache = std::max(0, std::atoi(next("--prompt-cache")));
+        else if (a == "--native-turn-cache") o.native_turn_cache = true;
         else if (a == "--conversation-cache-mib" || a == "--conversation-cache-slots" ||
                  a == "--conversation-cache-min-free-mib" || a == "--conversation-cache-min-tokens" ||
                  a == "--conversation-cache-park-gain" ||
@@ -3053,6 +3057,10 @@ int main(int argc, char** argv) {
     }
     strata::core::qsa_set_kv_resident(o.kv_resident);
     const bool native_live_prefix = o.native_mtp && o.serve && o.prompt_cache > 0;
+    if (o.native_turn_cache && !native_live_prefix) {
+        std::fprintf(stderr, "strata generate: --native-turn-cache needs --serve --native-mtp and --prompt-cache > 0\n");
+        return 2;
+    }
     if (o.native_mtp) {
         if (!strata::core::NativeNextn::available || o.native_flash_attn_short) {
             std::fprintf(stderr, "strata generate: --native-mtp needs a q4_lite HIP build and does not support --native-flash-attn-short\n");
@@ -5407,8 +5415,14 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: native MTP serve needs one slot and no parked, peer or pipelined windows\n");
             return 2;
         }
+        if (o.native_turn_cache && g.family != strata::ModelFamily::Qwen4Exp) {
+            std::fprintf(stderr, "strata generate: --native-turn-cache requires Qwen4\n");
+            return 2;
+        }
         if (native_live_prefix)
-            std::fprintf(stderr, "strata generate: native MTP reuses and saves only the complete live prefix; no checkpoint rewind\n");
+            std::fprintf(stderr, "%s\n", o.native_turn_cache
+                         ? "strata generate: native MTP live prefix and one turn rewind; retains committed prompt on STOP"
+                         : "strata generate: native MTP reuses and saves only the complete live prefix; no checkpoint rewind");
         const auto start = Clock::now();
         if (!native_nextn.load(o.native_shards, g, wt, native_head, ss.qsa_states[ss.qsa_primary()], err, o.mtp_draft_vocab)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
@@ -9128,6 +9142,12 @@ int main(int argc, char** argv) {
         std::vector<int32_t> live;
         std::vector<ImgKey> live_imgs, req_imgs;
         bool live_ok = false;
+        // The target and draft K/V below this point still live in their original buffers.
+        // Keep only their running state and invalidate the mark before overwriting that prefix.
+        ConvCheckpoint native_turn;
+        std::vector<uint8_t> native_turn_draft;
+        bool native_turn_image = false;
+        const bool native_cache_trace = std::getenv("STRATA_NATIVE_CACHE_TRACE") != nullptr;
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
         std::vector<ConvCheckpoint> checks;
@@ -12093,6 +12113,7 @@ int main(int argc, char** argv) {
                     }
                     conversations.take_reuse();   // retained K/V described the outgoing session
                     live_ok = false;
+                    native_turn.ids.clear();   // disk RESTORE also replaces the mark's resident K/V
                     // host -> device in synchronous copies of the whole state: one bounded allowance
                     blocking("transfer", bytes);
                     if (strata::core::conversation_snapshot_restore(image, ss, g, disk_draft, err, o.native_mtp) !=
@@ -12408,6 +12429,7 @@ int main(int argc, char** argv) {
                 nan_flush = false;
                 const size_t n_checks = checks.size();
                 live_ok = false;
+                native_turn.ids.clear();
                 checks.clear();
                 tail_ckpt_len = -1;
                 const size_t n_parked = conversations.clear();
@@ -12444,6 +12466,17 @@ int main(int argc, char** argv) {
                 native_nextn.sealed_at((int64_t) live.size()) && starts_with(live, live_imgs)) {
                 resume = (int64_t) live.size();
                 from_live = true;
+            }
+            const bool from_native_turn = o.native_turn_cache && !from_live && want_cvec == cvec_cached &&
+                (!gguf_gpu_roles || image_request == native_turn_image) && starts_with(native_turn.ids, native_turn.imgs);
+            if (from_native_turn) resume = (int64_t) native_turn.ids.size();
+            if (native_live_prefix && native_cache_trace) {
+                const size_t common = live_ok
+                    ? (size_t) (std::mismatch(live.begin(), live.end(), ids.begin(), ids.end()).first - live.begin()) : 0;
+                std::fprintf(stderr, "strata native cache: %s reused=%lld live=%zu exact_tokens=%zu mark=%zu\n",
+                             from_live ? "append" : from_native_turn ? "rewind" : !live_ok ? "no_live" :
+                             common != live.size() ? "token_mismatch" : "state_or_request_mismatch",
+                             (long long) resume, live_ok ? live.size() : 0, common, native_turn.ids.size());
             }
             if (o.prompt_cache > 0 && want_cvec == cvec_cached) {
                 if (live_ok && starts_with(live, live_imgs)) { resume = (int64_t) live.size(); from_live = true; }
@@ -12793,6 +12826,7 @@ int main(int argc, char** argv) {
                 ckpt_pool.erase_if(checks, off_path);
             else
                 checks.erase(std::remove_if(checks.begin(), checks.end(), off_path), checks.end());
+            if ((int64_t) native_turn.ids.size() > resume) native_turn.ids.clear();
             live_ok = false;   // until this request has finished, the session is in between
             // the elastic K/V: the outgoing session is parked and this request rewrites every cell from `resume` on,
             // so cells past this prompt's are no longer anyone's - far more than it needs go back to the cache
@@ -12828,6 +12862,16 @@ int main(int argc, char** argv) {
                     cudaStreamSynchronize(st->stream);
                 }
                 checks.clear();
+            } else if (from_native_turn) {
+                const auto t0 = Clock::now();
+                if (!strata::core::conversation_checkpoint_restore(native_turn, ss, g, err) ||
+                    !native_nextn.rewind(resume, native_turn_draft, err)) {
+                    std::printf("ERR restoring native turn checkpoint: %s\n", err.c_str());
+                    return 1;
+                }
+                if (native_cache_trace)
+                    std::fprintf(stderr, "strata native cache: rewind_ms=%.2f\n",
+                                 std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
             } else if (!from_live) {
                 ConvCheckpoint* c = nullptr;
                 for (ConvCheckpoint& k : checks) if ((int64_t) k.ids.size() == resume) c = &k;
@@ -13956,6 +14000,14 @@ int main(int argc, char** argv) {
                 pp_exact = false;   // a batched or pipelined part is in flight: a cancel may leave the state past pp_reached
                 const bool sp_ok = read_to <= at || (win ? read_windows(at, read_to, err) : read_part(at, to, err));
                 if (sp_ok) pp_exact = true;
+                else if (o.native_turn_cache && err == "cancelled" && native_nextn.sealed_at(pp_reached)) {
+                    // The single-device native readers only return this error before starting a new
+                    // window/chunk, after the preceding chunk's target and draft streams completed.
+                    // Prefill::run writes its host PLE cursor at the end of the run, skipped on STOP.
+                    ss.ple_prev[0] = pp_reached >= 2 ? cur[(size_t) pp_reached - 2] : -1;
+                    ss.ple_prev[1] = pp_reached >= 1 ? cur[(size_t) pp_reached - 1] : -1;
+                    pp_exact = true;
+                }
                 if (trace) {
                     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tsp).count();
                     (win ? req_times.windows_ms : req_times.read_ms) += ms;
@@ -14027,6 +14079,24 @@ int main(int argc, char** argv) {
                 }
                 std::fprintf(stderr, "strata serve: --prefill-head-alias: output head restored in %.1f ms before decode\n",
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count());
+            }
+            if (o.native_turn_cache && req_ckpt && !cancelled && n > 1 &&
+                (int64_t) native_turn.ids.size() != n - 1) {
+                // The final prompt token is always evaluated by the first decode window. Saving
+                // here adds no new prefill split and preserves the exact parent of that window.
+                const auto t0 = Clock::now();
+                native_turn.ids.assign(cur.begin(), cur.end() - 1);
+                native_turn.imgs = imgs_below(req_imgs, n - 1);
+                native_turn_image = image_request;
+                if (!strata::core::conversation_checkpoint_save(native_turn, ss, g, err) ||
+                    !native_nextn.snapshot_state_save(n - 1, native_turn_draft, err)) {
+                    std::printf("ERR saving native turn checkpoint: %s\n", err.c_str());
+                    return 1;
+                }
+                if (native_cache_trace)
+                    std::fprintf(stderr, "strata native cache: saved=%lld bytes=%zu save_ms=%.2f\n",
+                                 (long long) (n - 1), native_turn.bytes() + native_turn_draft.capacity(),
+                                 std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
             }
             tr("prompt done (slots refilled)");
             // GEN/GENI supply the whole logical prompt even after prefix reuse or disk RESTORE.
@@ -15073,10 +15143,11 @@ int main(int argc, char** argv) {
                 live_imgs = imgs_below(req_imgs, (int64_t) live.size());
                 live_ok = o.prompt_cache > 0 && req_ckpt;   // ckpt=0: nothing to continue or park (#830)
                 if (native_live_prefix)
-                    live_ok = req_ckpt && std::strcmp(finish, "cancel") != 0 && native_nextn.sealed_at((int64_t) live.size());
+                    live_ok = req_ckpt && (o.native_turn_cache || std::strcmp(finish, "cancel") != 0) &&
+                              native_nextn.sealed_at((int64_t) live.size());
                 if (nf_hit) live_ok = false;   // #879 (the next request's start drops the rest)
-            } else if (!nf_hit && pp_exact && pp_reached > 0 && o.prompt_cache > 0 && req_ckpt &&
-                       pp_reached <= (int64_t) cur.size()) {
+            } else if (!nf_hit && pp_exact && pp_reached > 0 && req_ckpt && pp_reached <= (int64_t) cur.size() &&
+                       (o.prompt_cache > 0 || (o.native_turn_cache && native_nextn.sealed_at(pp_reached)))) {
                 // #1620: stopped between two windows (or before the first token was read): the session is exactly at
                 // pp_reached, so it stays the live conversation - the next request continues from it or parks it.
                 // Without this a cancelled request that had restored a parked conversation dropped it.
