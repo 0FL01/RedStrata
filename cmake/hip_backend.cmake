@@ -127,6 +127,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103
     if(_strata_qsa_compiler_status STREQUAL "0" AND _strata_qsa_compiler MATCHES
         "AMD clang version 24\\.0\\.0git \\(https://github\\.com/ROCm/llvm-project\\.git bdc35841c97ff51400273b91d7bc05c96e19c2d9\\)")
       set_property(SOURCE src/kernels/cuda/qsa_select.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_QSA_EXACT=1)
+      # The standalone RMS norm has a compiler-specific contraction order on this target.
+      set_property(SOURCE src/prefill/kernels.cu src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_HC_ORDERED_RMS=1)
       message(STATUS "Strata: exact-order Phoenix QSA prefill scorer enabled (qualified LLVM 24 Release build)")
     endif()
   endif()

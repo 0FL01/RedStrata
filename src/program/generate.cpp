@@ -9144,6 +9144,11 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back("direct_gguf_image_placement", (int64_t) gguf_image_placement);
                 }
 #if defined(STRATA_USE_HIP) && defined(__linux__)
+#if defined(STRATA_PHOENIX_HC_ORDERED_RMS)
+                const char* hc_fp16 = std::getenv("STRATA_HC_FUSE_F16");
+                if (!phoenix_w2 && hc_fp16 && hc_fp16[0] == '1')
+                    c.switches.emplace_back("phoenix_ordered_hc_rms", 1);
+#endif
                 // Ordinary workers also use this scorer and can save. Their old fingerprints did not distinguish
                 // WMMA, tiled SIMT, and warp scoring, so none of those untagged files can be certified here.
                 if (phoenix_exact_qsa && !phoenix_w2) c.switches.emplace_back("phoenix_qsa_select", phoenix_exact_qsa_mode);
@@ -9184,7 +9189,11 @@ int main(int argc, char** argv) {
                         {"phoenix_fallback_placement", (int64_t) phoenix_fallback_placement},
                         {"phoenix_mmq_kquants", mmq_kq}, {"phoenix_dense_mmq", dense_mmq}, {"phoenix_routed_mmq", routed_mmq},
                         {"phoenix_dense_mmq_direct", dense_mmq && one("STRATA_DENSE_MMQ_F16_DIRECT")},
+#if defined(STRATA_PHOENIX_HC_ORDERED_RMS)
+                        {"phoenix_hc_fp16", one("STRATA_HC_FUSE_F16") ? 2 : 0},
+#else
                         {"phoenix_hc_fp16", one("STRATA_HC_FUSE_F16")},
+#endif
                         {"phoenix_pf_gemm", pf_gemm}, {"phoenix_pf_pad", pf_gemm && one("STRATA_PF_PAD")},
                         {"phoenix_pf_min_rows", pf_gemm && pf_min_rows ? std::max(0LL, std::atoll(pf_min_rows)) : 0},
                         {"phoenix_wmma_gemm", wmma_gemm}, {"phoenix_wmma_bf16", !phoenix_prompt_f16 && wmma_gemm && (!wmma_bf16 || on(wmma_bf16))},

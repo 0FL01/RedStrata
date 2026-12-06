@@ -202,7 +202,12 @@ __global__ void __launch_bounds__(256) gr_write_norm_rs_kernel(float* __restrict
         const float x = fmaf(bo[t * N + d], sc, r[d]);
         r[d] = x;
         v[k] = x;
+#if defined(STRATA_PHOENIX_HC_ORDERED_RMS) && defined(__gfx1103__)
+        // Match the standalone norm: round the first square before adding the second.
+        ss = __fmaf_rn(x, x, ss);
+#else
         ss += x * x;
+#endif
     }
     const float rs = rsqrtf(block_sum(ss, sh) / (float) N + eps);
     if (threadIdx.x == 0) rs_out[row] = rs;
