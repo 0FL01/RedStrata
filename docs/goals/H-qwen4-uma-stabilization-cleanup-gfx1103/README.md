@@ -126,3 +126,16 @@ With all the fast **non-expert** switches on, direct-role MMQ (`fast-rolemm`) re
 The earlier 224-row sample missed the rare case. `fast-fullsel` compares **every sparse selection at every QSA layer** on the 32,679 batched rows, with exactly the same pooled/dead keys, query, steps, width, and tie rule. The observer restores the fast selection before attention: the sampled residual file matches `fast-window` byte-for-byte. Of **306,280** sparse queries, **83** had a different selected set; **190** cells were displaced in total. Thus a score perturbation in the last FP32 digits can change the structure of the real computation. It is not necessarily the first layer-0 discrepancy or the sole cause of a particular greedy flip.
 
 `cap-fast-fullsel/qsa-cut-*` contains both entire block-score vectors and both selected-ID vectors for the first six captured witnesses. `cut_oracle.py` independently reproduces both selections (descending score, lower cell ID on ties, partial tail). If `E` bounds every score error in a query, no block outside ±2E of the fast weighted cutoff can cross it; rescore the whole band, including ties. Using the **observed** per-query maximum error, each of these six needed exactly two of 725–1800 candidates rescored and recovered the reference cells. This retrospective bound needs full reference scores; it is **not** a production error estimator. A real fast rescore needs a defensible bound or a fallback and must be compared against full scoring again.
+
+## Controlled additions on the exact direct-role baseline
+
+Same 32,680-ID tape, placement, direct-role MMQ ELF, original GGUF, W2 and teacher-forced histories; no expert streaming in any arm. `base-q4` and `base-gdn` are **separate additions** to `base-densehc`, not a progression. Positions are zero-based, DB/Python/PR; dash means all 128 IDs match. KL is base-window versus the arm at the three original forced positions, not at each arm's first mismatch.
+
+| Arm | PP tok/s | First free mismatch | Forced KL DB / Python / PR |
+|---|---:|---|---|
+| `base-rolemm` | 282.3 | – / – / – | 0 / 0 / 0 |
+| + direct dense Q8 and fused HC (`base-densehc`) | 340.0 | 32 / 0 / 30 | .02487 / .01330 / .04861 |
+| densehc + Q4 attention WMMA | 413.1 | 53 / 0 / 18 | .03126 / .00713 / .08234 |
+| densehc + GDN chunk/head/PP/NOY/CONVL2 settings | 370.2 | – / 69 / 0 | .05119 / .01133 / .11538 |
+
+The dense/HC pair alone reproduces the original DB decision (2972 rather than 328) without FP16 MoE, Q4 WMMA or chunked GDN. Either additional intervention restores all three original forced winners, yet neither restores all trajectories or distributions. The GDN arm changes multiple GDN settings and cannot isolate WY alone. Next split the dense/HC pair on identical layer inputs; do not infer a quantizer defect from changing the slice length or subsequent projections.
