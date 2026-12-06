@@ -230,3 +230,7 @@ The first controlled ramp was limited to 2 GiB and exited at its memory safety g
 | `memory.swap.max=0` | 19,371 MiB | 0 KiB | 0 / 0 | 37.73 |
 
 All 4,000 greedy IDs and W2 counts (1961/2038) also agreed with the no-load arm. One light run per setting establishes neither a performance difference nor that the limit prevents a stall. Do not copy the RDNA2 drop-in, the pageable-copy threshold, or the USERPTR override to this registered direct-role profile on this evidence. Deep reclaim was not qualified; if the symptom occurs on Phoenix, trace the live incident and distinguish anonymous USERPTR/swap from file-backed reclaim before changing the unit. No system config or saved file was edited. Host `host_limits_test` passes for the existing arena-only warning.
+
+## Exact dense-MMQ HC-up tile screen
+
+`guard-dense-exact-hc64-hc-up-01` on Phoenix, 4,097 IDs, 64K test capacity, exact direct-role expert MMQ and corrected HC. The private observer shadows a real `Q6_K` HC-up product (`K=256`, `N=8192`, `T=4096`, direct FP16 quantizer admitted at 4096 rows). New J64 and original J128 agreed on all 2,359,296 activation bytes and all 33,554,432 FP32 output words, zero streamed experts. Two event samples per arm straddled one another (reference 11.230/4.276 ms, candidate 7.182/5.405 ms); no resolved gain. It is not a candidate for canonical dispatch on that evidence. The single greedy decision is recorded, not an E2E comparison.
