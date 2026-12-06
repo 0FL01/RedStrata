@@ -1367,10 +1367,13 @@ __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, 
         if (prev == gridDim.x - 1) {   // every block's payload is out: raise the next stage's flag
             *(volatile uint32_t*) counter = 0u;
             __threadfence_system();
-            if (drop == nullptr || *drop == 0u) {   // test hook (STRATA_TEST_HANDOFF_DROP): a lost publish
-                *(volatile uint32_t*) flag = 1u;
-                __threadfence_system();
-            }
+#if defined(STRATA_FAULT_TESTS)
+            if (drop != nullptr && *drop != 0u) return;   // simulate a lost publish
+#else
+            (void) drop;
+#endif
+            *(volatile uint32_t*) flag = 1u;
+            __threadfence_system();
         }
     }
 }

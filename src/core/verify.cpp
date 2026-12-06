@@ -521,12 +521,16 @@ std::string released_note(bool drained) {
     return drained ? "; its GPU waits were released and the GPU finished (#267)"
                    : "; its GPU waits were released but the GPU did not finish within 5 s (#267)";
 }
+#if defined(STRATA_FAULT_TESTS)
 // #267 test hook: STRATA_TEST_VERIFY_STALL=N withholds the last layer's flag in the N-th window (1-based), so the
 // GPU spins on a flag nobody raises - the bounded window wait and the release are then what ends it.  Unset: never.
 const int64_t g_test_stall = [] {
     const char* e = std::getenv("STRATA_TEST_VERIFY_STALL");
     return e != nullptr ? (int64_t) std::atoll(e) : (int64_t) 0;
 }();
+#else
+constexpr int64_t g_test_stall = 0;
+#endif
 // The overlapped split's hand-off wait on the GPU is bounded: STRATA_SPLIT_WAIT_MS (default 30000, 0 = no bound).
 // The host's own per-layer wait (20 s, #267) normally ends a stalled window first; this bound is the backstop for
 // a host that is gone (a killed process must not leave a kernel spinning on its card).
@@ -534,12 +538,14 @@ const unsigned long long g_split_wait_ns = [] {
     const char* e = std::getenv("STRATA_SPLIT_WAIT_MS");
     return (unsigned long long) (e != nullptr ? std::atoll(e) : 30000) * 1000000ull;
 }();
+#if defined(STRATA_FAULT_TESTS)
 // test hook: STRATA_TEST_HANDOFF_DROP=N - the writing stage's N-th window (1-based) leaves its hand-off flag down, as
 // if the publish were lost; the reading stage's bounded wait (or the host's) must then end the window cleanly.
 const int64_t g_test_drop = [] {
     const char* e = std::getenv("STRATA_TEST_HANDOFF_DROP");
     return e != nullptr ? (int64_t) std::atoll(e) : (int64_t) 0;
 }();
+#endif
 }  // namespace
 
 bool Verifier::release_gpu_waits(int timeout_ms) {
@@ -914,8 +920,14 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     if (hflag_out_d_ != nullptr && hcount_d_ == nullptr) {   // the overlapped split's hand-off counter
         if (cudaMalloc((void**) &hcount_d_, 64) != cudaSuccess) { err = "verify: hand-off counter allocation failed"; return false; }
         cudaMemset(hcount_d_, 0, 64);
-        if (!mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) { err = "verify: hand-off test word allocation failed"; return false; }
     }
+#if defined(STRATA_FAULT_TESTS)
+    if (hflag_out_d_ != nullptr && g_test_drop > 0 && hdrop_h_ == nullptr &&
+        !mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) {
+        err = "verify: hand-off test word allocation failed";
+        return false;
+    }
+#endif
     if (hflag_in_d_ != nullptr && herr_h_ == nullptr &&
         !mapped(64, (void**) &herr_h_, (void**) &herr_d_)) { err = "verify: hand-off error word allocation failed"; return false; }
     if (g_trace && trace_h_ == nullptr) {   // #649: the breadcrumbs, mapped so they read while the GPU hangs
@@ -2335,8 +2347,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
         float* hout = hand_out_ + (size_t) hrow0 * HB;
         if (hflag_out_d_ != nullptr && !batch_rec_) {   // the overlapped split: payload + the next stage's flag
+            const uint32_t* drop = nullptr;
+#if defined(STRATA_FAULT_TESTS)
+            drop = hdrop_d_;
+#endif
             handoff_publish(hout, R_, (int64_t) T * HC * N, bo_, (int64_t) T * N, inj2_, (int64_t) T * HC, hcount_d_,
-                            hflag_out_d_, cs, g_test_drop > 0 ? hdrop_d_ : nullptr);   // the test word only with the hook on
+                            hflag_out_d_, cs, drop);
             return true;
         }
         copy_from_mapped(hout, R_, (int64_t) T * HC * N, cs);
@@ -2829,7 +2845,9 @@ void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
     // the overlapped split: the next stage's graph is launched after this, and must see THIS window's raise
     if (hflag_out_h_ != nullptr) *(volatile uint32_t*) hflag_out_h_ = 0;
     if (herr_h_ != nullptr) *(volatile uint32_t*) herr_h_ = 0;
-    if (hdrop_h_ != nullptr) *(volatile uint32_t*) hdrop_h_ = (g_test_drop > 0 && windows + 1 == g_test_drop) ? 1u : 0u;
+#if defined(STRATA_FAULT_TESTS)
+    if (hdrop_h_ != nullptr) *(volatile uint32_t*) hdrop_h_ = (windows + 1 == g_test_drop) ? 1u : 0u;
+#endif
     std::atomic_thread_fence(std::memory_order_seq_cst);
     _mm_sfence();
     last_t_ = T;

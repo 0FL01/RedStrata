@@ -170,8 +170,12 @@ private:
         bool pending = false;
     };
     static bool pageable_forced() {
+#if defined(STRATA_FAULT_TESTS)
         static const bool v = [] { const char* e = std::getenv("STRATA_TEST_PAGEABLE"); return e != nullptr && e[0] == '1'; }();
         return v;
+#else
+        return false;
+#endif
     }
     Slot slots_[kSlots];
     Slot* acquired_ = nullptr;

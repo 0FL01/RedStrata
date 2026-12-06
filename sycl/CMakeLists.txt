@@ -27,6 +27,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 add_compile_definitions(STRATA_VERSION="${PROJECT_VERSION}")
+option(STRATA_BUILD_FAULT_TESTS "Enable integration fault hooks in a separate strata-fault-test build" OFF)
+if(STRATA_BUILD_FAULT_TESTS)
+  add_compile_definitions(STRATA_FAULT_TESTS=1)
+endif()
 
 set(STRATA_SYCL_AOT "" CACHE STRING "AOT device for the GPU code, e.g. bmg-g31 (empty: SPIR-V, JIT at run time)")
 # The device spins on host flags are bounded (include/strata/sycl_doorbell.hpp). The bound is chosen per device at run
@@ -248,6 +252,9 @@ target_link_libraries(strata_prefill PUBLIC strata_engine)
 
 strata_resolve(_main src/program/generate.cpp)
 add_executable(strata ${_main})
+if(STRATA_BUILD_FAULT_TESTS)
+  set_target_properties(strata PROPERTIES OUTPUT_NAME strata-fault-test)
+endif()
 target_link_libraries(strata PRIVATE strata_engine strata_prefill strata_spec)
 
 # --- the kernel parity self-tests (each runs on the card and compares against a CPU reference) ---------------------

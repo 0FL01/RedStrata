@@ -6062,16 +6062,22 @@ int main(int argc, char** argv) {
         // high.  A cache sized from it filled the card to 0 MiB, the driver then paged, and a request that needed a
         // page back while the verify graph spun on a host flag never finished.  So the slots are zeroed and the
         // free figure read again; while it is short of the reserve the cache is reopened smaller.
-        // STRATA_TEST_CACHE_FAIL=N: the first N opens fail as an out-of-commit cudaMalloc does (tests the retry)
-        int fake_fails = std::getenv("STRATA_TEST_CACHE_FAIL") ? std::atoi(std::getenv("STRATA_TEST_CACHE_FAIL")) : 0;
+#if defined(STRATA_FAULT_TESTS)
+        // STRATA_TEST_CACHE_FAIL=N: the first N opens fail as an out-of-commit cudaMalloc does (tests the retry).
+        const char* fake_fail_env = std::getenv("STRATA_TEST_CACHE_FAIL");
+        int fake_fails = fake_fail_env ? std::atoi(fake_fail_env) : 0;
+#endif
         int failed = 0;
         int zero_reads = 0;
         for (int attempt = 0;; ++attempt) {
             bool ok = false;
+#if defined(STRATA_FAULT_TESTS)
             if (fake_fails > 0) {
                 --fake_fails;
                 err = "ExpertCache: cudaMalloc failed: out of memory (STRATA_TEST_CACHE_FAIL)";
-            } else {
+            } else
+#endif
+            {
                 ok = sized_slots.empty()
                     ? xcache.open(o.expert_cache, g.n_layers, g.n_expert, (int64_t) strata::kernels::cpu::expert_layout().max_blob, err)
                     : xcache.open_sized(sized_slots, g.n_layers, g.n_expert, err);
@@ -7242,7 +7248,9 @@ int main(int argc, char** argv) {
                 if (srcp->pinned(l, e)) pinned += b;
             }
         double share = total ? (double) pinned / (double) total : 1.0;
+#if defined(STRATA_FAULT_TESTS)
         if (const char* t = std::getenv("STRATA_TEST_PINNED_SHARE")) share = std::atof(t);   // tests: the Windows-like ring rule
+#endif
         strata::prefill::Prefill::set_pinned_share(share);
     }
     // bytes -> slots for CUDA0's cache: exact when it knows its per-slot offsets (a native pack's blobs differ
@@ -7978,11 +7986,16 @@ int main(int argc, char** argv) {
             const char* v = std::getenv(name);
             return v && std::atoi(v) != 0;
         };
+#if defined(STRATA_FAULT_TESTS)
+        const bool test_needs_doorbell = env_enabled("STRATA_TEST_VERIFY_STALL");
+#else
+        constexpr bool test_needs_doorbell = false;
+#endif
         if (o.adapt_every != 0 || o.pcie_frac != 0.0 || o.pcie_frac_auto || pcie_balance() ||
             multi_gpu || !split_devs.empty() || o.peer_device >= 0 || remote_caches || o.batch > 0 ||
             o.resident_cpu_experts || o.resident_budget > 0 || o.vram_elastic || o.prefill_head_alias ||
             env_enabled("STRATA_FS_SLOTS") || env_enabled("STRATA_ROUTE_TAIL_SKIP") ||
-            env_enabled("STRATA_LOOKAHEAD_STATS") || env_enabled("STRATA_TEST_VERIFY_STALL")) {
+            env_enabled("STRATA_LOOKAHEAD_STATS") || test_needs_doorbell) {
             return fallback("requires a static, single-device expert cache (--adapt-every 0 --pcie-frac 0), without expert profiling or swap modes");
         }
         if (const char* resident = std::getenv("STRATA_VERIFY_ALL_RESIDENT"); resident && std::atoi(resident) == 0) {
@@ -13352,7 +13365,7 @@ int main(int argc, char** argv) {
                         const char* v = std::getenv("STRATA_PIPED_CONCURRENT_UNPIN");
                         return v == nullptr || std::atoi(v) != 0;
                     }();
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(STRATA_FAULT_TESTS)
                     static const bool conc_on_host = std::getenv("STRATA_TEST_CONC_ON_HOST_CPU") != nullptr;
                     std::vector<ULONG> host_cpu_sets;
                     if (conc_on_host) {
@@ -13382,12 +13395,12 @@ int main(int argc, char** argv) {
                                                  "it, for reads beside the slots\n", moved);
                     auto conc_thread_cpus = [&] {
                         strata::aux_cpus::pin_current_thread();
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(STRATA_FAULT_TESTS)
                         const HANDLE self = GetCurrentThread();
                         if (conc_on_host && !host_cpu_sets.empty())
                             SetThreadSelectedCpuSets(self, host_cpu_sets.data(), (ULONG) host_cpu_sets.size());
                         if (conc_unpin && conc_on_host) SetThreadSelectedCpuSets(self, nullptr, 0);
-#else
+#elif !defined(_WIN32)
                         if (conc_unpin && !strata::aux_cpus::enabled()) (void) strata::aux_cpus::place_off_host();
 #endif
                     };
@@ -13433,6 +13446,7 @@ int main(int argc, char** argv) {
                                 }
                             }
                             if (busy) continue;
+#if defined(STRATA_FAULT_TESTS)
                             // STRATA_TEST_BELL_SLEEP_US=N (a test, an A/B of the wait below): sleep N us instead, as
                             // the first form of this thread did (a whole timer tick on Windows)
                             static const int test_sleep_us = [] {
@@ -13443,6 +13457,7 @@ int main(int argc, char** argv) {
                                 std::this_thread::sleep_for(std::chrono::microseconds(test_sleep_us));
                                 continue;
                             }
+#endif
                             // no window in flight: wait for pump's next launch (it notifies when this is set; the
                             // fences pair the flag with batch_launch's running flag, so one of the two sides sees the
                             // other), or for the end of the read

@@ -1977,7 +1977,7 @@ bool FileExpertSource::drop_mapping(std::string& why) {
     file_ = nullptr;
     why = "every expert outside RAM and VRAM is read unbuffered";
     return true;
-#else
+#elif defined(STRATA_FAULT_TESTS)
     // Linux's page cache has no such lock: only the tests close the GGUF views (STRATA_TEST_UNMAP_GGUF=1), to run the
     // unmapped path the Windows file tier takes
     const char* t = std::getenv("STRATA_TEST_UNMAP_GGUF");
@@ -1994,6 +1994,9 @@ bool FileExpertSource::drop_mapping(std::string& why) {
     unmapped_ = true;
     why = std::to_string(maps_.size()) + " GGUF shard(s) unmapped (STRATA_TEST_UNMAP_GGUF); every expert outside RAM and VRAM is read unbuffered";
     return true;
+#else
+    why = "not Windows";
+    return false;
 #endif
 }
 

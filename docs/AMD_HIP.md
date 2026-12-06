@@ -160,6 +160,20 @@ pinned by this repository. For an offline build, point `STRATA_GGML_DIR` at a
 checkout of that exact revision; using an arbitrary newer checkout changes the
 dependency being tested.
 
+### Integration fault tests
+
+`strata` is built without the `STRATA_TEST_*` integration hooks, including when
+`STRATA_BUILD_TESTS=ON`. To exercise a fault hook, configure a separate build
+with the same backend, geometry and toolchain options as the test's reference
+build, plus `-DSTRATA_BUILD_FAULT_TESTS=ON`. Build the `strata` target there; its
+executable is named `strata-fault-test` (`.exe` on Windows). Point the integration
+driver at that executable and set its hook only in the test worker's environment.
+CUDA and the separate SYCL build use the same option and executable name for
+the hooks their implementations support. For SYCL, configure with `-S sycl` and
+point `STRATA_SYCL_BIN` at the resulting `strata-fault-test`. A verifier-stall test
+needs host doorbells (`STRATA_VERIFY_NO_HOST=0`); require the timeout and wait-release
+diagnostics, not just worker exit.
+
 ## Opt-in chunked prompt GDN on gfx11
 
 `STRATA_GDN_CHUNKED=1` runs the prompt's gated DeltaNet recurrence in 16-token chunks on the gfx11 matrix cores,
