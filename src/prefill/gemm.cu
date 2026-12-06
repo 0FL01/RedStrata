@@ -1139,6 +1139,7 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
                       int64_t ldy, bool reuse_xq) {
     namespace mmq = strata::prefill::mmq;
     constexpr int64_t kMaxK = 8192;
+    constexpr int64_t kBaseRows = 1024, kDirectRows = 4096;
     static const bool enabled = [] {
         const char* e = std::getenv("STRATA_DENSE_MMQ");
         return e && e[0] == '1';
@@ -1150,37 +1151,50 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     // because its gather buffers carry a zeroed tail; a dense tensor is passed as-is, so a K that
     // is not a full chunk multiple (e.g. the 640-value shared-expert down: 20 blocks of 32) stays on
     // the dequantize + cuBLAS path.
-    if (K > kMaxK || K % 256 != 0) return false;
+    if (T <= 0 || K <= 0 || K > kMaxK || K % 256 != 0) return false;
     static const bool direct_f16 = [] {
         const char* e = std::getenv("STRATA_DENSE_MMQ_F16_DIRECT");
         return e && e[0] == '1';
     }();
     const bool use_direct_f16 = direct_f16 && (((uintptr_t) X & 7u) == 0);
-    const int64_t cap_rows = direct_f16 ? 4096 : 1024;
-    int64_t R = use_direct_f16 ? cap_rows : (scratch_elems_ / (2 * K));   // FP32 activations for a chunk fit in the FP16 dequant scratch
-    if (R > cap_rows) R = cap_rows;
-    if (R > T) R = T;
-    if (R < 1) return false;
+    // The widening path also has to fit its FP32 activations in the FP16 dequant scratch.
+    const int64_t input_rows = use_direct_f16 ? T : scratch_elems_ / (2 * K);
+    if (input_rows < 1) return false;
     if (ldy <= 0) ldy = N;
 
-    const auto up = [](size_t v) { return (v + 255) & ~(size_t) 255; };
-    const size_t ident_off = up(mmq::q8_bytes(cap_rows, kMaxK));
-    const size_t bounds_off = ident_off + up((size_t) cap_rows * 4);
+    const auto align = [](size_t v) { return (v + 255) & ~(size_t) 255; };
+    const auto ident_offset = [&](int64_t rows) { return align(mmq::q8_bytes(rows, kMaxK)); };
+    const auto bounds_offset = [&](int64_t rows) { return ident_offset(rows) + align((size_t) rows * sizeof(int32_t)); };
     if (!mmq_buf_) {
-        if (cudaMalloc(&mmq_buf_, bounds_off + 256) != cudaSuccess) {
-            cudaGetLastError();
+        auto allocate = [&](int64_t rows) {
+            void* buffer = nullptr;
+            const auto rc = cudaMalloc(&buffer, bounds_offset(rows) + 256);
+            if (rc == cudaErrorMemoryAllocation) {
+                (void) cudaGetLastError();
+                return false;
+            }
+            if (rc != cudaSuccess) {
+                std::fprintf(stderr, "prefill gemm: dense MMQ allocation: %s\n", cudaGetErrorString(rc));
+                std::exit(1);   // not an admission failure: do not launch a fallback on a failed device
+            }
+            mmq_buf_ = buffer;
+            mmq_cap_rows_ = rows;
+            return true;
+        };
+        // Only a direct input can justify the larger buffer. Keep the first admitted capacity for this instance.
+        if (!(use_direct_f16 && allocate(kDirectRows)) && !allocate(kBaseRows)) {
             mmq_failed_ = true;
             return false;
         }
-        mmq_cap_rows_ = cap_rows;
         mmq_ctx_ = new mmq::Context();
-        mmq::iota((int32_t*) ((uint8_t*) mmq_buf_ + ident_off), cap_rows, stream_);
+        mmq::iota((int32_t*) ((uint8_t*) mmq_buf_ + ident_offset(mmq_cap_rows_)), mmq_cap_rows_, stream_);
         std::fprintf(stderr, "prefill gemm: dense MMQ on (STRATA_DENSE_MMQ=1%s, rows=%lld)\n",
-                     direct_f16 ? ", direct_f16=1" : "", (long long) cap_rows);
+                     direct_f16 ? ", direct_f16=1" : "", (long long) mmq_cap_rows_);
     }
+    const int64_t R = std::min({T, input_rows, mmq_cap_rows_});
     void* xq = mmq_buf_;
-    const int32_t* ident = (const int32_t*) ((uint8_t*) mmq_buf_ + ident_off);
-    int32_t* bounds = (int32_t*) ((uint8_t*) mmq_buf_ + bounds_off);
+    const int32_t* ident = (const int32_t*) ((uint8_t*) mmq_buf_ + ident_offset(mmq_cap_rows_));
+    int32_t* bounds = (int32_t*) ((uint8_t*) mmq_buf_ + bounds_offset(mmq_cap_rows_));
     float* xf = (float*) scratch_;
     auto* ctx = static_cast<mmq::Context*>(mmq_ctx_);
 
