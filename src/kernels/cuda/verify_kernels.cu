@@ -873,7 +873,9 @@ void row_top_prob(const float* logits, int n_rows, int n_vocab, const int32_t* i
     check("row_top_prob");
 }
 
-#if !defined(__HIPCC__)   // warp-32 kernels: an AMD card keeps the one-block row_top_prob and sampler_greedy_kernel
+// warp-32 kernels: a wave64 card (gfx906) keeps the one-block row_top_prob and sampler_greedy_kernel; RDNA (wave32)
+// builds them too
+#if !defined(__HIPCC__) || !defined(STRATA_HIP_GFX906)
 namespace {
 
 constexpr int kArgMaxBlocks = 128, kArgThreads = 256, kTopBlocks = 8;
@@ -1058,8 +1060,24 @@ bool multi_block_head_ops() {
 }
 
 bool argmax_rows_wanted() {
-#if defined(__HIPCC__)
+#if defined(__HIPCC__) && defined(STRATA_HIP_GFX906)
     return false;
+#elif defined(__HIPCC__)
+    // RDNA2: the greedy pick of the verify window and the native NextN draft over many blocks a row instead of one
+    // block (sampler_greedy_kernel scans a 248,320-logit row on one CU: ~70 us on an RX 6700 XT); the same token
+    // (the larger value, on equality the lower index; 0 when nothing is above -inf).  STRATA_MULTI_BLOCK_ARGMAX=0: off.
+    static const bool want = [] {
+        const char* v = std::getenv("STRATA_MULTI_BLOCK_ARGMAX");
+        if (v != nullptr && std::atoi(v) == 0) return false;
+        int dev = 0;
+        cudaDeviceProp p{};
+        if (cudaGetDevice(&dev) != cudaSuccess || cudaGetDeviceProperties(&p, dev) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return false;
+        }
+        return p.warpSize == 32 && gfx_arch_is_rdna2(p.gcnArchName);
+    }();
+    return want;
 #else
     // sm_80 to sm_89: sample_tokens' greedy pick there is the one-block kernel (sm_90+ has the cluster kernel)
     static const bool want = [] {

@@ -210,8 +210,9 @@ void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* fla
 /// True where row_top_prob_split runs as its own kernel (CUDA; AMD keeps the one-block row_top_prob, so it calls
 /// that).  STRATA_MULTI_BLOCK_ARGMAX=0: off.
 bool multi_block_head_ops();
-/// True where the verify head's and the draft's greedy pick should be argmax_rows: sm_80 to sm_89 (the one-block
-/// kernel is slow there; sm_90+ has sample_tokens' cluster kernel, other cards keep sample_tokens).
+/// True where the verify head's and the draft's greedy pick should be argmax_rows: sm_80 to sm_89 and RDNA2 (the
+/// one-block kernel is slow there; sm_90+ has sample_tokens' cluster kernel, other cards keep sample_tokens).
+/// STRATA_MULTI_BLOCK_ARGMAX=0: off.
 bool argmax_rows_wanted();
 /// Dense-attention step records for `n` cells: [cell, cell+1, (cell+1)/4, cell+1] from cells[i] (device memory).
 void dense_steps(const int32_t* cells, int n, int32_t* steps, void* stream);

@@ -177,6 +177,7 @@ struct NativeNextn::Impl {
     int head_rows = 0;   // STRATA_NEXTN_HEAD_ROWS: draft head prefix rows (0 = the whole vocabulary)
     std::unique_ptr<DraftVocabulary> draft_vocab;
     int32_t* pick = nullptr;
+    uint8_t* arg_scratch = nullptr;   // argmax_rows (RDNA2): its partials and counter
     uint32_t* nonfinite = nullptr;
     ExpertPlan* plan = nullptr;
     ExpertPlan plan_host{};
@@ -334,6 +335,11 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                          vocab->base_rows, vocab->capacity, bytes / 1048576.0);
         }
         d->pick = d->alloc<int32_t>(1);
+        if (argmax_rows_wanted()) {   // the multi-block greedy pick's partials and counter (zeroed: the counter starts at 0)
+            const size_t ab = (size_t) argmax_rows_scratch_bytes(1);
+            d->arg_scratch = d->alloc<uint8_t>(ab);
+            checked(cudaMemset(d->arg_scratch, 0, ab), "clearing NextN argmax scratch");
+        }
         d->nonfinite = d->alloc<uint32_t>(kNonfiniteBlocks);
         d->plan = d->alloc<ExpertPlan>(1);
         checked(cudaMemsetAsync(d->previous, 0, HC * N * 4, d->cs), "resetting NextN hidden state");
@@ -460,7 +466,8 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
                 native_mmvq(d.head->type(), d.head->weights(), d.scratch, d.logits, N, (int) g.n_vocab, 1, cs);
             SamplerParams greedy;
             greedy.greedy = true;
-            sample_tokens(d.logits, 1, rows, nullptr, 0, greedy, d.pick, cs);
+            if (d.arg_scratch != nullptr) argmax_rows(d.logits, 1, rows, d.arg_scratch, d.pick, cs);   // the same pick
+            else sample_tokens(d.logits, 1, rows, nullptr, 0, greedy, d.pick, cs);
             logits_nonfinite_rows(d.logits, 1, rows, d.nonfinite, cs);
             std::array<uint32_t, kNonfiniteBlocks> flags;
             checked(cudaMemcpyAsync(proposal, d.pick, sizeof(*proposal), cudaMemcpyDeviceToHost, cs), "reading NextN greedy draft");
