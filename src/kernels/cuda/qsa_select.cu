@@ -447,7 +447,7 @@ __global__ void __launch_bounds__(128) block_scores_wmma_kernel(const float* __r
 
 // the WMMA kernel needs gfx12 (gfx1200/gfx1201) or gfx11 (gfx110x/gfx115x: the other fragment layout) code objects
 bool sel_gfx12_device() {
-    static int ok[64] = {};   // per device: 0 unknown, 1 yes, 2 no
+    static thread_local int ok[64] = {};   // per thread and device: 0 unknown, 1 yes, 2 no
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return false; }
     if (ok[dev] == 0) {
@@ -463,7 +463,7 @@ bool sel_gfx12_device() {
 
 // RDNA2 (gfx1030-gfx1036): the FP32 tiled scorer's tiling measured there
 bool sel_gfx103_device() {
-    static int ok[64] = {};   // per device: 0 unknown, 1 yes, 2 no
+    static thread_local int ok[64] = {};   // per thread and device: 0 unknown, 1 yes, 2 no
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return false; }
     if (ok[dev] == 0) {
