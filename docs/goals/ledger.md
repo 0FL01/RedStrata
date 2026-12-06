@@ -647,6 +647,18 @@ update an entry when comparable evidence changes it, retaining the old condition
   registration could shorten restores if suspensions are seen without swap.
 - **Evidence:** [incident section](H-qwen4-decode-roofline/README.md#production-incident-verify-timeout-while-the-expert-arena-was-swapped-2026-12-06).
 
+### H-qwen4-phoenix-role-reclaim — no equivalent timeout observed with mapped GGUF roles
+
+- **Verdict:** partial; no Phoenix deployment change. The RDNA2 anonymous-arena swap result does not transfer directly.
+- **Conditions:** Radeon 780M gfx1103, Linux 7.3.6-300.fc45, ROCm 10.2, 14,800 MiB registered file-backed GGUF roles,
+  native W2 Q4_0, 32,768 prompt IDs and 4,000 decode IDs, 64K test capacity; no load and one paired 128 MiB load.
+- **Result:** **TRACE/E2E** all IDs and W2 counts identical, 0 decode KFD evictions/retries and 0 worker VmSwap in
+  all three runs. Decode 37.90 / 37.86 / 37.73 tok/s (idle / stock / no-swap, one sample each). The higher ramp stopped
+  at the memory watchdog, not the verifier; it does not qualify deep reclaim.
+- **Revisit:** if the symptom occurs on Phoenix, correlate live KFD events with memory/placement telemetry before
+  changing the service. `MemorySwapMax=0` cannot prevent reclaim of file-backed GGUF pages.
+- **Evidence:** [Phoenix KFD comparison](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#phoenix-kfd-queue-eviction-under-host-memory-load).
+
 ### H-donor-h2-dpp — exact leaf speed is insufficient without engine gain
 
 - **Verdict:** rejected.
