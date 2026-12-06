@@ -664,7 +664,8 @@ run it; the report below is from a community machine: an RX 6900 XT 16 GB (gfx10
   (`ple_parity` needs a Q2_0 PLE file that is not on that machine, `expert_multi_test` refuses the CPU without AVX-512,
   `platform_memory_test` cannot `mlock` at the shell's default `ulimit -l`).
 - **The verifier's hyper-connection read as one persistent kernel:** `STRATA_HC_PERSIST=1` (opt-in, HIP, 32-lane
-  waves) runs the read of 1-8 tokens as one kernel of 80 blocks with two grid barriers instead of three launches; a
+  waves) requires the inherited BF16 rank-320 geometry; built-in `q4_lite` has rank 256 and omits this kernel.
+  It runs the read of 1-8 tokens as one kernel of 80 blocks with two grid barriers instead of three launches; a
   start-up run per token count with a barrier timeout decides where it is resident, and one `strata hc:` line per card
   says so. On 2x RX 6900 XT (ROCm 10.0, layer split): the read 1.35-2.10x, ms per verify window -4.2 % / -2.8 % at
   4K / 32K (6 rounds), not bit-identical (as close to a double-accumulation reference as the default read):

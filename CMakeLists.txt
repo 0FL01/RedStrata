@@ -227,6 +227,13 @@ elseif(STRATA_ENABLE_HIP)
   set(_strata_gpu_include_directories ${STRATA_HIP_COMPAT_INCLUDE_DIR})
 endif()
 
+# The built-in Qwen4 geometry has rank 256; the inherited BF16 persistent read needs rank 320.
+if(STRATA_ENABLE_HIP AND STRATA_GEOMETRY STREQUAL "q4_lite" AND STRATA_GEOMETRY_FILE STREQUAL "")
+  set(_strata_no_hc_persist ON)
+  set_property(SOURCE src/kernels/cuda/fused_gr.cu src/core/verify.cpp
+               APPEND PROPERTY COMPILE_DEFINITIONS STRATA_NO_HC_PERSIST=1)
+endif()
+
 # Warnings live on an INTERFACE target the project's own code links, NOT in add_compile_options: applied
 # globally they would also hit FetchContent'd Catch2, whose -W4 warnings are not this project's to fix and
 # whose /WX failures would be indistinguishable from our own.
@@ -1135,13 +1142,15 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
   target_include_directories(gr_multi_parity PRIVATE ${_strata_gpu_include_directories})
   target_link_libraries(gr_multi_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
   add_test(NAME gr_multi_parity COMMAND gr_multi_parity)
-  # STRATA_HC_PERSIST=1: the persistent hyper-connection read against the default multi read (bounded, two runs bitwise),
-  # and with the variable unset it never runs (a skip where the card cannot hold its 80 blocks, and on CUDA)
-  add_executable(hc_persist_parity src/kernels/hc_persist_parity.cpp)
-  target_include_directories(hc_persist_parity PRIVATE ${_strata_gpu_include_directories})
-  target_link_libraries(hc_persist_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-  add_test(NAME hc_persist_parity COMMAND hc_persist_parity)
-  add_test(NAME hc_persist_default_off COMMAND hc_persist_parity --off)
+  if(NOT _strata_no_hc_persist)
+    # Flash-Next fixture: compare the persistent read to the default (bounded, two runs bitwise), and check default-off.
+    # The enabled test skips where the card cannot hold the resident grid, and on CUDA.
+    add_executable(hc_persist_parity src/kernels/hc_persist_parity.cpp)
+    target_include_directories(hc_persist_parity PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(hc_persist_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    add_test(NAME hc_persist_parity COMMAND hc_persist_parity)
+    add_test(NAME hc_persist_default_off COMMAND hc_persist_parity --off)
+  endif()
   if(STRATA_HIP_GFX906)
     # the S6 router (STRATA_HIP_ROUTER_FAST=1 on gfx906) against the portable kernel, bitwise, on wave64
     add_executable(hip_router_fast tests/hip/router_fast.cpp)

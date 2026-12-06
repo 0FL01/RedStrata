@@ -2631,7 +2631,7 @@ void hc_q8_to_bf16(const void* codes, const float* scales, uint16_t* out, long l
 // barrier; (C) the up projection read straight from VRAM, a thread pair per row, the epilogue as gr_up_kernel.
 // ANOTHER SUMMATION ORDER than the default read (not bitwise; the init check bounds the difference).  Only the verifier's hyper-connection reads use it: they run on one stream per card (both pipeline
 // verifiers share it), so two of these kernels never wait on each other; the drafter's reads keep the default kernels.
-#if defined(__HIPCC__)
+#if defined(__HIPCC__) && !defined(STRATA_NO_HC_PERSIST)
 namespace {
 namespace hcp {
 // Measured on gfx1030 (bench/results/2026-10-12-hc-persist-gfx1030): the gain over the three-kernel read is (1) the down
@@ -3066,6 +3066,9 @@ bool fused_gr_read_persist(const FusedGrArgs* a, int n_tok, void* stream) {
     return true;
 }
 #else
+#if defined(STRATA_NO_HC_PERSIST)
+static_assert(LR != 320, "only omit the persistent read for a geometry that already refused it");
+#endif
 void fused_gr_persist_init() {}
 bool fused_gr_read_persist(const FusedGrArgs*, int, void*) { return false; }
 #endif
