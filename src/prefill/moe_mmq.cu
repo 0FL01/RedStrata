@@ -214,13 +214,15 @@ __global__ void quantize_mmq_q8_1_f16_kernel(
         }
     }
 
-    const float d_inv = amax > 0.0f ? (127.0f / amax) : 0.0f;
+    // Keep an all-zero group defined, but propagate an all-NaN maximum into its scale,
+    // as the FP32-input quantizer does. A positive-maximum test replaces that NaN with zero.
+    const float d_inv = amax == 0.0f ? 0.0f : (127.0f / amax);
     char4 q;
     q.x = (int8_t) roundf(xi.x * d_inv);
     q.y = (int8_t) roundf(xi.y * d_inv);
     q.z = (int8_t) roundf(xi.z * d_inv);
     q.w = (int8_t) roundf(xi.w * d_inv);
-    const float d = amax > 0.0f ? (1.0f / d_inv) : 0.0f;
+    const float d = amax == 0.0f ? 0.0f : (1.0f / d_inv);
 
     const int64_t ib = k_block * ne1 + blockIdx.x;
     char4* yqs4 = (char4*) y[ib].qs;
