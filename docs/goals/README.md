@@ -5,6 +5,10 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
+## Phoenix Qwen4 numerical stabilization — active
+
+[32K holdout replay, layer probes and deployment gates](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md).
+
 ## LoopCD goal — stopped 2026-12-05
 
 **Inkling-2-Mini: Native Adaptive LoopCD Architecture on RDNA2** — [report](2026-11-29-native-adaptive-loopcd.md).

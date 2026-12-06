@@ -47,3 +47,18 @@ An isolated single-rounding ELF is built; neither the weight count nor a token a
 - With two resident Q4 cells, scores 0.375 and 0, and both V coordinates 1, the FP32 weighted mean is 1. WMMA keeps FP32 exponentials in the denominator but rounds the smaller numerator weight from 0.687289… to 0.6875: result about 1.000125. The `-1032` nibble bias itself is correct. Compare `m.attn` before inverse FWHT on **identical** selected cells; checking only attention output after a different QSA selection does not isolate this term.
 - QSA WMMA keeps six of nine BF16 split products. With one nonzero coordinate `x=1+2^-8+2^-16`, `x*x` differs from the six-term score by one FP32 ULP. At a weighted cutoff this can change the cell IDs. This is a constructed witness, not evidence that these English/code holds hit such a tie.
 - Dense-MMQ allocation admission and nonfinite semantics are separate from finite quantization. The 4096-row direct scratch can fail where 1024 rows fit; no proof of such a failure in these runs. `STRATA_HIP_PROMPT_F16` combined with `STRATA_WMMA_GEMM` can feed half bits to a BF16 consumer; the measured deployments did **not** set the former. `STRATA_DENSE_WMMA` and `STRATA_DENSE_MMQ_NO_Q8` are already absent. No deletion credited here.
+
+## First localized layer-0 discrepancy
+
+`cap-{base,fast}-cap`, first chunk of the same 32,680-ID prompt, first 64 rows. A separate observer ELF copied the production outputs on their producing stream. No observer was added to the production source. At the attention half of layer 0, R (524,288 floats), normalized `xn16` (524,288 halves), down `lo` (16,384 floats) and inject (256 floats) matched bitwise. Both arms call the same `gr_silu_f16` on `lo`. The first measured different output was `m.gated`: **524,284 / 524,288** unequal floats, max absolute 0.6758285, relative L2 0.006009. The FP16 mix then differed at 96,341 / 131,072 entries (relative L2 0.01452). GDN and MoE have not yet executed at the `m.gated` boundary.
+
+This projection is the original `blk.0.hc_attn_up.weight`, Q6_K, K=256, N=8192. Padded `Gemm::native` tries FP16 dequant + WMMA **before** `native_mmq`. Without that path the same projection is dense MMQ with Q8 activations. `hc_up_oracle.py` independently decodes the GGUF using gguf-py and reconstructs FP16 SiLU(`lo`/4) from the capture. Comparing relative L2 to each device output:
+
+| CPU product | base GPU | fast GPU |
+|---|---:|---:|
+| FP16 activation × weight rounded to FP16 | 0.0060091 | 0.000000717 |
+| group-of-32 Q8 activation × decoded Q6_K | 0.000000201 | 0.0060018 |
+
+Thus the discrepancy at this boundary is primarily an **operand contract change**, not noise from FP32 addition, nor evidence of a wrong GGUF offset. This comparison is not bit-exact and does not by itself explain any particular late top-1 flip. The next controlled arm routes only this HC-up geometry to MMQ while leaving the other fast paths on.
+
+With matched `STRATA_LOGPOS` instrumentation, `fast-log` reproduced every `fast1` holdout ID and sampled residual byte. Same reference token and position in all 160 scored suffix rows (includes repeated prompt text, **not** 160 independent holdouts): mean NLL base 4.92712, fast 4.92227, single-rounding MoE 4.91717 nats; observed target-ID hits 52, 53, 54. PP 283.82, 557.67, 551.98 tok/s respectively. These small NLL differences do not qualify a change.
