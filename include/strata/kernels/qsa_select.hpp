@@ -52,7 +52,7 @@ bool qsa_block_scores_slots(const float* const* pooled, const float* const* dead
 bool qsa_block_scores_rows(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                            int64_t max_blocks, const QsaShapes& s, float* scores, void* stream);
 
-/// Whether this device/build uses the exact-order Phoenix prefill scorer policy, before shape or diagnostic overrides.
+/// Whether this device/build supports exact-order Phoenix prefill QSA, before shape or diagnostic overrides.
 /// If supplied, device_known is false only when a qualified build could not identify the device.
 bool qsa_prefill_phoenix_exact_policy(int device, bool* device_known = nullptr);
 

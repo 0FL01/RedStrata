@@ -1,5 +1,8 @@
 // src/kernels/cuda/qsa_decode_attn.cu - see include/strata/kernels/qsa_decode_attn.hpp.
 #include "strata/kernels/qsa_decode_attn.hpp"
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+#include "strata/kernels/qsa_select.hpp"
+#endif
 #include "strata/core/sm75_series.hpp"
 #include "strata/core/geometry.hpp"
 #include "strata/kernels/kv_q8.hpp"
@@ -157,10 +160,48 @@ __device__ __forceinline__ int reduce12_head_of_lane(int lane) {
     return ((lane >> 4) & 1) * 8 + ((lane >> 3) & 1) * 4 + ((lane >> 2) & 1) * 2 + ((lane >> 1) & 1);
 }
 
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+template <bool DPP> __device__ __forceinline__ float warp_sum_x(float v);
+
+// The qualified gfx1103 Q4_0 score path picks the high/low nibble by lane. The block is only 2-byte aligned.
+__device__ __forceinline__ void q4_exact_load8(const QsaAttnPools& pools, long long row, int d0, float* out) {
+    constexpr int row_bytes = (HD / QK4_0) * sizeof(block_q4_0);
+    const auto* blk = reinterpret_cast<const block_q4_0*>(pools.k_q4 + row * row_bytes) + d0 / QK4_0;
+    // Keep the stock half-to-FP32 conversion and FP32 products, including half subnormals.
+    // The qualified optimizer otherwise folds the conversion into eight mixed-precision FMAs.
+    float d;
+    const uint32_t half_bits = blk->d;
+    asm("v_cvt_f32_f16 %0, %1" : "=v"(d) : "v"(half_bits));
+    uint32_t packed[2];
+    __builtin_memcpy(packed, blk->qs + (d0 & 8), sizeof(packed));
+    const int shift = (d0 & 16) >> 2;
+#pragma unroll
+    for (int w = 0; w < 2; ++w) {
+        const uint32_t nibbles = (packed[w] >> shift) & 0x0f0f0f0fu;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const float code = (float) ((nibbles >> (8 * j)) & 255u) - 8.f;
+            out[4 * w + j] = __fmul_rn(code, d);
+        }
+    }
+}
+
+__device__ __forceinline__ float q4_exact_dot(const float (&k)[8], float4 qa, float4 qb) {
+    // The qualified LLVM 24 stock chunk rounds product 1 first on all eight heads.
+    float sum = __fmaf_rn(k[0], qa.x, __fmul_rn(k[1], qa.y));
+    sum = __fmaf_rn(k[2], qa.z, sum);
+    sum = __fmaf_rn(k[3], qa.w, sum);
+    sum = __fmaf_rn(k[4], qb.x, sum);
+    sum = __fmaf_rn(k[5], qb.y, sum);
+    sum = __fmaf_rn(k[6], qb.z, sum);
+    return __fmaf_rn(k[7], qb.w, sum);
+}
+#endif
+
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
 // the default kernel's signature, or the function-pointer types the pre-sm_75 / HIP selections build, changing)
-template <int KV_MODE, bool LANE_CELL, bool QUERY_SWIZZLE, bool REDUCE12>
+template <int KV_MODE, bool LANE_CELL, bool QUERY_SWIZZLE, bool REDUCE12, bool Q4_EXACT = false>
 __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, QsaAttnPools p,
                                                 const int32_t* __restrict__ ids, const int32_t* __restrict__ step,
                                                 int n_kv_heads, int page_size, float scale,
@@ -191,6 +232,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     // float4 halves of lanes whose bit 2 is set, retaining 16-byte alignment and the 12 KB tile.
     // The scoring reads undo this permutation; FP operands and operation order are unchanged.
     static_assert(!QUERY_SWIZZLE || !LANE_CELL, "query swizzle is for warp scoring only");
+    static_assert(!Q4_EXACT || (KV_MODE == 2 && G == 8 && !LANE_CELL && !QUERY_SWIZZLE && !REDUCE12));
     for (int i = t; i < G * HD; i += THREADS) {
         const int d = i % HD;
         const int sd = QUERY_SWIZZLE ? (d ^ ((d >> 3) & 4)) : d;
@@ -269,15 +311,26 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         if ((lane & 1) == 0 && head < G) sp[head][c] = score * scale;
         } else {
         float k8[8];
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+        if constexpr (Q4_EXACT) q4_exact_load8(p, srow[c], lane * 8, k8);
+        else
+#endif
         load8<KV_MODE>(p, false, srow[c], lane * 8, k8);
 #pragma unroll
         for (int h = 0; h < G; ++h) {
             const int qflip = QUERY_SWIZZLE ? (lane & 4) : 0;
             const float4 qa = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + qflip]);
             const float4 qb = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + (qflip ^ 4)]);
-            float s = k8[0] * qa.x + k8[1] * qa.y + k8[2] * qa.z + k8[3] * qa.w +
-                      k8[4] * qb.x + k8[5] * qb.y + k8[6] * qb.z + k8[7] * qb.w;
-            s = warp_sum(s);
+            float s;
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+            if constexpr (Q4_EXACT) s = warp_sum_x<true>(q4_exact_dot(k8, qa, qb));
+            else
+#endif
+            {
+                s = k8[0] * qa.x + k8[1] * qa.y + k8[2] * qa.z + k8[3] * qa.w +
+                    k8[4] * qb.x + k8[5] * qb.y + k8[6] * qb.z + k8[7] * qb.w;
+                s = warp_sum(s);
+            }
             if (lane == 0) sp[h][c] = s * scale;
         }
         }
@@ -723,6 +776,18 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* 
 }
 #endif  // STRATA_ATTN_PRE75_BUILT
 
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+__global__ void __launch_bounds__(THREADS) attn_chunk_q4_exact(const float* __restrict__ q, QsaAttnPools p,
+                                                             const int32_t* __restrict__ ids,
+                                                             const int32_t* __restrict__ steps, int n_kv_heads,
+                                                             int page_size, float scale, float* __restrict__ part_acc,
+                                                             float* __restrict__ part_m, float* __restrict__ part_l,
+                                                             int n_chunks, int cap, long long stride) {
+    attn_chunk_body<2, false, false, false, true>(q, p, ids, steps, n_kv_heads, page_size, scale,
+                                                 part_acc, part_m, part_l, n_chunks, cap, stride);
+}
+#endif
+
 __global__ void __launch_bounds__(HD) attn_merge_kernel(const float* __restrict__ part_acc,
                                                         const float* __restrict__ part_m,
                                                         const float* __restrict__ part_l, int n_chunks,
@@ -957,11 +1022,18 @@ void launch_merge(int v2, const float* part_acc, const float* part_m, const floa
         attn_merge_kernel<<<dim3(n_head, n_q), HD, 0, st>>>(part_acc, part_m, part_l, n_chunks, attn, stride);
 }
 
+#if defined(STRATA_WMMA_GFX11) && defined(__HIPCC__)
+bool q4_wmma_requested() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_ATTN_Q4_WMMA"); return v && v[0] == '1'; }();
+    return on;
+}
+#endif
+
 // qsa_decode_attn_batch's chunk pass: `n_q` queries' partials into `scratch` (one stride each).  `kernel` < 0 is the
 // environment's choice (lane cell, gfx906 swizzle, STRATA_ATTN_DAILY / PR #540); 0 is attn_chunk_kernel and 1 PR #540's
 // kernel where it is built (the parity harness: never the environment).
 void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                         int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, cudaStream_t st, int kernel) {
+                         int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, cudaStream_t st, int kernel, bool prefill = false) {
     const int kv_mode = pools.k_q4 != nullptr ? 2 : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3
                         : (pools.k_q != nullptr ? 1 : 0));
     const int n_chunks = (int) ((cap + CHUNK - 1) / CHUNK);
@@ -977,6 +1049,24 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
 #endif
     // S25: STRATA_ATTN_LANECELL=1 - the score phase one cell per thread (bit-identical scores, no shuffle reductions)
     const bool lane_cell = kernel < 0 && lane_cell_attn();
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+    // The Phoenix leaf and prompt checks covered the integrated wave32 GPU, both packed Q4_0 pools,
+    // and q4_lite's 32-query batches (including tails) and standard 2051-cell selection.
+    const auto shape = qsa_real_shapes();
+    if (prefill && kernel < 0 && !pre && !lane_cell && !q4_wmma_requested() && kv_mode == 2 && pools.v_q4 &&
+        n_q <= 32 && s.n_head_kv == shape.n_head_kv && s.page_size == shape.page_size &&
+        cap == qsa_selection_width(kTopkMaxCells, shape)) {
+        int device = -1;
+        if (cudaGetDevice(&device) != cudaSuccess) (void) cudaGetLastError();
+        else if (qsa_prefill_phoenix_exact_policy(device)) {
+            attn_chunk_q4_exact<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
+                (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+            return;
+        }
+    }
+#else
+    (void) prefill;
+#endif
 #if defined(STRATA_HIP_GFX906)
     static const bool query_swizzle = [] {
         const char* v = std::getenv("STRATA_GFX906_ATTN_QUERY_SWIZZLE"); return v && v[0] == '1';
@@ -1360,11 +1450,7 @@ __global__ void __launch_bounds__(128) attn_prefill_q4_wmma_kernel(
 bool try_qsa_prefill_q4_wmma(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                              int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream) {
 #if defined(STRATA_WMMA_GFX11) && defined(__HIPCC__)
-    static const bool q4_wmma = [] {
-        const char* v = std::getenv("STRATA_ATTN_Q4_WMMA");
-        return v && v[0] == '1';
-    }();
-    if (!q4_wmma || n_q < 16 || n_q > 65535 || cap <= 0 || !q || !ids || !steps || !attn ||
+    if (!q4_wmma_requested() || n_q < 16 || n_q > 65535 || cap <= 0 || !q || !ids || !steps || !attn ||
         !pools.page_table || !pools.k_q4 || !pools.v_q4 ||
         s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv) {
         return false;
@@ -1397,8 +1483,9 @@ bool try_qsa_prefill_q4_wmma(const float* q, const QsaAttnPools& pools, const in
 #endif
 }
 
-void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
+static void run_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
+                           bool prefill) {
     if (n_q <= 0) return;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
         !pools.page_table || n_q > 65535) {
@@ -1406,13 +1493,23 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
         std::exit(1);
     }
     cudaStream_t st = (cudaStream_t) stream;
-    launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, -1);
+    launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, -1, prefill);
     launch_merge_batch(steps, cap, s, scratch, attn, n_q, attn_merge_v2(), st);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "qsa_decode_attn_batch: %s\n", cudaGetErrorString(e));
         std::exit(1);
     }
+}
+
+void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
+    run_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, false);
+}
+
+void qsa_prefill_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
+    run_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, true);
 }
 
 bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const int32_t* ids, const int32_t* steps,

@@ -112,8 +112,8 @@ endif()
 if(CMAKE_HIP_ARCHITECTURES MATCHES "gfx11")
   target_compile_definitions(strata_hip_runtime INTERFACE STRATA_WMMA_GFX11=1)
 endif()
-# The unmodified warp scorer's first FP32 multiply depends on contraction/codegen. The grouped scorer reproduces
-# the gfx1103 ROCm 10.2 Release object we qualified. A different compiler or custom HIP math flags keep prior dispatch.
+# The reference QSA score and attention dot products depend on FP32 contraction. The exact-order kernels
+# match the qualified gfx1103 ROCm 10.2 Release objects. Other compiler/math settings keep prior dispatch.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103"
     AND STRATA_GEOMETRY STREQUAL "q4_lite" AND NOT STRATA_GEOMETRY_FILE
     AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_CONFIGURATION_TYPES
@@ -126,10 +126,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103
                     RESULT_VARIABLE _strata_qsa_compiler_status TIMEOUT 5)
     if(_strata_qsa_compiler_status STREQUAL "0" AND _strata_qsa_compiler MATCHES
         "AMD clang version 24\\.0\\.0git \\(https://github\\.com/ROCm/llvm-project\\.git bdc35841c97ff51400273b91d7bc05c96e19c2d9\\)")
-      set_property(SOURCE src/kernels/cuda/qsa_select.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_QSA_EXACT=1)
+      set_property(SOURCE src/kernels/cuda/qsa_select.cu src/kernels/cuda/qsa_decode_attn.cu src/prefill/prefill.cpp
+                   APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_QSA_EXACT=1)
       # The standalone RMS norm has a compiler-specific contraction order on this target.
       set_property(SOURCE src/prefill/kernels.cu src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_HC_ORDERED_RMS=1)
-      message(STATUS "Strata: exact-order Phoenix QSA prefill scorer enabled (qualified LLVM 24 Release build)")
+      message(STATUS "Strata: exact-order Phoenix QSA prefill scorer and Q4_0 attention enabled (qualified LLVM 24 Release build)")
     endif()
   endif()
 endif()

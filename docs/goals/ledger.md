@@ -172,6 +172,13 @@ update an entry when comparable evidence changes it, retaining the old condition
   with rescore, 125.85 s with exact-order FP32 and 146.03 s with warp. Do not infer bit parity from matching
   selected IDs on a microbenchmark or from source-level reduction order across compilers. [Evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md).
 
+- **Phoenix exact Q4 attention (accepted, E2E):** packed K byte loads and register exchanges preserve the qualified
+  LLVM 24 SIMT FP32 order, including the first rounded product. Five leaf cases have zero differing scratch and output
+  words. Same merge-v1 on both arms: 32,680-ID median PP **94.716 → 88.015 s** on gfx1103 (7.08% less time).
+  On two tapes through 65,280 IDs, all 768 free IDs, layer-end samples, target rows and full session files match;
+  cold cross-restore works both ways. Normal exact prefill only; no approximate WMMA, TG or merge policy change.
+  [Evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#exact-order-q4-prefill-attention).
+
 
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)

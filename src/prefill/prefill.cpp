@@ -3495,18 +3495,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     pt.mark(kPfQsaAttn, cs);
                     // perf-review D-1: the whole chunk on tensor cores, one block per (query, KV head), FP32-level
                     // accuracy but not bitwise (qsa_prompt_attn.hpp). Q4_0 KV, or STRATA_PROMPT_ATTN_OLD=1: the
-                    // decode kernel, 32 queries at a time (K8V4 runs the tensor kernel's mode 3: INT8 K,
+                    // chunked attention, 32 queries at a time (K8V4 runs the tensor kernel's mode 3: INT8 K,
                     // V dequantized from its q4_0 blocks to fp16 at gather)
                     static const bool old_attn = std::getenv("STRATA_PROMPT_ATTN_OLD") != nullptr;
                     if (old_attn || !strata::kernels::qsa_prompt_attn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
                                                                             m.attn, T, m.cs)) {
                         if (!strata::kernels::try_qsa_prefill_q4_wmma(m.q, pools, m.sel_ids, m.steps_dev, m.cap,
                                                                       s, m.attn, T, m.cs)) {
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+                            const auto chunked_attn = old_attn ? strata::kernels::qsa_decode_attn_batch
+                                                              : strata::kernels::qsa_prefill_attn_batch;
+#else
+                            constexpr auto chunked_attn = strata::kernels::qsa_decode_attn_batch;
+#endif
                             for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
                                 const int64_t nb = std::min(m.attn_batch, T - t0);
-                                strata::kernels::qsa_decode_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
-                                                                       m.steps_dev + t0 * strata::kernels::kStepCount, m.cap,
-                                                                       s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
+                                chunked_attn(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+                                             m.steps_dev + t0 * strata::kernels::kStepCount, m.cap,
+                                             s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
                             }
                         }
                     }
