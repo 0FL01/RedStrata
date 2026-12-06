@@ -25,6 +25,7 @@
 namespace strata::core { class PeerExperts; }
 namespace strata::kernels::cpu { class ExpertPool; }
 
+namespace strata::kernels { struct NativeExpertRoles; }
 namespace strata::prefill {
 
 struct PrefillStats {
@@ -43,6 +44,7 @@ struct PrefillStats {
 
 }  // namespace strata::prefill
 namespace strata::core { class MtpDrafter; class NativeNextn; }
+namespace strata::kernels { struct NativeExpertRoles; }
 namespace strata::prefill {
 
 class Prefill {
@@ -238,6 +240,8 @@ public:
     /// thread runs meanwhile (no batch slots); on a layer split every stage may have it - one stage at a time takes it
     /// for a chunk. Set before `init`.
     void set_cpu_pool(kernels::cpu::ExpertPool* pool);
+    /// Direct mapped GGUF expert role pointers owned by FileExpertSource (UMA-native prefill, STRATA_UMA_MOE_WMMA=1).
+    void set_gguf_gpu_roles(const kernels::NativeExpertRoles* roles);
     /// With STRATA_PREFILL_CPU_SHARE set and `applies` (a pool will be set): the chunks staged after their routing - the
     /// only ones the share applies to - go up to STRATA_PREFILL_CPU_SHARE_MAX tokens (default 3072) instead of 1024.
     /// Before any `bytes_needed` (the ring and the small-chunk buffers follow the limit); `init` also sets it.
@@ -249,6 +253,7 @@ private:
     static uint64_t bytes_needed_impl(const core::ModelGeometry& g, const core::SessionState& ss, int64_t chunk,
                                       bool owned_pages, bool src);
     kernels::cpu::ExpertPool* cpu_pool_ = nullptr;   ///< set_cpu_pool
+    const kernels::NativeExpertRoles* gguf_gpu_roles_ = nullptr; ///< set_gguf_gpu_roles
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
     bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);

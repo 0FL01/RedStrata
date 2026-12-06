@@ -7943,12 +7943,20 @@ int main(int argc, char** argv) {
     // Both entry points reserve the ordinary verifier arena before attempting registration. `src` outlives the
     // verifier and its graph executables. SAVE, RESTORE and request boundaries retain successful registrations.
     bool gguf_validation_failed = false;
-    auto enable_gguf_gpu_roles = [&](strata::core::Verifier& ver) -> bool {
+    bool gguf_roles_validated = false;
+    const strata::kernels::NativeExpertRoles* cached_gguf_roles = nullptr;
+    auto prepare_gguf_gpu_roles = [&](bool* validate_out = nullptr) -> const strata::kernels::NativeExpertRoles* {
+        if (validate_out) *validate_out = false;
         const char* budget = std::getenv("STRATA_QWEN4_GGUF_GPU_MIB");
-        if (!budget || !*budget || std::strcmp(budget, "0") == 0) return false;
-        auto fallback = [](const char* why) {
+        if (!budget || !*budget || std::strcmp(budget, "0") == 0) return nullptr;
+        if (gguf_validation_failed) return nullptr;
+        const char* validation = std::getenv("STRATA_QWEN4_GGUF_GPU_VALIDATE");
+        const bool validate = validation && std::strcmp(validation, "1") == 0;
+        if (validate_out) *validate_out = validate;
+        if (cached_gguf_roles != nullptr && (!validate || gguf_roles_validated)) return cached_gguf_roles;
+        auto fallback = [](const char* why) -> const strata::kernels::NativeExpertRoles* {
             std::fprintf(stderr, "strata: direct GGUF role fallback to CPU/VRAM: %s\n", why);
-            return false;
+            return nullptr;
         };
 #if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
         char* end = nullptr;
@@ -7994,24 +8002,42 @@ int main(int argc, char** argv) {
         std::string why;
         const auto* roles = src.register_gpu_roles(o.native_shards, (size_t) mib << 20, why);
         if (!roles) return fallback(why.c_str());
-        const char* validation = std::getenv("STRATA_QWEN4_GGUF_GPU_VALIDATE");
-        const bool validate = validation && std::strcmp(validation, "1") == 0;
-        if (validate && !src.validate_gpu_roles(o.native_shards, why)) {
-            src.unregister_gpu_roles();
-            std::fprintf(stderr, "strata: direct GGUF startup oracle failed: %s\n", why.c_str());
-            gguf_validation_failed = true;
-            return false;   // never continue a validation run with an unverified table
+        if (validate && !gguf_roles_validated) {
+            if (!src.validate_gpu_roles(o.native_shards, why)) {
+                src.unregister_gpu_roles();
+                cached_gguf_roles = nullptr;
+                std::fprintf(stderr, "strata: direct GGUF startup oracle failed: %s\n", why.c_str());
+                gguf_validation_failed = true;
+                return nullptr;   // never continue a validation run with an unverified table
+            }
+            gguf_roles_validated = true;
         }
+        cached_gguf_roles = roles;
+        return roles;
+#else
+        return fallback("requires a Linux HIP build with native NextN");
+#endif
+    };
+    auto enable_gguf_gpu_roles = [&](strata::core::Verifier& ver, strata::prefill::Prefill* pf = nullptr) -> bool {
+        bool validate = false;
+        const auto* roles = prepare_gguf_gpu_roles(&validate);
+        if (!roles) return false;
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+        std::string why;
         if (!ver.enable_gguf_gpu_roles(roles, validate, why)) {
+            if (pf) pf->set_gguf_gpu_roles(nullptr);
             src.unregister_gpu_roles();   // all aliases must be released before the ordinary graph is used
-            return fallback(why.c_str());
+            cached_gguf_roles = nullptr;
+            gguf_roles_validated = false;
+            std::fprintf(stderr, "strata: direct GGUF role fallback to CPU/VRAM: %s\n", why.c_str());
+            return false;
         }
         std::fprintf(stderr, "strata: direct GGUF role selection: all experts on all 40 verifier layers%s\n",
                      validate ? " (packed GPU validation)" : "");
         return true;
 #else
-        (void) ver;
-        return fallback("requires a Linux HIP build with native NextN");
+        (void) ver; (void) pf;
+        return false;
 #endif
     };
     if (o.serve) {
@@ -8393,6 +8419,13 @@ int main(int argc, char** argv) {
             }
             if (multi_gpu) sp.set_stage(0, split_at[0], &stages[0]->sp);
             if (share_pool) sp.set_cpu_pool(&pool);
+            if (!multi_gpu) {
+                const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
+                if (uma_pf && uma_pf[0] == '1') {
+                    if (const auto* roles = prepare_gguf_gpu_roles()) sp.set_gguf_gpu_roles(roles);
+                    if (gguf_validation_failed) return 1;
+                }
+            }
             if (!sp.init(wt, g, ss, prefill_src, &xcache, host_res.data(), o.prefill_chunk, main_cs, err, borrow, borrow_bytes,
                          o.prefill_head_alias))
                 return err.find("do not fit") != std::string::npos ? 2 : 1;
@@ -8766,7 +8799,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }
-        const bool gguf_gpu_roles = enable_gguf_gpu_roles(ver);
+        const bool gguf_gpu_roles = enable_gguf_gpu_roles(ver, &sp);
         // Static placement is an admission condition. Include its initial expert-to-slot map in the
         // disk identity because images use the ordinary mixed graph and CPU/GPU quantize differently.
         const uint64_t gguf_image_placement = gguf_gpu_roles ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
@@ -12111,6 +12144,10 @@ int main(int argc, char** argv) {
             // Choose before any prompt short-read or decode window. A text request may follow an image or a
             // cancelled request; neither the active graph nor the eligibility is inherited from the last GEN.
             ver.set_gguf_gpu_roles(!image_request);
+            if (!multi_gpu) {
+                const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
+                sp.set_gguf_gpu_roles((!image_request && uma_pf && uma_pf[0] == '1') ? cached_gguf_roles : nullptr);
+            }
             if (gguf_gpu_roles && image_request)
                 std::fprintf(stderr, "strata serve: direct GGUF role fallback to CPU/VRAM for the image request\n");
             if (o.prefill_head_alias && native_head.loaded()) {
@@ -15294,6 +15331,13 @@ int main(int argc, char** argv) {
         if (borrow == nullptr)
             std::fprintf(stderr, "strata generate: prompt path allocates its own buffers (no cache slots to borrow)\n");
         if (!multi_gpu && !o.no_pool) prefill.set_cpu_pool(&pool);
+        if (!multi_gpu) {
+            const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
+            if (uma_pf && uma_pf[0] == '1') {
+                if (const auto* roles = prepare_gguf_gpu_roles()) prefill.set_gguf_gpu_roles(roles);
+                if (gguf_validation_failed) return 1;
+            }
+        }
         if (!prefill.init(wt, g, ss, srcp, o.expert_cache > 0 ? &xcache : nullptr,
                           host_res.empty() ? nullptr : host_res.data(), o.prefill_chunk, main_cs, err, borrow,
                           borrow_bytes)) {
@@ -15651,7 +15695,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
             return 1;
         }
-        enable_gguf_gpu_roles(ver);
+        enable_gguf_gpu_roles(ver, &prefill);
         if (gguf_validation_failed) return 1;
         {   // --pcie-frac 0 without the balance model: the window graphs record no PCIe lane (STRATA_NO_PCIE_LANE=0 keeps it)
             const char* np = std::getenv("STRATA_NO_PCIE_LANE");

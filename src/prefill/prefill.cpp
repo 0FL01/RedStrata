@@ -988,6 +988,8 @@ struct Prefill::Impl {
     int32_t* ident_table = nullptr;
     cudaStream_t kv_copy = nullptr;
     cudaEvent_t kv_released = nullptr, kv_ready = nullptr;
+    fused::RoleTile* role_tiles_dev = nullptr;
+    size_t role_tiles_cap = 0;
     // layer split: the device, and the hand-off to the next stage (two pinned chunk buffers, used in turn)
     int device = -1;
     float* hand[2] = {};
@@ -1078,6 +1080,7 @@ void Prefill::release() {
     if (impl_->copy) cudaStreamDestroy(impl_->copy);
     if (impl_->kv_copy) cudaStreamDestroy(impl_->kv_copy);
     if (impl_->kv_released) cudaEventDestroy(impl_->kv_released);
+    if (impl_->role_tiles_dev) { cudaFree(impl_->role_tiles_dev); impl_->role_tiles_dev = nullptr; impl_->role_tiles_cap = 0; }
     if (impl_->kv_ready) cudaEventDestroy(impl_->kv_ready);
     if (impl_->grp_host) cudaFreeHost(impl_->grp_host);
     impl_->steps_up.release();
@@ -2240,6 +2243,7 @@ int64_t Prefill::ring_max_slots() {
 
 int64_t Prefill::ring_slots_for(int64_t chunk) { return ring_slots((size_t) chunk); }
 void Prefill::set_cpu_pool(kernels::cpu::ExpertPool* pool) { cpu_pool_ = pool; }
+void Prefill::set_gguf_gpu_roles(const kernels::NativeExpertRoles* roles) { gguf_gpu_roles_ = roles; }
 void Prefill::arm_cpu_share(bool applies, bool by_default) {
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
     if (applies && by_default && cpu_share_explicit() == -2.0 && !g_share_default) {
@@ -2265,9 +2269,9 @@ const core::WeightRef* need(const core::LayerView& v, const char* suffix, std::s
     return r;
 }
 bool native_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y, int64_t T, const std::string& name,
-                 std::string& err, int64_t ldy = 0, int64_t ldx = 0) {
+                 std::string& err, int64_t ldy = 0, int64_t ldx = 0, bool reuse_xq = false) {
     if (!w->native_data) { err = "prefill: " + name + " has no native GGUF blocks (run with --native)"; return false; }
-    gm.native(X, w->native_type, w->native_data, Y, T, w->ne1, w->ne0, ldy, 0.0f, ldx);
+    gm.native(X, w->native_type, w->native_data, Y, T, w->ne1, w->ne0, ldy, 0.0f, ldx, reuse_xq);
     return true;
 }
 bool bf16_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y, int64_t T, const std::string& name,
@@ -2842,7 +2846,23 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         // k lands in ring slot k % ring); a copy is issued once the entry `ring` before it is consumed (its slot's
         // `used` event recorded), so the copy stream never waits on an event that is not queued yet
         const strata::kernels::cpu::ExpertLayout& lay0 = strata::kernels::cpu::expert_layout();
-        const bool stream_all = m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
+        static const bool uma_moe_env = [] {
+            const char* v = std::getenv("STRATA_UMA_MOE_WMMA");
+            return v != nullptr && v[0] == '1';
+        }();
+        bool uma_all = false;
+        if (uma_moe_env && gguf_gpu_roles_ != nullptr && lay0.native && !core::peer_portable() &&
+            m.H != nullptr && m.mixed_h != nullptr && !m.fused_bufs) {
+            uma_all = true;
+            for (int64_t l = LB; l < LE; ++l) {
+                if (lay0.fmt[(size_t) l].tail_off ||
+                    !fused::role_wmma_supported(lay0.fmt[(size_t) l].gu_type, lay0.fmt[(size_t) l].d_type)) {
+                    uma_all = false;
+                    break;
+                }
+            }
+        }
+        const bool stream_all = !uma_all && m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
         // the CPU share: this chunk takes the pool if no other stage of a layer split has it now (released at the end
         // of the chunk, after the last layer's CPU thread is joined)
         struct PoolHold {
@@ -3024,7 +3044,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             cudaSetDevice(pd);
         }
         host_setup_ms += ms_since(tsetup);
-        bool normed = false;   // F-2: the previous half's write already normed R for this half (grs, xn16)
+        bool normed = false;       // F-2: the previous half's write already normed R for this half (grs, xn16)
+        bool normed_f16 = false;   // STRATA_HC_FUSE_F16: xn16 holds IEEE FP16 (f16img == 2) for native HC projections
         // #579 #613 (opt-in diagnosis, STRATA_PF_STEP_SYNC=1): the compute and copy streams are waited for after each
         // step named below, a step that took over 250 ms is logged, and a stall's report names the step it is in.
         // Slower (a sync per step); the bytes are the same.
@@ -3115,14 +3136,28 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
                 if (wd->native_data || wu->native_data || wi->native_data) {
                     // These are independently typed original quantized matrices, not a pair of BF16 weights.
-                    gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
-                    strata::kernels::f32_to_f16_bulk(m.xn, m.xn16, T * D, m.cs);
-                    if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err) ||
-                        !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err)) return false;
-                    gr_silu_f16(m.lo, m.lo16, T, m.cs);
-                    if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
-                    gr_mix(m.xn, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
+                    static const bool hc_fuse_f16 = [] {
+                        const char* v = std::getenv("STRATA_HC_FUSE_F16");
+                        return v && v[0] == '1';
+                    }();
+                    if (hc_fuse_f16 && m.grs) {
+                        if (!normed_f16) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, nullptr, 0, 2);
+                        if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err) ||
+                            !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
+                        gr_silu_f16(m.lo, m.lo16, T, m.cs);
+                        if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
+                        gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
+                    } else {
+                        gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
+                        strata::kernels::f32_to_f16_bulk(m.xn, m.xn16, T * D, m.cs);
+                        if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err) ||
+                            !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
+                        gr_silu_f16(m.lo, m.lo16, T, m.cs);
+                        if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
+                        gr_mix(m.xn, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
+                    }
                     normed = false;
+                    normed_f16 = false;
                 } else {
                 // STRATA_HC_Q8 without a bf16 copy: this path's GEMMs read bf16, so the matrices are dequantized per half
                 core::WeightRef wd_q8, wu_q8;
@@ -3136,6 +3171,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
+                normed_f16 = false;
                 bool hcd = false;
                 bool hdown = false;
                 if (wd->q8_scale == nullptr && ldx != D && !pf_hcdown()) {   // not with STRATA_HC_REQ8's int8 rows   // STRATA_HCD_EXACT: the exact-order down kernel when hipBLASLt would take 1176 / 1177
@@ -3451,13 +3487,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // V dequantized from its q4_0 blocks to fp16 at gather)
                     static const bool old_attn = std::getenv("STRATA_PROMPT_ATTN_OLD") != nullptr;
                     if (old_attn || !strata::kernels::qsa_prompt_attn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
-                                                                            m.attn, T, m.cs))
-                        for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
-                            const int64_t nb = std::min(m.attn_batch, T - t0);
-                            strata::kernels::qsa_decode_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
-                                                                   m.steps_dev + t0 * strata::kernels::kStepCount, m.cap,
-                                                                   s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
+                                                                            m.attn, T, m.cs)) {
+                        if (!strata::kernels::try_qsa_prefill_q4_wmma(m.q, pools, m.sel_ids, m.steps_dev, m.cap,
+                                                                      s, m.attn, T, m.cs)) {
+                            for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
+                                const int64_t nb = std::min(m.attn_batch, T - t0);
+                                strata::kernels::qsa_decode_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+                                                                       m.steps_dev + t0 * strata::kernels::kStepCount, m.cap,
+                                                                       s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
+                            }
                         }
+                    }
                     if (st.kv_rot || st.kv_hybrid) strata::kernels::fwht256_inplace_cuda(m.attn, T * kNHead, m.cs);
                     pt.mark(kPfQsa, cs);
                     const int64_t ld_a = pf_pad() && T >= std::max<int64_t>(pf_switch_min_t(), 64) ? ZV + ZV_PAD : 0;
@@ -4002,6 +4042,48 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         }
                         const size_t mmq_gub = use_mmq ? mmq::matrix_bytes(mmq_gt, kFF2, N) : 0;
                         const size_t mmq_db = use_mmq ? mmq::matrix_bytes(mmq_dt, N, kFF) : 0;
+                        const bool uma_role_l = uma_all && gguf_gpu_roles_ != nullptr && lay.native &&
+                                                !lay.fmt[(size_t) l].tail_off && !peer_now && !cpu_fut.valid() &&
+                                                fused::role_wmma_supported(mmq_gt, mmq_dt);
+                        if (uma_role_l) {
+                            std::vector<fused::RoleTile> rtiles;
+                            rtiles.reserve(order.size() * 3);
+                            for (int32_t e : order) {
+                                const int32_t cnt = m.cnt[(size_t) e];
+                                const int32_t off0 = m.off[(size_t) e];
+                                for (int32_t r = 0; r < cnt; r += 128) {
+                                    rtiles.push_back({e, off0 + r, std::min<int32_t>(128, cnt - r), 0});
+                                }
+                            }
+                            if (!rtiles.empty()) {
+                                if (rtiles.size() > m.role_tiles_cap) {
+                                    const size_t new_cap = std::max<size_t>(rtiles.size(), 2048);
+                                    fused::RoleTile* new_dev = nullptr;
+                                    if (cudaMalloc((void**) &new_dev, new_cap * sizeof(fused::RoleTile)) != cudaSuccess) {
+                                        err = "prefill: could not allocate role_tiles_dev";
+                                        return false;
+                                    }
+                                    if (m.role_tiles_dev) cudaFree(m.role_tiles_dev);
+                                    m.role_tiles_dev = new_dev;
+                                    m.role_tiles_cap = new_cap;
+                                }
+                                if (m.up_ring.h2d(m.role_tiles_dev, rtiles.data(), rtiles.size() * sizeof(fused::RoleTile), m.cs) != cudaSuccess) {
+                                    err = "prefill: role_tiles_dev upload failed";
+                                    return false;
+                                }
+                                fused::NativeGeom ng;
+                                ng.gu_type = mmq_gt;
+                                ng.d_type = mmq_dt;
+                                ng.gu_row = lay.fmt[(size_t) l].gu_row;
+                                ng.d_row = lay.fmt[(size_t) l].d_row;
+                                ng.up_off = lay.fmt[(size_t) l].up_off;
+                                ng.down_off = lay.fmt[(size_t) l].down_off;
+                                pt.mark(kPfGemmGU, cs);
+                                fused::experts_role_wmma_f16(gguf_gpu_roles_ + (size_t) l * (size_t) m.g->n_expert, ng,
+                                                             m.role_tiles_dev, (int) rtiles.size(), m.mixed_h, m.src_dev,
+                                                             m.H, m.Dm, N, kFF, m.cs);
+                            }
+                        } else {
                         pt.mark(kPfGather, cs);
                         if (use_mmq) {
                             // step 2b: the layer's activations as q8_1 rows in expert order, straight from `mixed`:
@@ -4638,6 +4720,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                             release_to(m.g->n_expert);
                         }
+                        }
                     }
                     pt.mark(kPfCombine, cs);
                     if (cpu_fut.valid()) {   // set_cpu_pool: the CPU's rows into Dm's tail, row_sd 1 (s_down is in them)
@@ -4691,9 +4774,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // (fused: GU and H hold the grouping tables and int8 rows, not floats)
                         // (the CPU's rows, the last rows_cpu of GU and H, are never written by the GPU: not checked)
                         const int64_t gpu_rows = T * K - rows_cpu;
-                        const int64_t bgu = fused_l ? 0 : bad(m.GU, gpu_rows * kFF2), bdm = bad(m.Dm, T * K * N),
+                        const int64_t bgu = (fused_l || uma_all) ? 0 : bad(m.GU, gpu_rows * kFF2), bdm = bad(m.Dm, T * K * N),
                                       bbo = bad(m.bo, T * N);
-                        const int64_t bh = m.H && !fused_l ? bad(m.H, gpu_rows * kFF) : -1;
+                        const int64_t bh = m.H && !fused_l && !uma_all ? bad(m.H, gpu_rows * kFF) : -1;
                         static int64_t reported = -1;
                         if ((bgu || bdm || bbo || bh > 0) && reported != stats_.chunks) {
                             reported = stats_.chunks;
@@ -4714,7 +4797,21 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const bool cv_fused = steered && cvec_fuse() && !gr_unfused() && nl < LE && !(nl == 1 && ple_on) &&
                                       strata::kernels::cvec().n_embd == N && strata::kernels::cvec().hc == HC &&
                                       strata::kernels::cvec_tables(&cv_dir, &cv_s, &cv_on);
-                const bool fuse = !gr_unfused() && nl < LE && !(half == 1 && nl == 1 && ple_on) && (!steered || cv_fused);
+                static const bool hc_fuse_f16_w = [] {
+                    const char* v = std::getenv("STRATA_HC_FUSE_F16");
+                    return v && v[0] == '1';
+                }();
+                const bool next_native = hc_fuse_f16_w && nl < LE && [&] {
+                    const core::LayerView vn(*m.wt, nl);
+                    const char* np = half == 0 ? "hc_ffn_" : "hc_attn_";
+                    auto has_nat = [&](const char* s) {
+                        const core::WeightRef* w = vn.get((std::string(np) + s).c_str());
+                        return w && w->native_data != nullptr;
+                    };
+                    return has_nat("down.weight") || has_nat("up.weight") || has_nat("inject.weight");
+                }();
+                const bool fuse_f16 = hc_fuse_f16_w && m.grs && nl < LE && !(half == 1 && nl == 1 && ple_on) && !steered && next_native;
+                const bool fuse = (!gr_unfused() || fuse_f16) && nl < LE && !(half == 1 && nl == 1 && ple_on) && (!steered || cv_fused);
                 const core::WeightRef* wnn = nullptr;
                 if (fuse) {
                     const core::LayerView vn(*m.wt, nl);
@@ -4758,10 +4855,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                           strata::kernels::cvec().mode, (const float*) wnn->data, EPS, m.grs, m.xn16,
                                           T, m.cs, m.xn16_lo, ldx, xf16);
                     normed = true;
+                    normed_f16 = false;
                 } else if (wnn) {
                     gr_write_norm_rs(m.R, m.bo, m.inj, HC, (const float*) wnn->data, EPS, m.grs, m.xn16, T, m.cs,
-                                     m.xn16_lo, ldx, xf16);
-                    normed = true;
+                                     fuse_f16 ? nullptr : m.xn16_lo, fuse_f16 ? 0 : ldx, fuse_f16 ? 2 : (xf16 ? 1 : 0));
+                    normed = !fuse_f16;
+                    normed_f16 = fuse_f16;
                 } else {
                     gr_write(m.R, m.bo, m.inj, HC, T, m.cs);
                 }

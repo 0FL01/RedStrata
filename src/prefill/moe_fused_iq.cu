@@ -21,6 +21,7 @@
 // (SwiGLU, H to int8 per 32 features; down into the per-slot rows) are moe_fused.cu's.
 #include "strata/prefill/moe_fused_iq.hpp"
 #include "strata/kernels/gfx_arch.hpp"
+#include "strata/kernels/iq_kernels.hpp"
 #include "strata/core/emulate.hpp"
 
 #if defined(__HIPCC__)
@@ -1523,6 +1524,423 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
     if (g.d_type == T_Q2_0) launch<T_Q2_0, false>(ww, g_d, b, g, tb, ha, src, nullptr, dm, s);
     else launch<T_IQ4_NL, false>(ww, g_d, b, g, tb, ha, src, nullptr, dm, s);
     ck(cudaGetLastError(), "experts_native");
+}
+
+// ============================================================================
+// Direct GGUF role-pointer FP16 WMMA MoE prefill (gfx11 HIP, STRATA_UMA_MOE_WMMA=1)
+// ============================================================================
+#if defined(__HIPCC__)
+namespace {
+typedef _Float16 rm_h16 __attribute__((ext_vector_type(16)));
+typedef float rm_f8 __attribute__((ext_vector_type(8)));
+
+__device__ __forceinline__ rm_f8 rm_wmma_f16(rm_h16 a, rm_h16 b, rm_f8 c) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || defined(__gfx1150__) || defined(__gfx1151__)
+    return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a, b, c);
+#else
+    (void) a; (void) b; (void) c;
+    __builtin_trap();
+#endif
+}
+
+template <int WT>
+__device__ __forceinline__ void rm_decode32_to_f16(
+        const uint8_t* __restrict__ wrow, int k_tile,
+        const uint8_t* __restrict__ sgrid, const uint32_t (&kv)[4], const uint4* __restrict__ ssign,
+        _Float16* __restrict__ dst) {
+    constexpr int RW = raw_words(WT);
+    constexpr int BS = block_bytes(WT);
+    const int sb = k_tile >> 8;
+    const int ib = (k_tile >> 5) & 7;
+    uint32_t raw[RW];
+    load_unit<WT>(wrow + (size_t) sb * BS, ib, raw);
+    uint32_t q[8];
+    float s0, s1;
+    convert<WT, RW>(raw, sgrid, kv, q, s0, s1, ssign);
+    uint4* dst4 = reinterpret_cast<uint4*>(dst);
+    constexpr uint32_t HALF_MAGIC = 0x64646464u;
+    if constexpr (WT == T_Q4_K) {
+        const __half2 magic = __floats2half2_rn(-1024.0f, -1024.0f);
+        const __half2 sc2 = __floats2half2_rn(s0, s0);
+        const __half2 b2 = __floats2half2_rn(s1, s1);
+#pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            const uint32_t w0 = q[2 * k], w1 = q[2 * k + 1];
+            const __half2 h0 = __hfma2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w0, HALF_MAGIC, 0x01050004u)), magic), sc2, b2);
+            const __half2 h1 = __hfma2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w0, HALF_MAGIC, 0x03070206u)), magic), sc2, b2);
+            const __half2 h2 = __hfma2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w1, HALF_MAGIC, 0x01050004u)), magic), sc2, b2);
+            const __half2 h3 = __hfma2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w1, HALF_MAGIC, 0x03070206u)), magic), sc2, b2);
+            dst4[k] = make_uint4(__builtin_bit_cast(uint32_t, h0), __builtin_bit_cast(uint32_t, h1),
+                                 __builtin_bit_cast(uint32_t, h2), __builtin_bit_cast(uint32_t, h3));
+        }
+    } else {
+        const __half2 magic = __floats2half2_rn(-1152.0f, -1152.0f);
+        const __half2 sc2 = __floats2half2_rn(s0, s0);
+#pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            const uint32_t w0 = q[2 * k] ^ 0x80808080u;
+            const uint32_t w1 = q[2 * k + 1] ^ 0x80808080u;
+            const __half2 h0 = __hmul2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w0, HALF_MAGIC, 0x01050004u)), magic), sc2);
+            const __half2 h1 = __hmul2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w0, HALF_MAGIC, 0x03070206u)), magic), sc2);
+            const __half2 h2 = __hmul2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w1, HALF_MAGIC, 0x01050004u)), magic), sc2);
+            const __half2 h3 = __hmul2(__hadd2(__builtin_bit_cast(__half2, __builtin_amdgcn_perm(w1, HALF_MAGIC, 0x03070206u)), magic), sc2);
+            dst4[k] = make_uint4(__builtin_bit_cast(uint32_t, h0), __builtin_bit_cast(uint32_t, h1),
+                                 __builtin_bit_cast(uint32_t, h2), __builtin_bit_cast(uint32_t, h3));
+        }
+    }
+}
+
+// v4 Fused Gate + Up + SiLU -> FP16 H, reading original GGUF gate/up pointers directly.
+// 32N x 64K tile: HALF the VGPRs (~112 vs ~200 -> 2x occupancy), HALF the barriers (32 vs 64 for K=2048),
+// double-buffered bank-conflict-free LDS ([32][72]), 128 routed rows/block, 32 WMMAs/wave/barrier!
+template <int WT>
+__global__ void __launch_bounds__(128) moe_role_gu_silu_wmma_kernel(
+        const strata::kernels::NativeExpertRoles* __restrict__ roles,
+        const RoleTile* __restrict__ tiles,
+        const uint16_t* __restrict__ X_f16,
+        const int32_t* __restrict__ src_dev,
+        _Float16* __restrict__ H_f16,
+        int64_t K, int64_t n_ff, size_t gu_row) {
+    constexpr int GB = grid_bytes(WT) > 0 ? grid_bytes(WT) : 16;
+    constexpr int SGN = (WT == T_IQ3_XXS || WT == T_IQ3_S) ? sign_entries(WT) : 1;
+
+    __shared__ __align__(16) uint8_t sgrid[GB];
+    __shared__ __align__(16) uint4 ssign[SGN];
+    alignas(16) __shared__ _Float16 bg_lds[2][32][72];  // 9 KiB double-buffered, padded stride 144B
+    alignas(16) __shared__ _Float16 bu_lds[2][32][72];  // 9 KiB double-buffered, padded stride 144B
+    __shared__ int32_t srow[128];
+
+    const int tid = threadIdx.x;    // 0..127
+    const int wave = tid >> 5;      // 0..3
+    const int lane = tid & 31;      // 0..31
+    const int lane_lo = lane & 15;  // 0..15
+    const int lane_hi = lane >> 4;  // 0..1
+
+    const RoleTile rt = tiles[blockIdx.y];
+    const int n_tile = blockIdx.x * 32;
+    if (n_tile >= n_ff) return;
+
+    if constexpr (grid_bytes(WT) > 0) {
+        const uint32_t* gs = (const uint32_t*) grid_src<WT>();
+        for (int i = tid; i < grid_bytes(WT) / 4; i += 128) ((uint32_t*) sgrid)[i] = gs[i];
+    }
+    if constexpr (SGN > 1) {
+        for (int i = tid; i < SGN; i += 128) ssign[i] = sign_entry(i, SGN == 128);
+    }
+    srow[tid] = (tid < rt.nrows) ? src_dev[rt.row0 + tid] : -1;
+    uint32_t kv[4] = {0, 0, 0, 0};
+    if constexpr (WT == T_IQ4_XS) {
+#pragma unroll
+        for (int k = 0; k < 16; ++k) kv[k >> 2] |= (uint32_t) (uint8_t) kvalues_iq4nl[k] << (8 * (k & 3));
+    }
+    __syncthreads();
+
+    const strata::kernels::NativeExpertRoles er = roles[rt.expert];
+    const int is_up = tid >> 6;         // 0: gate (tid 0..63), 1: up (tid 64..127)
+    const int local_t = tid & 63;       // 0..63
+    const int ur = local_t >> 1;        // 0..31 row within 32N tile
+    const int uj = local_t & 1;         // 0 or 1 (which 32-elem half of K=64)
+    const uint8_t* my_wrow = (is_up ? er.up : er.gate) + (size_t) (n_tile + ur) * gu_row;
+    const bool my_n_ok = (n_tile + ur) < n_ff;
+
+    auto load_tile = [&](int buf, int k_tile) {
+        _Float16* my_lds = is_up ? &bu_lds[buf][ur][uj * 32] : &bg_lds[buf][ur][uj * 32];
+        if (my_n_ok) {
+            rm_decode32_to_f16<WT>(my_wrow, k_tile + uj * 32, sgrid, kv, ssign, my_lds);
+        } else {
+            uint4* d4 = reinterpret_cast<uint4*>(my_lds);
+            d4[0] = d4[1] = d4[2] = d4[3] = make_uint4(0u, 0u, 0u, 0u);
+        }
+    };
+
+    load_tile(0, 0);
+    __syncthreads();
+
+    rm_f8 g0[2], g1[2], u0[2], u1[2];
+#pragma unroll
+    for (int ni = 0; ni < 2; ++ni) {
+        g0[ni] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+        g1[ni] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+        u0[ni] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+        u1[ni] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+    }
+
+    const int tok0 = srow[wave * 32 + lane_lo];
+    const int tok1 = srow[wave * 32 + 16 + lane_lo];
+    const bool has_r1 = (wave * 32 + 16) < rt.nrows;
+    int cur = 0;
+
+    for (int k_tile = 0; k_tile < K; k_tile += 64) {
+        const int nxt = 1 - cur;
+        if (k_tile + 64 < K) load_tile(nxt, k_tile + 64);
+
+#pragma unroll
+        for (int ks = 0; ks < 4; ++ks) {
+            rm_h16 af0, af1;
+            if (tok0 >= 0) {
+                __builtin_memcpy(&af0, X_f16 + (int64_t) tok0 * K + k_tile + ks * 16, sizeof(af0));
+            } else {
+#pragma unroll
+                for (int i = 0; i < 16; ++i) af0[i] = (_Float16) 0.0f;
+            }
+            if (has_r1 && tok1 >= 0) {
+                __builtin_memcpy(&af1, X_f16 + (int64_t) tok1 * K + k_tile + ks * 16, sizeof(af1));
+            } else {
+#pragma unroll
+                for (int i = 0; i < 16; ++i) af1[i] = (_Float16) 0.0f;
+            }
+#pragma unroll
+            for (int ni = 0; ni < 2; ++ni) {
+                rm_h16 bf_g, bf_u;
+                __builtin_memcpy(&bf_g, &bg_lds[cur][ni * 16 + lane_lo][ks * 16], sizeof(bf_g));
+                __builtin_memcpy(&bf_u, &bu_lds[cur][ni * 16 + lane_lo][ks * 16], sizeof(bf_u));
+                g0[ni] = rm_wmma_f16(af0, bf_g, g0[ni]);
+                u0[ni] = rm_wmma_f16(af0, bf_u, u0[ni]);
+                if (has_r1) {
+                    g1[ni] = rm_wmma_f16(af1, bf_g, g1[ni]);
+                    u1[ni] = rm_wmma_f16(af1, bf_u, u1[ni]);
+                }
+            }
+        }
+        __syncthreads();
+        cur = nxt;
+    }
+
+    const int r_base0 = wave * 32;
+    const int r_base1 = r_base0 + 16;
+#pragma unroll
+    for (int ni = 0; ni < 2; ++ni) {
+        const int out_n = n_tile + ni * 16 + lane_lo;
+        if (out_n < n_ff) {
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                const int r0 = r_base0 + 2 * i + lane_hi;
+                if (r0 < rt.nrows) {
+                    const float g = g0[ni][i], u = u0[ni][i];
+                    H_f16[(int64_t) (rt.row0 + r0) * n_ff + out_n] = (_Float16) ((g / (1.0f + __expf(-g))) * u);
+                }
+                if (has_r1) {
+                    const int r1 = r_base1 + 2 * i + lane_hi;
+                    if (r1 < rt.nrows) {
+                        const float g = g1[ni][i], u = u1[ni][i];
+                        H_f16[(int64_t) (rt.row0 + r1) * n_ff + out_n] = (_Float16) ((g / (1.0f + __expf(-g))) * u);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// v4 Down projection from FP16 H -> FP32 Dm, reading original GGUF down pointer directly.
+// 32N x 128K tile: ONLY 4 barriers for all K=512, HALF the VGPRs (V~100 vs V=240 -> 2-3x occupancy),
+// double-buffered bank-conflict-free LDS ([32][136]), 128 routed rows/block, 32 WMMAs/wave/barrier!
+template <int WT>
+__global__ void __launch_bounds__(128) moe_role_down_wmma_kernel(
+        const strata::kernels::NativeExpertRoles* __restrict__ roles,
+        const RoleTile* __restrict__ tiles,
+        const _Float16* __restrict__ H_f16,
+        float* __restrict__ Dm,
+        int64_t n_embd, int64_t K, size_t d_row) {
+    constexpr int GB = grid_bytes(WT) > 0 ? grid_bytes(WT) : 16;
+    constexpr int SGN = (WT == T_IQ3_XXS || WT == T_IQ3_S) ? sign_entries(WT) : 1;
+
+    __shared__ __align__(16) uint8_t sgrid[GB];
+    __shared__ __align__(16) uint4 ssign[SGN];
+    alignas(16) __shared__ _Float16 bd_lds[2][32][136];  // 17.4 KiB double-buffered, padded stride 272B
+
+    const int tid = threadIdx.x;    // 0..127
+    const int wave = tid >> 5;      // 0..3
+    const int lane = tid & 31;      // 0..31
+    const int lane_lo = lane & 15;  // 0..15
+    const int lane_hi = lane >> 4;  // 0..1
+
+    const RoleTile rt = tiles[blockIdx.y];
+    const int n_block = blockIdx.x * 64;
+    if (n_block >= n_embd) return;
+
+    if constexpr (grid_bytes(WT) > 0) {
+        const uint32_t* gs = (const uint32_t*) grid_src<WT>();
+        for (int i = tid; i < grid_bytes(WT) / 4; i += 128) ((uint32_t*) sgrid)[i] = gs[i];
+    }
+    if constexpr (SGN > 1) {
+        for (int i = tid; i < SGN; i += 128) ssign[i] = sign_entry(i, SGN == 128);
+    }
+    uint32_t kv[4] = {0, 0, 0, 0};
+    if constexpr (WT == T_IQ4_XS) {
+#pragma unroll
+        for (int k = 0; k < 16; ++k) kv[k >> 2] |= (uint32_t) (uint8_t) kvalues_iq4nl[k] << (8 * (k & 3));
+    }
+    __syncthreads();
+
+    const uint8_t* down_base = roles[rt.expert].down;
+    const int ur = tid >> 2;   // 0..31 weight row
+    const int uj = tid & 3;    // 0..3 (which 32-elem sub-block of K=128)
+    const int r_in0 = wave * 32 + lane_lo;
+    const int r_in1 = r_in0 + 16;
+    const bool has_r1 = (wave * 32 + 16) < rt.nrows;
+    const _Float16* h_row0 = (r_in0 < rt.nrows) ? (H_f16 + (int64_t) (rt.row0 + r_in0) * K) : nullptr;
+    const _Float16* h_row1 = (has_r1 && r_in1 < rt.nrows) ? (H_f16 + (int64_t) (rt.row0 + r_in1) * K) : nullptr;
+    const int r_base0 = wave * 32;
+    const int r_base1 = r_base0 + 16;
+
+    for (int n_sub = 0; n_sub < 2; ++n_sub) {
+        const int n_tile = n_block + n_sub * 32;
+        if (n_tile >= n_embd) break;
+        const uint8_t* my_wrow = down_base + (size_t) (n_tile + ur) * d_row;
+        const bool my_n_ok = (n_tile + ur) < n_embd;
+
+        auto load_tile = [&](int buf, int k_tile) {
+            _Float16* my_lds = &bd_lds[buf][ur][uj * 32];
+            if (my_n_ok) {
+                rm_decode32_to_f16<WT>(my_wrow, k_tile + uj * 32, sgrid, kv, ssign, my_lds);
+            } else {
+                uint4* d4 = reinterpret_cast<uint4*>(my_lds);
+                d4[0] = d4[1] = d4[2] = d4[3] = make_uint4(0u, 0u, 0u, 0u);
+            }
+        };
+
+        load_tile(0, 0);
+        __syncthreads();
+
+        rm_f8 c0[2], c1[2];
+#pragma unroll
+        for (int ni = 0; ni < 2; ++ni) {
+            c0[ni] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+            c1[ni] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+        }
+
+        int cur = 0;
+        for (int k_tile = 0; k_tile < K; k_tile += 128) {
+            const int nxt = 1 - cur;
+            if (k_tile + 128 < K) load_tile(nxt, k_tile + 128);
+
+#pragma unroll
+            for (int ks = 0; ks < 8; ++ks) {
+                rm_h16 af0, af1;
+                if (h_row0) {
+                    __builtin_memcpy(&af0, h_row0 + k_tile + ks * 16, sizeof(af0));
+                } else {
+#pragma unroll
+                    for (int i = 0; i < 16; ++i) af0[i] = (_Float16) 0.0f;
+                }
+                if (h_row1) {
+                    __builtin_memcpy(&af1, h_row1 + k_tile + ks * 16, sizeof(af1));
+                } else {
+#pragma unroll
+                    for (int i = 0; i < 16; ++i) af1[i] = (_Float16) 0.0f;
+                }
+#pragma unroll
+                for (int ni = 0; ni < 2; ++ni) {
+                    rm_h16 bf;
+                    __builtin_memcpy(&bf, &bd_lds[cur][ni * 16 + lane_lo][ks * 16], sizeof(bf));
+                    c0[ni] = rm_wmma_f16(af0, bf, c0[ni]);
+                    if (has_r1) c1[ni] = rm_wmma_f16(af1, bf, c1[ni]);
+                }
+            }
+            __syncthreads();
+            cur = nxt;
+        }
+
+#pragma unroll
+        for (int ni = 0; ni < 2; ++ni) {
+            const int out_n = n_tile + ni * 16 + lane_lo;
+            if (out_n < n_embd) {
+#pragma unroll
+                for (int i = 0; i < 8; ++i) {
+                    const int r0 = r_base0 + 2 * i + lane_hi;
+                    if (r0 < rt.nrows) Dm[(int64_t) (rt.row0 + r0) * n_embd + out_n] = c0[ni][i];
+                    if (has_r1) {
+                        const int r1 = r_base1 + 2 * i + lane_hi;
+                        if (r1 < rt.nrows) Dm[(int64_t) (rt.row0 + r1) * n_embd + out_n] = c1[ni][i];
+                    }
+                }
+            }
+        }
+    }
+}
+}  // namespace
+#endif
+
+bool role_wmma_supported(int gu_type, int d_type) {
+#if defined(__HIPCC__)
+    auto ok = [](int t) { return t == T_IQ3_XXS || t == T_IQ3_S || t == T_IQ4_XS || t == T_Q4_K; };
+    if (!ok(gu_type) || !ok(d_type)) return false;
+    static thread_local int cached_dev = -1;
+    static thread_local bool cached_ok = false;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) { cudaGetLastError(); return false; }
+    if (dev != cached_dev) {
+        cudaDeviceProp prop{};
+        cached_ok = (cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
+                     strata::kernels::gfx_arch_is_gfx11_wmma(prop.gcnArchName));
+        cached_dev = dev;
+        cudaGetLastError();
+    }
+    return cached_ok;
+#else
+    (void) gu_type; (void) d_type;
+    return false;
+#endif
+}
+
+void experts_role_wmma_f16(const strata::kernels::NativeExpertRoles* layer_roles, const NativeGeom& g,
+                           const RoleTile* tiles, int n_tiles, const uint16_t* x_f16, const int32_t* src_dev,
+                           void* h_buf, float* dm, int64_t n_embd, int64_t n_ff, void* stream) {
+#if defined(__HIPCC__)
+    if (n_tiles <= 0) return;
+    const cudaStream_t s = (cudaStream_t) stream;
+    _Float16* h_f16 = reinterpret_cast<_Float16*>(h_buf);
+    const dim3 grid_gu((unsigned) ((n_ff + 31) / 32), (unsigned) n_tiles);
+    switch (g.gu_type) {
+        case T_IQ3_XXS:
+            moe_role_gu_silu_wmma_kernel<T_IQ3_XXS><<<grid_gu, 128, 0, s>>>(
+                layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
+            break;
+        case T_IQ3_S:
+            moe_role_gu_silu_wmma_kernel<T_IQ3_S><<<grid_gu, 128, 0, s>>>(
+                layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
+            break;
+        case T_IQ4_XS:
+            moe_role_gu_silu_wmma_kernel<T_IQ4_XS><<<grid_gu, 128, 0, s>>>(
+                layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
+            break;
+        case T_Q4_K:
+            moe_role_gu_silu_wmma_kernel<T_Q4_K><<<grid_gu, 128, 0, s>>>(
+                layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
+            break;
+        default:
+            std::fprintf(stderr, "experts_role_wmma_f16: unsupported gu_type %d\n", g.gu_type);
+            std::exit(1);
+    }
+    const dim3 grid_d((unsigned) ((n_embd + 63) / 64), (unsigned) n_tiles);
+    switch (g.d_type) {
+        case T_IQ3_XXS:
+            moe_role_down_wmma_kernel<T_IQ3_XXS><<<grid_d, 128, 0, s>>>(
+                layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
+            break;
+        case T_IQ3_S:
+            moe_role_down_wmma_kernel<T_IQ3_S><<<grid_d, 128, 0, s>>>(
+                layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
+            break;
+        case T_IQ4_XS:
+            moe_role_down_wmma_kernel<T_IQ4_XS><<<grid_d, 128, 0, s>>>(
+                layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
+            break;
+        case T_Q4_K:
+            moe_role_down_wmma_kernel<T_Q4_K><<<grid_d, 128, 0, s>>>(
+                layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
+            break;
+        default:
+            std::fprintf(stderr, "experts_role_wmma_f16: unsupported d_type %d\n", g.d_type);
+            std::exit(1);
+    }
+    ck(cudaGetLastError(), "experts_role_wmma_f16");
+#else
+    (void) layer_roles; (void) g; (void) tiles; (void) n_tiles; (void) x_f16;
+    (void) src_dev; (void) h_buf; (void) dm; (void) n_embd; (void) n_ff; (void) stream;
+    std::fprintf(stderr, "experts_role_wmma_f16: not built for gfx11 WMMA\n");
+    std::exit(1);
+#endif
 }
 
 }  // namespace strata::prefill::fused

@@ -17,7 +17,16 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace strata::kernels { struct NativeExpertRoles; }
+
 namespace strata::prefill::fused {
+
+struct RoleTile {
+    int32_t expert;
+    int32_t row0;
+    int32_t nrows;
+    int32_t pad;
+};
 
 /// One layer's native expert geometry (cpu::NativeFmt's fields the kernels read; n_embd and n_ff are the compiled geometry's: 2560 and 640 for Flash-Next).
 struct NativeGeom {
@@ -25,6 +34,17 @@ struct NativeGeom {
     size_t gu_row = 0, d_row = 0;     ///< bytes per gate/up row and per down row
     size_t up_off = 0, down_off = 0;  ///< inside the blob
 };
+
+/// True when direct-role FP16 WMMA MoE prefill (STRATA_UMA_MOE_WMMA=1, gfx11 HIP) covers (gu_type, d_type).
+bool role_wmma_supported(int gu_type, int d_type);
+
+/// Direct GGUF role-pointer FP16 WMMA MoE prefill:
+///   - Fused gate + up + SiLU from X_f16 (indexed by src_dev) -> FP16 H (stored in h_buf)
+///   - Down from FP16 H -> FP32 dm
+/// Reads original mapped GGUF gate/up/down pointers directly from `layer_roles[expert]`.
+void experts_role_wmma_f16(const strata::kernels::NativeExpertRoles* layer_roles, const NativeGeom& g,
+                           const RoleTile* tiles, int n_tiles, const uint16_t* x_f16, const int32_t* src_dev,
+                           void* h_buf, float* dm, int64_t n_embd, int64_t n_ff, void* stream);
 
 /// enabled() (STRATA_PF_FUSED=1 on sm_80+), and the kernels cover this gate/up and down pair on this device.
 bool native_supported(int gu_type, int d_type);

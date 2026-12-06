@@ -50,6 +50,11 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
 void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream);
 
+/// Opt-in (STRATA_ATTN_Q4_WMMA=1) single-pass gfx11 WMMA prefill attention over Q4_0 KV pools (no scratch needed).
+/// Returns true if launched, false if unavailable/ineligible (caller must fall back to chunked qsa_decode_attn_batch).
+bool try_qsa_prefill_q4_wmma(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                             int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream);
+
 /// Up to this many queries of different slots in one qsa_decode_attn_slots call.
 constexpr int kQsaAttnMaxSlots = 8;
 
