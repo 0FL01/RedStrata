@@ -234,3 +234,9 @@ All 4,000 greedy IDs and W2 counts (1961/2038) also agreed with the no-load arm.
 ## Exact dense-MMQ HC-up tile screen
 
 `guard-dense-exact-hc64-hc-up-01` on Phoenix, 4,097 IDs, 64K test capacity, exact direct-role expert MMQ and corrected HC. The private observer shadows a real `Q6_K` HC-up product (`K=256`, `N=8192`, `T=4096`, direct FP16 quantizer admitted at 4096 rows). New J64 and original J128 agreed on all 2,359,296 activation bytes and all 33,554,432 FP32 output words, zero streamed experts. Two event samples per arm straddled one another (reference 11.230/4.276 ms, candidate 7.182/5.405 ms); no resolved gain. It is not a candidate for canonical dispatch on that evidence. The single greedy decision is recorded, not an E2E comparison.
+
+## Retire the legacy sampled kernel
+
+Removed the engine 0.1.20 `STRATA_OLD_SAMPLER` branch, its HIP/CUDA GPU kernel and environment-only parity registration. Three code/build files, +37/−232 lines (net −195), one runtime key and one execution path gone. The split default, one-block fallback (shape, capture or scratch limits), and split probabilistic verification keep their code and dispatch. All nine retained gfx1103 sampler device functions have the same instruction bytes. SYCL uses independently resolved sources and still honors its own old toggle; no other backend was runtime tested.
+
+Phoenix ROCm 10.2, `p4-old-sampler/guard-{parity,sampled}`: both sampler parity modes passed and probabilistic verification matched 1,296 rows. Four fresh original-GGUF 64K-capacity workers generated 96 IDs per arm at temperature 1, top-k 20, top-p 0.95. At each seed the before/after IDs matched; the two seed trajectories differed. Both accepted and rejected native W2 proposals (seed 45: 40/55; seed 237: 37/58, unchanged). No use of private or user snapshots. This qualifies removal with the legacy switch unset, not equivalence to the removed implementation or a throughput claim.

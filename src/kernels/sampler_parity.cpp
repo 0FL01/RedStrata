@@ -169,7 +169,7 @@ double host_gumbel_exp(uint64_t seed, uint64_t counter, uint32_t token) {
     return -std::log(u);
 }
 
-// The full SAMPLED chain, host side - the kernel's `sampler_kernel` in serial form, in llama.cpp's order:
+// The full SAMPLED chain, host side, in llama.cpp's order:
 // penalties on the raw logits during the top_k selection (ties to the lowest index), top_p's cut in double over
 // the top_k list, the min_p prefix cut on its survivors, the temperature, and one Philox draw at
 // (seed, counter + row).  One penalties stage (issue #53: this reference used to repeat the kernel's second one).
@@ -289,15 +289,14 @@ int sampled_cut(const std::vector<float>& l, const std::vector<int>& hist, const
 // ---- the kernel's own semantics, for the fixtures ----
 //
 // `sampled_reference` picks the first unpicked logit even when it is -inf or NaN; the kernels never pick either, and
-// a round that finds nothing stores id 0 with a -inf logit (and later rounds treat id 0 as taken, as `sampler_kernel`
-// does).  The mirror below follows the kernels, so rows with -inf, NaN, +inf and more requested than finite logits
-// can be pinned exactly.  On rows without those it is `sampled_reference`.
+// a round that finds nothing stores id 0 with a -inf logit. The mirror handles these cases, including +inf and
+// requests for more candidates than remain; for finite rows it agrees with `sampled_reference`.
 struct SelList {
     std::vector<int> ids;
     std::vector<float> logit;
 };
 
-// The top_k list of `sampler_kernel` for one row: `window` is the counted history (the row's last penalty_last_n).
+// The top_k list for one row: `window` is the counted history (the row's last penalty_last_n).
 SelList mirror_select(const float* l, int nv, const std::vector<int>& window, const strata::kernels::SamplerParams& p,
                       int k) {
     std::vector<float> s((size_t) nv);
@@ -326,7 +325,7 @@ SelList mirror_select(const float* l, int nv, const std::vector<int>& window, co
     return out;
 }
 
-// The tail of `sampler_kernel` over a list (its first `k` entries): top_p, min_p, temperature, the Philox draw.
+// The tail over the first `k` entries: top_p, min_p, temperature, and the draw.
 int mirror_pick(const SelList& sel, int k, const strata::kernels::SamplerParams& p, int row) {
     int n_keep = k;
     float mx = sel.logit[0];
@@ -471,11 +470,11 @@ int main(int argc, char** argv) {
         else { std::fprintf(stderr, "usage: sampler_parity [--selftest] [--bench]\n"); return 2; }
     }
     {
-        // the sampled path under test; ctest runs this binary once per path
-        auto on = [](const char* n) { const char* e = std::getenv(n); return e && *e && std::strcmp(e, "0") != 0; };
-        std::printf("  sampled path: %s\n", on("STRATA_OLD_SAMPLER")         ? "sampler_kernel (STRATA_OLD_SAMPLER)"
-                                            : on("STRATA_SAMPLER_ONE_BLOCK") ? "one block (STRATA_SAMPLER_ONE_BLOCK)"
-                                                                             : "split top_k (default)");
+        // CTest runs with both settings; the default still exercises automatic fallbacks.
+        const char* e = std::getenv("STRATA_SAMPLER_ONE_BLOCK");
+        const bool one_block = e && *e && std::strcmp(e, "0") != 0;
+        std::printf("  sampled path: %s\n",
+                    one_block ? "one block (STRATA_SAMPLER_ONE_BLOCK)" : "split top_k (default)");
     }
     if (bench) {
         bench_sampled();
