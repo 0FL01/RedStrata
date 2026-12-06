@@ -1,20 +1,19 @@
 # AGENTS.md
 
-This fork targets **AMD RDNA2 and RDNA3**, using HIP and system RAM. Other GPU architectures and backends are out of
+RedStrata targets **AMD RDNA2 and RDNA3**, using HIP and system RAM. Other GPU architectures and backends are out of
 scope; inherited backends may remain but do not require builds or tests for them.
 
-The primary focus is developing and optimizing [Inkling 2 Mini](docs/INKLING2.md) inference in `strata-poly` (`src/poly/`).
-Qwen-specific work is deferred and out of scope.
+Active inference work covers both models:
 
-The Qwen engine (`src/` and `include/`), installer (`setup.py`), and API server and web app (`serve/`) come from
-[Strata](https://github.com/Niko1221/Strata).
+- **Qwen4-35B-A3B**: optimize prefill, decode and native MTP in `strata` (`src/`, `include/strata/`). Build with
+  `-DSTRATA_GEOMETRY=q4_lite`; use the [original split GGUF baseline](docs/goals/qwen4-gfx1031/intake.md).
+- **[Inkling-2-Mini](docs/INKLING2.md)**: develop and optimize `strata-poly` (`src/poly/`).
 
-## Installing PolyStrata for a user
+## Installing for a user
 
-Follow **[docs/AI_SETUP.md](docs/AI_SETUP.md)**: check the PC, pick the model by RAM, run setup non-interactively,
-start and verify the server, and connect the user's apps. Never expose the server beyond `127.0.0.1` without
-`--api-key`. As an alternative to shell commands, PolyStrata's MCP server ([docs/MCP_SERVER.md](docs/MCP_SERVER.md))
-offers the same steps as tools.
+Use the manual guides for [Qwen4](README.md#run-qwen4-35b-a3b) and [Inkling](README.md#run-inkling-2-mini).
+For inherited installer models, follow [docs/AI_SETUP.md](docs/AI_SETUP.md) or use the
+[MCP server](docs/MCP_SERVER.md). Never expose the server beyond `127.0.0.1` without `--api-key`.
 
 ## Working on the code
 
@@ -56,15 +55,8 @@ evidence in the goal reports; update the ledger when a finding changes future de
 
 ## Research artifacts (`.artifacts/`)
 
-`.artifacts/` is a local, gitignored folder (added to `.gitignore`; never commit anything from it).
-It holds the external sources downloaded for the active goal and a `README.md` (full layout, pinned
-donor commits and re-download commands). Current contents: the Apple
-LoopCD paper (arXiv 2610.02185v1, HTML+PDF in `papers/`), shallow clones of donor engines under `donors/`
-(capy-flash v0.16.5, llama-modchip, omlx, inference.rs, upstream Strata, and the Transformers
-`inkling2`/`inkling2_loop` modeling files) and the official `thinkingmachines/Inkling-2-Mini` config and
-chat template under `model/` (no weights). Checkouts are pinned to specific tags/commits — see
-`.artifacts/README.md` before citing donor code. Previous RECON records stay in the repo under
-`docs/goals/` (for example `docs/goals/native-donor-recon/contrast.md`), not in `.artifacts/`.
+`.artifacts/` is local and gitignored. Check `.artifacts/README.md` for donor revisions before citing code.
+Keep research findings under `docs/goals/`, not in `.artifacts/`.
 
 ## Contributing a change or report
 

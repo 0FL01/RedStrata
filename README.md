@@ -3,40 +3,54 @@
 <p align="center"><b>Hardware-aware LLM inference</b><br>
 RDNA2 / RDNA3 · HIP · Hybrid CPU/GPU · Long-context agents</p>
 
-<p align="center"><b>Run Inkling-2-Mini on AMD RDNA2 and RDNA3</b><br>
+<p align="center"><b>Run Qwen4-35B-A3B and Inkling-2-Mini on AMD RDNA2 and RDNA3</b><br>
 Local inference with HIP and system RAM · free and open source</p>
 
 RedStrata is an AMD RDNA2/RDNA3 fork of PolyStrata, which builds on
 [Strata](https://github.com/Niko1221/Strata).
-[Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) runs natively in `strata-poly` on Linux
-using one Radeon GPU. Frequently used expert weights stay in VRAM; the CPU runs the experts that stay in system RAM.
+[Qwen4-35B-A3B](#run-qwen4-35b-a3b) runs in `strata` and [Inkling-2-Mini](#run-inkling-2-mini) in `strata-poly`.
+Both run locally on Linux with one Radeon GPU and can use system RAM for expert weights that do not fit in VRAM.
 
 - **Chat and coding agents:** streamed answers and reasoning, and JSON tool calls with tool results passed back by
   ID. One request runs at a time.
-- **Images:** an [optional CPU encoder](tools/vision/INKLING.md) stays loaded in system RAM instead of using VRAM.
-- **Context:** growing Q8_0 key/value cache with a configured limit of 200,000 tokens on the tested setup.
+- **Images:** optional CPU vision encoders for [Qwen4](docs/goals/qwen4-gfx1031/vision.md) and
+  [Inkling](tools/vision/INKLING.md) use system RAM instead of VRAM.
+- **Context:** both models have been tested with a configured limit of 200,000 tokens on specific setups.
 
 ## What this fork works on
 
-- **Hybrid execution and memory:** Inkling runs across the GPU and CPU, with expert residency adapting to the
-  available VRAM. The deployed configuration uses dense Q8 global attention, exact compact sliding-window attention
+- **Qwen4 prefill and decode:** active work targets the original Qwen4-35B-A3B weights, with native multi-token
+  prediction (MTP), long-context serving and GPU/CPU expert placement. See
+  [prefill](docs/goals/H-qwen4-prefill-roofline-1k/README.md) and [decode](docs/goals/H-qwen4-decode-roofline/README.md)
+  on the RX 6700 XT, and [decode on the Radeon 780M](docs/goals/H-qwen4-uma-decode-roofline-gfx1103/README.md).
+- **Inkling hybrid execution and memory:** expert residency adapts to available VRAM. The measured Ablit49
+  profile uses dense Q8 global attention, exact compact sliding-window attention
   (SWA) and the freed space for whole experts. [Implementation and deployment evidence](docs/goals/2026-11-25-adaptive-global-kv/production.md).
 - **Long agent sessions:** session SAVE/RESTORE and prefix reuse support tool-return continuations. The project
   measures coding and reasoning tasks, tool use, time to a correct answer, and streaming latency as well as tokens/s.
   [Agent-mode measurements](docs/goals/2026-11-25-tideglass-agent-mode.md).
-- **Experimental decode and KV:** native HIP DFlash2, speculative verification, expert-admission policies and
+- **Experimental Inkling decode and KV:** native HIP DFlash2, speculative verification, expert-admission policies and
   compact or sparse global KV have been evaluated as opt-ins, not universal speedups. The DFlash2 candidate did not
-  pass the interactive deployment gate; the installed service remains on ordinary W1 decode. Approximate KV modes
-  are also not selected in that service. [Decode results](docs/goals/2026-11-26-native-dflash2.md) ·
+  pass the interactive deployment gate; that Inkling profile used ordinary W1 decode without approximate KV.
+  [Decode results](docs/goals/2026-11-26-native-dflash2.md) ·
   [KV results](docs/goals/2026-11-25-adaptive-global-kv/production.md).
 
-These results are specific to the measured RX 6700 XT, Ryzen 7 5700X and Inkling-2-Mini configurations; they do not
-establish a general speed or answer-quality improvement. Inherited models and backends are not the focus of this fork.
+## Run Qwen4-35B-A3B
+
+Build the HIP `strata` target with `-DSTRATA_GEOMETRY=q4_lite`, not the default Flash-Next geometry. Keep both
+[Unsloth `UD-IQ3_S` GGUF shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-IQ3_S) together
+and point the engine at the first one. See the
+[build and weight-loading notes](docs/goals/qwen4-gfx1031/intake.md#text-smoke-and-how-to-repeat-it) and
+the [server settings for the original tokenizer, native MTP and F16 vision projector](docs/goals/qwen4-gfx1031/vision.md).
+
+The tested 200,000-token profiles used Q8_0 KV on the [RX 6700 XT](docs/goals/qwen4-gfx1031/intake.md#near-limit-authenticated-serving-at-200000-cells)
+and Q4_0 KV on the [Radeon 780M](docs/goals/2026-12-05-qwen4-nxm.md), both with direct SSD reads for the model's
+PLE table. Follow the notes for your GPU rather than copying the other card's memory settings.
 
 ## Inkling-2-Mini performance
 
-The RX 6700 XT production config runs **Tideglass OrcaRouter Ablit49** with a 200,000-token
-context limit. The measured GGUF is
+The measured RX 6700 XT and Ryzen 7 5700X profile ran **Tideglass OrcaRouter Ablit49** with a 200,000-token
+context limit. The GGUF was
 [`Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf`](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF/blob/main/Tideglass-OrcaRouter-Inkling-2-Mini-UD-IQ4_XS-Ablit49.gguf)
 (15,940,078,688 bytes, 14.8454 GiB, SHA-256 `0b71de415cbed971e9648c5dff3958bbf0e484ef2a8a7b60dc0ec3eddf3f6c1a`)
 from [MECHUK's Hugging Face repository](https://huggingface.co/MECHUK/Tideglass-OrcaRouter-Inkling-2-Mini-GGUF).
@@ -151,8 +165,8 @@ for prompt batches. On older builds this needs `STRATA_HIP_NVFP4_MMQ=1` in `env`
 
 ## Other models
 
-The catalog, demos and benchmarks below are inherited from PolyStrata and Strata. They are not results from this
-fork's Inkling testing. This fork targets AMD RDNA2 and RDNA3; other backends are outside its scope.
+The catalog, demos and benchmarks below are inherited from PolyStrata and Strata. They are not RedStrata's
+Qwen4-35B-A3B or Inkling-2-Mini results. Other GPU architectures and backends are outside this fork's scope.
 
 <details>
 <summary>Other models, their setup guides and earlier benchmarks</summary>
