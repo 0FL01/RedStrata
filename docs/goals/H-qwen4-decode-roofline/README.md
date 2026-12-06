@@ -278,3 +278,20 @@ rollback only.
   209 of ~294; window p50 within noise. 65,536 stays.
 - **More CPU pool workers:** 11 / 15 workers (pinned onto the same 7 cores) 18.63–19.18 / 20.86 ms vs 17.82 ms with
   the default 7. Rejected.
+- **Graph launch cost on 10.2:** `cudaGraphLaunch` of the ~1,600-node window takes ~140–280 µs of host time per
+  window (steady state; `DEBUG_HIP_GRAPH_CLASSIC_PATH=1`: 1.8 ms and window p50 20.5 ms, so the new launcher is part
+  of the migration gain). `DEBUG_HIP_GRAPH_BATCH_SIZE` 64/1024 and `_SEGMENT_SCHEDULING=1`: no gain.
+- **Early gated launch (prototype, dropped):** launching the next T2 window on a helper thread right after the
+  commit, held by a first-node wait on a mapped flag that `run()` raises after staging, to hide the launch behind the
+  NextN proposal. Exact (same window hashes at 4K without the adaptive tier), but a graph that waits on the device
+  blocks its HIP hardware queue: NextN's stream sync and the residency-table upload deadlock behind it (gdb: main
+  thread in `hipStreamSynchronize` of the NextN stream). `GPU_MAX_HW_QUEUES=8` still hangs; `=16` runs with 90 ms
+  windows (queue oversubscription). Not viable on gfx1031 with this runtime.
+- **Pinned host staging for the NextN proposal's copies and the residency-table upload:** exact (same hashes),
+  neutral to slower at 32K (17.85 / 17.87 / 18.16 vs 17.67 / 17.93 / 17.90 ms). Reverted.
+- **Where the round goes now (10.2, forced 32K):** window p50 ~17.7 ms (mean ~18.5 with the tail), of which the
+  NextN draft is ~1.9 ms GPU-bound (draft head 434 µs) and the graph launch 0.14–0.28 ms. 100 tok/s at 1.73 tokens
+  per round needs ~17.3 ms mean: about 1.2 ms more. Next candidates: one-graph NextN proposal with a device-side
+  expert plan (fewer launches and host round trips), the round-time tail (mean − p50 ≈ 0.8 ms: CPU-miss-heavy
+  windows), QSA scoring/top-k codegen on LLVM 24 (`block_scores_multi` scalarized), wider verify only if the
+  three-column GEMV cost falls.
