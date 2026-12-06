@@ -37,3 +37,13 @@ On the original first shard, first 256 contiguous blocks of the first gate/up/do
 | blk.16 down | Q4_K | 44428 | 0.00012207 |
 
 An isolated single-rounding ELF is built; neither the weight count nor a token agreement can establish that this operator caused the first differing target logit. No inference path qualified for promotion yet.
+
+### Single-rounding trial (not promoted)
+
+`build_probe.py` rebuilt only `moe_fused_iq.cu` with the original HIP compile command, then linked a private ELF against a reflink of the prior archive and unchanged remaining objects. `guard-exact1`: 59,205.5 ms / **552.0 tok/s**, 0 streamed experts, vs 57,467.6 and 58,577.3 ms in the two earlier fast controls (diagnostic residual collection enabled). A single sample is not a precise speed delta. Relative residual L2 against base decreased from 0.4576 to 0.4314; free-running first mismatches moved **earlier**, to DB 18, Python 0 and PR 30. The forced Python decision moved back to 36760. This is a more faithful FP16 weight operand, not a reconstruction of the INT8-reference MoE product. Do not deploy it as a parity fix. Compare to the logging-matched fast control; instrument the beginning of layer 0 before assigning the remainder to MoE.
+
+### Independent arithmetic review: witnesses to replay
+
+- With two resident Q4 cells, scores 0.375 and 0, and both V coordinates 1, the FP32 weighted mean is 1. WMMA keeps FP32 exponentials in the denominator but rounds the smaller numerator weight from 0.687289… to 0.6875: result about 1.000125. The `-1032` nibble bias itself is correct. Compare `m.attn` before inverse FWHT on **identical** selected cells; checking only attention output after a different QSA selection does not isolate this term.
+- QSA WMMA keeps six of nine BF16 split products. With one nonzero coordinate `x=1+2^-8+2^-16`, `x*x` differs from the six-term score by one FP32 ULP. At a weighted cutoff this can change the cell IDs. This is a constructed witness, not evidence that these English/code holds hit such a tie.
+- Dense-MMQ allocation admission and nonfinite semantics are separate from finite quantization. The 4096-row direct scratch can fail where 1024 rows fit; no proof of such a failure in these runs. `STRATA_HIP_PROMPT_F16` combined with `STRATA_WMMA_GEMM` can feed half bits to a BF16 consumer; the measured deployments did **not** set the former. `STRATA_DENSE_WMMA` and `STRATA_DENSE_MMQ_NO_Q8` are already absent. No deletion credited here.

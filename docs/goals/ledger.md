@@ -162,6 +162,11 @@ update an entry when comparable evidence changes it, retaining the old condition
   MTP acceptance across 3×128 holdout completions (35.73 vs 34.89 tok/s decode). Rejected: `dense_q_wmma_128x64_4w` on
   Q8_0 HC, `STRATA_DENSE_MMQ_NO_Q8`, single-buffered `raw_lds` MoE staging, `--prefill 8192`, and `STRATA_PF_BK64=0`.
   [Report](H-qwen4-uma-prefill-roofline-gfx1103/README.md).
+- **Phoenix numerical replay (gfx1103, same ELF, 32,680 English/code IDs):** two fast runs matched all 511 sampled
+  final residual rows and all 384 output IDs. Baseline vs fast relative residual L2 was 0.458 before SAVE. Removing
+  early FP16 rounding of MoE role scales alone improved it to 0.431, but free-running divergences moved earlier on
+  all three holdouts. Do not use counting or one forced decision to qualify this change. [Replay and conditions](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md).
+
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
