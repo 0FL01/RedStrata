@@ -393,7 +393,10 @@ pauses can still occur. See the [RX 6700 XT investigation](goals/2026-11-28-rdna
 MemorySwapMax=0
 ```
 
-  The engine prints a warning at start when the registered arena can be swapped. `HSA_USERPTR_FOR_PAGED_MEM=0` made
+  The engine prints a warning at start when the registered arena can be swapped. Without swap the kernel still
+  migrates arena pages (compaction), and each migration suspends the queues briefly; the engine reads its own KFD
+  queue events and does not count suspended time as a hung window (20 s outside suspensions, 300 s at most). Each
+  request with suspensions logs a `strata serve: KFD:` line in the engine log. `HSA_USERPTR_FOR_PAGED_MEM=0` made
   the Qwen4 load fail on ROCm 10.2 there; do not use it for Qwen4.
 
 Change one setting at a time with the rest of the configuration the same, restart the engine so the runtime reads it, and

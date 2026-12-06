@@ -76,6 +76,7 @@
 #include "strata/program/split_rules.hpp"
 #include "strata/prefill/share_rules.hpp"
 #include "strata/platform/host_limits.hpp"
+#include "strata/platform/kfd_events.hpp"
 #include "strata/program/split_ring.hpp"
 #include "strata/program/draft_kv_plan.hpp"
 #include "strata/program/message_boundary.hpp"
@@ -2203,6 +2204,29 @@ uint64_t linux_swap_total() {
         f.ignore(256, '\n');
     }
     return 0;
+}
+// One line per request that saw the driver suspend this process's GPU queues (KFD queue eviction): how often, why
+// (SVM / USERPTR / other), how long in all and at most. "" when there was none or nobody listens.
+std::string kfd_request_note() {
+    namespace kfd = strata::platform::kfd;
+    static kfd::Stats last{};
+    if (!kfd::listening()) return std::string();
+    const kfd::Stats s = kfd::tracker().stats(kfd::now_ns());
+    const kfd::Stats d{s.evictions - last.evictions,
+                       {s.by_trigger[0] - last.by_trigger[0], s.by_trigger[1] - last.by_trigger[1],
+                        s.by_trigger[2] - last.by_trigger[2], s.by_trigger[3] - last.by_trigger[3]},
+                       s.retries - last.retries, s.suspended_ns - last.suspended_ns, 0};
+    last = s;
+    const int64_t longest = kfd::tracker().take_window_longest();
+    if (d.evictions == 0) return std::string();
+    char b[320];
+    std::snprintf(b, sizeof b, "strata serve: KFD: the GPU driver suspended this process's GPU queues %llu time(s) "
+                               "(SVM %llu, USERPTR %llu, other %llu), %.2f s in all, longest %.2f s, %llu restore "
+                               "retries\n",
+                  (unsigned long long) d.evictions, (unsigned long long) d.by_trigger[0],
+                  (unsigned long long) d.by_trigger[1], (unsigned long long) (d.by_trigger[2] + d.by_trigger[3]),
+                  d.suspended_ns / 1e9, longest / 1e9, (unsigned long long) d.retries);
+    return b;
 }
 bool linux_cgroup_swap_off() {
     std::ifstream f("/proc/self/cgroup");
@@ -5733,6 +5757,18 @@ int main(int argc, char** argv) {
                                                                        linux_swap_total(), linux_cgroup_swap_off());
             sw.warn)
             std::fprintf(stderr, "strata generate: WARNING: %s\n", sw.text.c_str());
+        {   // the driver's queue suspensions: a verify wait does not count them as a hung GPU (kfd_events.hpp)
+            int dev_id = 0;
+            cudaDeviceProp dp{};
+            char why[128] = {0};
+            if (cudaGetDevice(&dev_id) == cudaSuccess && cudaGetDeviceProperties(&dp, dev_id) == cudaSuccess &&
+                strata::platform::kfd::start(dp.pciDomainID, dp.pciBusID, dp.pciDeviceID, why, sizeof why))
+                std::fprintf(stderr, "strata generate: KFD queue-eviction events: listening\n");
+            else
+                std::fprintf(stderr, "strata generate: KFD queue-eviction events: not available (%s)\n",
+                             why[0] ? why : "no device properties");
+            (void) cudaGetLastError();
+        }
 #endif
         std::fprintf(stderr, "strata generate: loaded %.2f GiB at %.2f GiB/s\n",
                      (double) strata::kernels::cpu::expert_layout().total / (1024.0 * 1024 * 1024),
@@ -15301,6 +15337,9 @@ int main(int argc, char** argv) {
                          prompt_ms > 0 ? 1000.0 * read_n / prompt_ms : 0.0, (long long) produced_n, decode_ms,
                          decode_ms > 0 ? 1000.0 * produced_n / decode_ms : 0.0, (long long) draft_accepted,
                          (long long) draft_offered, checks.size(), cancelled ? " (cancelled)" : "");
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+            if (const std::string kn = kfd_request_note(); !kn.empty()) std::fputs(kn.c_str(), stderr);
+#endif
             // the VRAM share of the experts the pool looked up while decoding; experts it sent over PCIe for the GPU
             // to read (--pcie-frac) are in neither count - #588: so that share is said beside it (raising --pcie-frac
             // raises the hit rate while the PCIe reads may make the decode slower)

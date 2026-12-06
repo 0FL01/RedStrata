@@ -310,6 +310,12 @@ if(STRATA_BUILD_TESTS)
   add_executable(host_limits_test tests/platform/host_limits_test.cpp)
   target_include_directories(host_limits_test PRIVATE include)
   add_test(NAME host_limits_test COMMAND host_limits_test)
+  # the KFD queue-eviction tracker that keeps a driver suspension from counting as a hung window: no GPU
+  add_executable(kfd_events_test tests/platform/kfd_events_test.cpp src/platform/kfd_events.cpp)
+  target_include_directories(kfd_events_test PRIVATE include)
+  find_package(Threads REQUIRED)
+  target_link_libraries(kfd_events_test PRIVATE Threads::Threads)
+  add_test(NAME kfd_events_test COMMAND kfd_events_test)
 endif()
 
 # ---- strata_plan ----------------------------------------------------------
@@ -325,7 +331,7 @@ target_link_libraries(strata-plan PRIVATE strata_plan)
 # ---- strata_core (GPU runtime) ---------------------------------------------
 # Only built when a GPU backend is on, so the Phase 1 targets keep working without a toolkit.
 if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
-  add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/core/graph.cpp src/core/weights.cpp
+  add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/platform/kfd_events.cpp src/core/graph.cpp src/core/weights.cpp
                                src/core/layout.cpp)
   target_include_directories(strata_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   if(STRATA_ENABLE_CUDA AND STRATA_EXPERIMENTAL_SM60)

@@ -52,6 +52,7 @@
 #include "strata/kernels/s2_expert_grouped.hpp"
 #include "strata/kernels/sampler.hpp"
 #include "strata/core/progress.hpp"
+#include "strata/platform/kfd_events.hpp"
 #include "strata/kernels/shared_expert.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 
@@ -517,6 +518,45 @@ std::atomic<uint64_t> g_trace_next{0};
 int64_t trace_now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
 }
+// #267 with the GPU driver's queue suspensions: a host wait without progress counts as hung after 20 s of it
+// outside the times KFD had suspended this process's GPU queues (strata/platform/kfd_events.hpp), and at the latest
+// after kWaitCapMs in all. While a suspension stretches a wait, the stall watchdog is given time too.
+constexpr int64_t kWaitHungMs = 20000;
+constexpr int64_t kWaitCapMs = 300000;
+struct WaitClock {
+    bool noted = false;
+    Clock::time_point next{};
+};
+bool wait_hung(Clock::duration waited, WaitClock& wc, int64_t layer, const char* what) {
+    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(waited).count();
+    if (ms <= kWaitHungMs) return false;
+    const Clock::time_point now = Clock::now();
+    if (now < wc.next) return false;                    // looked at most every 100 ms
+    wc.next = now + std::chrono::milliseconds(100);
+    const int64_t parked = strata::platform::kfd::suspended_ms_in_last(ms);
+    if (strata::platform::kfd::wait_counts_as_hung(ms, parked, kWaitHungMs, kWaitCapMs)) return true;
+    strata::core::progress_allow(30);
+    static std::atomic<int64_t> last_note_ms{0};       // the batch pumps pass a fresh WaitClock per call
+    const int64_t now_ms = strata::core::progress_now_ms();
+    if (!wc.noted && now_ms - last_note_ms.load() > 10000) {
+        wc.noted = true;
+        last_note_ms.store(now_ms);
+        std::fprintf(stderr, "strata: %s at layer %lld: the GPU driver suspended this process's GPU queues for %.1f s of "
+                             "the %.1f s waited (KFD queue eviction: host memory the GPU uses was moved, reclaimed or "
+                             "swapped); waiting for the restore instead of ending the engine (up to %lld s, #267)\n",
+                     what, (long long) layer, parked / 1000.0, ms / 1000.0, (long long) (kWaitCapMs / 1000));
+    }
+    return false;
+}
+std::string kfd_note(Clock::duration waited) {
+    if (!strata::platform::kfd::listening()) return std::string();
+    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(waited).count();
+    char b[128];
+    std::snprintf(b, sizeof b, " (KFD: queues suspended %.1f s of the %.1f s waited)",
+                  strata::platform::kfd::suspended_ms_in_last(ms) / 1000.0, ms / 1000.0);
+    return b;
+}
+
 std::string released_note(bool drained) {
     return drained ? "; its GPU waits were released and the GPU finished (#267)"
                    : "; its GPU waits were released but the GPU did not finish within 5 s (#267)";
@@ -2923,12 +2963,13 @@ void Verifier::accumulate_profile(const unsigned long long* stamps) {
 bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
     const Clock::time_point t0 = Clock::now();
     uint32_t spins = 0;
+    WaitClock wc;
     while (adapt_gate_->reached() < layer) {
         _mm_pause();
         if ((++spins & 1023u) != 0) continue;
-        if (Clock::now() - t0 > std::chrono::seconds(20)) {
+        if (wait_hung(Clock::now() - t0, wc, layer, "verify: the adaptive tier's copies")) {
             err = "verify: the adaptive tier's copies for layer " + std::to_string(layer) + " never landed" +
-                  released_note(release_gpu_waits(5000));
+                  kfd_note(Clock::now() - t0) + released_note(release_gpu_waits(5000));
             return false;
         }
     }
@@ -3119,6 +3160,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         const Clock::time_point a = Clock::now();
         auto last_flush = a;
         uint32_t spins = 0;
+        WaitClock wc;
         progress_at("verify window: waiting for the GPU to reach layer", l);
         while (*seq < want) {
             _mm_pause();
@@ -3139,14 +3181,14 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                     return false;
                 }
             }
-            if (now - a > std::chrono::seconds(20)) {
+            if (wait_hung(now - a, wc, l, "verify window")) {
                 // #267: the caller ends the engine; no spin kernel may outlive it
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
                 trace_ev("TIMEOUT", k, l, (int64_t) (launch_o ? launch_o->query() : cudaStreamQuery(cs_)));
 #else
                 trace_ev("TIMEOUT", k, l, (int64_t) cudaStreamQuery(cs_));
 #endif
-                const std::string words = handshake_words(want);   // before the release raises them
+                const std::string words = handshake_words(want) + kfd_note(now - a);   // before the release
                 if (g_trace) {
                     diag(stderr);   // the words and the breadcrumbs before the release ...
                     const bool drained = release_gpu_waits(5000);
@@ -3956,6 +3998,7 @@ bool Verifier::run_slot_rows(const int* rows, int S, const int32_t* tokens, cons
         const Clock::time_point a = Clock::now();
         auto last_flush = a;
         uint32_t spins = 0;
+        WaitClock wc;
         progress_at("verify batch: waiting for the GPU to reach layer", l);
         while (*seq < want) {
             _mm_pause();
@@ -3970,8 +4013,9 @@ bool Verifier::run_slot_rows(const int* rows, int S, const int32_t* tokens, cons
                     return false;
                 }
             }
-            if (now - a > std::chrono::seconds(20)) {
-                err = "verify batch: timed out at layer " + std::to_string(l) + released_note(release_gpu_waits(5000));
+            if (wait_hung(now - a, wc, l, "verify batch")) {
+                err = "verify batch: timed out at layer " + std::to_string(l) + kfd_note(now - a) +
+                      released_note(release_gpu_waits(5000));
                 return false;
             }
         }
@@ -4171,8 +4215,9 @@ int Verifier::batch_poll(PoolMultiFn pool, void* user, std::string& err) {
                 b_running_ = false;
                 return -1;
             }
-            if (now - last_ring() > std::chrono::seconds(20)) {
-                err = "verify batch: timed out at layer " + std::to_string(lb_ + k) +
+            WaitClock wc;
+            if (wait_hung(now - last_ring(), wc, lb_ + k, "verify batch")) {
+                err = "verify batch: timed out at layer " + std::to_string(lb_ + k) + kfd_note(now - last_ring()) +
                       released_note(release_gpu_waits(5000));
                 b_running_ = false;
                 return -1;
@@ -4194,8 +4239,9 @@ int Verifier::batch_poll(PoolMultiFn pool, void* user, std::string& err) {
                 b_running_ = false;
                 return -1;
             }
-            if (now - last_ring() > std::chrono::seconds(20)) {
-                err = "verify batch: timed out at layer " + std::to_string(lb_ + b_k_) +
+            WaitClock wc;
+            if (wait_hung(now - last_ring(), wc, lb_ + b_k_, "verify batch")) {
+                err = "verify batch: timed out at layer " + std::to_string(lb_ + b_k_) + kfd_note(now - last_ring()) +
                       released_note(release_gpu_waits(5000));
                 b_running_ = false;
                 return -1;
@@ -4453,9 +4499,13 @@ int Verifier::service(PoolMultiFn pool, void* user, std::string& err) {
                 }
                 (void) cudaStreamQuery(cs_);
             }
-            if (now - fl_since_ms_ > 20000.0) {   // #267: no spin kernel may outlive the engine
+            WaitClock wc;
+            const auto waited = std::chrono::duration_cast<Clock::duration>(
+                std::chrono::duration<double, std::milli>(now - fl_since_ms_));
+            if (wait_hung(waited, wc, l, "verify window")) {   // #267: no spin kernel may outlive the engine
                 trace_ev("TIMEOUT", fl_k_, l, 0);
-                err = "verify: timed out at layer " + std::to_string(l) + released_note(release_gpu_waits(5000));
+                err = "verify: timed out at layer " + std::to_string(l) + kfd_note(waited) +
+                      released_note(release_gpu_waits(5000));
                 return -1;
             }
             return 0;
@@ -4501,8 +4551,11 @@ bool Verifier::done(std::string& err) {
     if (q == cudaErrorNotReady) {
         const double now = now_ms();
         if (now - fl_flush_ms_ > 2.0) { fl_flush_ms_ = now; (void) cudaStreamQuery(cs_); }
-        if (now - fl_since_ms_ > 20000.0) {   // every layer served, and the graph still runs: #267 as above
-            err = "verify: the window never finished" + released_note(release_gpu_waits(5000));
+        WaitClock wc;
+        const auto waited = std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double, std::milli>(now - fl_since_ms_));
+        if (wait_hung(waited, wc, lb_ + fl_total_, "verify window end")) {   // every layer served: #267 as above
+            err = "verify: the window never finished" + kfd_note(waited) + released_note(release_gpu_waits(5000));
         }
         return false;
     }

@@ -650,8 +650,12 @@ update an entry when comparable evidence changes it, retaining the old condition
   suspensions are short and mostly at load. `HSA_USERPTR_FOR_PAGED_MEM=0` breaks the Qwen load on 10.2.
 - **Why:** restoring the queues requires the registered pages back in RAM; the swap-in under pressure outlasts the
   verify timeout.
-- **Revisit:** a host where the arena can be mlocked or hugetlb-backed would not need the cgroup limit; per-slice
-  registration could shorten restores if suspensions are seen without swap.
+- **Follow-up (same day):** with swap off, compaction and reclaim still move arena pages (~200K pages migrated per
+  minute at ~1 GiB free) and a verify window timed out again. The engine now listens to its own KFD queue events and
+  verify waits count only unsuspended time toward the 20 s hang limit (cap 300 s). Per-layer registration and a THP
+  arena were measured and not kept (no consistent gain; THP worse).
+- **Revisit:** a host where the arena can be pinned without moving (hugetlb, `vm.compact_unevictable_allowed=0` with
+  mlock) would not see these suspensions at all; driver-allocated host memory was not tried (GTT limit 15.6 GiB).
 - **Evidence:** [incident section](H-qwen4-decode-roofline/README.md#production-incident-verify-timeout-while-the-expert-arena-was-swapped-2026-12-06).
 
 ### H-qwen4-phoenix-role-reclaim — no equivalent timeout observed with mapped GGUF roles

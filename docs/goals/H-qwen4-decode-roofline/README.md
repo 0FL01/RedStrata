@@ -339,6 +339,21 @@ rollback only.
   no cgroup up to the root with `memory.swap.max` 0), and the timeout message carries the handshake words and the
   stream that did not drain. Same 512 IDs as the base build (md5 `d6b82d31`, 8 runs); decode speed differences
   between builds stayed inside the same-binary spread on the busy host (87.02 vs 67.15 tok/s for one ELF).
+- Second incident, 16:05 the same day, with `MemorySwapMax=0` in force: `verify: timed out at layer 17` after 14,448
+  thinking tokens of an agent turn (~40K context). Without swap the arena still moves: with the production engine
+  idle, 60 s of `/proc/vmstat` showed 204,594 pages migrated by compaction (99,685 failed), 153,654 reclaimed by
+  kswapd, ~1 GiB free. Every migrated arena page invalidates the GPU registration, so KFD suspends the queues. In
+  no-pressure 4,000-token runs under `MemorySwapMax=0` the decode saw 17–41 suspensions (1.3–4.3 s in all, longest
+  0.45–0.85 s); a THP arena (`STRATA_ARENA_THP=1`) was worse (83, one of 14.8 s). Registering the arena per layer
+  (prototype, not kept) gave 17 vs 39 and then 41 vs 21 suspensions during decode against whole-arena runs: no
+  consistent gain. Replaying the timed-out stock trace through the new tracker: the queues were suspended without a
+  break when the 20 s window limit fired.
+- Fix in the engine: it listens to its own KFD SMI queue events (`strata/platform/kfd_events.hpp`); every verify wait
+  that ended the engine after 20 s without progress (#267) now counts only the time outside driver suspensions, with
+  a 300 s cap (the server's own silence limit), keeps the stall watchdog quiet meanwhile and says so in the log. A real
+  hang with no suspension still ends at 20 s. Each serve request with suspensions logs one `strata serve: KFD:` line
+  (count, SVM/USERPTR, total, longest, restore retries), so the next incident is visible in `engine.log`. Same 512 IDs
+  as before (md5 `d6b82d31`); 512-token decode 88.22 vs 89.11 tok/s against the previous build in one session.
 - Harness: run dir `probes/kfdab.sh` (KFD listener `prefill-stuck.oqhuSJ/kfd-trace.so`, `/tmp/kfdmon/hog.py`).
   Keep the hog below free RAM plus what the other processes can swap: 14 GiB beside the engine ran the host out
   of memory once.
