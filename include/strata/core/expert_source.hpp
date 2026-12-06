@@ -1115,6 +1115,10 @@ public:
     /// What backing was obtained and why, for the startup print.  "The engine adapts to the machine it is on" is
     /// only true if the engine says what it got.
     const std::string& note() const { return note_; }
+    /// The arena's bytes registered with the GPU, and whether it is in large (hugetlb) pages, which the kernel never
+    /// swaps (0, false: no arena)
+    uint64_t arena_registered_bytes() const;
+    bool arena_large_pages() const;
     /// #633: set by `open` when the RAM available is less than the arena needs (a recommendation; it still loads)
     const std::string& ram_warning() const { return ram_warning_; }
     double load_gib_per_second() const { return gib_per_s_; }

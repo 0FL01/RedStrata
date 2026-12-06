@@ -2190,6 +2190,38 @@ static double ple_direct_rows_per_s(strata::kernels::PleTable& t) {
     return el > 0 ? (double) done / el : -1.0;
 }
 
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+namespace {
+// host_limits::swap_verdict's inputs: SwapTotal in bytes, and whether a cgroup from this process's own up to the root
+// has memory.swap.max 0 (cgroup v2; unreadable files count as no limit)
+uint64_t linux_swap_total() {
+    std::ifstream f("/proc/meminfo");
+    std::string key;
+    uint64_t kb = 0;
+    while (f >> key >> kb) {
+        if (key == "SwapTotal:") return kb * 1024;
+        f.ignore(256, '\n');
+    }
+    return 0;
+}
+bool linux_cgroup_swap_off() {
+    std::ifstream f("/proc/self/cgroup");
+    std::string line, path;
+    while (std::getline(f, line))
+        if (line.rfind("0::", 0) == 0) path = line.substr(3);
+    if (path.empty() || path[0] != '/') return false;
+    while (true) {
+        std::ifstream m("/sys/fs/cgroup" + (path == "/" ? std::string() : path) + "/memory.swap.max");
+        std::string v;
+        if (m >> v && v == "0") return true;
+        if (path == "/") return false;
+        const size_t cut = path.find_last_of('/');
+        path = cut == 0 ? "/" : path.substr(0, cut);
+    }
+}
+}  // namespace
+#endif
+
 int main(int argc, char** argv) {
     // **UNBUFFERED, BECAUSE THE INTERESTING OUTPUT IS THE OUTPUT BEFORE A CRASH.**  `stdout` redirected to a
     // pipe or a file is block-buffered, so a program that dies loses every line it had already printed - which
@@ -5696,6 +5728,12 @@ int main(int argc, char** argv) {
         if (!arena_src.ram_warning().empty())   // #633: said before the load's numbers, which it explains
             std::fprintf(stderr, "strata generate: WARNING: %s\n", arena_src.ram_warning().c_str());
         std::fprintf(stderr, "strata generate: expert arena: %s\n", arena_src.note().c_str());
+#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+        if (const auto sw = strata::platform::host_limits::swap_verdict(arena_src.arena_registered_bytes(), arena_src.arena_large_pages(),
+                                                                       linux_swap_total(), linux_cgroup_swap_off());
+            sw.warn)
+            std::fprintf(stderr, "strata generate: WARNING: %s\n", sw.text.c_str());
+#endif
         std::fprintf(stderr, "strata generate: loaded %.2f GiB at %.2f GiB/s\n",
                      (double) strata::kernels::cpu::expert_layout().total / (1024.0 * 1024 * 1024),
                      arena_src.load_gib_per_second());

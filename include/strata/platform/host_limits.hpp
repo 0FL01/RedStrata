@@ -55,4 +55,27 @@ inline CommitVerdict commit_verdict(uint64_t avail, uint64_t limit, uint64_t pla
     return v;
 }
 
+/// Linux AMD (HIP): the expert arena is ordinary memory registered with the GPU, and the kernel may swap it. When it
+/// swaps a registered page, the driver suspends this process's GPU queues until it has brought the registered range
+/// back. Under memory pressure on an RX 6700 XT (31 GiB RAM, swappiness 150, a 14 GiB arena) one suspension lasted
+/// 18.4 s, the window timed out and the queues never came back. With memory.swap.max 0 on the process's cgroup the
+/// same pressure gave no suspension during decode. Warns when registered arena pages can be swapped: 4 KB pages (not hugetlb),
+/// swap present, and no cgroup from the process's own up to the root with memory.swap.max 0.
+inline CommitVerdict swap_verdict(uint64_t registered_bytes, bool large_pages, uint64_t swap_total, bool cgroup_swap_off) {
+    CommitVerdict v;
+    if (registered_bytes == 0 || large_pages || swap_total == 0 || cgroup_swap_off) return v;
+    v.warn = true;
+    const double gib = 1073741824.0;
+    char buf[640];
+    std::snprintf(buf, sizeof buf,
+                  "%.1f GiB of the expert arena is registered with the GPU but can be swapped out: swap is on (%.1f GiB) "
+                  "and no cgroup of this process sets memory.swap.max to 0. When the kernel swaps a registered page, the "
+                  "AMD driver suspends this process's GPU queues until it has brought the pages back, and under memory "
+                  "pressure that can outlast the window timeout (verify: timed out). Run the engine with MemorySwapMax=0 "
+                  "(systemd unit, or systemd-run --user --scope -p MemorySwapMax=0); see docs/AMD_HIP.md",
+                  (double) registered_bytes / gib, (double) swap_total / gib);
+    v.text = buf;
+    return v;
+}
+
 }  // namespace strata::platform::host_limits

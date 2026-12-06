@@ -565,6 +565,7 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
         while (cudaStreamQuery(s) == cudaErrorNotReady) {
             if (ms_since(t0) > timeout_ms) {
                 trace_ev("RELEASE-NOT-DRAINED", -1, -1, (int64_t) ms_since(t0));
+                release_stuck_ = s == cs_ ? "the window stream" : "the expert copy stream";
                 return false;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -572,6 +573,19 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
     }
     trace_ev("RELEASE-DRAINED", -1, -1, (int64_t) ms_since(t0));   // aux: ms the GPU took to finish once released
     return true;
+}
+
+std::string Verifier::stuck_note() const {
+    const char* s = release_stuck_.load();
+    return s ? std::string(" (") + s + ")" : std::string();
+}
+
+std::string Verifier::handshake_words(uint32_t want) const {
+    auto rd = [](const uint32_t* p) { return p ? __atomic_load_n(p, __ATOMIC_RELAXED) : 0u; };
+    char b[192];
+    std::snprintf(b, sizeof b, " (ring %u, waiting for %u; CPU rows flag %u, plan flag %u, copies flag %u)", rd(h_seq_), want,
+                  rd(h_flag_), rd(h_flagA_), rd(h_flagB_));
+    return b;
 }
 
 void Verifier::trace_ev(const char* what, int64_t step, int64_t layer, int64_t aux) const {
@@ -3132,14 +3146,18 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
 #else
                 trace_ev("TIMEOUT", k, l, (int64_t) cudaStreamQuery(cs_));
 #endif
+                const std::string words = handshake_words(want);   // before the release raises them
                 if (g_trace) {
                     diag(stderr);   // the words and the breadcrumbs before the release ...
                     const bool drained = release_gpu_waits(5000);
                     trace_dump(stderr);   // ... and after it: did the GPU move once its waits were raised?
-                    err = "verify: timed out at layer " + std::to_string(l) + released_note(drained);
+                    err = "verify: timed out at layer " + std::to_string(l) + words + released_note(drained) +
+                          stuck_note();
                     return false;
                 }
-                err = "verify: timed out at layer " + std::to_string(l) + released_note(release_gpu_waits(5000));
+                const bool drained = release_gpu_waits(5000);
+                err = "verify: timed out at layer " + std::to_string(l) + words + released_note(drained) +
+                      stuck_note();
                 return false;
             }
         }

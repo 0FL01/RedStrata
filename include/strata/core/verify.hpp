@@ -99,6 +99,12 @@ public:
     /// paths that give up on the engine (a timed-out window, the serve watchdog): the window then ran on whatever
     /// the flags guarded, so this verifier refuses every later window.  True when the streams finished.
     bool release_gpu_waits(int timeout_ms);
+    /// The window handshake words now, for a timeout message: the ring (`seq`), the CPU rows flag, the plan flag (A)
+    /// and the copies flag (B), with the ring value the host was waiting for.
+    std::string handshake_words(uint32_t want) const;
+    std::string stuck_note() const;   ///< " (the stream)" when release_gpu_waits saw one not drain, else ""
+    /// the stream release_gpu_waits saw not drain (null: drained); atomic: the serve watchdog may release too
+    std::atomic<const char*> release_stuck_{nullptr};
 
     /// `max_t` <= kVerifyMaxT.  `head` may be null (the canonical head is then run per token).
     bool init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,

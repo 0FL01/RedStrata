@@ -4832,6 +4832,13 @@ LoadStats load_experts_gguf(const std::string& gguf, uint8_t* dst, const strata:
 
 ArenaExpertSource::~ArenaExpertSource() { close(); }
 
+uint64_t ArenaExpertSource::arena_registered_bytes() const {
+    return arena_ ? static_cast<const PinnedArena*>(arena_)->registered_bytes : 0;
+}
+bool ArenaExpertSource::arena_large_pages() const {
+    return arena_ && static_cast<const PinnedArena*>(arena_)->backing == PageBacking::LargePages;
+}
+
 bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int64_t n_expert, int threads,
                              std::string& err, uint64_t max_pinned_bytes,
                              const std::string& shared_arena_file) {

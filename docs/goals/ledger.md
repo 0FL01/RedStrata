@@ -633,6 +633,20 @@ update an entry when comparable evidence changes it, retaining the old condition
 - **Revisit:** driver-correlated waits under comparable pressure, not a generic faster-prefill claim. Ablit49 MMQ replay removed USERPTR allocations but total evictions could increase.
 - **Evidence:** [eviction evidence and production verification](2026-11-28-rdna2-expert-upload-stall.md#evidence), [separate MMQ incident](2026-11-28-native-nvfp4-mixed-prefill.md#cold-and-hot-timeline).
 
+### H-qwen4-arena-swap — the swapped expert arena is the Qwen4 verify timeout on RDNA2
+
+- **Verdict:** accepted; deployment setting `MemorySwapMax=0` plus a startup warning (engine default unchanged).
+- **Conditions:** RX 6700 XT, ROCm 10.2, Linux 7.2.15, 31 GiB RAM with 32 GiB swap and swappiness 150, Qwen4 v2 prod env,
+  14.5 GiB `hipHostRegister`ed 4 KB arena, memlock limit 8 MiB.
+- **Result:** **E2E** under a 14 GiB hog during decode, stock timed out 2/2 (longest KFD queue suspension 18.4 s, no
+  recovery after it); with `MemorySwapMax=0`, 0 suspensions during decode and 84.06 tok/s (1 run). Without pressure,
+  suspensions are short and mostly at load. `HSA_USERPTR_FOR_PAGED_MEM=0` breaks the Qwen load on 10.2.
+- **Why:** restoring the queues requires the registered pages back in RAM; the swap-in under pressure outlasts the
+  verify timeout.
+- **Revisit:** a host where the arena can be mlocked or hugetlb-backed would not need the cgroup limit; per-slice
+  registration could shorten restores if suspensions are seen without swap.
+- **Evidence:** [incident section](H-qwen4-decode-roofline/README.md#production-incident-verify-timeout-while-the-expert-arena-was-swapped-2026-12-06).
+
 ### H-donor-h2-dpp — exact leaf speed is insufficient without engine gain
 
 - **Verdict:** rejected.

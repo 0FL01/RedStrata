@@ -29,6 +29,14 @@ int main() {
     CHECK(v.warn);
     CHECK(v.text.find("1607") != std::string::npos);
     CHECK(!commit_verdict(0, 0, 10 * G, 4 * G).warn);                 // unknown limit (not Windows)
+    // swap: a swappable registered arena warns; hugetlb, no swap, a cgroup swap limit of 0 or no arena stay quiet
+    const CommitVerdict sw = swap_verdict(14 * G, false, 32 * G, false);
+    CHECK(sw.warn);
+    CHECK(sw.text.find("MemorySwapMax=0") != std::string::npos);
+    CHECK(!swap_verdict(14 * G, true, 32 * G, false).warn);
+    CHECK(!swap_verdict(14 * G, false, 0, false).warn);
+    CHECK(!swap_verdict(14 * G, false, 32 * G, true).warn);
+    CHECK(!swap_verdict(0, false, 32 * G, false).warn);
     if (failed == 0) std::printf("host_limits_test: ok\n");
     return failed ? 1 : 0;
 }

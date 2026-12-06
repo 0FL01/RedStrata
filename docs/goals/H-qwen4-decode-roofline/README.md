@@ -314,3 +314,31 @@ rollback only.
   (`qwen4-35b-a3b`). Serve smoke passed; `strata.service` started; live `/proc`: this ELF, the v2 GGUF, 135 ROCm
   mappings all from 10.2; HTTP reply with 24/24 drafts accepted. Rollback: `~/.config/strata/server.env.pre-ablitv2`
   (original weights on 10.2), then `server.env.pre-r102` (7.13).
+
+### Production incident: verify timeout while the expert arena was swapped (2026-12-06)
+
+- Journal: a 15.5K-token thinking reply ended with `verify: timed out at layer 24; its GPU waits were released but the
+  GPU did not finish within 5 s (#267)` and the server killed the engine (exit -15). Host state: 31 GiB RAM, 12 GiB of
+  32 GiB swap in use, `vm.swappiness` 150, `RLIMIT_MEMLOCK` 8 MiB, no `MemorySwapMax` on the unit.
+- Mechanism: the 14.5 GiB expert arena is anonymous 4 KB memory registered with `hipHostRegister` (not hugetlb, not
+  mlocked). When the kernel swaps registered pages, KFD suspends the process's queues (SMI `QUEUE_EVICTION`, USERPTR
+  and SVM triggers) and restores them only after it has faulted the range back; GPU DMA reads do not age the pages,
+  so the arena looks cold to reclaim.
+- Reproduction (RX 6700 XT, ROCm 10.2, prod-v2 env, `gen4k` tape, 4,000 tokens, KFD SMI events through an
+  `LD_PRELOAD` listener, a 14 GiB anonymous hog started at the first decode line):
+  - stock, twice: `verify: timed out` at layer 1 and at layer 23. Run 1: 17 suspensions during decode, 35.7 s in
+    all, the longest **18.4 s**; after the timeout KFD retried the restore every ~32 s and the process never recovered.
+  - same, engine in a scope with `MemorySwapMax=0`: **0** suspensions during decode, 4,000 tokens at 84.06 tok/s
+    (one run; the repeat was stopped when the hog drove the host out of memory).
+  - without the hog: 22–53 short suspensions per run, nearly all during load and prefill (longest 0.45–1.9 s), no
+    timeout. `HSA_USERPTR_FOR_PAGED_MEM=0` (Inkling's reclaim-safe pair) makes the Qwen load fail on 10.2
+    (`cudaMemcpy failed for blk.0.ffn_gate_inp.weight`); `GPU_PINNED_MIN_XFER_SIZE=1048576` alone left 53.
+- Fix in production: drop-in `~/.config/systemd/user/strata.service.d/noswap.conf` with `MemorySwapMax=0`;
+  `memory.swap.max` of `strata.service` reads 0, live engine `VmSwap` 0 kB, 10.2 libraries in `/proc/<pid>/maps`,
+  HTTP smoke correct. The engine now warns at start when registered arena pages can be swapped (Linux HIP; swap on,
+  no cgroup up to the root with `memory.swap.max` 0), and the timeout message carries the handshake words and the
+  stream that did not drain. Same 512 IDs as the base build (md5 `d6b82d31`, 8 runs); decode speed differences
+  between builds stayed inside the same-binary spread on the busy host (87.02 vs 67.15 tok/s for one ELF).
+- Harness: run dir `probes/kfdab.sh` (KFD listener `prefill-stuck.oqhuSJ/kfd-trace.so`, `/tmp/kfdmon/hog.py`).
+  Keep the hog below free RAM plus what the other processes can swap: 14 GiB beside the engine ran the host out
+  of memory once.

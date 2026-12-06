@@ -383,6 +383,19 @@ HIP call. Explicit values of either ROCm variable take precedence. Remove the In
 policy. It is opt-in: the alternate allocations can consume more of the GPU driver's GTT budget, and SVM queue
 pauses can still occur. See the [RX 6700 XT investigation](goals/2026-11-28-rdna2-expert-upload-stall.md).
 
+- **Swapped expert arena (RX 6700 XT, ROCm 10.2, Qwen4, 31 GiB RAM, swappiness 150):** the arena is ordinary memory
+  registered with the GPU. When the kernel swapped it, KFD suspended the engine's queues until the pages were back:
+  under a 14 GiB memory hog the longest suspension was 18.4 s and two of two runs ended in `verify: timed out`. With
+  the engine's cgroup at `memory.swap.max` 0 the same pressure gave no suspension during decode. For a systemd unit:
+
+```ini
+[Service]
+MemorySwapMax=0
+```
+
+  The engine prints a warning at start when the registered arena can be swapped. `HSA_USERPTR_FOR_PAGED_MEM=0` made
+  the Qwen4 load fail on ROCm 10.2 there; do not use it for Qwen4.
+
 Change one setting at a time with the rest of the configuration the same, restart the engine so the runtime reads it, and
 remove it to go back to the default. Check free RAM and the driver's GTT limit before large-context tests. If the engine
 runs in a systemd unit, limit it with `MemoryMax`, never `MemoryHigh`: `MemoryHigh` counts the page cache that

@@ -192,7 +192,8 @@ See [AMD_HIP.md](AMD_HIP.md#model-and-serving-configuration): the mapped expert 
 **"verify: timed out at layer N" or "no progress for 60 s" on AMD (Linux), mostly with `--mmap-experts`.**
 Two reports fixed it with `"GPU_PINNED_MIN_XFER_SIZE": "1048576"` (RX 6800) or `"HSA_USERPTR_FOR_PAGED_MEM": "0"` (two
 R9700) in the `env` block of the server JSON, then a restart. Experimental, one machine each; on a systemd unit use
-`MemoryMax`, not `MemoryHigh`. Details: [AMD_HIP.md](AMD_HIP.md#linux-verify-timeouts-while-the-kernel-reclaims-host-memory-experimental-workarounds).
+`MemoryMax`, not `MemoryHigh`. If the startup log says the expert arena "can be swapped out", keep the engine out of
+swap (`MemorySwapMax=0` on its systemd unit): on an RX 6700 XT that removed the timeouts under memory pressure. Details: [AMD_HIP.md](AMD_HIP.md#linux-verify-timeouts-while-the-kernel-reclaims-host-memory-experimental-workarounds).
 
 ## Still stuck?
 
