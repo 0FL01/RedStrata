@@ -195,6 +195,11 @@ update an entry when comparable evidence changes it, retaining the old condition
   J96 uses 253 vs 198 VGPRs. None of the 48 full-row real groups selected J16/J32. Revisit only if a real
   independent trace shows material time in small tiles. [Arithmetic and build evidence](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#exact-iq3_s-role-loader-screen).
 
+- **Phoenix exact unchunked GDN (accepted):** normal two-column FP32 scheduling cut worker 32K prefill time
+  **88.366 → 84.126 s** with Q4 dispatch held fixed. On the mixed/code tapes (32,680/65,280 IDs), all 768 free IDs,
+  logits, live state and independently saved payloads match split columns. Keep explicit WY and other overrides
+  separate; do not alias ambiguous older session keys. [Qualification](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#qualified-normal-unchunked-gdn-dispatch).
+
 
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)

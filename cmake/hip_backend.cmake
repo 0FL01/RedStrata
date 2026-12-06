@@ -130,6 +130,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103
                    APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_QSA_EXACT=1)
       # The standalone RMS norm has a compiler-specific contraction order on this target.
       set_property(SOURCE src/prefill/kernels.cu src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_HC_ORDERED_RMS=1)
+      # Only this compiler/target combination was checked against the unchunked FP32 reference.
+      set_property(SOURCE src/prefill/kernels.cu src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_GDN_QUAD2C=1)
       message(STATUS "Strata: exact-order Phoenix QSA prefill scorer and Q4_0 attention enabled (qualified LLVM 24 Release build)")
     endif()
   endif()

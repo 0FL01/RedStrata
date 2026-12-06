@@ -66,6 +66,9 @@
 #include "strata/core/native_nextn.hpp"
 #include "strata/prefill/gemm.hpp"
 #include "strata/prefill/prefill.hpp"
+#if defined(STRATA_PHOENIX_GDN_QUAD2C)
+#include "strata/prefill/kernels.hpp"
+#endif
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
 #endif
@@ -9235,6 +9238,13 @@ int main(int argc, char** argv) {
                 const char* hc_fp16 = std::getenv("STRATA_HC_FUSE_F16");
                 if (!phoenix_w2 && hc_fp16 && hc_fp16[0] == '1')
                     c.switches.emplace_back("phoenix_ordered_hc_rms", 1);
+#endif
+#if defined(STRATA_PHOENIX_GDN_QUAD2C)
+                // SAVE already excludes layer splits. The single prompt device can use the new default
+                // even without W2 or direct role admission; do not alias its old key before qualification.
+                if (phoenix_exact_qsa && strata::prefill::gdn_prefill_phoenix_quad2c_requested()) {
+                    c.switches.emplace_back("phoenix_gdn_quad2c", 1);
+                }
 #endif
                 // Ordinary workers also use this scorer and can save. Their old fingerprints did not distinguish
                 // WMMA, tiled SIMT, and warp scoring, so none of those untagged files can be certified here.

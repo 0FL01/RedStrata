@@ -5,6 +5,9 @@
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q8_quant.cuh"
 #include "strata/kernels/router_top10.hpp"
+#if defined(STRATA_PHOENIX_GDN_QUAD2C)
+#include "strata/kernels/qsa_select.hpp"
+#endif
 #include "strata/core/emulate.hpp"
 
 #include <cuda_fp16.h>
@@ -2594,8 +2597,34 @@ void gdn_recurrence_variant(int variant, float* state, const float* h, const flo
     }
     check("gdn_recurrence");
 }
+#if defined(STRATA_PHOENIX_GDN_QUAD2C)
+bool gdn_prefill_phoenix_quad2c_requested() {
+    static const bool normal = [] {
+        const char* chunked = std::getenv("STRATA_GDN_CHUNKED");
+        const char* pipe = std::getenv("STRATA_GDN_PIPELINE");
+        // Explicit HEAD, PP or NOY keeps the legacy dispatch, including switches that only act with HEAD on.
+        return !std::getenv("STRATA_GDN_HEAD") && !std::getenv("STRATA_GDN_PP") && !std::getenv("STRATA_GDN_NOY") &&
+               !std::getenv("STRATA_GDN_REC_HEADS") && (!chunked || std::atoi(chunked) == 0) &&
+               (!pipe || std::atoi(pipe) != 0);
+    }();
+    return normal;
+}
+#endif
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
                     const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream, int64_t ld16) {
+#if defined(STRATA_PHOENIX_GDN_QUAD2C)
+    static_assert(S == 128 && HK == 16 && HV == 32 && C == 8192);
+    // Phoenix q4_lite: two columns per lane amortize the CTA barrier over four tokens. Keep the FP16 pack
+    // used by the FP32-writing norm (NOY's hand-written pack does not preserve signed zero).
+    if (T > 0 && gdn_prefill_phoenix_quad2c_requested() && reinterpret_cast<uintptr_t>(h) % alignof(float4) == 0) {
+        int device = -1;
+        if (cudaGetDevice(&device) != cudaSuccess) (void) cudaGetLastError();
+        else if (strata::kernels::qsa_prefill_phoenix_exact_policy(device)) {   // same Linux gfx1103 integrated Wave32 gate
+            gdn_recurrence_variant(5, state, h, gate, beta, z, gamma, eps, y, y16, T, stream, ld16);
+            return;
+        }
+    }
+#endif
     // Aurora (S23): four lanes per column + the grid-stride norm, the same bits (tests/hip/gdn_rec_head.cpp);
     // STRATA_GDN_HEAD=1 (on by default on gfx1151; off with STRATA_GDN_HEAD=0 or STRATA_GDN_REC_HEADS) takes them
     // (AMD builds only; the arch defaults set STRATA_GDN_HEAD=1 on gfx1151 and leave other cards on the earlier kernels)
