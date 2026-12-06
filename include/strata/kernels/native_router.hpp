@@ -20,6 +20,11 @@ void native_router_top10_multi(const float* logits, int32_t* ids, float* weights
 /// 256 / 8 (Qwen3.6-35B-A3B).  logits [n_tok, n_expert], ids / weights [n_tok, k].  CUDA / HIP.
 bool native_router_topk_supported(int n_expert, int k);
 void native_router_topk(const float* logits, int32_t* ids, float* weights, int n_expert, int k, int n_tok, void* stream);
+/// native_router_topk (256 x 8, a window of <= 8 tokens) with doorbell_publish_res(x, ids, d_res, 256, n_x, n_tok * 8,
+/// x_out, ids_out, seq) in the same launch; false (nothing launched) for another shape.
+bool native_router_topk_publish(const float* logits, int32_t* ids, float* weights, int n_expert, int k, int n_tok,
+                                const float* x, const int32_t* d_res, int64_t n_x, float* x_out, int32_t* ids_out,
+                                uint32_t* seq, void* stream);
 /// STRATA_ROUTE_RESIDENT: swap non-resident tail-rank experts for resident ones within `margin` logits (see the .cu).
 /// `stats` is nullptr or 4 device uint64 counters: tail entries seen, swaps, non-resident before, non-resident after.
 void native_route_resident(const float* logits, int32_t* ids, float* weights, const int32_t* res_layer, int n_tok, float margin,

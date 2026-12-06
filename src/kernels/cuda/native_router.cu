@@ -152,15 +152,11 @@ __global__ void route_multi(const float* __restrict__ logits, int32_t* __restric
 // (8 per block).  The 512 / 10 path keeps its own kernels above (the Flash-Next bits), this template is only used
 // for the other shapes.
 template <int NE, int K>
-__launch_bounds__(256, 1)
-__global__ void route_topk(const float* __restrict__ logits, int32_t* __restrict__ ids, float* __restrict__ weights,
-                           int n_tok) {
+__device__ __forceinline__ void route_topk_token(const float* __restrict__ logits, int32_t* __restrict__ ids,
+                                                 float* __restrict__ weights, int tk, int lane) {
     static_assert(NE % 32 == 0 && K <= 32, "experts in whole warps, at most 32 picks");
     constexpr int V = NE / 32;
-    const int tk = (int) blockIdx.x * 8 + (int) threadIdx.y;
-    if (tk >= n_tok) return;
     logits += (size_t) tk * NE; ids += (size_t) tk * K; weights += (size_t) tk * K;
-    const int lane = threadIdx.x;
     float values[V];
 #pragma unroll
     for (int i = 0; i < V; ++i) values[i] = logits[lane + i * 32];
@@ -205,6 +201,46 @@ __global__ void route_topk(const float* __restrict__ logits, int32_t* __restrict
     const float inverse_selected_sum = 1.0f / selected_sum;
     if (lane < K) weights[lane] = selected * inverse_selected_sum;
 }
+template <int NE, int K>
+__launch_bounds__(256, 1)
+__global__ void route_topk(const float* __restrict__ logits, int32_t* __restrict__ ids, float* __restrict__ weights,
+                           int n_tok) {
+    const int tk = (int) blockIdx.x * 8 + (int) threadIdx.y;
+    if (tk >= n_tok) return;
+    route_topk_token<NE, K>(logits, ids, weights, tk, (int) threadIdx.x);
+}
+// route_topk for a window of <= 8 tokens (one block) with doorbell_publish_res's work after it in the same block:
+// the routed ids to the host, the window's rows too when one of them is not resident, then the ring.  The same
+// top-k (route_topk_token) and the same publish, one launch instead of two on the verify window's serial chain.
+template <int NE, int K>
+__launch_bounds__(256, 1)
+__global__ void route_topk_publish(const float* __restrict__ logits, int32_t* __restrict__ ids, float* __restrict__ weights,
+                                   int n_tok, const float* __restrict__ x, const int32_t* __restrict__ d_res, int n_x,
+                                   float* x_out, int32_t* ids_out, uint32_t* seq) {
+    const int tk = (int) threadIdx.y;
+    if (tk < n_tok) route_topk_token<NE, K>(logits, ids, weights, tk, (int) threadIdx.x);
+    __syncthreads();   // every token's ids written (block scope)
+    const int tid = (int) threadIdx.y * 32 + (int) threadIdx.x, nk = n_tok * K;
+    int any_miss = 0;
+    if (tid < nk) {
+        const int32_t id = ids[tid];
+        ids_out[tid] = id;
+        if (d_res == nullptr || id < 0 || id >= NE || d_res[id] < 0) any_miss = 1;
+    }
+    if (__syncthreads_or(any_miss)) {
+        for (int i = tid; i < n_x; i += 256) x_out[i] = x[i];
+        __threadfence_system();
+    } else if (tid < nk) {
+        __threadfence_system();
+    }
+    __syncthreads();
+    if (tid == 0) {
+        *(volatile uint32_t*) seq = *(volatile uint32_t*) seq + 1u;
+#if defined(__HIPCC__)  // as doorbell_publish_res (#697)
+        __threadfence_system();
+#endif
+    }
+}
 bool valid(const void* p, size_t bytes) {
     const auto address = reinterpret_cast<uintptr_t>(p);
     return p && address % 4 == 0 && bytes <= UINTPTR_MAX - address;
@@ -234,6 +270,16 @@ void native_router_top10_multi(const float* logits, int32_t* ids, float* weights
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }
 bool native_router_topk_supported(int n_expert, int k) { return (n_expert == 512 && k == 10) || (n_expert == 256 && k == 8); }
+bool native_router_topk_publish(const float* logits, int32_t* ids, float* weights, int n_expert, int k, int n_tok,
+                                const float* x, const int32_t* d_res, int64_t n_x, float* x_out, int32_t* ids_out,
+                                uint32_t* seq, void* stream) {
+    if (n_expert != 256 || k != 8 || n_tok < 1 || n_tok > 8 || !stream || n_x > INT32_MAX) return false;
+    route_topk_publish<256, 8><<<1, dim3(32, 8), 0, static_cast<cudaStream_t>(stream)>>>(
+        logits, ids, weights, n_tok, x, d_res, (int) n_x, x_out, ids_out, seq);
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+    return true;
+}
 void native_router_topk(const float* logits, int32_t* ids, float* weights, int n_expert, int k, int n_tok, void* stream) {
     if (n_expert == 512 && k == 10) {   // Flash-Next: the pinned kernels above, unchanged
         if (n_tok == 1) native_router_top10(logits, ids, weights, stream);

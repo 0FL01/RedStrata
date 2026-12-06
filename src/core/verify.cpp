@@ -383,6 +383,17 @@ bool fuse_convab_on() {
 #endif
 }
 
+// STRATA_ROUTE_DOORBELL: a window's 256 x 8 top-k and its residency doorbell (doorbell_publish_res) in one launch
+// (native_router_topk_publish) - one node less on every layer's serial chain, the same ids, weights and publish.
+// On by default on RDNA2 (measured there); =0 / 1 forces off / on.
+bool route_doorbell_on() {
+    static const bool on = [] {
+        if (const char* v = std::getenv("STRATA_ROUTE_DOORBELL")) return v[0] != '0';
+        return device_is_rdna2();
+    }();
+    return on;
+}
+
 // 143-amdk: STRATA_FUSE_HITS - moe_hit_add folded into the combine (gfx12 default; =0 / 1 forces off / on)
 bool device_is_rdna2() {
 #if defined(STRATA_USE_HIP)
@@ -2000,6 +2011,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         // move into the combine, gate + up share one launch (all bitwise; resident combine path, 2-8 rows only)
         const WeightRef* w_sgi = lfuse_on(n) && g_lfuse_gate() ? v.get("ffn_gate_inp_shexp.weight") : nullptr;
         bool sg_ready = false;
+        bool doorbell_fused = false;   // STRATA_ROUTE_DOORBELL: the top-k launch published the doorbell
         if (dec_batch && n > 1 && w_router != nullptr && native_router_enabled() &&
             ((NE == 512 && K == 10) || (g.n_mtp_layers && NE == 256 && K == 8 && layer_native_bf16() && route_window_256_on()))) {
             try {
@@ -2010,7 +2022,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 if (!sg_ready)
                 bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) w_router->data, logits_ + tb * NE, NE, N,
                                           NE, n, cs);
-                native_router_topk(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs);
+                // STRATA_ROUTE_DOORBELL: the plain residency doorbell below rides in the top-k launch
+                const bool plain_doorbell = !ar_on() && !device_plan_ && !(remote_opt_ || always_publish_)
+#if defined(STRATA_USE_HIP)
+                                            && !g_doorbell_store
+#endif
+                    ;
+                if (plain_doorbell && route_doorbell_on())
+                    doorbell_fused = native_router_topk_publish(
+                        logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, xm,
+                        hits_.d_res != nullptr ? (hits_.d_res + l * g.n_expert) : nullptr, (int64_t) n * N,
+                        m_x_ + tb * N, m_ids_ + tb * K, m_seq_, cs);
+                if (!doorbell_fused)
+                    native_router_topk(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs);
             } catch (const std::exception& e) { err = "verify router: " + std::string(e.what()); return false; }
 #if defined(STRATA_HIP_GFX906)
         } else if (dec_batch) {
@@ -2068,7 +2092,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             if (remote_opt_ || always_publish_)
                 doorbell_publish(xm, ids_ + tb * K, w_ + tb * K, (int64_t) n * N, (int64_t) n * K, m_x_ + tb * N,
                                  m_ids_ + tb * K, m_w_ + tb * K, m_seq_, cs);
-            else {
+            else if (!doorbell_fused) {
                 const int32_t* layer_res = hits_.d_res != nullptr ? (hits_.d_res + l * g.n_expert) : nullptr;
                 doorbell_publish_res(xm, ids_ + tb * K, layer_res, (int) g.n_expert, (int64_t) n * N, (int64_t) n * K,
                                      m_x_ + tb * N, m_ids_ + tb * K, m_seq_, cs);
