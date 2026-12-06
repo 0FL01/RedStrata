@@ -1,6 +1,6 @@
 # H-qwen4-uma-decode-roofline-gfx1103
 
-Status: active. [Operator request](request.md), 2026-12-05.
+Status: active. [Operator request](request.md), 2026-12-05; [Wave 2 request](wave-2.md), 2026-12-06.
 
 ## Initial plan
 
@@ -10,6 +10,19 @@ Status: active. [Operator request](request.md), 2026-12-05.
 4. Independent donor and arithmetic review. Alternate against the same binary/control without profiling overhead, compare the greedy output IDs, build production and verify HTTP before advancing the deployed baseline. Follow new measured bottlenecks beyond 30 tok/s. No DFlash2, converted weights, or RX 6700 XT experiments.
 
 Evidence and experimental sources: `~/.cache/opencode-tmp/opencode/polystrata-runs/H-qwen4-uma-decode-roofline-gfx1103/` on phoenix-nxm; donor clones in the corresponding development-host cache. Separate worktrees; no shared-checkout edits. The baseline and streaming roof were measured, direct roles deployed, and the paired live profile reprofiled. Current live result: **33.6 TG / 291.1 PP tok/s** on fresh 32K counting HTTP, **32.42–32.63 TG** on the warm mixed-context English tasks. 35–40 sustained production TG remains unverified.
+
+## Wave 2: separate the first launch from the steady verifier
+
+`guard-w2p{0,1}`, `prof-w2p{0,1}`, 780M, ROCm 10.2. The running service ELF matched `83535c97…`; main `6d3df44b` differs from the clean `ac4541c3` build (`9951cc64…`) only in docs. Replayed both ELFs with production switches, original GGUF, native W2, 200K Q4_0, 32K counting IDs, profiler on. All 96 IDs matched and both accepted 47/47. These are CLI traces, not new service rates.
+
+| ms per steady round (last ten before the short tail) | deployed ELF | main ELF |
+|---|---:|---:|
+| wall / union of dispatches / outside union | 58.267 / 52.726 / 5.541 | 58.372 / 52.862 / 5.510 |
+| routed kernels / Q5 projections / full target head (symbol totals) | 15.790 / 10.235 / 4.865 | 15.839 / 10.269 / 4.864 |
+
+- **The cold discrepancy is real but not a slower steady round in this pair.** Reported decode was 3,098 / 4,557 ms; first-to-last graph launch was 2,960 / 2,948 ms. Before the first graph launch a single host `hipLaunchKernel` call took **61 / 1,532 ms**. Its 1,471 ms difference accounts for the 1,458 ms decode difference to within 13 ms. No matching kernel dispatch correlation in the CSV; this does not prove JIT or page faults, or explain every untraced HTTP outlier. Median window 58.456 / 58.538 ms. Proposal sums 154 / 152 ms.
+- **No 5.5 ms host fence to delete.** On the deployed ELF there were 1,715 gaps/round: 4.263 ms in 1–10 µs gaps, 1.178 ms in 10–100 µs gaps, only 0.100 ms in larger gaps. Of the 5.541 ms, 4.120 coincided with a host `hipStreamSynchronize`, 0.586 with no HIP call. These are intersections, not additional costs. The most expensive repeated boundary was Q8 quantization → K projection (0.366 ms total/round).
+- **Saved GDN overlaps NextN.** A 1.702 ms saved commit on queue 4 overlaps dequant and a one-block embedding RMS on queue 6. In the first sampled round that RMS starts 204 µs into commit and finishes 2 µs after it; a different invocation with the same grid takes ~2 µs. Do not book the long norm and the state pass as independent savings. Deferred replay needs an untraced window comparison.
 
 ## First checkpoint: price a round, not a launch
 
