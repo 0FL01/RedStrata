@@ -62,3 +62,21 @@ This projection is the original `blk.0.hc_attn_up.weight`, Q6_K, K=256, N=8192. 
 Thus the discrepancy at this boundary is primarily an **operand contract change**, not noise from FP32 addition, nor evidence of a wrong GGUF offset. This comparison is not bit-exact and does not by itself explain any particular late top-1 flip. The next controlled arm routes only this HC-up geometry to MMQ while leaving the other fast paths on.
 
 With matched `STRATA_LOGPOS` instrumentation, `fast-log` reproduced every `fast1` holdout ID and sampled residual byte. Same reference token and position in all 160 scored suffix rows (includes repeated prompt text, **not** 160 independent holdouts): mean NLL base 4.92712, fast 4.92227, single-rounding MoE 4.91717 nats; observed target-ID hits 52, 53, 54. PP 283.82, 557.67, 551.98 tok/s respectively. These small NLL differences do not qualify a change.
+
+## Teacher-forced target logits, not drafts
+
+`replay-window.py`: restore the privately saved 32,680 cells, append the original suffix and the **base** tokens up to (not including) the first mismatch, then request one greedy token. Set `--short-read 256` for both arms. Every forced suffix now logged `chunk=0`, with 0 proposals. `STRATA_DUMP_FIRST_LOGITS` captured all 248,320 target logits per request, not the ranked draft vocabulary. Metrics below use FP64 log-softmax and KL(base‖fast); margin is the winning ID's logit minus the other arm's winning ID, not necessarily the runner-up.
+
+| task, position | base/fast top ID | base/fast margin | KL (nats) | fast − base NLL of base ID |
+|---|---|---|---:|---:|
+| DB 32 | 328 / 2972 | 0.28786 / 0.00794 | 0.03662 | +0.09875 |
+| Python 6 | 36760 / 22306 | 0.09215 / 0.25694 | 0.03895 | +0.13194 |
+| PR 53 | 7151 / 5614 | 0.16555 / 0.02623 | 0.06635 | −0.10751 |
+
+All three free-running first differences reproduce at the **target** decision on the same token history. Even before the suffix, the last prefix position has KL 0.14386 and different top IDs (198 / 471). This does not isolate a unique kernel for each flip. Evidence: `qual-{base,fast}-window/result.json`, `cap-{base,fast}-window/logits.{0,4,5,6}` and `tensor_compare.py` on Phoenix.
+
+## SAVE identity and ownership
+
+The two new private v2 SAVE headers have identical model and config fields (`config=0x999828cd1e8b943e`, little-endian at offset 24) despite the measured pre-SAVE arithmetic difference. `session_identity()` includes verifier role placement but not the new prefill contracts. A successful same-arm restore is not a cross-contract guard. Do not update the deployment or migrate user slots on this evidence.
+
+A separate CPU-only fault harness (`reg-fault/check.cpp`, developer cache) compiled the actual `GgufGpuRegistration` header against a fake HIP registration API: register failure and alias-query failure at each of 61 successive ranges released every successfully acquired registration exactly once. Budget refusal made zero HIP registrations; a discontinuous GPU alias failed the cross-range extent check; injected unregister failure terminated the child before owner unmap. This tests RAII and range accounting, **not** driver reclaim, pending GPU readers or STOP. No fault injection in the ELF.
