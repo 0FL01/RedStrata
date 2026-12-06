@@ -2431,6 +2431,82 @@ __global__ void __launch_bounds__(256) swiglu_q8_1_entries_kernel(const float* _
     }
 }
 
+#if defined(STRATA_USE_HIP) && defined(__linux__) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+// Direct GGUF owner8 admission guarantees gfx1103 Wave32. One CTA owns one Q8_1 block per group entry.
+constexpr int kRoleLdsRows = 32;
+static_assert(kOwner8Threads == GU_ROWS * kRoleLdsRows && kRoleLdsRows % GU_ROWS == 0 &&
+              kOwner8Width % kRoleLdsRows == 0 && kOwner8Ff % kRoleLdsRows == 0 && sizeof(block_q8_1) == 36);
+
+__device__ __forceinline__ void role_lds_activate_quantize(float g, float u, block_q8_1* hq, int i) {
+#pragma clang fp contract(off)
+    const float h = (g / (1.0f + __expf(-g))) * u;
+    q8_1_store(h, hq, i);
+}
+
+template<int TG, int Owners>
+__device__ __forceinline__ void w2_role_lds_tile(const NativeExpertRoles& roles, const int32_t* tokens, int begin,
+                                               const block_q8_1* xq, size_t row_bytes, block_q8_1* hq,
+                                               float (&dots)[2][2][kRoleLdsRows]) {
+    const int lane = threadIdx.x % kRoleLdsRows, wave = threadIdx.x / kRoleLdsRows;
+    const int row_base = blockIdx.x * kRoleLdsRows;
+    int offsets[Owners];
+#pragma unroll
+    for (int c = 0; c < Owners; ++c) offsets[c] = tokens[begin + c] * (kOwner8Width / 32);
+
+    // Keep eight adjacent rows per pass and the owner8 dot and reduction for each row.
+    constexpr int Octets = kRoleLdsRows / GU_ROWS;
+#pragma unroll 1
+    for (int pass = 0; pass < 2 * Octets; ++pass) {
+        const int role = pass / Octets, row = (pass % Octets) * GU_ROWS + wave;
+        const uint8_t* weight = (role == 0 ? roles.gate : roles.up) + (size_t) (row_base + row) * row_bytes;
+        float sums[Owners];
+        row_dot_multi<TG, Owners, true>(weight, xq, offsets, Owners, kOwner8Width / Fmt<TG>::qk, lane, sums);
+        if (lane < Owners) dots[role][lane][row] = sums[lane];
+    }
+    __syncthreads();
+
+    // LDS holds the rounded FP32 dots. Re-form each group entry's Q8_1 block in FF row order.
+    if (wave < Owners) {
+        const int i = (begin + wave) * kOwner8Ff + row_base + lane;
+        role_lds_activate_quantize(dots[0][wave][lane], dots[1][wave][lane], hq, i);
+    }
+}
+
+template<int TG>
+__global__ void __launch_bounds__(kOwner8Threads) w2_role_lds_q8(
+        const NativeExpertRoles* __restrict__ roles, const int32_t* __restrict__ start,
+        const int32_t* __restrict__ count, const int32_t* __restrict__ tokens,
+        const block_q8_1* __restrict__ xq, size_t row_bytes, block_q8_1* __restrict__ hq) {
+    static_assert(kSplit<TG> && !kStageIqGrid<TG>);
+    __shared__ float dots[2][2][kRoleLdsRows];   // role, owner, FF position
+    const int group = blockIdx.y;
+    if (group >= *count) return;
+    const int begin = start[group], end = start[group + 1];
+    if (end - begin == 2) {
+        w2_role_lds_tile<TG, 2>(roles[group], tokens, begin, xq, row_bytes, hq, dots);
+    } else {
+        // Normally a singleton. Like owner8, process any larger group one entry at a time.
+        for (int e = begin; e < end; ++e) {
+            if (e != begin) __syncthreads();   // the preceding entry's quantizing wave must finish its LDS reads
+            w2_role_lds_tile<TG, 1>(roles[group], tokens, e, xq, row_bytes, hq, dots);
+        }
+    }
+}
+
+bool launch_qwen4_role_lds_q8(cudaStream_t s, const NativeExpertLayout& L, const NativeExpertRoles* roles,
+                             const int32_t* start, const int32_t* count, const int32_t* tokens,
+                             const block_q8_1* xq, block_q8_1* hq) {
+    const dim3 grid(kOwner8Ff / kRoleLdsRows, 16);
+    switch (L.gu_type) {
+        case 18: w2_role_lds_q8<18><<<grid, kOwner8Threads, 0, s>>>(roles, start, count, tokens, xq, L.gu_row, hq); break;
+        case 21: w2_role_lds_q8<21><<<grid, kOwner8Threads, 0, s>>>(roles, start, count, tokens, xq, L.gu_row, hq); break;
+        case 23: w2_role_lds_q8<23><<<grid, kOwner8Threads, 0, s>>>(roles, start, count, tokens, xq, L.gu_row, hq); break;
+        default: return false;
+    }
+    return true;
+}
+#endif
+
 // ---------------------------------------------------------------- dequant (dequantize.cuh)
 template<typename dst_t> __device__ __forceinline__ dst_t cvt(float v);
 template<> __device__ __forceinline__ float cvt<float>(float v) { return v; }
@@ -5073,19 +5149,27 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
     const dim3 gu((unsigned) (2 * L.n_ff / GU_ROWS), (unsigned) cap);
     const dim3 half_down((unsigned) (L.n_embd / 16), (unsigned) cap);
 
-    bool owner8_used = false;
+    bool gu_used = false, hq_ready = false;
 #if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
-    if (w2_owner8 && cap == 16 && qwen4_expert_roles_supported(L))
-        owner8_used = launch_qwen4_owner8(gu, s, L, roles, grp_start, n_groups, ent_tok, X, gate, up);
+    // The verifier only sets w2_owner8 for an actual W2 decode on an admitted gfx1103 direct-role path.
+    if (w2_owner8 && cap == 16 && qwen4_expert_roles_supported(L)) {
+        static const bool role_lds_q8 = [] {
+            const char* v = std::getenv("STRATA_PHOENIX_ROLE_LDS_Q8");
+            return v && v[0] == '1' && v[1] == '\0';
+        }();
+        hq_ready = role_lds_q8 && launch_qwen4_role_lds_q8(s, L, roles, grp_start, n_groups, ent_tok, X, hq);
+        gu_used = hq_ready || launch_qwen4_owner8(gu, s, L, roles, grp_start, n_groups, ent_tok, X, gate, up);
+    }
 #endif
     // Stock role kernels: 2048 skips the 2560 subwarp branch.
-    if (!owner8_used) switch (L.gu_type) {
+    if (!gu_used) switch (L.gu_type) {
         case 18: native_gu_multi_kernel<18, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         case 21: native_gu_multi_kernel<21, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         case 23: native_gu_multi_kernel<23, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         default: std::abort();
     }
-    swiglu_q8_1_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, grp_start, n_groups, (int) L.n_ff, hq);
+    if (!hq_ready)
+        swiglu_q8_1_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, grp_start, n_groups, (int) L.n_ff, hq);
     switch (L.d_type) {
         case 21: native_down_half_kernel<21><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
         case 23: native_down_half_kernel<23><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
