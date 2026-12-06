@@ -53,6 +53,10 @@ Before choosing an R&D hypothesis, read the [goal map](docs/goals/README.md) and
 [Hypothesis Ledger](docs/goals/ledger.md) for prior results and their conditions. Keep detailed
 evidence in the goal reports; update the ledger when a finding changes future decisions.
 
+Keep experimental paths in the goal worktree. Promote a measured winner to normal dispatch only for the
+qualified hardware and geometry; check fallback users before deleting the replaced path. Remove losers from
+main rather than keeping production A/B switches. Record the evidence and commit in the ledger.
+
 ## Research artifacts (`.artifacts/`)
 
 `.artifacts/` is local and gitignored. Check `.artifacts/README.md` for donor revisions before citing code.
