@@ -63,6 +63,7 @@
 #include "strata/core/verify.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/core/native_nextn.hpp"
+#include "strata/prefill/gemm.hpp"
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -8041,6 +8042,8 @@ int main(int argc, char** argv) {
 #endif
     };
     if (o.serve) {
+        const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
+        const bool uma_prompt_requested = uma_pf && uma_pf[0] == '1';
         if (o.spec < 2 || o.prefill_chunk <= 0 ||
             (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {
             std::fprintf(stderr, "strata serve: needs --spec T and --prefill CHUNK (and a fillable "
@@ -8419,12 +8422,9 @@ int main(int argc, char** argv) {
             }
             if (multi_gpu) sp.set_stage(0, split_at[0], &stages[0]->sp);
             if (share_pool) sp.set_cpu_pool(&pool);
-            if (!multi_gpu) {
-                const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
-                if (uma_pf && uma_pf[0] == '1') {
-                    if (const auto* roles = prepare_gguf_gpu_roles()) sp.set_gguf_gpu_roles(roles);
-                    if (gguf_validation_failed) return 1;
-                }
+            if (!multi_gpu && uma_prompt_requested) {
+                if (const auto* roles = prepare_gguf_gpu_roles()) sp.set_gguf_gpu_roles(roles);
+                if (gguf_validation_failed) return 1;
             }
             if (!sp.init(wt, g, ss, prefill_src, &xcache, host_res.data(), o.prefill_chunk, main_cs, err, borrow, borrow_bytes,
                          o.prefill_head_alias))
@@ -8800,10 +8800,27 @@ int main(int argc, char** argv) {
             return 1;
         }
         const bool gguf_gpu_roles = enable_gguf_gpu_roles(ver, &sp);
+        const auto* text_prefill_roles = gguf_gpu_roles && uma_prompt_requested ? cached_gguf_roles : nullptr;
         // Static placement is an admission condition. Include its initial expert-to-slot map in the
         // disk identity because images use the ordinary mixed graph and CPU/GPU quantize differently.
         const uint64_t gguf_image_placement = gguf_gpu_roles ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
         if (gguf_validation_failed) return 1;
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+        // Scope the new identity to the Phoenix native-W2 worker. Include ordinary fallback workers:
+        // successful role registration was never required for the dense or recurrent arithmetic to change.
+        const bool native_w2_qwen4 = native_live_prefix && o.spec == 2 && g.family == strata::ModelFamily::Qwen4Exp &&
+            g.n_layers == 40 && g.n_embd == 2048 && g.n_expert == 256 && g.n_expert_used == 8 && g.n_mtp_layers == 1;
+        hipDeviceProp_t session_device{};
+        const bool unknown_session_device = native_w2_qwen4 && hipGetDeviceProperties(&session_device, primary_device) != hipSuccess;
+        if (unknown_session_device) (void) hipGetLastError();
+        const bool phoenix_w2 = native_w2_qwen4 && !unknown_session_device && session_device.integrated &&
+            session_device.warpSize == 32 && strata::kernels::gfx_arch_is(session_device.gcnArchName, "gfx1103");
+        // Snapshot boot admission, before a GEN can change the prompt loan or select the image graph.
+        const int64_t phoenix_prompt_chunk = phoenix_w2 ? sp.chunk() : 0;
+        const bool phoenix_prompt_f16 = phoenix_w2 && strata::prefill::prompt_f16();
+        const uint64_t phoenix_fallback_placement = phoenix_w2 && !gguf_gpu_roles
+            ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
+#endif
         bool no_pcie_lane = false;   // set below: the serve graphs record no PCIe lane
         {   // STRATA_NO_PCIE_LANE=1 (opt-in in serve: a request's strata_tune pcie_frac could otherwise ask for the lane),
             // one GPU, --pcie-frac 0 without the balance model: the window graphs record no PCIe lane
@@ -9020,6 +9037,12 @@ int main(int argc, char** argv) {
         std::optional<uint64_t> model_fp, config_fp;
         auto session_identity = [&](strata::core::SessionFileIdentity& id, std::string& e,
                                     const std::function<void()>& next_file) -> bool {
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+            if (unknown_session_device) {
+                e = "cannot identify the native W2 session's GPU";
+                return false;
+            }
+#endif
             if (!model_fp) {
                 // what the loaders actually resolved: the CLI inputs, the pack's files and - from the expert source
                 // itself - every file its experts were read from (native_experts.txt can name GGUFs per layer/role)
@@ -9087,12 +9110,60 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back("nextn_rope_table", strata::kernels::rope_table_for(rope_cfg).cos != nullptr);
                 }
 #endif
-                // CPU misses can round differently from GPU execution. Include the resolved role policy in the
-                // session identity; a failed registration keeps the ordinary worker's file compatibility.
+                // CPU misses can round differently from GPU execution. Key role admission on the backing the
+                // verifier actually got, rather than the budget that was requested.
                 if (gguf_gpu_roles) {
                     c.switches.emplace_back("direct_gguf_gpu_roles", 1);
                     c.switches.emplace_back("direct_gguf_image_placement", (int64_t) gguf_image_placement);
                 }
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+                if (phoenix_w2) {
+                    // This is the startup policy, not an execution trace. Lazy MMQ allocation and
+                    // request-time CPU share / loan decisions are not certified by this fingerprint.
+                    // Legacy base and fast states could share the same ELF and file identity.
+                    auto one = [](const char* name) { const char* v = std::getenv(name); return v && v[0] == '1'; };
+                    auto mode = [](const char* name) { const char* v = std::getenv(name); return v ? std::atoi(v) : 0; };
+                    auto on = [](const char* v) { return v && v[0] != '\0' && v[0] != '0'; };
+                    bool dense_mmq = false, routed_mmq = false, mmq_kq = false;
+#if defined(STRATA_PREFILL_MMQ)
+                    const char* routed = std::getenv("STRATA_PREFILL_MMQ");
+                    routed_mmq = strata::prefill::mmq::built() && (!routed || std::atoi(routed) != 0);
+                    dense_mmq = strata::prefill::mmq::built() && one("STRATA_DENSE_MMQ");
+                    mmq_kq = strata::prefill::mmq::supported(12);   // GGML_TYPE_Q4_K (same gate as dense Q5_K / Q6_K)
+#endif
+                    const bool pf_gemm = one("STRATA_PF_GEMM");
+                    const char* pf_min_rows = std::getenv("STRATA_PF_SWITCH_MIN_T");
+                    const bool wmma_gemm = on(std::getenv("STRATA_WMMA_GEMM"));
+                    const char* wmma_bf16 = std::getenv("STRATA_WMMA_BF16");
+                    const int bf16x2 = phoenix_prompt_f16 ? 0 : mode("STRATA_PREFILL_BF16X2");
+                    const bool old_select = std::getenv("STRATA_SELECT_OLD") != nullptr;
+                    const bool serial_gdn = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;
+                    const bool head_gdn = !serial_gdn && mode("STRATA_GDN_HEAD") != 0;
+                    const int gdn_pp = head_gdn ? mode("STRATA_GDN_PP") : 0;
+                    c.switches.insert(c.switches.end(), {
+                        {"phoenix_w2_state_revision", 1},
+                        {"phoenix_prefill_chunk", phoenix_prompt_chunk},
+                        {"phoenix_short_read", std::getenv("STRATA_CKPT_REREAD") ? 0 : o.short_read},
+                        {"phoenix_equal_chunks", equal_chunks},
+                        {"phoenix_text_prefill_roles", text_prefill_roles != nullptr},
+                        {"phoenix_fallback_placement", (int64_t) phoenix_fallback_placement},
+                        {"phoenix_mmq_kquants", mmq_kq}, {"phoenix_dense_mmq", dense_mmq}, {"phoenix_routed_mmq", routed_mmq},
+                        {"phoenix_dense_mmq_direct", dense_mmq && one("STRATA_DENSE_MMQ_F16_DIRECT")},
+                        {"phoenix_hc_fp16", one("STRATA_HC_FUSE_F16")},
+                        {"phoenix_pf_gemm", pf_gemm}, {"phoenix_pf_pad", pf_gemm && one("STRATA_PF_PAD")},
+                        {"phoenix_pf_min_rows", pf_gemm && pf_min_rows ? std::max(0LL, std::atoll(pf_min_rows)) : 0},
+                        {"phoenix_wmma_gemm", wmma_gemm}, {"phoenix_wmma_bf16", !phoenix_prompt_f16 && wmma_gemm && (!wmma_bf16 || on(wmma_bf16))},
+                        {"phoenix_prompt_f16_io", phoenix_prompt_f16},
+                        {"phoenix_bf16x2", bf16x2 == 1 ? 1 : bf16x2 != 0 ? 2 : 0},
+                        {"phoenix_qsa_select", old_select ? 0 : on(std::getenv("STRATA_SELECT_WMMA")) ? 2
+                                                              : one("STRATA_SELECT_SIMT") ? 1 : 0},
+                        {"phoenix_q4_attention_wmma", ss.qsa_states[ss.qsa_primary()].kv_q4 && one("STRATA_ATTN_Q4_WMMA")},
+                        {"phoenix_gdn_chunked", !serial_gdn && mode("STRATA_GDN_CHUNKED") != 0},
+                        {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
+                        {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
+                    });
+                }
+#endif
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;
@@ -12144,10 +12215,7 @@ int main(int argc, char** argv) {
             // Choose before any prompt short-read or decode window. A text request may follow an image or a
             // cancelled request; neither the active graph nor the eligibility is inherited from the last GEN.
             ver.set_gguf_gpu_roles(!image_request);
-            if (!multi_gpu) {
-                const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
-                sp.set_gguf_gpu_roles((!image_request && uma_pf && uma_pf[0] == '1') ? cached_gguf_roles : nullptr);
-            }
+            if (!multi_gpu) sp.set_gguf_gpu_roles(image_request ? nullptr : text_prefill_roles);
             if (gguf_gpu_roles && image_request)
                 std::fprintf(stderr, "strata serve: direct GGUF role fallback to CPU/VRAM for the image request\n");
             if (o.prefill_head_alias && native_head.loaded()) {
