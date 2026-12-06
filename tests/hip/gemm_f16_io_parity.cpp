@@ -24,6 +24,42 @@ struct Buffer {
     ~Buffer() { if (p) (void) hipFree(p); }
 };
 
+// Multiply distinct FP16 rows by a BF16 identity. The first input is FP16 1.0 (0x3c00), which reads as
+// 0.0078125 in the BF16 WMMA path. Poisoned padding exposes a packed read of the second row.
+bool run_bf16_identity(strata::prefill::Gemm& gemm, hipStream_t stream, int ldx) {
+    constexpr int t = 16, k = 32, ldy = k + 5;
+    constexpr uint16_t fp16_eight = 0x4800, bf16_one = 0x3f80;
+    constexpr float sentinel = -777.25f;
+    std::vector<uint16_t> x(t * ldx, fp16_eight), w(k * k);
+    std::vector<float> expected(t * ldy, sentinel), got(expected);
+    for (int c = 0; c < k; ++c) w[c * k + c] = bf16_one;
+    for (int r = 0; r < t; ++r)
+        for (int c = 0; c < k; ++c) {
+            const float value = 1.0f + r * 0.125f + c * 0.03125f;
+            const __half half = __float2half_rn(value);
+            std::memcpy(&x[r * ldx + c], &half, sizeof(uint16_t));
+            expected[r * ldy + c] = value;
+        }
+    // Row 0, output 0: a halfway value at FP16 precision must round back to 1, not stay FP32.
+    w[1] = bf16_one;
+    x[1] = 0x1000;   // 2^-11
+    expected[1] = 0x1p-11f;
+    for (int r = 1; r < t; ++r) expected[r * ldy] += expected[r * ldy + 1];
+    Buffer dx(x.size() * 2), dw(w.size() * 2), dy(got.size() * 4);
+    CHECK(hipMemcpyAsync(dx.p, x.data(), x.size() * 2, hipMemcpyHostToDevice, stream));
+    CHECK(hipMemcpyAsync(dw.p, w.data(), w.size() * 2, hipMemcpyHostToDevice, stream));
+    CHECK(hipMemcpyAsync(dy.p, got.data(), got.size() * 4, hipMemcpyHostToDevice, stream));
+    gemm.bf16((const uint16_t*) dx.p, (const uint16_t*) dw.p, (float*) dy.p, t, k, k, ldy, 0.0f, ldx);
+    CHECK(hipStreamSynchronize(stream));
+    CHECK(hipMemcpy(got.data(), dy.p, got.size() * 4, hipMemcpyDeviceToHost));
+    const auto mismatch = std::mismatch(expected.begin(), expected.end(), got.begin());
+    const bool ok = mismatch.first == expected.end();
+    std::printf("%s BF16W identity T=%d N=%d K=%d ldx=%d ldy=%d\n", ok ? "PASS" : "FAIL", t, k, k, ldx, ldy);
+    if (!ok) std::printf("  index %td: expected %.8g, got %.8g\n", mismatch.first - expected.begin(), *mismatch.first,
+                         *mismatch.second);
+    return ok;
+}
+
 // bf16_w: the weights are BF16 (the bf16() entry); the activations are always the FP16 image on this path.
 bool run(strata::prefill::Gemm& gemm, hipStream_t stream, bool bf16_w, int t, int n, int k, int ldy, float beta) {
     std::mt19937 rng(835 + t + n + (bf16_w ? 1 : 0));
@@ -100,6 +136,8 @@ int main() {
         std::string error;
         if (!gemm.init(stream, 2560 * 640, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 2; }
         gemm.set_f16_io(true);
+        ok = run_bf16_identity(gemm, stream, 32) && ok;
+        ok = run_bf16_identity(gemm, stream, 48) && ok;
         ok = run(gemm, stream, false, 32, 640, 2560, 648, 0) && ok;     // N < ldy: the columns past N stay untouched
         ok = run(gemm, stream, false, 64, 2560, 640, 2560, 0) && ok;
         ok = run(gemm, stream, false, 17, 96, 2560, 96, 0) && ok;       // T and N not multiples of the block
