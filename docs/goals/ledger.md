@@ -1160,6 +1160,8 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 
 ### H-PHOENIX-NATIVE-QWEN4-UMA — partial (gfx1103)
 
+- **780M production profile:** opt in to both W2 Q5 GDN pair and LDS gate/up→Q8. Cold HTTP, 32,720 fresh inputs, 512 counting outputs, switches off/on/on/off: **34.8/37.9/37.8/34.8 TG**. Long restored English on/off/off/on: **34.50/31.99/31.57/34.68**, same 2,649 IDs each. Live cutover **35.2 TG / 285.0 PP**, not 37.9. [Binary, rollback and matched profile](H-qwen4-uma-decode-roofline-gfx1103/README.md#wave-2-separate-the-first-launch-from-the-steady-verifier).
+
 - **Wave 2, fresh 32K counting traces:** on the 780M, a 1.46 s difference in total decode between the deployed and main ELFs coincided with a **61 vs 1,532 ms host kernel launch during W1 graph capture**, not a slower verifier: steady rounds were **58.267 vs 58.372 ms**, same generated IDs. Compare time *inside capture* independently of replay before using short cold samples to decide a kernel default. The 1.70 ms recurrent commit overlaps NextN; do not add their inclusive dispatch durations. [Trace and 512-token controls](H-qwen4-uma-decode-roofline-gfx1103/README.md#wave-2-separate-the-first-launch-from-the-steady-verifier).
 
 - **MICRO:** On the 7840HS/780M, eight physical CPU readers and the GPU read separate 256 MiB coherent buffers at **48.03 / 86.29 GB/s isolated**, **71.46 GB/s total simultaneous**. Use measured shared throughput when pricing mixed placement, not the sum of the isolated rates. These are checksum-verified logical bytes, not DRAM counters.
