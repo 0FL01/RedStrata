@@ -1254,3 +1254,13 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
 - **Production E2E, 780M:** Original Qwen4 UD-IQ3_S direct file-backed GPU roles removed the per-layer CPU join. Live 32K HTTP with English native W2 shortlist, 4096-row prefill and DPP8 reached **32.1 decode / 284.3 prefill tok/s** vs initial **21.4 / 243.6**. For the placement-only comparison on the same ELF, full draft head and static 256 budget, counting decode **21.84 → 30.59/30.63** with 96 identical IDs. CPU/GPU placement is not bit-equivalent on arbitrary prose; packed GPU vs original mapped GPU outputs are. [Cutover, scope and tradeoffs](H-qwen4-uma-decode-roofline-gfx1103/README.md#production-cutover-original-gguf-on-the-gpu).
 
 - **Mapped Qwen4 role MMQ on Phoenix (accepted):** on the pinned original-GGUF INT8 path, use registered role spans without staging weights. At 32,680 mixed and 65,280 code tokens, 79,624 / 159,248 streamed expert blobs became zero and all 768 free IDs, full checked logits and save payloads matched. Matched 32K ABBA PP 93.610 → 86.907 s. Fresh batched appends, denied registration and image fallback passed. Not the approximate WMMA production profile. [Conditions](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#mapped-q8_1-mmq-with-matched-verifier-placement).
+
+### H-qwen4-native-turn-frontier — keep exact state below a rewritten tail
+
+- **Conditions:** one GPU, Qwen4 native MTP W2, ROCm 10.2, current model on each host. No repeated copy of historical
+  K/V. Fixed-placement witness crossed a sparse-pool completion: target/NextN live state and all eight emitted IDs
+  matched a same-frontier RESTORE on RX 6700 XT and Radeon 780M. A cancelled 12,288-ID prefill reused 8,192 on retry.
+- **Production-shaped tape:** 99/99 warm continuations after the first request on both GPUs (65.7K / 32.9K starting
+  depth), at most 81 fresh IDs. On RX 6700 XT, the matched edited 65,779-ID turn reached first ID in 62.27 → 0.384 s,
+  all 16 IDs equal across the two matched turns. This is not a multi-session or post-compaction result.
+- **Decision:** deployed `82c46a25` with `--native-turn-cache` on both hosts. [Conditions, receipts and rollback](2026-12-06-qwen4-long-horizon.md#long-replay-and-rollout).
