@@ -3113,6 +3113,95 @@ __global__ void kq_kernel(const uint8_t* __restrict__ w, const Q81Block* __restr
     }
 }
 
+struct Q5GdnPairWeights {
+    uint4 header;
+    uint2 low;
+    uint2 high;
+};
+
+__device__ __forceinline__ Q5GdnPairWeights q5_gdn_pair_load(const uint8_t* block, int group, int offset) {
+    const uint4 header = *reinterpret_cast<const uint4*>(block);
+    const uint2 low = *reinterpret_cast<const uint2*>(block + 48 + 32 * (group >> 1) + offset);
+    const uint2 high = *reinterpret_cast<const uint2*>(block + 16 + offset);
+    return {header, low, high};
+}
+
+struct Q5GdnPairAct {
+    int lo;
+    int hi;
+    int sum;
+    float d;
+};
+
+__device__ __forceinline__ Q5GdnPairAct q5_gdn_pair_act(const Q81Block* block, int offset) {
+    const int* words = reinterpret_cast<const int*>(block->qs + offset);
+    const int lo = words[0], hi = words[1];
+    return {lo, hi, STRATA_DP4A(0x01010101, hi, STRATA_DP4A(0x01010101, lo, 0)), __low2float(block->ds)};
+}
+
+__device__ __forceinline__ int q5_gdn_pair_scale_byte(const uint4& header, int index) {
+    const uint32_t word = index < 4 ? header.y : (index < 8 ? header.z : header.w);
+    return int((word >> (8 * (index & 3))) & 255u);
+}
+
+__device__ __forceinline__ void q5_gdn_pair_dot(const Q5GdnPairWeights& w, int group,
+                                                Q5GdnPairAct a0, Q5GdnPairAct a1, float& acc0, float& acc1) {
+    const int shift = 4 * (group & 1);
+    const uint32_t w0 = ((w.low.x >> shift) & 0x0f0f0f0fu) | (((w.high.x >> group) & 0x01010101u) << 4);
+    const uint32_t w1 = ((w.low.y >> shift) & 0x0f0f0f0fu) | (((w.high.y >> group) & 0x01010101u) << 4);
+    int scale, min;
+    if (group < 4) {
+        scale = q5_gdn_pair_scale_byte(w.header, group) & 63;
+        min = q5_gdn_pair_scale_byte(w.header, group + 4) & 63;
+    } else {
+        const int packed = q5_gdn_pair_scale_byte(w.header, group + 4);
+        scale = (packed & 15) | ((q5_gdn_pair_scale_byte(w.header, group - 4) >> 6) << 4);
+        min = (packed >> 4) | ((q5_gdn_pair_scale_byte(w.header, group) >> 6) << 4);
+    }
+    const float2 dm = __half22float2(*reinterpret_cast<const half2*>(&w.header.x));
+    const float f1 = dm.x * float(scale), f2 = dm.y * float(min);
+    const int s0 = STRATA_DP4A(int(w1), a0.hi, STRATA_DP4A(int(w0), a0.lo, 0));
+    const int s1 = STRATA_DP4A(int(w1), a1.hi, STRATA_DP4A(int(w0), a1.lo, 0));
+    acc0 = fmaf(a0.d, f1 * float(s0) - f2 * float(a0.sum), acc0);
+    acc1 = fmaf(a1.d, f1 * float(s1) - f2 * float(a1.sum), acc1);
+}
+
+// Qwen4 W2 GDN on gfx1103. A wave shares both Q8_1 fragments and their byte sums
+// between two neighboring output rows. Each result keeps kq_kernel's lane map,
+// affine expression, increasing superblock order, and FP32 reduction tree.
+__launch_bounds__(128)
+__global__ void q5_gdn_pair_kernel(const uint8_t* __restrict__ weights, const Q81Block* __restrict__ x,
+                                    float* __restrict__ output, int n_in, int n_out) {
+    const int lane = int(threadIdx.x) & 31;
+    const int group = lane >> 2, offset = (lane & 3) * 8;
+    const int wave = int(blockIdx.x) * 4 + (int(threadIdx.x) >> 5);
+    const int row = wave * 2;
+    constexpr int block_bytes = sizeof(Q5KBlock);
+    const int blocks = n_in / QK, x_stride = n_in / Q8K;
+    const uint8_t* row0 = weights + std::size_t(row) * blocks * block_bytes;
+    const uint8_t* row1 = row0 + blocks * block_bytes;
+    float acc0 = 0.0f, acc1 = 0.0f, pair0 = 0.0f, pair1 = 0.0f;
+#pragma unroll 2
+    for (int sb = 0; sb < blocks; ++sb) {
+        const Q5GdnPairWeights first = q5_gdn_pair_load(row0 + sb * block_bytes, group, offset);
+        const Q5GdnPairWeights second = q5_gdn_pair_load(row1 + sb * block_bytes, group, offset);
+        const Q81Block* xb = x + sb * 8 + group;
+        const Q5GdnPairAct a0 = q5_gdn_pair_act(xb, offset), a1 = q5_gdn_pair_act(xb + x_stride, offset);
+        q5_gdn_pair_dot(first, group, a0, a1, acc0, acc1);
+        q5_gdn_pair_dot(second, group, a0, a1, pair0, pair1);
+    }
+    acc0 = wsum32(acc0);
+    acc1 = wsum32(acc1);
+    pair0 = wsum32(pair0);
+    pair1 = wsum32(pair1);
+    if (lane == 0) {
+        output[row] = acc0;
+        output[n_out + row] = acc1;
+        output[row + 1] = pair0;
+        output[n_out + row + 1] = pair1;
+    }
+}
+
 
 // Q5_K rows of 2304 (STRATA_PHOENIX_KQ_UNIFORM): each wave first reads its whole 1584-byte row with 16-byte
 // coalesced loads into its own LDS slice, then runs kq_kernel's Uniform per-lane math on those bytes. The same
@@ -3360,11 +3449,39 @@ template<int FMT> bool kq_uniform_aligned(const void* w) {
     return reinterpret_cast<std::uintptr_t>(w) % (FMT == 23 ? 8 : 16) == 0;
 }
 
+bool q5_gdn_pair_enabled() {
+    static const bool requested = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_Q5_GDN_PAIR");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    if (!requested) return false;
+    static thread_local int last_device = -1;
+    static thread_local bool enabled = false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess) return false;
+    if (dev != last_device) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
+        enabled = p.warpSize == 32 && gfx_arch_is(p.gcnArchName, "gfx1103");
+        last_device = dev;
+    }
+    return enabled;
+}
+
 template<int FMT>
 void launch_kq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
     const auto* wb = static_cast<const uint8_t*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+    if constexpr (FMT == 13) {
+        // Only these Qwen4 GDN QKV, gate and output extents were measured.
+        const bool gdn_shape = (n_in == 2048 && (n_out == 8192 || n_out == 4096)) ||
+                               (n_in == 4096 && n_out == 2048);
+        if (ncols == 2 && gdn_shape && kq_uniform_aligned<13>(weights) && q5_gdn_pair_enabled()) {
+            q5_gdn_pair_kernel<<<n_out / 8, 128, 0, s>>>(wb, x, y, n_in, n_out);
+            return;
+        }
+    }
     if (ncols == 1 && kq_uniform() && kq_uniform_aligned<FMT>(weights)) {
         if constexpr (FMT == 13) {
             if (n_in == 2304) {
