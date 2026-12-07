@@ -520,6 +520,17 @@ kernel time. Even at 1,300 PP, reaching 1,500 would need >18% of the combined
 expert+dense budget if the entire visible gap could be removed; a route,
 layout or dot-loop change needs to show a gain on the actual critical path.
 
+The stack-on trace's embedding boundaries distinguish the eight trunk
+pieces from the 16 NextN appends. NextN occupies only **0.719 s of 27.726 s**
+wall, including append handoff and recorded pauses; the kernels started
+inside those append brackets total **0.403 s** (0.140 s covered by recorded
+KFD intervals). After the existing batched append there is no multi-second
+NextN prompt budget left. HC up→mix is **1.287 s** and GDN recurrence
+**0.954 s** of raw kernel spans; even removing either entire stage alone
+would not take 1,350 PP to 1,500 PP. This is a mixed demand-backing trace,
+not a clean production profile or a sum of independent savings.
+`roofline-exact/kernel-budget.txt`.
+
 In the later c2560 stack-off/on 32K trace, both arms record **69,888**
 stream-3 H2D copies. Their union takes **17.41% / 17.52%** of first T4096
 embedding to first T1. Excluding recorded KFD intervals and 10 ms after
@@ -1149,6 +1160,47 @@ arm at either context. Emitted IDs and W2 agree at 32K (29/33) and
 its control: it is not an untraced decode result. These are matches within
 c1792, not parity with the c2560 target verifier. Receipts:
 `clean-qualification/c1792-{64-ac,32-forced,64-forced}-01/`.
+
+### Clean bundle at c2560 with a fixed, physically backed HOST suffix
+
+Private combined ELF `b2971368`: stock A and all-eight C share the same
+2,881 decode slots, 1,377 lent slots, physical 105K VRAM / 95K HOST trunk
+and unchanged resident NextN. Both prompts and continuations stay below the
+105K boundary. Adaptation is frozen; these are untraced compute comparisons,
+not qualification of HOST attention reads or the production placement policy.
+
+| Order | 32K PP | 32K TG | 64K PP | 64K TG |
+| --- | ---: | ---: | ---: | ---: |
+| A | 1,072.13 | 80.66 | 1,167.81 | 86.31 |
+| C | 1,254.71 | 84.36 | 1,204.05 | 83.23 |
+| C | 1,370.21 | 82.79 | 1,367.64 | 83.20 |
+| A | 1,104.17 | 81.37 | 1,197.15 | 85.41 |
+
+32K median **1,088.15 → 1,312.46 PP**, **81.02 → 83.58 TG**;
+64K **1,182.48 → 1,285.85 PP**, **85.86 → 83.22 TG**. Both slower C
+arms are retained. The 64K decode difference (−3.08%) has the same sign
+in both pairs; this series does not clear the no-regression gate. Within
+each length, all 64 greedy IDs and native W2 match (32K `3b510df9`,
+29/33; 64K `74bc5c9c`, 30/32). PP route placement counts agree: DMA/resident
+69,888/11,226 and 139,776/22,509 respectively. All eight guards passed,
+with at least 2,148.61 MiB free. Receipts:
+`clean-qualification/c2560-split-{32,64}-ac-01/`.
+Separate untraced 64K teacher-forced A/C replay at the same frozen
+placement matches route and residual files and all 64 verifier logit rows
+byte-for-byte. The earlier full-VRAM production capture has identical
+routes, residuals and the first two logit rows, but uses adaptive expert
+swaps (388 on that tape). Its later logit rows differ; it is not an oracle
+for the frozen runs. Match adaptation as well as cache size when comparing
+with production. `clean-qualification/c2560-split-64-forced-01/`.
+
+An offline size screen separated Q8_0 codes and scale halves in the ten
+committed trunk K/V planes of the 64K SAVE (30 samples of 16 KiB per
+component). Code entropy is **7.60/7.56 bits per byte**. At 200K the
+observed zstd level 1 ratios imply only **108.33 MiB** total savings;
+LZ4 expands these samples. This is a sample estimate before metadata or
+decode/read cost, not a physical guarantee. It cannot cover the observed
+several-hundred-MiB gap even before those costs.
+`clean-qualification/kv-lossless-64k.txt`.
 
 ### Failure-atomic demand backing, separate from the compute bundle
 
