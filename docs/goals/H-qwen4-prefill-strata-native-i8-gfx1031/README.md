@@ -31,17 +31,21 @@ failed map/access rollback and post-RESTORE trim; a hard physical capacity
 guarantee and cache ownership handoff are different tests.
 
 The operator directed installing the measured exact bundle without another
-live qualification run. Source `05331a86` and the ROCm 10.2 gfx1031 ELF
-`3334a743…ae21` are selected for the next start of `strata.service` by
-`97-rdna2-exact-prefill.conf`. The preserved HC profile is the rollback.
-The unit remains inactive, as it was before the change. The installed policy
-is the original model and native W2, all-DEVICE Q8_0 physical 200K, c2560
-and T4096. No experimental KV backing or graft is enabled. Full-profile live
-performance was not remeasured; review the split-profile TG spread before
-attributing any production change. Remove only the 97 drop-in and reload the
-user unit to restore the previous HC selection. This engine includes the
-checkpoint identity fix: pre-fix native NextN SAVE files are incompatible;
-they are not deleted or rewritten.
+Prefill qualification run. Source `05331a86` and the ROCm 10.2 gfx1031 ELF
+`3334a743…ae21` are selected by `97-rdna2-exact-prefill.conf`. The preserved HC
+profile is the rollback. After the competing worker was removed, the actual
+`strata.service` start loaded the original model, native W2, all-DEVICE Q8_0
+physical 200K, c2560 (2,881 cached experts) and T4096. `/health` confirmed a
+loaded worker with 200,000 cells, vision and API-key enforcement configured.
+The worker had **1,606.11 MiB** free after load, from **10,935.95 MiB** before
+start. No prompt or throughput was measured. This startup does not qualify
+all-DEVICE PP/TG, nor does it change the benchmark guard. Receipt:
+`phoenix-kfd-backing-01/exact-live-rollout-L7GQ3t/`.
+
+No experimental KV backing or graft is enabled. Remove only the 97 drop-in,
+reload the user unit and restart to restore the previous HC selection. This
+engine includes the checkpoint identity fix: pre-fix native NextN SAVE files
+are incompatible; they are not deleted or rewritten.
 
 The refreshed [NextN draft weights and W4](../H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07)
 are the active, separate campaign. No new prefill candidate work in this round.

@@ -179,6 +179,26 @@ Do not treat that zero as cost evidence. Use warm same-worker comparisons and
 separate proposal from verify and reseal. Receipt:
 `phoenix-mtp3-receipts/lab-width-32-c1536-01/`.
 
+### First live committed W4 HTTP turns and request fallback blocker
+
+The gfx1031/ROCm 10.2 graft worker at **36K physical**, c1536, legacy
+committed window-clock adaptation (`--adapt-every 1 --adapt-swaps 32`) served
+two SSE AgentOps turns with real repository/tool text shortened to fit.
+The first processed 32,234 prompt IDs and emitted 64 (22 W4 of 24 rounds,
+40/66 drafts kept, **57.6 TG**). The second processed 32,759 prompt IDs,
+**32,233 reused**, and emitted 42 (13 W4 of 15 rounds, 27/39 kept,
+**77.1 TG**). The engine retired 27.5 and 25.4 swaps/window. These are
+first-request observations, not a paired W2 comparison or sustained rates.
+
+The next request was a named tool call. The HTTP frontend uses `logit_bias`
+to prime the call; the committed adaptation worker rejected it before decode.
+The scope failed on the request error, not GPU admission; the HIP probe
+passed and no new kernel diagnostics were recorded. The current policy is
+not an HTTP drop-in even at short context. Preserve the target's biased or
+sampled semantics on a narrow fallback; do not make unsupported requests
+use W3/W4. This run did not reach STOP/retry, vision or SAVE/RESTORE.
+Receipt: `phoenix-mtp3-receipts/lab-http-live-32-c1536-01/`.
+
 ### Decode leaf evidence: NextN plan and IQ3 resident reuse
 
 - **On-stream NextN K8 plan (`43577c22`, private):** removes an ID D2H,
