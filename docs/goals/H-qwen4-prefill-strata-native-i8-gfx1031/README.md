@@ -588,6 +588,35 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   each contribution into its original stripe and slot. The counts measure logical
   duplicate cell addresses, not DRAM savings. Receipt: `q8-attn/stripe-roof.py`.
 
+- **Fixed-placement HC state:** At c2560, the narrow release candidate and
+  control produce identical committed trunk/draft SAVE digests after 32K STOP
+  and again after the continuation. Rewind and same-process restore passed in
+  both arms. Cold 0→1 and 1→0 then reuse 32,745 cells, yield the same 64 IDs and
+  W2 29/33. This clears the state gate, not the throughput gate. Receipts:
+  `hc-norm-promote/guard-state-{0,1,cross}`.
+- **MoE pointer-only reuse on the real arena source:** First T4096 chunk, all
+  1,310,720 routed rows on GPU across 40 layers. The probe checks the complete
+  GU, H, Hq and Dm images of one later group per format pair (layers 0/8/16) and
+  the preceding Dm row before/after aliasing. All bytes match, as do sampled
+  residual and target logits. This changes neither backing nor the loan.
+  A separate compact-layout ELF preserves the logical NextN/PLE widths and
+  can remove 176.93/353.82 MiB from the T4096/T8192 *carve*. Borrowed backing
+  remains allocated; do not report those figures as free VRAM. Receipts:
+  `phase-arena-short-{0,2}`, `goal/moe-phase-reclaim/`.
+- **IQ3_XXS sign permute:** On real L0 T4096, all 33,554,432 GU and 67,108,864
+  original-slot down words match the pinned MMQ. Packing the seven sign bits
+  plus parity into `v_perm_b32` selectors (all 131,072 CPU codebook/sign cases
+  checked) reduces its GU from ~10.9 to ~9.7 ms and total replay chain from
+  ~18.7 to ~17.4 ms. The down kernel is unchanged; combine with the IQ3_S
+  sign decoder only behind separately proven dispatch and state gates.
+  Receipt: `campaign/native-iq3xxs-perm/guard-perm`.
+- **Four-channel Q8 value pack loses to two channels:** On dense synthetic
+  32-query/2051-cell input, direct-Q plus V pairs runs ~289–290 µs vs
+  ~342 µs for direct-Q/V4 and ~378–382 µs stock. All partials and merged bytes
+  remain exact in the finite, exceptional and masked fixtures. Fewer packed
+  loads do not, on their own, justify concentrating the fold on 64 threads.
+  Keep V2 for integrated evaluation. Receipt: `guard-qsa-v4`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
