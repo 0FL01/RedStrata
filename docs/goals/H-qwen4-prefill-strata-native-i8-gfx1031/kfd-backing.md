@@ -1121,6 +1121,37 @@ not a production c2560 baseline; c1792 changes where decode experts run.
 Retain adaptation, 64K, state, forced-logit and service tests as separate
 qualification gates. `clean-qualification/c1792-32-pack-1/`.
 
+### Held-out 64K and teacher-forced parity at c1792
+
+The same clean ELF, the same physical capacity and A/C/C/A order. These
+65,515-ID runs all use 16 chunks, 153,552 DMA and 9,371 resident expert
+visits, no CPU experts in PP. All 64 greedy IDs (`8bcf87eb`) and W2 30/33
+match. HIP health passed; no new guard warnings. Minimum free VRAM was
+2,433.63 MiB or more.
+
+| Order | PP tok/s | TG tok/s |
+| --- | ---: | ---: |
+| A | 1,157.42 | 73.21 |
+| C | 1,368.42 | 72.42 |
+| C | 1,310.09 | 69.64 |
+| A | 1,192.99 | 71.33 |
+
+Wall PP median **1,175.21 → 1,339.26** (+13.96%); TG median **72.27 →
+71.03** (−1.72%). Two arms each are not enough to distinguish a small
+TG change from noise; do not promote by comparing the highest TG only.
+
+Separate A/C teacher-forced arms were byte-identical across the whole
+route, sampled residual, and 64×248,322 FP32 target-logit files at both
+32K and 64K. Respectively: routes **94,305,600 / 188,683,200 B**,
+residuals **16,781,312 / 33,562,624 B**, logits **63,570,432 B** per
+arm at either context. Emitted IDs and W2 agree at 32K (29/33) and
+64K (30/32). Keep the 64K forced arm at **38.35 TG** vs **72.72** for
+its control: it is not an untraced decode result. These are matches within
+c1792, not parity with the c2560 target verifier. Receipts:
+`clean-qualification/c1792-{64-ac,32-forced,64-forced}-01/`.
+
+### Failure-atomic demand backing, separate from the compute bundle
+
 The private allocator in `kv-atomic` (`0c8ce5f1`) stages the new trunk and
 NextN VRAM BOs together, then maps and zeros them before publication. A
 clean refusal preserves the old committed prefix and addresses. A failed
