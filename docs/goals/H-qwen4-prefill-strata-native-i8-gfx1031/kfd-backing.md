@@ -1292,6 +1292,69 @@ stock IDs and committed state. Both guards pass. These are synthetic errors
 before the selected map/access call, not driver-failure or actual OOM tests.
 `clean-qualification/c1792-demand-{map-gen,access-restore}-01/`.
 
+The separate post-successful-RESTORE trim (`bd968108`) was exercised on gfx1031.
+Restoring 9,024 → 1,047 → 9,024 cells released then reacquired **88 MiB**
+of physical mappings (176 → 88 → 176 MiB), without changing either base VA
+or the per-plane VA digest. The short and long canonical snapshots match the
+fully backed stock oracle, including the 8-ID warm append and 24 emitted IDs.
+The original guard passed. This is post-commit trim only; it does not lend a
+freed BO to experts or guarantee that future regrowth can be admitted.
+`clean-qualification/trim-02/`.
+
+### Live-shaped work and the PP→TG boundary
+
+The untraced adaptive c2560 split-backed A/C HTTP witness passed with the
+original GGUF and W2 on both arms. The recorded text, reasoning, tool calls,
+usage, finishing reason and cache-hit counts are equal, including the three
+real AgentOps requests (54,601 cold → 81,055 with 54,600 cached → 136,901 with
+81,054 cached), a named tool call containing the expected argument, its returned
+value, the graded 1,024-token reasoning trajectory, and green→red→green vision
+followed by text. Auth refusal and acceptance are checked by the harness. A/C
+HTTP wall times on the three long requests are **47.182/50.247 s**,
+**24.813/22.280 s**, and **64.336/54.673 s**. Do not turn one pair into a
+throughput claim; the cold C request loses. Both guards pass, minima
+**1,921.32 / 2,124.48 MiB**. `clean-qualification/c2560-split-http-adapt-01/`.
+
+The 64K negative control restores the same A snapshot before each of three
+256-ID generations in a worker; exactly **65,515** IDs are reused and one
+fresh ID is appended. In A/C/C/A order the per-worker TG medians are
+**80.39 / 90.18 / 90.90 / 84.09**; the individual runs span **69.19–93.24**.
+All matching attempts have the same IDs, W2 counts and residency counters.
+The fresh-prefill TG loss does not reproduce under this control. It does not
+establish causality: disk RESTORE also omits the prefill loan/refill and its
+thermal/working-set history. Fresh adaptive 64K attempts had an average
+**73.25 ms** larger wall interval over 141 rounds in C, of which **63.24 ms**
+is the inner native CPU pool dispatch interval (gate/up +0.300, down
++0.148 ms/round; intermediate quantization unchanged). This timer includes
+worker publication, last-job wait and re-parking. The `wait-park` line does
+not cover this native W2 path. No direct dispatch change is admitted in the
+verifier and the prefill streams drain before refill. Counterfactual: timestamp
+fresh arms and measure CPU APERF/MPERF and same-work dispatch; do not infer a
+frequency change from these receipts. `clean-qualification/c2560-split-64-adapt-restore-tg-03/`.
+
+### Further footprint and dense compute controls
+
+On the exact single-flag gfx1031 ELF, a **worker-local** ROCr scratch cap of
+16 MiB replaces the observed 140 MiB physical BO with 16 MiB in both cap arms,
+recovering **124 MiB** at fixed c1792, full-device 200K, T4096 and 32K/256 ID
+work. ABBA PP is **1,353.96 / 1,324.15 / 1,251.32 / 1,354.15**; TG is
+**76.61 / 76.33 / 79.21 / 78.73**, all W2 **103/152**. Caps lose both PP pairs;
+these receipts include KFD allocation tracing, not stall attribution. This
+is lab headroom, not a recommended runtime setting. Leaf ABBA independently
+identifies the same BO from its device allocation. No global setting changed.
+`scratch-reserve/leaf-01/`, `clean-qualification/c1792-rocr-scratch-01/`.
+
+The wide Q5_K shared-X trial used I128/J128 across 16 wave32, sharing the
+pinned X unpack between two 64-token halves. On actual padded QKV operands,
+all outputs and canaries match. Product-only median **8.846 → 11.940 ms**
+(+35.0%; all four pairs lose); quant+product **8.992 → 12.032 ms**. Do not
+promote or sweep sibling sizes without addressing the execution cost of this
+change. In contrast, the narrow HC residual write→norm/D4 leaf preserves
+updated R, FP32 xn, D4 and canaries on T4096/T4073/T512. T4096 ABBA median
+**2.064 → 1.787 ms** and T4073 **2.026 → 1.762 ms**. At 624 eligible pairs the
+leaf delta is about **0.17 s**, not an E2E gain yet.
+`dense-q5-sharex/guard-qkv-8200-01/`, `hc-write-d4/leaf-01/`.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is
