@@ -752,6 +752,17 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   an E2E gain. Use untraced, balanced-order timings and state parity before
   considering promotion. Receipts: `q5full-01-q5full-trace-{a,b}`.
 
+  The first untraced control finished at **1,138.57 PP / 81.51 TG**; then the
+  guard stopped the first wide arm before completing prefill at **1,160.65
+  MiB**, from **11,308.82 MiB** at launch. Free VRAM dropped by about **558
+  MiB** early in startup, before the wide path; idle free VRAM after the stop
+  was about **10,758 MiB**. There were no fresh memory diagnostics. The
+  profiled wide arm previously passed at **1,674.66 MiB**; the timing stop does
+  not prove a candidate allocation regression or a speed difference. No other
+  timing leg or state arm ran. Keep the floor and placement; wait for sustained
+  idle headroom comparable to the completed trace and retry with new tags.
+  Receipts: `q5full-01-q5full-{a1,b1}`.
+
 - **Low-headroom guard stops:** The next c2560 T8192 compact-loan series
   stopped at **1,494.08 MiB free** in the control before the candidate arm.
   The HC-stacked Q8 32K pair stopped at **1,531.14 MiB** in its pair-disabled
