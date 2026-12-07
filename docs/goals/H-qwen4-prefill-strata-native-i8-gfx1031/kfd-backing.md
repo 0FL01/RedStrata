@@ -677,8 +677,10 @@ trace. Compare like grids: QSA chunk p50/p95/p99 **0.367/0.370/0.430→
 Do not compare pooled p99 with ~67K upload shaders removed from its mix.
 
 Against registered backing on the same ELF, lower PP noise does not make
-this a product replacement. These natural 32K runs use the same c2560
-placement, KV demand backing, raw taps and greedy decode:
+this a product replacement. These natural 32K runs use c2560 (2,881
+resident slots at decode), KV demand backing, raw taps and greedy decode.
+The PP loan differs: **1,377 slots** for registered, **1,054** for the CPU
+arena/GTT ring. It is not a matched PP-residency comparison:
 
 | Order | Backing | PP / TG, tok/s | Whole-process pause union / max, ms | Retries |
 | --- | --- | ---: | ---: | ---: |
@@ -689,9 +691,14 @@ placement, KV demand backing, raw taps and greedy decode:
 | A2 | Registered | 1108.59 / 80.55 | 5774.76 / 1302.39 | 128 |
 
 B PP median **+3.47%** with one paired loss; TG **−11.95%**, two losses.
-All five have the same greedy IDs and native W2 **29/33**. Long pause
-suppression repeats at whole-process scope, but it doesn't compensate for
-the CPU arena's TG regression. No production dispatch or rollout.
+All five have the same greedy IDs and native W2 **29/33**, 17,090 cache hits
+and 474 adaptive swaps. With the ring, the CLI adaptive tier takes **2.435–
+2.535 ms/round** of host-side time against **0.061–0.082 ms** for the
+registered controls; it now submits pageable source blobs. CPU expert
+work is also slower in the sampled first pair (**5.360→6.780 ms/round**).
+These counters are not additive latency. Long pause suppression repeats at
+whole-process scope but does not compensate for the TG regression. No
+production dispatch or rollout.
 Receipts `nocu-ring-dispatch.txt`, `safety-engine-nocu-0-standard-32-*`,
 `safety-engine-nocu-0-ring-sdma*32-*` and `*ring-*-r2-trace`.
 
@@ -788,6 +795,17 @@ Receipts `piniso-dispatch.txt`, `pin-deferred/*.ram.jsonl`,
 `safety-engine-piniso-{0-1,1-1,1-2,0-2,0-trace,1-trace}/`.
 Private ELF `c926763421993b0bd319636e4b02f5f12c2933ea470c07abf985622df591c5bf`.
 
+The 64K deferred control without pin passes STOP, rewind and SAVE/RESTORE;
+canonical digests `52eac15d` and `245d4b4c`, 65,515 reused + one fresh, same
+64 IDs. `MemAvailable` reached **4199 MiB** against the 4096 MiB stop. The
+paired pin-intended process failed **before READY and before arena
+registration/pinning**: amdgpu reports a gfxhub read page fault for that
+worker (`0x7fda8ed17000`, PID 874518), the harness sees EOF and the guard
+marks the run unsafe. No allocation join there to identify the BO; no
+inference that pin caused it, and no pin state qualification. Keep both
+`piniso-state64-{0,1}/` and do not retry an unchanged faulting arm. A later
+independent run had to pass the guard's health probe before GPU work.
+
 ## Exact HC norm → D4, independent of backing
 
 Same-ELF guarded leaf uses original GGUF HC weights and deterministic
@@ -847,6 +865,53 @@ Receipts `safety-engine-hcd4-*-64k-*`, `hcd4-state64-{0,1}/`.
   still (**308.93/309.63 µs**) and also exact. The new dataflow fails the
   **36.53 µs** admission; no engine merge of it. Consider the existing
   merge-V2 separately. `qsa-dataflow/guard-{32k,64k}-{full,corners}/`.
+
+### Narrow inject and existing QSA merge in the engine
+
+On the exact HC norm → D4 producer and five-candidate stack, compare narrow
+N4 Q8_0 and the existing QSA merge-V2 together, then separately. Same private
+ELF `c9884a40`, c2560/Q8_0 demand, natural 32K ABBA without raw taps or ROCprof:
+
+| Order | Narrow / merge-V2 | PP / TG, tok/s |
+| --- | --- | ---: |
+| A1 | Off / off | 1304.20 / 81.16 |
+| B1 | On / on | 1322.40 / 82.94 |
+| B2 | On / on | 1282.27 / 79.67 |
+| A2 | Off / off | 1270.73 / 83.05 |
+| Single | On / off | 1229.31 / 80.31 |
+| Single | Off / on | 1267.40 / 84.74 |
+
+All six exact greedy IDs and W2 **29/33**; lowest free VRAM **2706.60 MiB**.
+Both-on forced residual/routes/target match both-off byte-for-byte, including
+the established `a5ad34ec`, `41227052`, `54e45851` references. Adjacent ABBA
+wins are **1.40% / 0.91%**; neither single beats both controls and they are
+not repeated controls. No physical-200K or held-out performance claim for
+these switches. `safety-engine-hcnarrow-*`.
+
+Offline join of the all-stack profile and route tape matches **4,989** groups.
+Only **6.195 s** of the stock/permuted MMQ spans are routed, with **1.081 s**
+overlapping KFD; **3.878 s** of stock MMQ is non-routed. Of the issued columns
+that enter the K-loop, **78.5%** are useful; another **16.014M** empty CTAs
+return before K, so they are not padded dot work. A same-K terminal-tile
+narrowing model projects **0.511–0.518 s** before extra costs, plus only
+**0.051–0.064 s** in a separate empty-CTA model. No GPU measurement or
+compiled FMA proof. `expert-shape-next/` has per-format counts, fits and the
+host admission test; no new routed kernel on this evidence.
+
+### Adaptive refill on the bounded NoCU ring
+
+Hold the c2560 CPU-only arena, PP GTT ring/owners and Q8_0 demand fixed.
+The on arms stage just the selected decode swaps in **32 × 1,703,936 B**
+of independent HOST VMM slices, then submit NoCU copies on the existing
+adaptive stream and keep its publication fence. Same ELF `63ebd837`, raw
+queue/alloc taps but no BPF or ROCprof. ABBA PP **1197.78 / 1190.39 /
+1189.81 / 1192.41**, TG **69.40 / 60.93 / 69.54 / 77.42**. All **474** swaps,
+64 greedy IDs and W2 **29/33** match. The host part of adaptive refill grows
+from **2.326/2.362** to **3.517/3.573 ms/round**, not smaller; this stages
+on the critical host path. Whole-run marker union **802/73→422/163 ms** in
+adjacent pairs, not a repeatable reduction, and the copy engine in these
+arms is not separately profiled. Minimum free VRAM **2712.54 MiB**. Do not
+promote this repair for the TG loss. `safety-engine-nocu-0-ring-sdma-adapt*-*`.
 
 ## Bounded next decisions
 
