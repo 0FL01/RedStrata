@@ -329,6 +329,40 @@ Receipts: `q4-c3200-agentops/diag-q4-01/cell-width-bound.json`,
 `qsa-decode-exact/ordered-poison/`, `q4-attn-pair-decode/guard-abba-01/`,
 `gfx1031-gdn-hc-private/ordered-poison/`. No changes to the deployment.
 
+### QSA DPP and ballot in the paid Q4_0 engine
+
+Same private gfx1031 ELF `e7be46fa…46c` in all four untraced arms.
+Only the decode DPP/ballot flags differ. Physical 200K Q4_0 all-DEVICE,
+c3200, T4096, graft W2 and live committed 8-cell/64-swap policy; this
+is not the installed original-weight profile. The two candidate kernels
+logged their first launch. The 731 completion counts, parsed SSE
+payloads, speculative depth counters, prompt reuse and expert hit
+counts match in all four arms. The paid ELF does not retain raw IDs.
+
+| AgentOps input IDs | A1 stock TG | B1 tuned TG | B2 tuned TG | A2 stock TG |
+|---:|---:|---:|---:|---:|
+| 54,601 | 81.93 | 82.25 | 86.26 | 80.91 |
+| 81,055 | 90.61 | 88.82 | 89.49 | 38.47 |
+| 136,886 | 84.10 | 88.13 | 85.64 | 83.65 |
+| Whole chain | 84.45 | 87.11 | 86.21 | 72.70 |
+
+The 136.9K turn gains **4.79% and 2.38%** in the two opposite-order
+pairs (median paid time **6,104.15 → 5,893.95 ms**). The 81.1K A2
+tail has no established cause; B1 is slower than A1 on that turn, so
+neither a large chain-wide percentage nor a universal shorter-turn win
+is supported. Whole-chain PP medians by elapsed time are effectively
+flat; the first turn loses **3.46%** while the last two favor B with
+mixed paired signs. The normal prefill calls provide an active block
+count and do not engage these kernels; repeat on the original release
+with its original weights and legacy adaptation before any rollout.
+Guard minimum **1,612.86 MiB**, historical warnings only; the original
+Q4_0/c3200 service was restored healthy.
+
+Receipts: `q4-c3200-agentops/selector-abba-q4-01/`, including
+`paid-report.json`. Advance the selector to separate exact IDs and
+production-profile tests and independent arithmetic review. It does
+not imply a W3/W4 rollout or sustained 120 TG.
+
 ## Native MTP3 and refreshed weights (2026-12-07)
 
 New operator target: **120+ TG** sustained on Phoenix single-stream AgentOps
