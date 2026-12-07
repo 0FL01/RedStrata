@@ -1667,6 +1667,52 @@ all 200,000 cell frontiers, rollback and uncertain-fence retirement. This
 is not worker-scale HIP admission; copy segmentation, loan and graph
 fences, and exact target behavior as slots drop are still open.
 
+## Consolidation handoff to decode (2026-12-07)
+
+The operator closed the search for new prefill candidates at the repeatable
+1,350+ PP (32K/64K) and 1,125+ PP (198K) fixed-split result. Keep the eight-path
+bundle together; don't require isolated timing wins from its small leaves.
+1,500 PP is a future goal, not a condition for starting decode research.
+
+- A clean single-opt-in gfx1031 `q4_lite` ELF at `2867a247` includes the NextN
+  identity fix and no experimental KV backing (`3334a743…ae21`,
+  `baseline-candidate/.artifacts/elf.sha256`). The new binary passes 53 CPU
+  admission cases. All-DEVICE c1792 with physical 200K: 65,515 prompt IDs,
+  exact routes/residual and all 64 forced target-logit rows, W2 30/32, guard
+  passed. The forced pair is **1,183.63→1,341.01 PP / 31.48→37.59 TG**;
+  the slow TG arms are kept, not a natural throughput estimate. Receipt:
+  `clean-qualification/c1792-current-64-forced-01/`.
+- The developer benchmark baseline at c2560 is **145K DEVICE / 55K HOST**
+  with physical backing and the original draft weights. It preserves active
+  GPU placements at 32K and 64K. It is not the installed all-DEVICE c2560
+  production profile. The latest exact c1792 A/C arrived at **11,010/10,979 MiB**
+  idle free, below the **11,271 MiB** all-DEVICE preflight. Do not waive that
+  check, silently combine the placement and compute changes, or infer no TG
+  regression from one near-cap run. Installed profile and rollback stay intact.
+- With the same split and bundle, PP-only sparse HOST staging candidate
+  `db6b7ac6` uses dead selector scratch instead of allocating a new payload.
+  The diagnostic 198K pair considered **15,270** groups out of the exercised
+  spans, staged **15,004**, bypassed **46,600** at the position gate and
+  **266** at the occurrence gate. It gathered **76,059,624** rows for
+  **465,896,606** HOST selections. The 197,999-ID tape yielded 51 exact
+  greedy IDs and native W2 **23/27**: **1,139.04→1,260.90 PP**, but
+  **69.28→66.80 TG**. Keep the count-enabled pair separate from untraced
+  performance; this does not change all-DEVICE PP or qualify HOST placement.
+  `kv-host-row-stage-engine/screen-01/`.
+- A one-panel follow-up keeps half of X packed to hit **31,824 B LDS**
+  without the previous extra barrier. It is exact on QKV T4096, but the
+  paid three-arm clean / scalar / hybrid median is **9.085 / 8.893 /
+  12.100 ms**. All four hybrid pairs lose; the compiler reports 31 SGPR
+  spills (no private scratch). Leave both panel alternatives out. The IQ4_XS
+  register loader leaf is only built: **−12.9%** static weighted instructions,
+  not GPU parity or timing. Do not extend those prefill experiments in the
+  decode round. `dense-q5-hybrid-panel/guard-qkv-8200-01/`, `iq4-reg-exact/`.
+- The private aligned pool splice (`1d16f700`) builds a standalone gfx1031
+  HIP executable with real ExpertCache and Q8 allocations, using synthetic
+  expert data. CPU rollback, copy splitting and fail-closed checks pass.
+  It is not a worker: bulk copies/device graphs, adaptive gating and actual
+  combined VRAM above the guard margin remain separate requirements.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is

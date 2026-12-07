@@ -57,6 +57,19 @@ a fresh SAVE proves the refused restore did not change its live state.
 Both original GPU guards passed. Receipt: `phoenix-kfd-backing-01/native-nextn-identity/real-01/`.
 This check uses a short original tape and is not a throughput or acceptance result.
 
+### Campaign handoff
+
+The operator moved the primary goal to decode after the repeatable prefill
+bundle results; 1,500 PP is not a prerequisite. Keep the
+[prefill qualification limits](../H-qwen4-prefill-strata-native-i8-gfx1031/kfd-backing.md#consolidation-handoff-to-decode-2026-12-07)
+visible in every comparison. The first fixed-width old/graft contrast uses
+one compute-only ELF, physical Q8_0 200K, c1792 and the same frozen placement.
+The width study reuses private `native-mtp3` `91ab6328`, with the standalone
+checkpoint patch cherry-picked as `423c38ed`. Its earlier 200-window and
+120-adaptation CPU cases are not a serving GPU result. Compare real depth
+rates under the same placement and then checked live swaps; staged backing,
+MTP weights and target window width are not one variable.
+
 ## Initial plan (clay, not rails)
 
 1. **P0/P1 RECON + profile.** Measure the production binary on a 32K prompt with a long decode.
