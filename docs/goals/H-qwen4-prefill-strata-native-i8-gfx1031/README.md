@@ -573,6 +573,27 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   unmatched Q6_K launches); the 1,140.58 → 1,159.13 traced PP pair does not
   qualify wall time. Receipts: `hc-upmix-cpu/guard-{attn,ffn}` and
   `hc-upmix-trace-{0,1}`.
+  A new private gfx1031 ELF stacks the same fusion on released HC norm
+  `f9b8aa6c`; the build contains both kernels. The qualification runner
+  requires 640 HC norms in both arms, 640 trunk fusions only when enabled,
+  identical forced data, and untraced ABBA/BAAB. Unlike the prior trace,
+  this stacked ELF has not run on the GPU. Scratch: `phoenix-hc-upmix-on-hc-01/`.
+
+- **HC ordered write + norm over released HC (leaf):** Use the same
+  256-thread FP32 reduction order and software FP16 conversion, but keep the
+  rounded residual in registers between the write and norm. In the same
+  gfx1031 build against release `gr_write` + `gr_norm_f16`, synthetic T4096
+  and T4073 ABBA/BAAB give **2.162 → 1.790 ms** and **2.145 → 1.773 ms**
+  (medians of batch medians, resets outside HIP-event intervals).
+  All **33,554,432 / 33,366,016 words per image** of FP32 R, FP32 xn and FP16
+  match, plus T512 conversion edges and six canaries. Both guards passed;
+  the lowest sampled headroom was **10,715.14 MiB** and there were no fresh
+  diagnostics. ~0.23 s at 624 eligible writes is a leaf projection, not a
+  32K result. A private engine ELF combines the read/upmix and write/norm
+  schedules on the released HC baseline. Its runner checks active geometry,
+  split fallbacks before PLE and at chunk boundaries, and exact outputs;
+  only its build and the trace checker fixtures passed so far. No separate
+  deployment flag proposed. Receipts and runner: `phoenix-hc-write-leaf-01/`.
 - **Q8_0 swizzle first engine attempt did not engage.** Both traced arms used
   `attn_chunk_kernel_pre75<1,8,true,false>`. The research define was attached
   to `strata_engine`, but the kernel compiles in `strata_kernels`; the faster
@@ -633,6 +654,32 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   raise those four-query bounds to 48.83% / 42.82%, but a kernel must still write
   each contribution into its original stripe and slot. The counts measure logical
   duplicate cell addresses, not DRAM savings. Receipt: `q8-attn/stripe-roof.py`.
+- **QSA cross-stripe pairing (CPU bound):** Pair consecutive queries on the
+  same late layer-9 T4096/tail tapes, letting each CTA pair *one whole original
+  stripe* of A with one of B. In 4,084/4,085 pairs at 32K/64K, the original
+  same-stripe duplicate rows are **9.25% / 7.85%**; a shift estimated from five
+  pivots reaches **9.94% / 8.23%**, and even the best cyclic shift per pair
+  gives **11.76% / 9.77%**. Do not build a cyclic-shift kernel for that bound.
+  An optimal one-to-one stripe permutation raises the logical ceilings to
+  **19.74% / 16.63%** (whole-list **28.15% / 23.89%**). It can preserve the
+  slot and stripe index of every query's reduction, but achieving these
+  numbers on device requires pairing metadata and K/V reuse without extra
+  score/accumulator traffic; no device speed or cache-hit claim. Sorted IDs
+  make the positive overlap edges monotone. A sparse linear DP after exact
+  intersection uses at most 65 edges/pair and matches the dense assignment
+  oracle across all 8,169 pairs. At most 32 shared packed rows per stripe
+  pair retains **16.90% / 14.71%** of total logical reads as duplicates but
+  would add 17 KiB LDS for both K and V before other storage. Measure a
+  bounded reader against direct-Q/V2 before adding a device planner. Receipt
+  in sibling run `phoenix-qsa-stripe-pair-01/`.
+  Contiguous common runs of at least four cells retain **19.43% / 16.33%**
+  of logical V-row reads, equivalent to **9.72% / 8.17%** of raw K+V bytes
+  if only V is shared. A reference A-only/B-only/shared schedule checked
+  both original fold orders; its metadata (including stripe lookup) averages
+  **8,145 / 7,853 bytes per 32 queries**. This suggests an oracle V reader
+  can test register reuse in four-cell groups without a raw K/V LDS slab.
+  It would need two live accumulators and pay for score execution and dispatch
+  mapping; neither the schedule nor the byte counts predict latency.
 
 - **Fixed-placement HC state:** At c2560, the narrow release candidate and
   control produce identical committed trunk/draft SAVE digests after 32K STOP
@@ -778,6 +825,39 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   idle headroom comparable to the completed trace and retry with new tags.
   Receipts: `q5full-01-q5full-{a1,b1}`.
 
+- **Additional dense Q5_K X/Y-wide RECON:** On Phoenix (gfx1031, ROCm 10.2 /
+  LLVM 24), the same-build **pinned / wide-Y / X/Y-wide with per-product
+  prepack** medians for direct DS4 + product were **10.518 / 9.860 / 9.435 ms**
+  (QKV), **5.353 / 4.986 / 4.832 ms** (gate), and **5.496 / 5.110 / 4.887 ms**
+  (SSM out), on original layer-0 GGUF and captured T4096 operands. All
+  **58,720,256 FP32 words**, active DS4 bytes and tested canaries match. The
+  receipt covers `ld=N`, not strided output or the tail. All three guards
+  passed with no fresh diagnostics. The 4.02% reduction over this wide-Y
+  control projects to **0.168 s** at 210 triplets, not measured 32K wall time
+  and not a comparison with the earlier faster wide-Y leaves. The QKV panel
+  grows from 11,534,336 raw to 18,391,040 packed bytes; do not keep expanded
+  model weights resident. Materializing X in its stock layout (arm 9) is
+  slower than the transposed prepack on all three shapes in the X/Y receipt.
+  The row-first variant (arm 13) is exact but slower than arm 11 on all three
+  projections in its own receipt; close it. Retain the prepack as a control
+  for a direct, in-CTA X loader, not a deployment candidate. Evidence in the
+  sibling run `recon-rdna2-dense-prepack.j2mS44/{guard,xwide/guard,rowfirst/guard}`.
+
+- **Direct Q5_K X transpose in CTA (exact, below continuation gate):** Load
+  the original Q5_K blocks and write a permuted, padded X layout directly to
+  LDS, with no global backing or prepass. At T4096/QKV/ld8200 on gfx1031,
+  compare against the original fast wide-Y device binary in the same replay.
+  All **33,554,432 FP32 words** per arm, **9,437,184 DS4 bytes**, DS4 guards
+  and stride/edge canaries match. Product medians **8.893 → 8.713 ms**;
+  direct DS4 + product **9.044 → 8.863 ms (2.00%)**, four adjacent pairs in
+  favor of direct X. The original pin's first product batch was **13.026 ms**
+  vs **10.416 ms** in reverse; both are retained. The guard passed with
+  **10,344.91 MiB** minimum and no fresh diagnostics. The QKV delta would
+  cover only ~0.038 s over its 210 products at 32K if it transfers; not E2E.
+  It is smaller than the ~3% gate for extending this schedule. Stop after
+  QKV: no GPU result for gate/SSM-out, no engine integration or production
+  change. Receipt: `phoenix-dense-direct-x-01/guard-qkv-8200-01`.
+
 - **Low-headroom guard stops:** The next c2560 T8192 compact-loan series
   stopped at **1,494.08 MiB free** in the control before the candidate arm.
   The HC-stacked Q8 32K pair stopped at **1,531.14 MiB** in its pair-disabled
@@ -829,6 +909,39 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   discriminator, not the pre-HC prototype timings. Continue wide Q5_K over HC.
   Receipts: `q8-hc-release-retry02-wall32-{a1,b1,b2,a2,b3,a3,a4,b4}`.
 
+### Execution-time tails on Phoenix
+
+In the same 32K prefill interval (first to last dense Q5_K), the union of
+recorded kernel intervals was **26.227 / 28.081 / 29.098 s** for earlier HC,
+pinned A and wide B. The uncovered portion was **0.868 / 0.828 / 0.916 s**.
+A→B adds **1.017 s** within recorded dispatch spans and **0.088 s** outside,
+not mostly gaps. Only one queue recorded kernels in that interval. The
+**821 ms** wide gate and **541 ms** unchanged rocBLAS spans in B are serial,
+24.7 ms apart. A already has **521 ms** pinned Q5_K and **598 ms** unchanged
+Q8 attention spans. Earlier HC/A/B totals for dispatches ≥20 ms are about
+**0.36 / 1.83 / 3.13 s**. Keep those spans and all arms. A ROCprof interval
+is not a count of active cycles, and a quiet dependent queue cannot rule out
+an eviction of the whole process.
+
+The installed ROCprof SDK uses BOOTTIME as its host reference, as do KFD
+queue events; the journal uses MONOTONIC, and the guard's VRAM samples use
+realtime. The old clock offset predates another suspend; these receipts only
+bound the new offset to seconds, not enough to join individual events. The
+one-shot workers logged listener attachment, not raw KFD evict/restore/drop
+counts. There were no fresh guard diagnostics. B had **more**, not less,
+sampled free VRAM than A (**1,675 vs 1,618 MiB** minimum); ~2 s VRAM samples
+cannot see a millisecond transient. The captured desktop logs establish no
+GPU activity and the receipts have no live clocks or per-client DRM engine
+counters. Untraced RECON also has unequal first/reverse HIP-event batch times
+with >10 GiB free; that does not establish a shared cause.
+
+Reproduce on one pinned A before instrumenting B: collect loss-audited raw
+KFD queue events, kernel/copy/runtime traces and paired clock markers; sample
+target-card clocks, VRAM/GTT, memory pressure and available per-client DRM
+engine counters at 25–50 ms. Correlate with the first reproduced span, or
+report non-reproduction. Keep the untraced timing series separate. Reducer,
+clock-domain evidence and remaining limits: `phoenix-tail-attribution-01/`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
@@ -857,22 +970,24 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
 
 ## Active route and artifacts
 
-1. The large-chunk A/B and direct addressing alone did not beat the matched baseline.
-   Keep the exact original-GGUF reference; test a materially different DOT4 issue/load
-   schedule on the real captured routes, not another equivalent 64-row tile.
-   The CTA K128 expansion into LDS was exact but slower than the aligned
-   grouped pin. Revisit only with a materially different way to share decode
-   without the same widened LDS traffic.
-2. Keep the qualified exact HC profile as the production baseline, with the
-   original deployment for rollback. Q5_K wide has passed engagement and
-   forced parity; retry its untraced timing at sustained headroom comparable
-   to the passed trace. Check state before any promotion. Repeat profiling
-   after each measured integration.
-3. The tested small wins do not add up to the 1,500 waypoint. At 1,194 PP, reaching
-   1,500/2,000 PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time.
-   Use the captured T4096 operands and the refreshed production trace to target
-   kernels with enough engaged span. For Q8_0 attention, test LDS layout first;
-   query sharing requires preserving each original stripe and slot, not just TopK.
+1. Keep the qualified exact HC profile and rollback. Localize the long
+   dispatch spans before drawing throughput conclusions; retain every arm.
+   Correlate queue execution with KFD, desktop work, free VRAM and clocks;
+   report what the existing receipts cannot distinguish.
+2. Prioritize dense DOT4/Q6_K/HC dataflow and exact QSA multi-query reuse.
+   Q5_K wide has passed engagement and forced parity; retry its untraced timing
+   at sustained headroom comparable to the passed trace. The tested direct X
+   loader is exact but its incremental QKV gain does not justify extending
+   this schedule or adding a separate opt-in. For HC up→mix, qualify on
+   top of the installed HC norm, not on the old pre-HC build. Use the private
+   stacked HC candidate to test the combined dataflow; establish launch/output
+   parity, then repeated untraced speed and state before any promotion.
+3. QSA sharing must retain original stripes, slots and merge order. The cyclic
+   shift reuse bound is too small; price a wider reuse schedule's metadata and
+   traffic before building it. Do not repeat the rejected MoE decode-once
+   dataflows without a different hypothesis. At 1,194 PP, reaching 1,500/2,000
+   PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time. Use
+   engaged span to prioritize; do not add leaf estimates and claim E2E speed.
 
 Artifacts under `~/.cache/opencode-tmp/opencode/polystrata-runs/`:
 `recon-strata-rdna2.dK3VW0/` (operator RECON), `H-qwen4-decode-roofline/` (donor and
