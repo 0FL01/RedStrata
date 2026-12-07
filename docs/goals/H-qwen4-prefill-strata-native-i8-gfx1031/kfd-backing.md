@@ -1066,6 +1066,31 @@ D2D round-trip. No guard stop, HIP health passes. `kv-physical-split/leaf-01/`.
 This supports a bounded physical-capacity experiment, not a claim about
 200K attention traffic, snapshots at model scale, or production placement.
 
+### Mixed placement at c2560, including near capacity
+
+Stock compute, private ELF `0bd956bb`, Q8_0 and T4096. Each of the ten
+trunk QSA layers has a single stable address layout across 105,000 DEVICE
+cells and 95,000 HOST VMM cells, allocated before the request. The four
+planes together use **1,089.53 MiB DEVICE + 985.70 MiB HOST** across the ten
+layers. The full NextN state, draft head and 2,881 resident expert slots
+stay in VRAM. Both runs lend the same 1,377 expert slots as the stock
+c2560 path. No reduction in physical capacity or change to KV rows/format.
+
+| Fresh IDs | PP / TG, tok/s | Greedy output / W2 | Min. free VRAM, MiB |
+| ---: | ---: | --- | ---: |
+| 32,745 | 1,068.04 / 82.31 | 64 IDs (`3b510df9`), 29/33 | 2,249.39 |
+| 197,999 | 830.85 / 66.83 | 51 IDs ending in EOS (`eea147af`), 23/27 | 2,392.97 |
+
+HIP health passed both times, no fresh guard warnings or stops. At 198K at
+least 92,999 positions went through the HOST suffix. That arm took 238.31 s
+for PP, with W2 window p50/p90 24.90/29.75 ms. The earlier **1,109.04 PP**
+full-backed run is c1792 with a different decode expert placement; the
+historical c2560 HTTP result also has a different tape. Neither is a matched
+timing control. This shows one c2560 198K use of physical DEVICE+HOST
+capacity, not exact c2560 near-cap parity, sustained TG, or a rollout.
+Do not treat the apparent PP gap as a measured KV-only penalty. Retain the
+slow arm and test paid HOST traffic separately. `clean-qualification/c2560-split-{32,198}-01/`.
+
 ## Clean compute consolidation on physical 200K
 
 Private ROCm 10.2/LLVM 24 HIP `gfx1031/q4_lite` ELF `eb11a2024`, no
@@ -1104,6 +1129,18 @@ passes 177 failure ordinals plus an undrained stream; CTest and ASan/UBSan
 pass, and ROCm 10.2 gfx1031 `strata` links. This is not a GPU OOM, engine
 RESTORE lifecycle or hard-200K claim. `KV_ATOMIC_HANDOFF.md` lists callers
 and distinguishes per-frontier admission from physical reservation.
+
+Private engine integration `5c063f61` pairs the trunk and NextN ranges before
+`READY`, provisions a 256-cell cold prefix, preflights `GEN` including verify
+slack, and admits the validated `RESTORE` prefix before writing it. A clean
+allocation failure refuses the request; an uncertain rollback ends the
+worker. The lab mode has no trim, parking, vision, or expert cache handoff.
+Both normal and fault-enabled ROCm 10.2 gfx1031 executables linked. CTest
+and the real-worker CPU CLI checks (**16 normal, 21 fault-enabled**) passed
+without opening the model. The lab's `READY 200000` is only an addressable
+limit. A fault-only hook refuses a chosen create ordinal rather than
+provoking real GPU OOM; device refusal/retry and live rollback still need
+hardware receipts.
 
 ## Bounded next decisions
 
