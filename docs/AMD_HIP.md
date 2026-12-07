@@ -289,6 +289,14 @@ rounding). `STRATA_HIP_ADAPT_KERNEL_COPY=1` (#884) copies the adaptive tier's sw
 engine, a workaround for the gfx1030 hang seen with the MMQ prompt path and adaptive swaps (untested on the reporter's
 machine). Windows HIP: the doorbell kernels fence their store (#697), and the shared-expert fork is off on HIP (#816).
 
+**Native HC norm and FP16 image (`STRATA_RDNA2_HC_NORM_F16=1`):** opt in on HIP RDNA2 with built-in `q4_lite`.
+For native Qwen4 trunk chunks of at least 512 tokens, this keeps the FP32 normalized rows used by HC mixing and
+writes the same FP16 projection operand with the bulk cast's converter in the norm kernel. It does not change prompt
+precision, NextN, or decode. Split and helper stages, the fused HC setting and FP16 range diagnostics keep their
+existing paths. On RX 6700 XT / ROCm 10.2, a 32K fixed-placement holdout measured 1,165 → 1,197 tok/s (medians
+of four runs per arm); the 64K tape established parity, not a repeatable speedup. See the
+[qualification report](goals/H-qwen4-prefill-strata-native-i8-gfx1031/README.md#follow-up-kernels).
+
 **Native dense weight arena (`STRATA_NATIVE_DENSE_ARENA=1`):** on an RDNA2 build with built-in `q4_lite`, a single-stage
 Qwen4 model with embedded NextN can load the original GGUF dense matrices into aligned views of a device allocation per
 shard. Matrix bytes, kernels and scratch are unchanged. The default still allocates matrices individually. A guarded

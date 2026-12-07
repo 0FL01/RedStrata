@@ -17,6 +17,10 @@ namespace strata::prefill {
 /// `xn16_lo` (null: none) takes bf16(x - xn16): W.xn16 + W.xn16_lo is the product with ~16 mantissa bits of x.
 void gr_norm(const float* R, const float* w_norm, float eps, float* xn, uint16_t* xn16, int64_t T, void* stream,
              uint16_t* xn16_lo = nullptr, bool f16img = false);
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+/// Native HC: retain the FP32 rows for mix and also write the original software FP16 conversion.
+void gr_norm_f16(const float* R, const float* w_norm, float eps, float* xn, uint16_t* xn16, int64_t T, void* stream);
+#endif
 /// F-1: gr_norm without its FP32 output: the row scales rs[t*4 + c] and the BF16/FP16 image; gr_mix_r then reads R.
 /// f16img: 0=BF16, 1=BF16->FP16, 2=direct FP16 (__float2half).
 void gr_norm_rs(const float* R, const float* w_norm, float eps, float* rs, uint16_t* xn16, int64_t T, void* stream,

@@ -594,6 +594,16 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   both arms. Cold 0→1 and 1→0 then reuse 32,745 cells, yield the same 64 IDs and
   W2 29/33. This clears the state gate, not the throughput gate. Receipts:
   `hc-norm-promote/guard-state-{0,1,cross}`.
+- **Repeated HC timing on the release candidate:** 32K B/A/A/B/A/B/B/A
+  with the same ELF, c2560 and no dumps: adjacent pairs were
+  1,166.47→1,169.57, 1,164.18→1,197.68, 1,183.31→1,196.79, and
+  1,111.22→1,209.48 PP. Arm medians **1,165.33→1,197.24 PP (+2.74%)**;
+  the largest pair includes a slow control, so keep the earlier failed timing
+  pair and the full range in evidence. TG ranges 71.47–83.77 vs 77.98–85.24;
+  TG medians 82.88/80.66, no change to the decode path. All arms matched the
+  64 greedy IDs and W2 29/33 and had at least 1,655.78 MiB free. This supports
+  the 32K opt-in, not a 64K speedup or a universal 1,200 PP guarantee.
+  Receipts: `hc-norm-holdout32-{a1,a2,a3,a4,b1,b2,b3,b4}`.
 - **MoE pointer-only reuse on the real arena source:** First T4096 chunk, all
   1,310,720 routed rows on GPU across 40 layers. The probe checks the complete
   GU, H, Hq and Dm images of one later group per format pair (layers 0/8/16) and

@@ -34,6 +34,9 @@
 #include "strata/core/native_head.hpp"
 #include "strata/core/native_nextn.hpp"
 #include "strata/kernels/native_gr_norm.hpp"
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+#include "strata/kernels/gfx_arch.hpp"
+#endif
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
@@ -2630,6 +2633,22 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     core::SessionState& ss = *m.ss;
     const auto t_start = Clock::now();
     const int64_t LB = stage_lb_, LE = stage_le_;
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+    const bool native_hc_norm_f16 = [&] {
+        static const bool enabled = [] {
+            const char* v = std::getenv("STRATA_RDNA2_HC_NORM_F16");
+            return v && std::strcmp(v, "1") == 0 && !std::getenv("STRATA_F16_RANGE");
+        }();
+        if (!enabled || !m.xn || g.family != ModelFamily::Qwen4Exp || LB != 0 || LE != g.n_layers ||
+            next_ || hand_in_ || helper_ || m.pp || m.help_pp) return false;
+        hipDeviceProp_t prop{};
+        if (hipGetDeviceProperties(&prop, m.device) != hipSuccess) {
+            (void) hipGetLastError();
+            return false;
+        }
+        return prop.warpSize == 32 && kernels::gfx_arch_is_rdna2(prop.gcnArchName);
+    }();
+#endif
     // The direct successor's future lives on the Prefill object. Intermediate
     // stages therefore do not drain the complete remaining GPU chain here.
     double host_sync_ms = 0, host_chunk_ms = 0, host_setup_ms = 0;   // STRATA_PREFILL_TIMING: the host's share
@@ -3229,8 +3248,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
                         gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
                     } else {
-                        gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
-                        strata::kernels::f32_to_f16_bulk(m.xn, m.xn16, T * D, m.cs);
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+                        if (native_hc_norm_f16 && T >= 512) {
+                            gr_norm_f16(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
+                        } else
+#endif
+                        {
+                            gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
+                            strata::kernels::f32_to_f16_bulk(m.xn, m.xn16, T * D, m.cs);
+                        }
                         if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err) ||
                             !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
                         gr_silu_f16(m.lo, m.lo16, T, m.cs);

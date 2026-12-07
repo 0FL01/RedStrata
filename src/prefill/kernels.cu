@@ -1,6 +1,9 @@
 // src/prefill/kernels.cu - see include/strata/prefill/kernels.hpp.
 #include "strata/prefill/kernels.hpp"
 #include "strata/kernels/mrope.hpp"
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+#include "strata/kernels/f16_bits.hpp"
+#endif
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q8_quant.cuh"
@@ -134,6 +137,25 @@ __global__ void gr_norm_kernel(const float* __restrict__ R, const float* __restr
         if (xn16_lo) xn16_lo[row * N + d] = bf_lo(v, h);
     }
 }
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+static_assert(N == 2048 && HC == 4);
+__global__ void gr_norm_f16_kernel(const float* __restrict__ R, const float* __restrict__ w, float eps,
+                               float* __restrict__ xn, uint16_t* __restrict__ xn16) {
+    __shared__ float sh[32];
+    const int64_t row = blockIdx.x;                 // t * 4 + c
+    const int c = (int) (row % HC);
+    const float* r = R + row * N;
+    float ss = 0.0f;
+    for (int d = threadIdx.x; d < N; d += blockDim.x) ss += r[d] * r[d];
+    const float rs = rsqrtf(block_sum(ss, sh) / (float) N + eps);
+    for (int d = threadIdx.x; d < N; d += blockDim.x) {
+        const float v = r[d] * rs * w[c * N + d];
+        xn[row * N + d] = v;
+        // Match f32_to_f16_bulk (same software RN-even and NaN bits), not hf/hf_sat.
+        xn16[row * N + d] = strata::kernels::f16_from_f32(v);
+    }
+}
+#endif
 // F-1: the row scale only (and the BF16 image); gr_mix_r_kernel recomputes r * rs * w itself, in the same order,
 // so the FP32 copy of the normalized rows (T x 10240 floats) is neither written nor read
 __global__ void gr_norm_rs_kernel(const float* __restrict__ R, const float* __restrict__ w, float eps,
@@ -2417,6 +2439,12 @@ void gr_norm(const float* R, const float* w_norm, float eps, float* xn, uint16_t
     gr_norm_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(R, w_norm, eps, xn, xn16, xn16_lo, f16img ? 1 : 0);
     check("gr_norm");
 }
+#if defined(STRATA_RDNA2_HC_NORM_F16)
+void gr_norm_f16(const float* R, const float* w_norm, float eps, float* xn, uint16_t* xn16, int64_t T, void* stream) {
+    gr_norm_f16_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(R, w_norm, eps, xn, xn16);
+    check("gr_norm_f16");
+}
+#endif
 void gr_norm_rs(const float* R, const float* w_norm, float eps, float* rs, uint16_t* xn16, int64_t T, void* stream,
                 uint16_t* xn16_lo, int64_t ldx, int f16img) {
     gr_norm_rs_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(R, w_norm, eps, rs, xn16, xn16_lo,
