@@ -648,6 +648,34 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   loans benefit from writing Hq at the tile boundary. Receipts:
   `campaign/native-fused-gu/guard-{8,16,edges}`.
 
+- **Real Q/K/V attention holdout:** Capture layer 9 after KV population on
+  the 32K and independent 64K tapes (28,672 and 61,440 backed cells), with
+  FP32 Q, original Q8_0 codes/scales, selected IDs and step metadata. Each
+  32-query replay matches all 131,072 captured pre-FWHT attention words and
+  the stock partial scratch image. Direct-Q/V2 takes **294 / 290–291 µs** vs
+  **372 / 372–374 µs** stock; direct Q alone ~320–324 µs, V4 ~332–344 µs.
+  This is actual input arithmetic and addressing, but isolated leaf timing.
+  Receipts: `q8-attn/real-tape/guard-{32k,64k}`.
+- **Smaller shared MoE carve:** The guarded c2560 forced pairs match residuals,
+  logits, 64 IDs and W2 29/33 at T4096 and T8192. The tested implementation
+  uses 438,306,816/876,611,584 bytes instead of 623,830,016/1,247,618,048 for
+  the shared region, with the old logical PLE/NextN widths. Loans remain
+  1,377/2,211 slots in the two pairs; no physical VRAM goes back to the host.
+  Diagnostic timing does not show a speedup. Test a reduced *loan* separately
+  to learn whether more resident experts improve T8192. Receipts:
+  `phase-reclaim-{4096,8192}-{0,1}`.
+- **Quantized QSA scorer (CPU only):** On four archived live 16K/17K indexer
+  matrices, absmax quantization in 32-value panels changes the provisional
+  selected block set on 1,019/1,024 query rows versus an FP64 dot oracle.
+  It is not a replacement scorer. A possible conservative screen bounds the
+  dot error by `||e_q||₂ ||k||₂ + ||q_hat||₂ ||e_k||₂` per panel, plus a rounding
+  allowance. Refining blocks whose upper bound reaches the required rank of
+  the lower bounds includes every oracle candidate, with ~24.7–25.5% median
+  of complete blocks needing refinement. This does not yet model pinned
+  FP32 evaluation, nonfinite ties, GPU interval arithmetic or its overhead;
+  keep the original scorer and weighted cell selection. Receipt:
+  `q8-attn/score-screen/cpu-report-refined.txt`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
