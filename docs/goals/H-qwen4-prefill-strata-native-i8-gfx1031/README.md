@@ -711,6 +711,15 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   before engine engagement or wall timing. Receipts:
   `dense-q5-coverage/guard-{gate,qkv,ssm-out}-*`.
 
+- **Low-headroom guard stops:** The next c2560 T8192 compact-loan series
+  stopped at **1,494.08 MiB free** in the control before the candidate arm.
+  The HC-stacked Q8 32K pair stopped at **1,531.14 MiB** in its pair-disabled
+  control (11,020.89 MiB idle at start). Both are below the unchanged 1,536 MiB
+  floor, with no fresh memory diagnostics reported. Neither is evidence for or
+  against the new dispatch. Wait for higher idle VRAM and rerun matched controls;
+  do not test a different cache placement and count it as a c2560 qualification.
+  Receipts: `phase-loan-8192-0`, `q8-hc-release-32k-trace-0`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
