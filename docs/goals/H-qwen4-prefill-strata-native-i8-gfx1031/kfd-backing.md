@@ -1332,6 +1332,28 @@ verifier and the prefill streams drain before refill. Counterfactual: timestamp
 fresh arms and measure CPU APERF/MPERF and same-work dispatch; do not infer a
 frequency change from these receipts. `clean-qualification/c2560-split-64-adapt-restore-tg-03/`.
 
+Fresh same-ELF 64K A/C/C/A with unprivileged 200 ms APERF/MPERF sampling
+on the eight pinned execution CPUs (same 105K physical VRAM prefix, native W2,
+c2560 live adaptation):
+
+| Arm | PP tok/s | TG tok/s | CPU pool ms/round | Ring wait ms/round | TG busy APERF/MPERF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 1,182.65 | 92.68 | 3.761 | 11.897 | 1.36572 |
+| C | 1,364.70 | 91.26 | 4.067 | 11.876 | 1.36539 |
+| C | 1,353.51 | 92.62 | 3.724 | 11.928 | 1.36513 |
+| A | 1,163.46 | 93.01 | 3.681 | 11.913 | 1.36595 |
+
+All 256 IDs match, with W2 115/139 and 1,241 adaptive swaps. Guard minimum
+**2,226.11 MiB**. PP median **1,173.06 → 1,359.11** (+15.86%); TG median
+**92.85 → 91.94** (−0.97%, both pairs lower, less than the previous −2.58%).
+Pool time is still higher in one C arm but overlaps the A range in the other;
+ring times overlap. The frequency ratio is measured in four interior
+windows per arm around decode positions 64–128, not timed per pool task or
+covering the first round. This gives no evidence of a sustained drop in CPU
+clock in that interval; it does not resolve dispatch, cache/memory service,
+or scheduling effects. This timing is separately sampled, not an ordinary
+untraced production throughput arm. `clean-qualification/c2560-split-64-adapt-clock-01/`.
+
 ### Further footprint and dense compute controls
 
 On the exact single-flag gfx1031 ELF, a **worker-local** ROCr scratch cap of
@@ -1354,6 +1376,156 @@ updated R, FP32 xn, D4 and canaries on T4096/T4073/T512. T4096 ABBA median
 **2.064 → 1.787 ms** and T4073 **2.026 → 1.762 ms**. At 624 eligible pairs the
 leaf delta is about **0.17 s**, not an E2E gain yet.
 `dense-q5-sharex/guard-qkv-8200-01/`, `hc-write-d4/leaf-01/`.
+
+The different W16 **shared-Y** dense Q5_K design reuses DS4 activations
+across QKV and gate tiles rather than sharing X across token groups. The
+real padded T4096 QKV + gate outputs (50,331,648 FP32 words) and 9,437,184
+DS4 bytes match, including canaries. On gfx1031 its median two-product HIP
+event time is **13.417→16.411 ms**; including quantization it is
+**13.701→16.592 ms**. All four paired paid timings lose, including the
+retained slow candidate at **23.996 ms**. Reject: less activation traffic
+or no VGPR spill did not yield lower service time. `dense-reuse/guard-padded-01/`.
+
+The write→norm/D4 fusion engages **624** full or tail HC pairs in the
+actual 32,745-ID c1792 teacher-forced prompt. Its routes, sampled residual,
+and all 64 verifier logit rows match C without the new fusion; W2 accepts 29/33
+in both arms. PP **1,028.61 → 1,332.81** and TG **72.75 → 69.34** are a single
+forced pair, with a much larger PP difference than the leaf budget. Keep the
+slow control; neither metric qualifies the fusion on its own.
+`clean-qualification/c1792-write-d4-32-forced-01/`.
+Natural untraced c1792 ABBA (256 greedy IDs, exact `7aedd9eb`, W2 103/152,
+min free **2,491.54 MiB**): PP **1,364.65 / 1,348.11 / 1,372.12 / 1,336.58**,
+TG **78.13 / 79.02 / 77.37 / 79.37**. Median PP **+0.70%** and TG **−0.70%**,
+both comparisons have different signs across the adjacent pairs. The PP
+median spread is about **0.17 s** over eight chunks, consistent with the leaf
+budget but not a reproducible stand-alone win. Leave outside the current
+bundle. `clean-qualification/c1792-write-d4-32-timed-01/`.
+
+The vision-safe lab ELF (`301f9e5b…`) omits only the unused native RoPE
+angle table with the legacy table path disabled. At c1792/physical 200K/W2,
+both guarded arms replay a projected non-square image and its 153-cell warm
+continuation, SAVE/RESTORE/replay with exact committed state, a replacement
+image with zero reuse and text with zero reuse; token IDs and proposal counts
+match. State arena KFD BO **2,560,622,592 → 2,510,290,944 bytes**, a **48 MiB**
+physical saving for 51.2 MB of logical table; the separate expert BO is
+unchanged. Guard minima **2,489.00 / 2,537.04 MiB**. This is footprint and
+parity, not a timed c2560 launch or qualification with `STRATA_ROPE_TABLE=1`.
+`full-headroom-lifetime/guarded-vision-02/`.
+
+### Paid HOST attention and a VMM remap warning
+
+On real sparse QSA captures (selected cell IDs, step, nonzero K/V Q8_0 and
+scales) compare fresh separate VRAM and mixed DEVICE/HOST allocations, each
+held stable for its whole ABBA. Every live partial and merged output matches
+the DEVICE reference; padding poison remains intact. For the 32-row pass
+and a two-row QSA batch (not an entire production verifier), HIP event batch
+medians of two arms, microseconds:
+
+| Capture | Width | Selected HOST share | DEVICE → mixed |
+| --- | ---: | ---: | ---: |
+| 32K | 32 | 0 / 10.55 / 65.92% | 416.88→416.93 / 417.20→596.61 / 417.71→2,995.80 |
+| 32K | 2 | 0 / 9.34 / 62.75% | 48.28→48.19 / 48.30→62.44 / 47.66→191.13 |
+| 64K | 32 | 0 / 8.96 / 67.65% | 418.49→418.75 / 418.92→549.93 / 418.77→3,058.19 |
+| 64K | 2 | 0 / 11.73 / 61.39% | 48.46→48.26 / 48.38→63.85 / 48.42→186.17 |
+
+One separate chunks-only high-HOST 32K arm is slow (13.30 ms and 2.94 ms
+on its sibling); retain it and do not infer a linear bandwidth law. These
+untraced leaves do not measure other KV operations or E2E migration. At the
+same 32K/64K selected VRAM rows the penalty is absent. `kv-split-attn/leaf-05/`.
+
+An earlier A/B using repeated unmap and map was deliberately stopped on
+partial/merged mismatches. A standalone guarded 14 MiB witness reproduces
+an actual copy vs kernel visibility split after replacing two BOs at the
+same reserved VA with a **13 MiB / 1 MiB** cut. The initial mapping passes
+all four directions. On the second mapping, both mixed HOST tail and
+pure DEVICE tail have their first copy-to-kernel mismatch at offset
+**12 MiB**, before the cut. In the mixed case the HIP-copy readback reports
+the uploaded bytes but kernels see zeros at the mismatch. GPU write then
+GPU read matches; HIP-copy readback sees different bytes after that write.
+All map/access/fence calls returned success; guards stopped on the deliberate
+parity failure, with no reset or hang reported. Evidence of an unsafe
+remap scenario, not yet a diagnosis of the driver, and not a failure of
+the initial static mixed placement or the prior rounded demand witness.
+Keep copy-vs-kernel checks on any later reserve/exchange implementation.
+`vmm-remap-witness/{remap-01,remap-dev-13}/`.
+
+The follow-up same-VA DEVICE **12 / 2 MiB** control passes all four
+copy/kernel directions in four cycles. Freeing and reserving the **13 / 1 MiB**
+range again does **not** make a distinct-VA control: ROCm returns the same
+address and the failure repeats. Successful 2 MiB alignment so far is an
+empirical bound, not a general HIP guarantee. Keep reservations simultaneously
+held if a test needs truly distinct addresses.
+`vmm-remap-witness/{remap-dev-12,remap-fresh-13}/`.
+Holding four genuinely distinct VA reservations also passes all 16 checks
+with the **13 / 1 MiB** layout and DEVICE/HOST/HOST/DEVICE tails. In the
+same-VA aligned suffix control, the first three **2 MiB** DEVICE handles
+stay mapped; the four suffix handles are destroyed and regrown three times.
+All directions pass including the boundary and retained prefix. This limits
+the observed failure to the tested same-address reuse with an unaligned
+boundary; it does not prove a specific driver or runtime implementation
+cause. Copy and kernel validation remain required for distinct-VA physical
+handle handoff. `vmm-remap-witness/v2/{suffix-2-01,distinct-13-01}/`.
+
+### Larger physical VRAM prefix at c2560
+
+The same private ELF as the 105K tests, with **145K trunk cells in VRAM and
+55K in HOST VMM**; all 200K physically backed, NextN unchanged, no HOST
+attention rows on this 32K tape. T4096, 2,881 decode slots / 1,377 lent, original
+GGUF and native W2. A/C/C/A uses live adaptation, 32 swaps at most per round,
+256 greedy outputs, no profiling beyond the standard GPU guard.
+
+| Arm | PP tok/s | TG tok/s | Guard min free MiB |
+| --- | ---: | ---: | ---: |
+| A | 1,168.31 | 84.67 | 1,815.77 |
+| C | 1,353.43 | 87.26 | 1,814.89 |
+| C | 1,350.96 | 88.68 | 1,815.07 |
+| A | 1,187.85 | 80.64 | 1,815.80 |
+
+Medians **1,178.08 → 1,352.20 PP** (+14.78%) and **82.66 → 87.97 TG**
+(+6.43%) with exact 256 IDs (`0e2273605c2c93a8`), W2 **109/146** and **1,073**
+swaps. Both paired comparisons favor C in this 32K series. This does not overrule prior 64K TG
+losses or qualify near-cap HOST access and fully VRAM production placement.
+With ~10,898 MiB idle, full-VRAM c2560 is still below the validated preflight
+budget. The measured **48 MiB** table omission is not enough on its own;
+ROCr cap saved a further 124 MiB but lost PP in both trials.
+`clean-qualification/c2560-split145k-32-adapt-01/`.
+
+The 64K holdout at the same split and settings (256 greedy IDs, `4f5424c8`,
+W2 **115/139**, **1,241** swaps) gives:
+
+| Arm | PP tok/s | TG tok/s | CPU verifier pool ms/round |
+| --- | ---: | ---: | ---: |
+| A | 1,158.89 | 90.37 | 4.066 |
+| C | 1,359.75 | 91.72 | 3.847 |
+| C | 1,359.97 | 92.92 | 3.704 |
+| A | 1,190.26 | 93.18 | 3.575 |
+
+Median **1,174.58 → 1,359.86 PP** (+15.77%) and **91.78 → 92.32 TG**
+(+0.59%). PP wins both pairs; TG and CPU pool change in opposite directions
+across the pairs. The loss of both C arms seen in earlier 105K series is not
+reproduced; neither placement nor prior PP duration was isolated as a causal
+TG variable. Guard min **1,814.47 MiB**. Do not equate this small TG shift
+with a repeatable decode gain or an all-VRAM qualification.
+`clean-qualification/c2560-split145k-64-adapt-01/`.
+
+### Hard capacity by reassigning preheld BOs (CPU model)
+
+Private `kv-hard-admission` (`d505a4b9`) charges actual BO ownership and spare
+handles up front, checks that the full capacity is fundable before admitting
+requests, and transitions whole fenced BOs (no late allocation). Clean
+failure restores old KV and cache ownership; uncertain fences or cleanup
+retire the worker. C++ and ASan/UBSan pass 171 clean failure/retry cases,
+6 fence failures and 177 cleanup failures. This is a CPU ledger, not proof
+of safe HIP VA handoff or a new production allocator.
+
+With its modeled common 2 MiB BO grain, keeping all 2,881 c2560 experts
+and backing all 200K Q8_0 K/V into DEVICE memory requires **6,492 MiB**
+for just those two owners. At a **5,244 MiB** sub-budget, the modeled
+elastic suffix preserves all 2,881 through 64K but only **2,020** at 200K,
+while protecting the 1,377-slot PP loan. The corresponding fixed suffix
+starts using ~**1,199 MiB** of HOST KV after ~84.5K but keeps the expert slots.
+These are two different placement policies, neither reduces the backing
+bytes by sharing VA, and neither is qualified for production.
 
 ## Bounded next decisions
 

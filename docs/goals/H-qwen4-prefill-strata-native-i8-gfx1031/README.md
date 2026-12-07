@@ -20,6 +20,20 @@ prefill; retain the old deployment for rollback. GPU work uses the existing lock
 leave an experimental worker running. Qualified code goes to `main` and the live service is
 checked with the production ROCm 10.2 build before the service state is restored.
 
+## Current qualification
+
+The [consolidation evidence](kfd-backing.md#clean-compute-consolidation-on-physical-200k)
+separates exact prefill paths, KFD backing and decode placement. The installed
+HC baseline is still the rollback reference. The private eight-path bundle
+reaches a 32K median above 1,350 PP with physical 200K and c2560 on the
+145K DEVICE / 55K HOST split. That result is not a deployment: prior 64K
+fresh-prefill TG pairs lose, and current idle VRAM does not admit c2560 with
+fully DEVICE backing under the original guard. Do not lower it. Demand KV
+now has separate hardware receipts for failed map/access rollback and
+post-RESTORE trim; a hard physical capacity guarantee and cache ownership
+handoff are different tests. The refreshed [NextN draft weights and W4](../H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07)
+are a separate campaign; only checkpoint identity has landed from it.
+
 ## Starting point and measured limits
 
 - Main at intake: `c07dee2a`; deployed native-turn-cache executable: `82c46a25`. The new
