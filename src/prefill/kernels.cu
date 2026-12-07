@@ -26,6 +26,11 @@
 
 #include "strata/core/geometry.hpp"
 
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+#include "ggml-rdna2.h"
+#include "hc_norm_d4_layout.hpp"
+#endif
+
 namespace strata::prefill {
 namespace {
 
@@ -154,6 +159,56 @@ __global__ void gr_norm_f16_kernel(const float* __restrict__ R, const float* __r
         // Match f32_to_f16_bulk (same software RN-even and NaN bits), not hf/hf_sat.
         xn16[row * N + d] = strata::kernels::f16_from_f32(v);
     }
+}
+#endif
+
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+static_assert(N == 2048 && HC == 4);
+__global__ void gr_norm_d4_kernel(const float* __restrict__ R, const float* __restrict__ w, float eps,
+                                float* __restrict__ xn, detail::HcD4Block* __restrict__ xq, int64_t T) {
+#if defined(RDNA2)
+    __shared__ float sh[32];
+    const int64_t row = blockIdx.x;
+    const int c = (int) (row % HC);
+    const float* r = R + row * N;
+    // Same 256-thread sums, first-pass lane ownership, and reduction as gr_norm_f16_kernel.
+    float ss = 0.0f;
+    for (int d = threadIdx.x; d < N; d += blockDim.x) ss += r[d] * r[d];
+    const float rs = rsqrtf(block_sum(ss, sh) / (float) N + eps);
+
+    const int64_t token = row / HC;
+    for (int k = 4 * (int) threadIdx.x; k < N; k += 4 * blockDim.x) {
+        float4 v;
+        v.x = r[k + 0] * rs * w[c * N + k + 0];
+        v.y = r[k + 1] * rs * w[c * N + k + 1];
+        v.z = r[k + 2] * rs * w[c * N + k + 2];
+        v.w = r[k + 3] * rs * w[c * N + k + 3];
+        *reinterpret_cast<float4*>(xn + row * N + k) = v;
+        // Bypass only the FP16 store/reload, not its exact software rounding or its widening.
+        const float4 xi = make_float4(
+            __half2float(__ushort_as_half(strata::kernels::f16_from_f32(v.x))),
+            __half2float(__ushort_as_half(strata::kernels::f16_from_f32(v.y))),
+            __half2float(__ushort_as_half(strata::kernels::f16_from_f32(v.z))),
+            __half2float(__ushort_as_half(strata::kernels::f16_from_f32(v.w))));
+        float amax = fabsf(xi.x);
+        amax = fmaxf(amax, fabsf(xi.y));
+        amax = fmaxf(amax, fabsf(xi.z));
+        amax = fmaxf(amax, fabsf(xi.w));
+#pragma unroll
+        for (int offset = 4; offset > 0; offset >>= 1)
+            amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, offset, 32));
+        const float d_inv = amax == 0.0f ? 0.0f : (127.0f / amax);
+        char4 q;
+        q.x = (int8_t) roundf(xi.x * d_inv);
+        q.y = (int8_t) roundf(xi.y * d_inv);
+        q.z = (int8_t) roundf(xi.z * d_inv);
+        q.w = (int8_t) roundf(xi.w * d_inv);
+        const int col = c * N + k;
+        auto& b = xq[(int64_t) (col / 128) * T + token];
+        reinterpret_cast<char4*>(b.qs)[(col % 128) / 4] = q;
+        if (col % 32 == 0) b.d4[(col % 128) / 32] = amax == 0.0f ? 0.0f : (1.0f / d_inv);
+    }
+#endif // RDNA2
 }
 #endif
 // F-1: the row scale only (and the BF16 image); gr_mix_r_kernel recomputes r * rs * w itself, in the same order,
@@ -2443,6 +2498,13 @@ void gr_norm(const float* R, const float* w_norm, float eps, float* xn, uint16_t
 void gr_norm_f16(const float* R, const float* w_norm, float eps, float* xn, uint16_t* xn16, int64_t T, void* stream) {
     gr_norm_f16_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(R, w_norm, eps, xn, xn16);
     check("gr_norm_f16");
+}
+#endif
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+void gr_norm_d4(const float* R, const float* w_norm, float eps, float* xn, void* xq, int64_t T, void* stream) {
+    gr_norm_d4_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(
+        R, w_norm, eps, xn, static_cast<detail::HcD4Block*>(xq), T);
+    check("gr_norm_d4");
 }
 #endif
 void gr_norm_rs(const float* R, const float* w_norm, float eps, float* rs, uint16_t* xn16, int64_t T, void* stream,

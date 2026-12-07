@@ -43,6 +43,9 @@
 #include "strata/kernels/qsa_prompt_attn.hpp"
 #include "strata/kernels/qsa_select.hpp"
 #include "strata/prefill/gemm.hpp"
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+#include "strata/prefill/rdna2_exact.hpp"
+#endif
 #include "strata/prefill/moe_fused.hpp"
 #include "strata/prefill/moe_fused_iq.hpp"
 #include "strata/prefill/moe_mmq.hpp"
@@ -2633,6 +2636,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     core::SessionState& ss = *m.ss;
     const auto t_start = Clock::now();
     const int64_t LB = stage_lb_, LE = stage_le_;
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+    const bool exact_trunk = g.family == ModelFamily::Qwen4Exp && LB == 0 && LE == g.n_layers &&
+                             !next_ && !hand_in_ && !helper_ && !m.pp && !m.help_pp;
+#endif
 #if defined(STRATA_RDNA2_HC_NORM_F16)
     const bool native_hc_norm_f16 = [&] {
         static const bool enabled = [] {
@@ -2962,6 +2969,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #else
         constexpr bool role_mmq_all = false;
 #endif
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+        // The loader records original GGUF tensors here even when it reads them
+        // into the production RAM arena. A packed experts.bin has one pack entry.
+        const bool original_gguf_groups = exact_trunk && rdna2_exact::enabled() && lay0.native && lay0.n_layers > 0 && m.src &&
+            m.src->model_inputs().size() == 3 * static_cast<size_t>(lay0.n_layers) &&
+            m.src->model_inputs().front().first == "expert blk.0.ffn_gate";
+#endif
         const bool stream_all = !uma_all && !role_mmq_all && m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
         // the CPU share: this chunk takes the pool if no other stage of a layer split has it now (released at the end
         // of the chunk, after the last layer's CPU thread is joined)
@@ -3248,20 +3262,44 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
                         gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
                     } else {
+                        bool norm_d4 = false;
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+                        if (native_hc_norm_f16 && ldx == D && !m.xn16_lo && wu->native_data) {
+                            norm_d4 = m.gemm.try_native_hc_norm_d4(
+                                m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T,
+                                wd->native_type, wd->native_data, wd->ne1, wd->ne0, m.lo,
+                                wi->native_type, wi->native_data, wi->ne1, wi->ne0, m.inj);
+                        }
+#endif
+                        if (!norm_d4) {
 #if defined(STRATA_RDNA2_HC_NORM_F16)
-                        if (native_hc_norm_f16 && T >= 512) {
-                            gr_norm_f16(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
-                        } else
+                            if (native_hc_norm_f16 && T >= 512) {
+                                gr_norm_f16(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
+                            } else
+#endif
+                            {
+                                gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
+                                strata::kernels::f32_to_f16_bulk(m.xn, m.xn16, T * D, m.cs);
+                            }
+                            if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err)) return false;
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+                            // The ordinary contiguous dense HC pair (not NextN, norm_rs, padded, or routed).
+                            if (!(exact_trunk && ldx == D && !m.xn16_lo && HC == 4 &&
+                                  wd->native_type == wi->native_type && wd->ne0 == D && wd->ne1 == 256 &&
+                                  m.gemm.try_native_hc_inject_q8(m.xn16, ldx, wi->native_type, wi->native_data,
+                                                                 m.inj, T, wi->ne1, wi->ne0, 4)))
+#endif
+                                if (!native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
+                        }
+                        gr_silu_f16(m.lo, m.lo16, T, m.cs);
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+                        if (!exact_trunk || !m.gemm.try_native_hc_up_mix(m.lo16, wu->native_type, wu->native_data, T, wu->ne1, wu->ne0,
+                                                         m.xn, m.mixed, m.mixed_bf, m.mixed_h, m.mixed_bf_lo))
 #endif
                         {
-                            gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs);
-                            strata::kernels::f32_to_f16_bulk(m.xn, m.xn16, T * D, m.cs);
+                            if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
+                            gr_mix(m.xn, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
                         }
-                        if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err) ||
-                            !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
-                        gr_silu_f16(m.lo, m.lo16, T, m.cs);
-                        if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
-                        gr_mix(m.xn, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
                     }
                     normed = false;
                     normed_f16 = false;
@@ -3601,6 +3639,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #if defined(STRATA_PHOENIX_QSA_EXACT)
                             const auto chunked_attn = old_attn ? strata::kernels::qsa_decode_attn_batch
                                                               : strata::kernels::qsa_prefill_attn_batch;
+#elif defined(STRATA_RDNA2_EXACT_PREFILL)
+                            const bool exact_prefill = !old_attn && exact_trunk &&
+                                rdna2_exact::enabled();
+                            const auto chunked_attn = exact_prefill ? strata::kernels::qsa_prefill_attn_batch
+                                                                   : strata::kernels::qsa_decode_attn_batch;
 #else
                             constexpr auto chunked_attn = strata::kernels::qsa_decode_attn_batch;
 #endif
@@ -4769,6 +4812,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 gu.n = ngx; gu.xq = m.Xq; gu.bounds = m.bounds_dev + j0; gu.ids = m.ids_identity;
                                 gu.total_rows = T * K; gu.max_rows = maxr; gu.dst = m.GU; gu.ld_dst = kFF2;
                                 gu.y_scale = mmq::fp4_activations(mmq_gt) ? m.Xscale : nullptr;
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+                                gu.original_gguf_group = original_gguf_groups && !direct;
+#endif
                                 if (direct) gu.tab = &tgu;
                                 m.mmq_ctx->run(gu, m.cs);
                                 if (lay.native && lay.fmt[(size_t) l].tail_off)   // gate/up scales applied as read
@@ -4784,6 +4830,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 dn.ids = m.ids_identity; dn.total_rows = nr; dn.max_rows = maxr; dn.dst = m.Dm + r0 * N;
                                 dn.ld_dst = N;
                                 dn.y_scale = mmq::fp4_activations(mmq_dt) ? m.Hscale : nullptr;
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+                                dn.original_gguf_group = original_gguf_groups && !direct;
+#endif
                                 if (direct) dn.tab = &td;
                                 m.mmq_ctx->run(dn, m.cs);
                                 if (lay.native && lay.fmt[(size_t) l].tail_off)   // s_down: applied by the combine

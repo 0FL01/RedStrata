@@ -8,6 +8,11 @@
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/gfx_arch.hpp"
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+#include "ggml-rdna2.h"
+#include "qsa_q8_pair_policy.hpp"
+#include "strata/prefill/rdna2_exact.hpp"
+#endif
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -628,13 +633,16 @@ __device__ __forceinline__ float load_v1(const QsaAttnPools& p, long long row, i
     }
 }
 
-template <int KV_MODE, int NC_ = 2, bool DPP_ = false>
+template <int KV_MODE, int NC_ = 2, bool DPP_ = false, bool Q8_PAIR = false>
 __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* __restrict__ q, QsaAttnPools p,
                                                              const int32_t* __restrict__ ids,
                                                              const int32_t* __restrict__ step, int n_kv_heads,
                                                              int page_size, float scale, float* __restrict__ part_acc,
                                                              float* __restrict__ part_m, float* __restrict__ part_l,
                                                              int n_chunks, int cap = 0, long long scratch_stride = 0) {
+#if defined(STRATA_RDNA2_EXACT_PREFILL) && defined(__HIP_DEVICE_COMPILE__) && !defined(RDNA2)
+    if constexpr (Q8_PAIR) return;   // never selected on a non-RDNA2 device in a mixed build
+#endif
     // batched form: query blockIdx.z, with its own q row, selection, step and scratch
     q += (size_t) blockIdx.z * (size_t) (n_kv_heads * G) * HD;
     ids += (size_t) blockIdx.z * (size_t) cap;
@@ -660,7 +668,8 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* 
         if (t < G) { part_m[slot * G + t] = -FLT_MAX; part_l[slot * G + t] = 0.0f; }
         return;
     }
-    for (int i = t; i < G * HD; i += THREADS) sq[i / HD][i % HD] = q[(size_t) (kvh * G) * HD + i];
+    if constexpr (!Q8_PAIR)
+        for (int i = t; i < G * HD; i += THREADS) sq[i / HD][i % HD] = q[(size_t) (kvh * G) * HD + i];
     if (t < CHUNK) {
         long long r = -1;
         if (t < n_here) {
@@ -694,8 +703,10 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* 
             float pp[NC][16];
 #pragma unroll
             for (int h = 0; h < G; ++h) {
-                const float4 qa = *reinterpret_cast<const float4*>(&sq[h][lane * 8]);
-                const float4 qb = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + 4]);
+                const float4 qa = Q8_PAIR ? *reinterpret_cast<const float4*>(q + (kvh * G + h) * HD + lane * 8)
+                                          : *reinterpret_cast<const float4*>(&sq[h][lane * 8]);
+                const float4 qb = Q8_PAIR ? *reinterpret_cast<const float4*>(q + (kvh * G + h) * HD + lane * 8 + 4)
+                                          : *reinterpret_cast<const float4*>(&sq[h][lane * 8 + 4]);
 #pragma unroll
                 for (int j = 0; j < NC; ++j)
                     pp[j][h] = kk[j][0] * qa.x + kk[j][1] * qa.y + kk[j][2] * qa.z + kk[j][3] * qa.w +
@@ -720,8 +731,10 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* 
                 float part[16];
 #pragma unroll
                 for (int h = 0; h < G; ++h) {
-                    const float4 qa = *reinterpret_cast<const float4*>(&sq[h][lane * 8]);
-                    const float4 qb = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + 4]);
+                    const float4 qa = Q8_PAIR ? *reinterpret_cast<const float4*>(q + (kvh * G + h) * HD + lane * 8)
+                                              : *reinterpret_cast<const float4*>(&sq[h][lane * 8]);
+                    const float4 qb = Q8_PAIR ? *reinterpret_cast<const float4*>(q + (kvh * G + h) * HD + lane * 8 + 4)
+                                              : *reinterpret_cast<const float4*>(&sq[h][lane * 8 + 4]);
                     part[h] = k8[0] * qa.x + k8[1] * qa.y + k8[2] * qa.z + k8[3] * qa.w +
                               k8[4] * qb.x + k8[5] * qb.y + k8[6] * qb.z + k8[7] * qb.w;
                 }
@@ -745,6 +758,40 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* 
         if (lane == 0) { part_m[slot * G + h] = m; part_l[slot * G + h] = l; }
     }
     __syncthreads();
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+    if constexpr (Q8_PAIR) {
+        static_assert(KV_MODE == 1 && HD % 2 == 0 && KV_Q8_GROUP % 2 == 0);
+        // Two adjacent V dimensions share a 16-bit payload read and a scale. Each dimension still
+        // folds the same unmasked cells in order, through the same FP32 FMA as the scalar path.
+        if (t < HD / 2) {
+            float acc0[G] = {}, acc1[G] = {};
+            const int d = 2 * t;
+            const auto fold = [&](int c, long long row) {
+                uint16_t bits;
+                __builtin_memcpy(&bits, __builtin_assume_aligned(p.v_q + row * HD + d, 2), sizeof(bits));
+                const float f = __half2float(__ushort_as_half(p.v_scale[row * (HD / KV_Q8_GROUP) + d / KV_Q8_GROUP]));
+                const float v0 = float(static_cast<int8_t>(bits)) * f, v1 = float(static_cast<int8_t>(bits >> 8)) * f;
+                fold_cell<G>(acc0, spt[c], v0);
+                fold_cell<G>(acc1, spt[c], v1);
+            };
+            int c = 0;
+            for (; c + 4 <= n_here; c += 4) {
+                const long long r0 = srow[c], r1 = srow[c + 1], r2 = srow[c + 2], r3 = srow[c + 3];
+                if ((r0 | r1 | r2 | r3) < 0) break;
+                fold(c, r0);
+                fold(c + 1, r1);
+                fold(c + 2, r2);
+                fold(c + 3, r3);
+            }
+            for (; c < n_here; ++c)
+                if (srow[c] >= 0) fold(c, srow[c]);
+#pragma unroll
+            for (int h = 0; h < G; ++h)
+                *reinterpret_cast<float2*>(part_acc + ((size_t) slot * G + h) * HD + d) = make_float2(acc0[h], acc1[h]);
+        }
+        return;
+    }
+#endif
     // values: thread t owns dimension t for all 12 heads.
     float acc[G];
 #pragma unroll
@@ -1029,6 +1076,28 @@ bool q4_wmma_requested() {
 }
 #endif
 
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+bool qsa_q8_pair_current_device() {
+    static thread_local int cached_device = -1;
+    static thread_local bool supported = false;
+    int device = -1;
+    if (hipGetDevice(&device) != hipSuccess || device < 0) {
+        (void) hipGetLastError();
+        return false;
+    }
+    if (device != cached_device) {
+        hipDeviceProp_t prop{};
+        if (hipGetDeviceProperties(&prop, device) != hipSuccess) {
+            (void) hipGetLastError();
+            return false;
+        }
+        supported = detail::qsa_q8_pair_device(prop.gcnArchName, prop.warpSize);
+        cached_device = device;
+    }
+    return supported;
+}
+#endif
+
 // qsa_decode_attn_batch's chunk pass: `n_q` queries' partials into `scratch` (one stride each).  `kernel` < 0 is the
 // environment's choice (lane cell, gfx906 swizzle, STRATA_ATTN_DAILY / PR #540); 0 is attn_chunk_kernel and 1 PR #540's
 // kernel where it is built (the parity harness: never the environment).
@@ -1049,6 +1118,16 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
 #endif
     // S25: STRATA_ATTN_LANECELL=1 - the score phase one cell per thread (bit-identical scores, no shuffle reductions)
     const bool lane_cell = kernel < 0 && lane_cell_attn();
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+    if (prefill) {
+        if (detail::qsa_q8_pair_admitted(strata::prefill::rdna2_exact::enabled(), kernel, pre, lane_cell, q, pools, cap, s, part_acc, n_q) &&
+            qsa_q8_pair_current_device()) {
+            attn_chunk_kernel_pre75<1, 8, true, true><<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size,
+                scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+            return;
+        }
+    }
+#endif
 #if defined(STRATA_PHOENIX_QSA_EXACT)
     // The Phoenix leaf and prompt checks covered the integrated wave32 GPU, both packed Q4_0 pools,
     // and q4_lite's 32-query batches (including tails) and standard 2051-cell selection.
@@ -1494,7 +1573,13 @@ static void run_attn_batch(const float* q, const QsaAttnPools& pools, const int3
     }
     cudaStream_t st = (cudaStream_t) stream;
     launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, -1, prefill);
-    launch_merge_batch(steps, cap, s, scratch, attn, n_q, attn_merge_v2(), st);
+    int merge_v2 = attn_merge_v2();
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+    if (prefill && strata::prefill::rdna2_exact::enabled() &&
+        detail::qsa_q8_pair_admitted(true, -1, pre75_attn(), lane_cell_attn(), q, pools, cap, s, scratch, n_q) &&
+        qsa_q8_pair_current_device()) merge_v2 = 1;
+#endif
+    launch_merge_batch(steps, cap, s, scratch, attn, n_q, merge_v2, st);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "qsa_decode_attn_batch: %s\n", cudaGetErrorString(e));

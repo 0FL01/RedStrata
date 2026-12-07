@@ -58,8 +58,20 @@ public:
     void native(const uint16_t* X, int ggml_type, const void* W_blocks, float* Y, int64_t T, int64_t N, int64_t K,
                 int64_t ldy = 0, float beta = 0.0f, int64_t ldx = 0, bool reuse_xq = false);
 
+    /// Native Qwen4 HC up→mix. Returns false without launching if stock direct MMQ is ineligible.
+    bool try_native_hc_up_mix(const uint16_t* X, int ggml_type, const void* W, int64_t T, int64_t N, int64_t K,
+                              const float* xn, float* mixed, uint16_t* mixed16, uint16_t* mixed_h, uint16_t* mixed_lo);
+
+    /// Call only for dense HC inject after its down product prepared the matching direct D4 workspace.
+    bool try_native_hc_inject_q8(const uint16_t* X, int64_t ldx, int type, const void* W, float* Y, int64_t T,
+                                 int64_t N, int64_t K, int64_t ldy);
+
     /// Resolve the per-instance dense-MMQ backing using the same allocator as the lazy path. Zero means no MMQ.
     int64_t admit_dense_mmq(const uint16_t* X);
+    /// Call only after the released native HC norm path admits the device and runtime mode.
+    bool try_native_hc_norm_d4(const float* R, const float* norm, float eps, float* xn, const uint16_t* xn16,
+                               int64_t T, int down_type, const void* down, int64_t down_n, int64_t down_k, float* lo,
+                               int inj_type, const void* inj, int64_t inj_n, int64_t inj_k, float* inject);
 
     /// HIP gfx103x (prompt_f16()): bf16() takes X as the FP16 image the prompt path's kernels write (set_act_f16),
     /// and bf16() / f16() / native() run the GEMM with FP16 out (rocBLAS's tuned kernels there), widened in place in

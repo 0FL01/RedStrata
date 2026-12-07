@@ -3,6 +3,10 @@
 #include "strata/kernels/dequant_bf16.hpp"
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
 #include "strata/prefill/moe_mmq.hpp"
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+#include "strata/prefill/kernels.hpp"
+#include "strata/prefill/rdna2_exact.hpp"
+#endif
 #endif
 
 #ifdef STRATA_USE_HIP
@@ -1155,6 +1159,17 @@ bool dense_mmq_direct(const uint16_t* X) {
     return direct_f16 && (reinterpret_cast<uintptr_t>(X) & 7u) == 0;
 }
 
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+bool padded_fp16_gemm_requested() {
+    static const bool requested = [] {
+        const char* pad = std::getenv("STRATA_PF_PAD");
+        const char* pf = std::getenv("STRATA_PF_GEMM");
+        return pad && pad[0] == '1' && pf && pf[0] == '1';
+    }();
+    return requested;
+}
+#endif
+
 size_t dense_mmq_align(size_t v) { return (v + 255) & ~(size_t) 255; }
 size_t dense_mmq_ident(int64_t rows) { return dense_mmq_align(mmq::q8_bytes(rows, kDenseMmqMaxK)); }
 size_t dense_mmq_bounds(int64_t rows) { return dense_mmq_ident(rows) + dense_mmq_align((size_t) rows * sizeof(int32_t)); }
@@ -1201,6 +1216,56 @@ int64_t Gemm::admit_dense_mmq(const uint16_t* X) {
 }
 
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+bool Gemm::try_native_hc_inject_q8(const uint16_t* X, int64_t ldx, int type, const void* W, float* Y, int64_t T,
+                                   int64_t N, int64_t K, int64_t ldy) {
+    if (!rdna2_exact::enabled() || !X || ldx != K || !dense_mmq_enabled() || !dense_mmq_direct(X) || mmq_failed_ ||
+        !mmq_buf_ || T > mmq_cap_rows_ || mmq_last_x_ != X || mmq_last_t_ != T || mmq_last_k_ != K ||
+        mmq_last_type_ != type || !mmq::fits(type, N)) return false;
+    return mmq::hc_q8_narrow(W, type, N, K, T, mmq_buf_, Y, ldy, stream_);
+}
+
+bool Gemm::try_native_hc_norm_d4(const float* R, const float* norm, float eps, float* xn, const uint16_t* xn16,
+                                 int64_t T, int down_type, const void* down, int64_t down_n, int64_t down_k, float* lo,
+                                 int inj_type, const void* inj, int64_t inj_n, int64_t inj_k, float* inject) {
+    constexpr int kQ8_0 = 8;   // GGML_TYPE_Q8_0
+    constexpr int64_t K = 8192;
+    if (!rdna2_exact::enabled() || T < 4033 || T > 4096 || !dense_mmq_enabled() || mmq_failed_ || !xn16 ||
+        !dense_mmq_direct(xn16) || (reinterpret_cast<uintptr_t>(xn) & 15u) ||
+        !R || !norm || !xn || !lo || !inject || !down || !inj || down_type != kQ8_0 || inj_type != kQ8_0 ||
+        down_n != 256 || inj_n != 4 || down_k != K || inj_k != K ||
+        !mmq::fits(kQ8_0, down_n) || !mmq::fits(kQ8_0, inj_n)) return false;
+    if (!mmq_buf_ && admit_dense_mmq(xn16) == 0) return false;
+    if (T > mmq_cap_rows_) return false;
+
+    // This overwrites the dense workspace without ever populating xn16. No cached input tag may survive it.
+    mmq_last_x_ = nullptr;
+    const auto* ids = (const int32_t*) ((uint8_t*) mmq_buf_ + dense_mmq_ident(mmq_cap_rows_));
+    auto* bounds = (int32_t*) ((uint8_t*) mmq_buf_ + dense_mmq_bounds(mmq_cap_rows_));
+    auto* ctx = static_cast<mmq::Context*>(mmq_ctx_);
+    gr_norm_d4(R, norm, eps, xn, mmq_buf_, T, stream_);
+    mmq::set_bounds(bounds, (int32_t) T, stream_);
+    mmq::Product p;
+    p.type = kQ8_0;
+    p.w_cols = K;
+    p.n = 1;
+    p.xq = mmq_buf_;
+    p.bounds = bounds;
+    p.ids = ids;
+    p.total_rows = p.max_rows = T;
+    const auto product = [&](const void* weights, int64_t n, float* dst) {
+        p.w = weights;
+        p.w_rows = p.ld_dst = n;
+        p.expert_bytes = mmq::matrix_bytes(kQ8_0, n, K);
+        p.dst = dst;
+        ctx->run(p, stream_);
+    };
+    product(down, down_n, lo);
+    if (!rdna2_exact::enabled() || !mmq::hc_q8_narrow(inj, inj_type, inj_n, inj_k, T, mmq_buf_, inject, inj_n, stream_))
+        product(inj, inj_n, inject);
+    return true;
+}
+#endif
 bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int64_t T, int64_t N, int64_t K,
                       int64_t ldy, bool reuse_xq) {
     if (!dense_mmq_enabled() || mmq_failed_ || !mmq::fits(type, N)) return false;
@@ -1234,6 +1299,12 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
             }
             mmq::set_bounds(bounds, (int32_t) rows, stream_);
         }
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+        // Both leaves consume the freshly quantized, contiguous direct activation image of a full piece.
+        if (rdna2_exact::enabled() && X && use_direct_f16 && !can_reuse && r0 == 0 && rows == T && T == kDenseMmqDirectRows &&
+            (mmq::try_dense_q6_dual(W, type, N, K, rows, xq, Y, ldy, stream_) ||
+             mmq::try_dense_q5_wide(W, type, N, K, rows, xq, Y, ldy, stream_))) continue;
+#endif
         mmq::Product p;
         p.w = W;
         p.type = type;
@@ -1289,6 +1360,35 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
     }
 #else
     (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy; (void) ldx;
+#endif
+}
+
+bool Gemm::try_native_hc_up_mix(const uint16_t* X, int ggml_type, const void* W, int64_t T, int64_t N, int64_t K,
+                                const float* xn, float* mixed, uint16_t* mixed16, uint16_t* mixed_h, uint16_t* mixed_lo) {
+#if defined(STRATA_RDNA2_EXACT_PREFILL) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+    constexpr int q6_k = 14;  // GGML_TYPE_Q6_K
+    // Only the qualified full tile grid, including its final partial tile.
+    if (!rdna2_exact::enabled() || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") ||
+            T <= 4096 - 64 || T > 4096 || N != 8192 || K != 256 || ggml_type != q6_k ||
+            !X || !W || !xn || !mixed || !mixed16 || !mixed_h || !mmq_buf_ || !mmq_ctx_ || mmq_failed_ ||
+            T > mmq_cap_rows_ || !dense_mmq_enabled() || !dense_mmq_direct(X) || !mmq::fits(ggml_type, N) ||
+            !mmq::hc_upmix_rdna2_ready()) return false;
+
+    // Down/inject already admitted this workspace. Keep quantizer, bounds and reuse metadata as in native_mmq.
+    mmq_last_x_ = nullptr;
+    mmq::quantize_f16(X, mmq_buf_, ggml_type, K, T, stream_);
+    auto* bounds = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(mmq_buf_) + dense_mmq_bounds(mmq_cap_rows_));
+    mmq::set_bounds(bounds, static_cast<int32_t>(T), stream_);
+    mmq::hc_upmix_rdna2(W, mmq_buf_, xn, mixed, mixed16, mixed_h, mixed_lo, static_cast<int>(T), f16_io_, stream_);
+    mmq_last_type_ = ggml_type;
+    mmq_last_t_ = T;
+    mmq_last_k_ = K;
+    mmq_last_x_ = X;
+    return true;
+#else
+    (void) X; (void) ggml_type; (void) W; (void) T; (void) N; (void) K;
+    (void) xn; (void) mixed; (void) mixed16; (void) mixed_h; (void) mixed_lo;
+    return false;
 #endif
 }
 

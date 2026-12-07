@@ -303,6 +303,12 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(tuning_header_arch_family_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/prefill")
   add_test(NAME tuning_header_arch_family_test COMMAND tuning_header_arch_family_test)
 
+  if(_strata_geo_label STREQUAL "q4_lite" AND NOT STRATA_GEOMETRY_FILE)
+    add_executable(qsa_q8_pair_admission_test tests/prefill/qsa_q8_pair_admission_test.cpp)
+    target_include_directories(qsa_q8_pair_admission_test PRIVATE include src/kernels/cuda)
+    add_test(NAME qsa_q8_pair_admission_test COMMAND qsa_q8_pair_admission_test)
+  endif()
+
   # the auto layer split's minimum stage size (#1616): header-only rule, no GPU
   add_executable(split_rules_test tests/program/split_rules_test.cpp)
   target_include_directories(split_rules_test PRIVATE include)
@@ -1810,6 +1816,53 @@ if(STRATA_NATIVE_EXPERTS)
     foreach(_t IN LISTS _strata_mmq_types)
       list(APPEND _strata_mmq_sources "${_strata_mmq}/template-instances/mmq-instance-${_t}.cu")
     endforeach()
+    # The bundle shares the pinned MMQ arithmetic and is only built for built-in Qwen4 geometry on RDNA2.
+    if(STRATA_HIP_HAS_RDNA2 AND NOT STRATA_HIP_GFX906 AND STRATA_MMQ_KQUANTS
+       AND _strata_geo_label STREQUAL "q4_lite" AND NOT STRATA_GEOMETRY_FILE)
+      include(cmake/phoenix_role_mmq.cmake)
+      strata_phoenix_role_mmq_donor("${_strata_gg}" _strata_exact_prefill_pin_ok)
+      if(_strata_exact_prefill_pin_ok)
+        include(cmake/rdna2_iq3s_perm.cmake)
+        strata_rdna2_iq3s_perm_source("${_strata_gg}" _strata_iq3s_perm_source)
+        list(APPEND _strata_mmq_sources src/prefill/dense_q5_wide.cu src/prefill/dense_q6_dual.cu
+             src/prefill/hc_upmix_rdna2.cu src/prefill/hc_q8_narrow.cu "${_strata_iq3s_perm_source}")
+        # Narrow HC inject hard-codes the stock Q8 MMQ's fused step. Keep its launcher a stub
+        # outside the audited compiler and Release flags; changing stock MMQ's flags changes the reference.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Release"
+           AND NOT CMAKE_CONFIGURATION_TYPES AND CMAKE_HIP_FLAGS_RELEASE STREQUAL "-O3 -DNDEBUG"
+           AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE
+           AND NOT CMAKE_HIP_COMPILER_ARG1 AND NOT CMAKE_HIP_COMPILER_LAUNCHER)
+          separate_arguments(_strata_hc_hip_flags UNIX_COMMAND "${CMAKE_HIP_FLAGS}")
+          list(FILTER _strata_hc_hip_flags EXCLUDE REGEX "^--rocm-(path|device-lib-path)=.+$")
+          if(NOT _strata_hc_hip_flags)
+            execute_process(COMMAND "${CMAKE_HIP_COMPILER}" --version OUTPUT_VARIABLE _strata_hc_compiler
+                            RESULT_VARIABLE _strata_hc_compiler_status TIMEOUT 5)
+            set(_strata_hc_q8_pin "${_strata_mmq}/template-instances/mmq-instance-q8_0.cu")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_strata_hc_q8_pin}")
+            file(SHA256 "${_strata_hc_q8_pin}" _strata_hc_q8_hash)
+            if(_strata_hc_compiler_status STREQUAL "0" AND _strata_hc_compiler MATCHES
+               "AMD clang version 24[.]0[.]0git [(]https://github[.]com/ROCm/llvm-project[.]git bdc35841c97ff51400273b91d7bc05c96e19c2d9[)]"
+               AND _strata_hc_q8_hash STREQUAL "b38f4de9a3563debaf4796d6772e1ed72ce6944c2b8b03f9c26bf19191addee7")
+              set_property(SOURCE src/prefill/hc_q8_narrow.cu
+                           APPEND PROPERTY COMPILE_DEFINITIONS STRATA_HIP_HC_Q8_NARROW_QUALIFIED=1)
+            endif()
+          endif()
+        endif()
+        target_compile_definitions(strata_prefill PRIVATE STRATA_RDNA2_EXACT_PREFILL=1)
+        set_property(SOURCE src/kernels/cuda/qsa_decode_attn.cu src/prefill/moe_mmq.cu
+                     APPEND PROPERTY COMPILE_DEFINITIONS STRATA_RDNA2_EXACT_PREFILL=1)
+        # Strata uses its own CUDA shims; take the architecture predicate, not GGML's competing HIP shims.
+        file(READ "${_strata_mmq}/vendors/hip.h" _strata_vendor_hip)
+        string(REGEX MATCH "#if defined[(]__gfx1030__[)][^#]*#define RDNA2\n#endif" _strata_vendor_rdna2 "${_strata_vendor_hip}")
+        if(NOT _strata_vendor_rdna2)
+          message(FATAL_ERROR "Could not extract RDNA2 from the audited GGML HIP vendor header")
+        endif()
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rdna2-vendor/ggml-rdna2.h"
+             CONTENT "#pragma once\n${_strata_vendor_rdna2}\n" @ONLY)
+        set_property(SOURCE src/kernels/cuda/qsa_decode_attn.cu src/prefill/kernels.cu
+                     APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/rdna2-vendor")
+      endif()
+    endif()
     set_source_files_properties(${_strata_mmq_sources} PROPERTIES LANGUAGE HIP)
     # moe_fused.cu is Strata's own CUDA-shaped source: it takes the HIP compat headers, ggml's MMQ sources do not
     set_source_files_properties(src/prefill/moe_fused.cu src/prefill/moe_fused_iq.cu src/prefill/moe_f16_kq.cu

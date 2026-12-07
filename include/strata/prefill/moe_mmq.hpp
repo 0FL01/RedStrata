@@ -81,6 +81,8 @@ struct Product {
     /// set: expert z's matrix starts at tab->p[z] (w and expert_bytes are not used for addressing).  CUDA only,
     /// and only where `tab_fits` said so.
     const WeightTab* tab = nullptr;
+    /// Original GGUF shards, ordinary gathered routed weights (not aliased roles or dense weights).
+    bool original_gguf_group = false;
 };
 
 /// The launch context (llama.cpp's MMQ keeps a small scratch pool for its stream-k fixup).  One per prompt path.
@@ -131,10 +133,31 @@ void down_row_scales(float* sd, const int32_t* bounds, int n, const float* tails
 /// dst[i] = i for i < n (the identity row map MMQ's MoE mode writes through).
 void iota(int32_t* dst, int64_t n, void* stream);
 
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+/// Private dense HC inject leaf; xq is the direct, contiguous D4 activation image, not routed MMQ.
+bool hc_q8_narrow(const void* w, int type, int64_t n, int64_t k, int64_t T, const void* xq, float* dst,
+                  int64_t ld, void* stream);
+
+// Native Qwen4 HC up→mix; check readiness before modifying scratch.
+bool hc_upmix_rdna2_ready();
+void hc_upmix_rdna2(const void* w, const void* q, const float* xn, float* mixed, uint16_t* mixed16,
+                    uint16_t* mixed_h, uint16_t* mixed_lo, int T, bool act_f16, void* stream);
+#endif
+
 /// y[i] = float(x[i]) for FP16 bits x.
 void f16_to_f32(const uint16_t* x, float* y, int64_t n, void* stream);
 /// Quantize contiguous FP16 rows [rows, cols] directly into MMQ Q8_1 blocks (bitwise identical to f16_to_f32 + quantize).
 void quantize_f16(const uint16_t* x, void* xq, int t, int64_t cols, int64_t rows, void* stream);
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+/// Dense-only leaf. Caller has just built the original direct D4 activation image on stream.
+/// False means no launch; use the existing pinned dense product.
+bool try_dense_q6_dual(const void* w, int type, int64_t n, int64_t k, int64_t t,
+                       const void* xq, float* dst, int64_t ld, void* stream);
+/// Dense-only leaf. Caller has just built the original direct DS4 activation image on stream.
+/// False means no launch; use the existing pinned dense product.
+bool try_dense_q5_wide(const void* w, int type, int64_t n, int64_t k, int64_t t,
+                       const void* xq, float* dst, int64_t ld, void* stream);
+#endif
 /// dst = {0, rows} (the bounds of one matrix; dst on the device).
 void set_bounds(int32_t* dst, int32_t rows, void* stream);
 

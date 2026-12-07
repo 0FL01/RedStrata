@@ -52,6 +52,7 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
 
 /// Chunked prompt fallback, with the same scratch layout and merge setting as qsa_decode_attn_batch.
 /// On qualified Phoenix builds it uses an exact-order Q4_0 chunk when WMMA and other chunk overrides are off.
+/// On RDNA2 q4_lite builds it can opt in to paired Q8 chunks with STRATA_HIP_RDNA2_EXACT_PREFILL=1.
 void qsa_prefill_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                             int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream);
 

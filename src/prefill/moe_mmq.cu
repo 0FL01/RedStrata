@@ -18,7 +18,21 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+#include "strata/kernels/gfx_arch.hpp"
+#include "strata/prefill/rdna2_exact.hpp"
+#include "hc_norm_d4_layout.hpp"
+
+template <ggml_type type>
+void strata_iq3s_perm_mul_mat_q_case(ggml_backend_cuda_context&, const mmq_args&, cudaStream_t);
+#endif
+
 namespace strata::prefill::mmq {
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+static_assert(sizeof(detail::HcD4Block) == sizeof(block_q8_1_mmq));
+static_assert(offsetof(detail::HcD4Block, d4) == offsetof(block_q8_1_mmq, d4));
+static_assert(offsetof(detail::HcD4Block, qs) == offsetof(block_q8_1_mmq, qs));
+#endif
 #if defined(STRATA_KQ_DSO)
 namespace kq {
 int abi_args_size() { return (int) sizeof(mmq_args); }
@@ -47,6 +61,22 @@ void ck(cudaError_t e, const char* what) {
         std::exit(1);
     }
 }
+
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+bool iq3s_perm_rdna2() {
+    const int device = ggml_cuda_get_device(); // same active device as the pin's launcher
+    thread_local int cached_device = -1;
+    thread_local bool is_rdna2 = false;
+    if (device != cached_device) {
+        hipDeviceProp_t prop{};
+        ck(hipGetDeviceProperties(&prop, device), "IQ3_S perm device properties");
+        is_rdna2 = kernels::gfx_arch_is_rdna2(prop.gcnArchName) && prop.warpSize == 32 &&
+                   GGML_CUDA_CC_IS_RDNA2(ggml_cuda_info().devices[device].cc);
+        cached_device = device;
+    }
+    return is_rdna2;
+}
+#endif
 
 int64_t pad512(int64_t n) { return (n + 511) / 512 * 512; }
 
@@ -516,7 +546,21 @@ void Context::run(const Product& p, void* stream) {
         case GGML_TYPE_IQ2_XS: mul_mat_q_case<GGML_TYPE_IQ2_XS>(ctx, a, s); break;
         case GGML_TYPE_IQ2_S: mul_mat_q_case<GGML_TYPE_IQ2_S>(ctx, a, s); break;
         case GGML_TYPE_IQ3_XXS: mul_mat_q_case<GGML_TYPE_IQ3_XXS>(ctx, a, s); break;
-        case GGML_TYPE_IQ3_S: mul_mat_q_case<GGML_TYPE_IQ3_S>(ctx, a, s); break;
+        case GGML_TYPE_IQ3_S: {
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
+            if (rdna2_exact::enabled() && p.original_gguf_group && p.ids && p.bounds && !p.tab &&
+                p.n > 1 && p.n <= 16 && p.ld_dst == p.w_rows && !p.y_scale &&
+                p.expert_bytes == static_cast<size_t>(p.w_rows * bpr) * ggml_type_size(t) &&
+                ((p.w_rows == 1024 && p.w_cols == 2048) || (p.w_rows == 2048 && p.w_cols == 512)) &&
+                iq3s_perm_rdna2()) {
+                strata_iq3s_perm_mul_mat_q_case<GGML_TYPE_IQ3_S>(ctx, a, s);
+                ck(cudaGetLastError(), "mul_mat_q (IQ3_S perm)");
+                return;
+            }
+#endif
+            mul_mat_q_case<GGML_TYPE_IQ3_S>(ctx, a, s);
+            break;
+        }
         case GGML_TYPE_IQ4_NL: mul_mat_q_case<GGML_TYPE_IQ4_NL>(ctx, a, s); break;
         case GGML_TYPE_IQ4_XS: mul_mat_q_case<GGML_TYPE_IQ4_XS>(ctx, a, s); break;
         case GGML_TYPE_Q8_0: mul_mat_q_case<GGML_TYPE_Q8_0>(ctx, a, s); break;

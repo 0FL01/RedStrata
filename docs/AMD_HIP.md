@@ -297,6 +297,14 @@ existing paths. On RX 6700 XT / ROCm 10.2, a 32K fixed-placement holdout measure
 of four runs per arm); the 64K tape established parity, not a repeatable speedup. See the
 [qualification report](goals/H-qwen4-prefill-strata-native-i8-gfx1031/README.md#follow-up-kernels).
 
+**Exact prefill bundle (`STRATA_HIP_RDNA2_EXACT_PREFILL=1`):** opt in for native Qwen4 on HIP RDNA2 with built-in
+`q4_lite` and the audited GGML MMQ sources. The bundle covers full-piece dense Q5_K and Q6_K, HC up→mix,
+HC norm with D4 input packing, narrow HC inject, paired chunked Q8_0 attention with the prefill merge,
+and gathered IQ3_S expert products. Dense replacements require the existing direct FP16 MMQ path
+(`STRATA_DENSE_MMQ=1 STRATA_DENSE_MMQ_F16_DIRECT=1`). Unqualified shapes keep their usual kernels;
+the narrow HC inject also falls back unless built with the audited compiler and contraction settings.
+The flag does not change model placement, KV backing, quantization or decode settings.
+
 **Native dense weight arena (`STRATA_NATIVE_DENSE_ARENA=1`):** on an RDNA2 build with built-in `q4_lite`, a single-stage
 Qwen4 model with embedded NextN can load the original GGUF dense matrices into aligned views of a device allocation per
 shard. Matrix bytes, kernels and scratch are unchanged. The default still allocates matrices individually. A guarded
