@@ -1004,6 +1004,68 @@ post-RESTORE window. Both replay paths reuse **65,515** + one fresh, emit
 identical 64 greedy IDs and accept **30/33** drafts. Guard minima **2137.74 /
 2868.13 MiB** and HIP health passes. `nextn-kv-host/c1792-state64-{0,1}/`.
 
+### Near-cap draft K/V control
+
+Same ELF, c1792, resident vs only draft K/V in GTT: both process the same
+197,999 fresh IDs in 49 pieces with all 200,000 cells physically backed,
+2,010 decode slots, 470,253 staged visits (all DMA), and 28,826 resident
+visits. All 64 greedy IDs and W2 31/32 match. Minimum free VRAM rises from
+2,181.79 to 2,390.60 MiB. PP/TG are **1,130.34/63.13 → 1,143.15/56.83 tok/s**; total time for 32 native proposals changes 41.616→45.534 ms
+(+0.122 ms/proposal, not enough to explain the TG gap). One pair is not
+proof of a repeatable regression or a throughput benefit. Do not count the
+move as production headroom. Receipts `nextn-kv-host/c1792-{control,kv}-198k-1/`.
+
+### Isolating overlapping DMA and queue ownership
+
+On the exact pinned T4096 Q5_K QKV and SSM-out leaves, preallocated HOST
+VMM NoCU uploads of 1,703,936 B overlap on a separate stream. Across six
+condition orders and 72 unprofiled epochs per condition/shape, full FP32
+outputs, DS4 and canaries match. Paired median unprofiled changes at sparse
+/ saturated copy duty are **+0.27% / +1.36%** (QKV) and **−0.05% / +0.85%**
+(SSM-out). The separate ROCprof run sees **18.32% / 18.52%** sparse duty,
+fully hidden in each of 24 epochs, with product service **+0.22% / +0.11%**.
+At **82.54% / 84.38%** duty product service is **+0.96% / +0.66%**, with median
+copy trains ending **4.94 / 2.70 ms** after the product. Hidden DMA does not
+cause a large service cost for these products at the tested dose; this is
+not a bound for other shapes. Keep `dma-contention/{hip-01,rocprof-02}/`
+and `rocprof-01/`, where interleaved stderr corrupted one timing line.
+
+In a two-process probe, the receiver exports 4 MiB VRAM via HIP legacy IPC.
+The uploader writes an interior 1,703,936-byte payload from registered
+memory. Both processes keep a separate unused 4 MiB USERPTR mapping;
+discard it in neither, in the receiver, or in the uploader. The receiver's
+six compute dispatches read neither that mapping nor the copy destination.
+All payloads, compute images and bookends match over six orders, 48
+unprofiled rounds per condition.
+
+| Invalidation owner | HIP train p50/p95/p99, ms | KFD starts/retries, receiver : uploader |
+| --- | ---: | ---: |
+| None | 14.322 / 14.343 / 14.351 | 0/0 : 0/0 |
+| Receiver | 31.623 / 33.061 / 35.169 | 282/9 : 0/0 |
+| Uploader | 15.064 / 15.350 / 15.391 | 0/0 : 301/8 |
+
+Receiver discard overlaps the train by median 16.829 ms. The separate
+profiled run confirms 144 async SDMA H2Ds (one per round) and no uploader
+shader. Two profiled uploader-discard rounds also see receiver-side KFD
+pauses; the raw records cannot identify the invalidator of those pauses.
+Remote submit-to-first-SDMA wait grows **0.071→2.560 ms** by median
+(2.342 ms overlaps the uploader queue pause), while median copy service
+is **0.068/0.067 ms**. The host acknowledgment includes the discard loop,
+so its ~19 ms is not DMA service. This separates independent work from a
+remote eviction in the unprofiled probe, not the consumer of a delayed
+expert upload. Do not promote an upload sidecar. Receipts and join
+`ipc-sdma/{lane-01,lane-trace-01,analyze.py}`.
+
+### Physically backed mixed-address leaf
+
+Guarded gfx1031, ROCm 10.2: reserve one 16 MiB HIP VA; map 8 MiB DEVICE
+and 8 MiB HOST backing adjacently (both granularities 4 KiB). Whole-span
+memset, H2D, D2H and D2D in both directions succeed without split copies;
+a single kernel mutating both halves yields exact bytes before and after
+D2D round-trip. No guard stop, HIP health passes. `kv-physical-split/leaf-01/`.
+This supports a bounded physical-capacity experiment, not a claim about
+200K attention traffic, snapshots at model scale, or production placement.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is

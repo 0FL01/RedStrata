@@ -1039,7 +1039,12 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
    6.34% by median, exact IDs/W2 and private state. Adding exact HC norm→D4
    reaches 1,350–1,352 PP in 32K, two matched wins over the stack alone; the
    faster control is 1,317. This is not a production qualification. Do not
-   conflate backing and kernel effects.
+   conflate backing and kernel effects. Consolidate the exact compute stack
+   separately from any KV placement change, then pair on 32K/64K with
+   persistent state and no decode regression. Do not count the draft K/V
+   HOST VMM move as production headroom: the physical near-cap pair is exact
+   but loses TG. Keep the draft head resident. Hard 200K capacity needs
+   physical admission, failure-atomic growth, and a tested RESTORE contract.
 3. Keep the exact T4096 arithmetic and NextN append/seal order while
    testing wider scheduling and weight reuse. L0 pair traversal isolates
    this contract: real L0 replay saves 681 H2Ds, with exact tensors but no
