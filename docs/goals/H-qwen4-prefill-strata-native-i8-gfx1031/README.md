@@ -330,6 +330,31 @@ drop-in and reloading the user unit selects the old profile again. The unit is b
 to the original inactive state; the next start uses the new profile. No GPU work on
 780M.
 
+### HC norm/cast live rollout (`f9b8aa6c`)
+
+The first systemd launch passed `/health` but stopped at **1,465.74 MiB** free
+from **11,134.11 MiB** idle, before the HTTP, vision or near-cap tests. It removed
+only its candidate drop-in. That result does not isolate a VRAM cost of HC.
+Receipt: `guard-live-hc-f9b8aa6c-candidate`.
+
+The same ELF passed the retry after desktop VRAM was freed: **1,707.41 MiB**
+minimum from **11,350.84 MiB** sampled at start, with the **1,536 MiB** floor
+unchanged. The recovery-aware guard passed a fresh HIP probe and logged no
+new diagnostics or stop reasons. Authenticated text, rewritten-turn reuse
+(1,238 of 1,239 IDs), vision followed by text, and 15,004 fresh IDs passed.
+The near-cap request read **197,167 fresh IDs at 1,144.4 PP**; its next turn
+reused **197,166** and read 24. Both emitted 16 tokens without draft offers.
+This near-cap timing is a serving check, not a paired HC speed comparison.
+The 32K/64K tape and wire checks cover native W2 acceptance separately.
+
+Receipt: `guard-live-hc-f9b8aa6c-candidate-retry01`. The running executable
+matched the ROCm 10.2/LLVM 24 `q4_lite` gfx1031 build. The engine retained the
+552-matrix arena, 2,881 resident slots, and direct dense at T4096. The model,
+c2560 expert budget, 200K Q8_0, native W2, direct SSD PLE and default code paths
+did not change. The unit is back to `inactive`; its next start selects the HC
+profile through `96-rdna2-hc-norm.conf`. Remove only this drop-in and reload the
+user unit to select `e5561ed2` again via the preserved `95-rdna2-prefill.conf`.
+
 ### Reprofile of the production ELF
 
 32K untraced one-shot ABBA with c2560, the arena on in **both** arms, and the same
