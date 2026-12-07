@@ -276,7 +276,7 @@ used 1,572.63/1,576.59 MiB in sysfs for individual allocations versus 1,286.00/1
 MiB for one aligned arena. The paired savings were **286.63/291.83 MiB** in sysfs and
 **280/284 MiB** in `hipMemGetInfo`. Every matrix's endpoints were checked. This supports
 packing unchanged bytes, not moving live K/V to the host. A per-shard arena with aligned
-views now needs in-engine parity and a guarded c2560 replay; the leaf is not that replay.
+views was then tested in-engine; the allocation leaf is not that replay.
 Receipt: `campaign/dense-arena/abba.*`. The isolated c2560 HTTP canary with the arena
 started with 11,219.49 MiB free and passed at **1,670.59 MiB minimum** (134.59 MiB above
 the unchanged floor). It loaded 2,881 resident slots (4.06 GiB), kept 200,000 Q8_0
@@ -319,6 +319,42 @@ Phoenix, `95-rdna2-prefill.conf` selects the versioned profile; removing just th
 drop-in and reloading the user unit selects the old profile again. The unit is back
 to the original inactive state; the next start uses the new profile. No GPU work on
 780M.
+
+### Reprofile of the production ELF
+
+32K untraced one-shot ABBA with c2560, the arena on in **both** arms, and the same
+32,745 fresh IDs, Q8_0/200K, native W2 and greedy seed. The variable is the existing
+GDN recurrence plus direct dense FP16 quantization, excluding CONVL2:
+
+| | A1 | B1 | B2 | A2 |
+| --- | ---: | ---: | ---: | ---: |
+| Prefill tok/s | 1,068.13 | 1,168.52 | 1,188.25 | 1,061.90 |
+| Decode tok/s, 64 IDs | 80.04 | 83.31 | 81.65 | 84.77 |
+| Min free VRAM (MiB) | 1,676.63 | 1,732.49 | 1,776.18 | 1,844.42 |
+
+**+10.6% prefill** at the throughput midpoint; TG ranges overlap. All 64 generated
+IDs and W2 29/33 match; all guards passed. Receipt: `deployed32-{a1,b1,b2,a2}`.
+The candidate trace at **1,184.48 PP** sums to 27.462 s in kernel spans, not wall
+time. Q5_K MMQ spans 5.008 s, Q6_K 3.416 s, four expert formats 5.396 s, selected
+Q8 attention/merge 4.111 s, HC 1.917 s, GDN 1.387 s, scoring/selection 0.828 s and
+weight gather 0.469 s. 32-query batches account for 3.652 s in the Q8 chunk kernel;
+small-query decode and tails use a different share. Of the Q6 time, 1.998 s is in
+720 products with 64×64 workgroups (8,192 output columns, 4,096 tokens in the
+pinned 128×64 tile). Matching the quantizer and tensor K reduces the tested
+Q6 specialization to 70 full K2048 products and 0.846 s of span.
+Receipts: `deployed32-btrace`, `profile-focus.py`, `write-focused-profile.py`.
+
+Changing the expert-cache budget is **not** a numerical A/B control. Across c1792 →
+c2560, sampled 32K prefill residuals match but the first verify logit row differs
+(first vocabulary ID 0, same argmax). To isolate decode from prefill, cold-restored
+**the same** 32,745-cell SAVE on the same production ELF with adaptation frozen.
+The first row still differs with `--pcie-frac 0`; forcing staging of the misses on
+GPU with `--pcie-frac 1` makes all 248,320 logits byte-identical across cache sizes.
+This isolates the observed drift to CPU/GPU miss placement, not the prefill kernel
+or checkpoint payload. CPU native i-quant experts quantize to Q8_K, while GPU W2
+resident experts read Q8_1; they are different activation images. The diagnostic
+kept the same 64 continuation IDs and W2 29/33 in all four arms; it does not license
+changing the production PCIe policy. Receipt: `guard-placement`.
 
 ## Follow-up kernels
 
@@ -372,6 +408,42 @@ to the original inactive state; the next start uses the new profile. No GPU work
   panels avoid two barriers per iteration but run ~1.301 ms. Compact 64/32-row
   arms regress to ~1.48/1.90 ms. Removing static spills helps less than expected;
   check genuine T4096 before any change. Receipt: `dense-q5-dualstage/guard-T512-*`.
+  On the genuine first T4096 chunk of the independent 64K tape, layer 0
+  `attn_qkv.weight` (first 8,192 rows of the fused Q5_K tensor, no gate rows)
+  matches all 33,554,432 FP32 outputs and 9,437,184 DS4 bytes. The single-stage
+  product takes 10.09–10.15 ms vs 10.38–10.41 ms pin; including direct DS4,
+  10.28–10.30 vs 10.54–10.58 ms. Dual-Y loses to the simpler candidate;
+  compact tiles still regress. Even 2.6% over the entire 5.15 s Q5_K bucket
+  would save only ~0.13 s on 32K, an optimistic estimate. Do not fork dispatch
+  on this leaf alone. The real Q5_K and Q6_K T4096 operands are kept in
+  `dense-capture/inputs/dense-t4096-e5561ed2-01`; receipt:
+  `dense-q5-dualstage/guard-realT4096-ld8192`.
+
+- **Dense Q6_K D4:** Layer 3 `attn_q.weight` at T4096, K2048, N8192 from the
+  same true first chunk. Keep the existing FP32 D4 scales and pinned K order;
+  stage both 128-code activation halves in LDS. All 9,437,184 D4 bytes and
+  33,554,432 FP32 words match, including edge/stride canaries at ld8192 and ld8200.
+  The product drops ~12.1 → 10.77 ms (11%) with zero scratch and 225 → 168 VGPR
+  in the offline ISA; replacing the 70 eligible products would save about
+  0.09 s at 32K if the leaf gain carries over, before measuring E2E. Unlike Q5_K, the
+  single-stage specialization alone barely helps. Receipts:
+  `dense-capture/q6-isa/guard-q6-T4096-{8192,8200}`.
+- **Q8_0 LDS query layout:** The XOR of two float4 tiles per alternating four-lane
+  group, and a planar float4 layout, match all synthetic pre75 partials and merged
+  outputs at 32/64K with and without missing pages. The XOR arm changes only the
+  shared-memory addresses, not the input operands or dot order. At 32 queries,
+  unmasked spans are ~375 → 351 µs (32K) and ~370 → 353 µs (64K); the masked 64K
+  case also improves (~187 → 172 µs). Single-query time overlaps the stock range
+  and is not qualified for a dispatch change. Receipt: `guard-qsa-layout`.
+- **Q8_0 locality on real IDs:** Last two chunks, layer 9, selections are sorted,
+  unique and causal. Neighboring query Jaccard medians are 0.435/0.334 at 32K/64K,
+  but the median overlap **in the same ordered 64-cell stripe** is only 14.7%/11.9%.
+  A 32-query batch uses each unique cell a median 5.879×/4.624× over the full
+  selection, not per stripe. Reusing the global union needs mappings back to the
+  original stripe and slot for every query to preserve all three reductions; a
+  same-stripe-only optimization cannot recover the union ceiling. Measurements are
+  about cell IDs, not cache hits or DRAM traffic. Receipts: `qsa-real-{32k,64k}`,
+  `q8-attn/real-locality.py` and the real selected-ID tapes.
 
 ### Secondary donors: transfer layout, not rounding
 
@@ -397,8 +469,9 @@ predict it. Our observed DS4-wide-load gain and smaller-Q8-stripe loss are examp
    deployment for rollback. Repeat profiling after each measured integration.
 3. The tested small wins do not add up to the 1,500 waypoint. At 1,194 PP, reaching
    1,500/2,000 PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time.
-   Capture true T4096 dense operands to target Q5_K/Q6_K and look for reuse across
-   Q8_0 attention queries without changing the selection or reduction order.
+   Use the captured T4096 operands and the refreshed production trace to target
+   kernels with enough engaged span. For Q8_0 attention, test LDS layout first;
+   query sharing requires preserving each original stripe and slot, not just TopK.
 
 Artifacts under `~/.cache/opencode-tmp/opencode/polystrata-runs/`:
 `recon-strata-rdna2.dK3VW0/` (operator RECON), `H-qwen4-decode-roofline/` (donor and
