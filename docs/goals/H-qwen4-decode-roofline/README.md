@@ -23,8 +23,8 @@ rollback are unchanged; no automatic service restore was left running.
   operates on ragged resident IQ3_S groups at W3/W4; singleton groups,
   SwiGLU, down, W1/W2 and prefill are unchanged. CPU comparison matched
   **57,344 complete gate/up outputs bitwise**; ROCm 10.2 syntax and
-  isolated gfx1031 Wave32 code generation passed. No GPU runtime parity
-  or timing has been measured for this graft.
+  isolated gfx1031 Wave32 code generation passed. The [GPU replay](#decode-leaf-evidence-nextn-plan-and-iq3-resident-reuse)
+  later matched bitwise but did not meet the timing gate.
 
 After resume, finish the streaming and state witnesses, and measure the
 matched live W1–W4 policies. Use paid live round time and survival to
@@ -263,9 +263,23 @@ before the final answer repeated the correct number. Do not count this
 as a green combined lifecycle scope. The first run reached vision and
 the second reached retry; neither checked exact ID or checkpoint parity.
 
-Receipts: `phoenix-mtp3-receipts/cell-lifecycle-32-physical-{01,02}/`.
-Next: compare raw IDs and canonical state against matched placement.
-Use separate, unbounded AgentOps turns for W1–W4 phase timing.
+Run `-03` passed retry, tool fallback and the longer reasoning canary,
+but the third vision request had no final text and failed the green check.
+These three runs are partial HTTP evidence, not a green combined lifecycle.
+
+A separate guarded direct-worker comparison on the same c1792/Q8_0
+physical-200K profile used fresh W1-cap and W4-cap workers with the same
+profile, prompt tape and committed-cell clock. All **128 raw target IDs**
+matched across explicit bias, seeded sampling, penalties and a neutral
+retry. Ordered committed route rows, boundary positions and swap counts
+matched. STOP before decode preserved the canonical frontier; each worker
+restored its own anchor and the final states matched. The neutral retry
+ran **14 W4 windows and kept 11 guesses** in the W4 arm. There was no
+cross-cap restore, live slot-table dump, or integrated exact-Prefill test.
+
+Receipts: `phoenix-mtp3-receipts/cell-lifecycle-32-physical-{01,02,03}/`,
+`b09894fe-direct-parity-01/`. Use separate, unbounded AgentOps turns for
+W1–W4 phase timing.
 
 ### Physical 200K: same-frontier width screen and paid AgentOps rounds
 
@@ -392,6 +406,21 @@ verifier per column. Receipt: `phoenix-mtp3-receipts/cell-phase-http-physical-01
   per IQ3_XXS/S slot. Keep resident weight reuse as a direction, not
   this cache-fill layout. Receipts:
   `mmvq-il-gfx1031/guard-route-w{2,4}-02/`.
+
+- **Actual Carnelian activation IL (rejected at leaf gate):** on gfx1031 / ROCm
+  10.2, captured device Q8_1 and resident plans for 12 real W3 and 12 real
+  W4 decode rounds from the 32K tape, each over 16 IQ3_S layers with c1792
+  frozen and physical 200K Q8_0. There were **705/1,818** W3 and
+  **940/2,220** W4 multi-owner groups. With the original weights, both
+  IL schedules match original full gate/up, SwiGLU Q8_1, routed down
+  and inactive sentinels bitwise. In same-ELF HIP-event ABBA, including
+  pack + gate/up + SwiGLU + down, the sums of per-layer savings over
+  both cuts were **−0.092/−0.091 ms** (W3 R1), **−0.116/−0.295 ms**
+  (W4 R1), **+0.010/+0.014 ms** (W3 R2), and **+0.045/+0.045 ms**
+  (W4 R2). Gates were **0.60/0.80 ms**. Do not integrate this
+  pack-and-dispatch schedule; a different reuse design must amortize
+  the pack or remove it. These are isolated service sums, not exposed
+  verifier time. Receipts: `mmvq-il-gfx1031/{actual-qil1-32-01,replay-qil1-32-01}/`.
 
 - **Dense Q5_K correction panel, W3/W4:** in the saved gfx1031 trace
   QKV, gate and SSM-out rise **2.512→4.329 ms/round** from W2 to W3;
