@@ -46,9 +46,17 @@ checked with the production ROCm 10.2 build before the service state is restored
   entire 5.89 s category from 32.13 s would move this trace only to ~1,248 PP; a 1.35×
   speedup in that category alone would reach ~1,070 PP (EST, no overlap correction).
 - Upstream [#8438](https://github.com/Niko1221/Strata/issues/8438) is not an A/B or a
-  measurement of OWN-I8 on this GGUF. The 6800 XT, Strata 0.1.74.1, weight formats, chunking,
-  FP16 prompt/KV and 32,768 resident KV cells differ. T1024→8192 and the FP16-KV benefit
-  were measured there; no inference about our arithmetic follows.
+  measurement of OWN-I8 on this GGUF. The RX 6800 XT has 72 CUs and 16 GiB VRAM vs
+  40 CUs and 12 GiB; the report uses Strata 0.1.74.1 on ROCm 7.2, separate W3 MTP,
+  global FP16 prompt GEMMs, FP16 KV with 32,768 resident cells, and 60.7 GiB DDR4.
+  Q4 had 4,437–4,732 hot experts and ~5 GiB pinned KV. The UD-IQ3_XXS row uses
+  a 32 GiB cgroup on the larger host, a different GGUF, and reaches 1,386 PP on
+  an 18.3K synthetic fill. On upstream's Q4 configuration alone, T1024→8192
+  reaches ~1,320→1,891 PP and FP16 KV gains 10.4% at 18.3K. A valid generated
+  rocBLAS table has no repeatable E2E effect. None of these comparisons isolates
+  codebook decode, DMA, or a compute kernel independently. Our traced dense MMQ
+  and Q8_0 SIMT attention are different bottlenecks, and the previous local
+  global FP16 arm changed token IDs. Do not copy upstream's precision settings.
 
 ## Direct-slot arithmetic and admission
 
@@ -286,6 +294,32 @@ SAVE digests with W2 on, and passed STOP, rewind and same-process restore. Timed
 dumps enabled, the off/on pair read 1,166.28/1,166.17 PP; there is no arena PP claim.
 Receipts: `arena-forced-{0,1}`, `guard-state-realArena`.
 
+Cold A↔arena restores on the build from `e5561ed2` reused all 32,745 cells, reproduced
+all 64 follow-up IDs and W2 29/33 in both directions. Receipt: `guard-state-arena-cross`.
+
+### Live rollout (`e5561ed2`)
+
+Installed the ROCm 10.2/LLVM 24 executable and versioned Phoenix profile. It enables
+`STRATA_NATIVE_DENSE_ARENA=1`, `STRATA_GDN_HEAD=1`, `STRATA_GDN_PP=2`,
+`STRATA_GDN_NOY=0`, `STRATA_GDN_CONVL2=0` and `STRATA_DENSE_MMQ_F16_DIRECT=1`.
+No code-level GDN or dense-quantizer default changed. Model, authenticated endpoint,
+vision, c2560 profile, T4096, Q8_0/200K, native W2 and direct SSD PLE stayed in place.
+
+The live systemd worker passed the 1,536 MiB guard: **1,608.27 MiB minimum** from
+11,270.95 MiB prelaunch, a 72.27 MiB margin under this desktop load. It kept the
+2,881 resident slots and admitted dense direct at 4,096 rows. Authenticated text,
+rewritten turns (1,238/1,239 reused), CPU vision → text, and 15,004 fresh IDs passed.
+A separate near-cap HTTP prompt read **197,167 fresh IDs at 1,145.4 PP**; its follow-up
+reused **197,166** and read 24. Both emitted 16 tokens. These HTTP requests used
+reasoning off and did not offer MTP drafts; actual W2 acceptance and parity are
+covered by the 32K/64K tape and wire runs, not inferred from the HTTP near-cap pass.
+
+`guard-live-candidate` records the run. The old profile/ELF remain unmodified. On
+Phoenix, `95-rdna2-prefill.conf` selects the versioned profile; removing just that
+drop-in and reloading the user unit selects the old profile again. The unit is back
+to the original inactive state; the next start uses the new profile. No GPU work on
+780M.
+
 ## Follow-up kernels
 
 - **SwiGLU→Q8_1 fusion:** Real T4096 layer 16 first changed DS4 byte 72,722 (`b0`
@@ -318,16 +352,53 @@ Receipts: `arena-forced-{0,1}`, `guard-state-realArena`.
   engine speedup. Isolate the same compiler hint against gathered MMQ before deciding
   whether direct-slot dispatch pays. Receipt: `campaign/native-next-tile/guard-aligned`.
 
+- **Gathered alignment counterfactual:** With the stock grouped launcher/grid at
+  L16/24, the Q4_K LDS alignment reduces the down product 6.63/6.56 → 6.20/6.16 ms,
+  GU unchanged, and the total chain ~18.73/18.59 → ~18.28/18.17 ms. All 100,663,296
+  GU+down words per layer match. This slightly beats the aligned direct-slot chain
+  of ~18.34/18.26 ms in separate runs. The analogous IQ4_XS grouped down at layer 8
+  regresses from ~5.18 to ~5.24 ms. Even if the grouped Q4_K leaf win carried over
+  in full, eight chunks × sixteen layers × ~0.4 ms is only ~0.05 s at 32K. Keep
+  both as evidence, not as pinned-dependency forks in production. Receipt:
+  `campaign/native-grouped-align/guard-grouped`.
+- **Q8_0 pre75 striping:** NC8 → NC4/2 lowered static VGPRs from 115 to 103/98,
+  fixed LDS unchanged. Full partials and merged output are byte-identical across
+  synthetic 32/64K and masked/tail cases. At 32 queries and no missing pages,
+  ~372 → 393/463 µs, a regression. NC4 gains in the synthetic masked case
+  (~192 → 178 µs), not the dominant production case. Receipt: `guard-qsa-stripes`.
+- **Dense Q5_K DS4:** Original Q5_K weight, T512 FP16 activation from the 64K tape;
+  all 4,194,304 FP32 outputs, DS4 bytes, and guard canaries match. Dense-specialized
+  128×64 single-stage product is ~1.293 ms vs 1.322–1.331 ms pin; dual-Y/LDS
+  panels avoid two barriers per iteration but run ~1.301 ms. Compact 64/32-row
+  arms regress to ~1.48/1.90 ms. Removing static spills helps less than expected;
+  check genuine T4096 before any change. Receipt: `dense-q5-dualstage/guard-T512-*`.
+
+### Secondary donors: transfer layout, not rounding
+
+The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
+scheduling evidence, not a numerics oracle. `rdna_w4a8_moe.py` takes symmetric
+uint4b8 with group scales, quantizes an entire token once, folds scale per group,
+and applies the token scale at the store. Its V620 64×128×16, eight-wave, two-stage
+win was against FP16 dequant + dot, not pinned D4/DS4 MMQ. Its native dense W8A8
+uses per-channel INT8 weight shadows and a per-token scale, and explicitly reports
+teacher-forced drift. Its blocked QSA code is a compressed **indexer scorer** (FP16
+DOT2, ReLU/sum, causal tiles), not the selected Q8_0 K/V attention that dominates our
+trace. Borrow key sharing and tile scheduling, not those operand images or XOR trees.
+The V620 silicon guide at `7298fb9ca46760a2ae4901b14d1f66d8122d4278` shows that
+independent loads matter most at low occupancy; static VGPR cuts alone do not
+predict it. Our observed DS4-wide-load gain and smaller-Q8-stripe loss are examples.
+
 ## Active route and artifacts
 
 1. The large-chunk A/B and direct addressing alone did not beat the matched baseline.
    Keep the exact original-GGUF reference; test a materially different DOT4 issue/load
    schedule on the real captured routes, not another equivalent 64-row tile.
-2. Isolate measured overlapping allocations to reattempt c2560 without reducing the
-   cache, context or guard. Distinguish quantizer scratch from persistent allocation.
-3. Test the short-append width hint and fused epilogue in isolated dispatches. Promote
-   only a measured, exact change and reprofile. For further gains, the trace points
-   to Q5_K/Q6_K dense MMQ and Q8_0 attention as well as expert kernels.
+2. Keep the qualified exact profile as the production baseline, with the original
+   deployment for rollback. Repeat profiling after each measured integration.
+3. The tested small wins do not add up to the 1,500 waypoint. At 1,194 PP, reaching
+   1,500/2,000 PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time.
+   Capture true T4096 dense operands to target Q5_K/Q6_K and look for reuse across
+   Q8_0 attention queries without changing the selection or reduction order.
 
 Artifacts under `~/.cache/opencode-tmp/opencode/polystrata-runs/`:
 `recon-strata-rdna2.dK3VW0/` (operator RECON), `H-qwen4-decode-roofline/` (donor and
