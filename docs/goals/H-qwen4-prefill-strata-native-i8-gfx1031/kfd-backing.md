@@ -1066,6 +1066,45 @@ D2D round-trip. No guard stop, HIP health passes. `kv-physical-split/leaf-01/`.
 This supports a bounded physical-capacity experiment, not a claim about
 200K attention traffic, snapshots at model scale, or production placement.
 
+## Clean compute consolidation on physical 200K
+
+Private ROCm 10.2/LLVM 24 HIP `gfx1031/q4_lite` ELF `eb11a2024`, no
+experimental memory backing, trace preload or ROCprof in timing. On c1792
+(2,010 decode slots) the six orders below all read the same 32,745 fresh IDs
+in eight T4096 pieces, stream 76,776 experts by DMA and read 4,672 resident
+ones, none computed by the CPU in prefill. Keep adaptation frozen and native
+W2. A is stock HC norm, N is wide Q5_K DS4 + HC up→mix + Q8 paired attention
++ dense Q6_K + grouped IQ3_S signs, with exact HC norm→D4. C also includes
+narrow HC inject and QSA merge-V2 during prefill. This tests the combination,
+not additive gains from the extra two kernels.
+
+| Order | PP tok/s | TG tok/s | Minimum free VRAM MiB |
+| --- | ---: | ---: | ---: |
+| A | 1,143.42 | 67.17 | 2,499.46 |
+| N | 1,166.78 | 36.68 | 2,465.01 |
+| C | 1,271.01 | 53.65 | 2,484.43 |
+| C | 1,375.27 | 69.61 | 2,481.77 |
+| N | 1,196.23 | 72.00 | 2,495.56 |
+| A | 1,111.06 | 63.97 | 2,530.01 |
+
+All 64 greedy IDs and native W2 **29/33** match. A/N/C PP medians are
+**1,127.24 / 1,181.51 / 1,323.14**, C **+17.38%** against matched A. The
+1,271.01 C arm is real; decode medians **65.57 / 54.34 / 61.63** do not
+qualify TG non-regression. At 1,323.14 PP the same prompt needs another
+**2.918 s** less wall time for 1,500 PP or **8.375 s** for 2,000 PP. This is
+not a production c2560 baseline; c1792 changes where decode experts run.
+Retain adaptation, 64K, state, forced-logit and service tests as separate
+qualification gates. `clean-qualification/c1792-32-pack-1/`.
+
+The private allocator in `kv-atomic` (`0c8ce5f1`) stages the new trunk and
+NextN VRAM BOs together, then maps and zeros them before publication. A
+clean refusal preserves the old committed prefix and addresses. A failed
+unmap or uncertain device fence poisons the owner. CPU fault injection
+passes 177 failure ordinals plus an undrained stream; CTest and ASan/UBSan
+pass, and ROCm 10.2 gfx1031 `strata` links. This is not a GPU OOM, engine
+RESTORE lifecycle or hard-200K claim. `KV_ATOMIC_HANDOFF.md` lists callers
+and distinguishes per-frontier admission from physical reservation.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is
