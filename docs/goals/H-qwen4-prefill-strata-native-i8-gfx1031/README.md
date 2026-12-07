@@ -187,6 +187,16 @@ All arms retained W2 28/35 and the same 64 IDs. T8192/R96 is a feasibility resul
 keep T4096 as the measured baseline. This compares the combinations, not the chunk
 size at fixed ring width.
 
+The deployed arena-enabled c2560 profile now makes **T8192/R384** lendable in
+one-shot prefill: 2,211 borrowed slots (3.11 GiB), minimum 1,663.55 MiB free
+across two repeats, unchanged 1,536 MiB floor. With the same executable and
+frozen R384, T4096 borrows 1,377 slots and T6144 borrows 1,794. All six 32K runs
+match sampled residual and verifier logit bytes, 64 IDs and W2 29/33. Those runs
+carry diagnostic dumps: T4096 1,097/1,121, T6144 1,187/1,087 and T8192 1,184/1,197
+PP, with large decode and repeat variance. This is a fixed-ring parity and
+memory result, **not** an uninstrumented speed comparison, full state proof, or
+serving admission. Production stays T4096. Receipts: `prod-chunk-{a1,b1,c1,c2,b2,a2}`.
+
 Donor KV offload pins the full host backing rather than just the tail. For this geometry
 32,768 resident cells could save ~1,527 MiB net in PP after staging but add ~2.03 GiB
 pinned host RAM beside the 14.45 GiB expert arena, repeated prefix DMA, and possible decode
@@ -524,6 +534,36 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   the replacement object and require distinct launches before evaluating time.
   Receipts: `q8-engine-trace-{0,1}` and `q8-engine-{a1,b1,b2,a2}`.
 
+
+- **IQ3_S packed signs:** A register-only `v_perm_b32` schedule cuts the
+  J64 decode loop from 2,091 to 1,254 static VALU instructions and VGPRs from
+  219 to 207, no extra LDS. L8 GU 11.34 → 10.22 ms and L0 down 5.72 → 5.14 ms
+  on real T4096 routes; all 33,554,432 GU and 67,108,864 down words match per
+  layer. CTA-local grid+sign LUT is exact but slower than the register-only
+  variant; grid-only LUT failed final down parity (L8 slot 10,547 / column 1,788,
+  `00000000` vs `bccf1c1a`), so no speed claim for it. Root cause not established.
+  Keep only `perm` for further tests. Receipts: `campaign/native-iq3s-lds/guard-*`.
+- **32K and 64K routed padding:** On engine-captured routes, simulating a
+  uniform compact J64 dispatch gives 10.478M/20.965M useful rows out of
+  13.350M/26.681M work rows (78.5%/78.6%). Uniform J32 raises that to 88.8% but
+  increased leaf time. The selection, width and original FP32 accumulators are
+  unchanged in the measured sign-dispatch leaf. These are row-tile utilization
+  estimates, not active-wave counters. Receipts: `qwen4-useful-dots.py`,
+  `q8-engine-trace-0/routes.bin`, `deployed64-forced-b/routes.bin`.
+- **ROCm 10.2 counter sanity:** `rocprofv3` lists gfx1031 occupancy and LDS
+  counters and completes an actual Q5_K replay under guard. But a 4,096-CTA,
+  eight-wave dispatch reports `SQ_WAVES_sum` of 32,768–56,542 rather than a
+  constant 32,768; several `MeanOccupancyPerCU` values are >6,000. Treat these
+  derived occupancy readings as invalid for this experiment. Keep separate
+  ISA resource counts and HIP-event timings; do not infer achieved occupancy
+  or attribute the speedup to bank conflicts from these counters alone.
+  Receipts: `guard-pmc-{list,q5}`, `pmc-q5/`.
+- **HC norm/cast long screen:** Scratch mode 1 (dual output only) reached
+  **1,205.06 and 1,208.08 PP** at c2560 on the 32K tape, versus **1,173.65 and
+  1,187.39 PP** stock on the same ELF. All 64 IDs and W2 29/33 match. This first
+  untraced milestone crossing is in a research worker, not a deployed result.
+  The 64K, persistent state and release-candidate gates remain. Mode 2 is not
+  needed for this gain. Receipts: `hc32-{a1,b1,b2,a2}`.
 
 ### Secondary donors: transfer layout, not rounding
 
