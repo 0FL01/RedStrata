@@ -152,6 +152,33 @@ untraced throughput qualification. Request-wide KFD union was 3.69 and
 without a decode-aligned trace. Receipt:
 `phoenix-mtp3-receipts/lab-round-32-c1536-01/committed-contrast.json`.
 
+### Untraced frozen width screen (32K, bounded lab)
+
+Same graft, ELF and fixed c1536 placement (1,717 expert slots), 36,000 physical
+all-DEVICE cells, 32,746 actual input IDs. All five guards passed and all 256
+greedy IDs matched across W1–W4 and the repeated W2. Keep the slow arms:
+
+| Arm | PP tok/s | Rounds | IDs/round | ms/round | TG tok/s | Pipe gap p90 ms | 120 TG budget ms/round |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| W2 | 600.8 | 150 | 1.7067 | 101.23 | 16.86 | 119.73 | 14.22 |
+| W4 | 667.2 | 118 | 2.1695 | 36.77 | 58.99 | 39.61 | 18.08 |
+| W3 | 436.2 | 126 | 2.0317 | 123.04 | 16.51 | 199.25 | 16.93 |
+| W1 | 678.0 | 256 | 1.0000 | 66.65 | 15.00 | 116.82 | 8.33 |
+| W2 | 443.8 | 150 | 1.7067 | 93.57 | 18.24 | 146.22 | 14.22 |
+
+Actual W4 accepted **78/117, 43/116, 17/116** per offer; conditional rates
+were **66.7%, 55.8%, 39.5%**. Full keep histogram was 40/35/26/17 (includes
+the anchor in the zero class). W4 can spend only **1.27×** W2's round cost
+on this longer tape, not the **1.46×** from the first 64 IDs. W4's single faster
+arm is not a timing result: fresh PP and GPU-reach wait also varied widely.
+At fixed placement it used **16.09 ms/round** in the CPU jobs counter versus
+10.53/11.09 at W2; these counters overlap and cannot be summed as wall time.
+The existing timing report prints zero for native draft because it starts
+its draft clock after commit; actual native proposal runs before verify.
+Do not treat that zero as cost evidence. Use warm same-worker comparisons and
+separate proposal from verify and reseal. Receipt:
+`phoenix-mtp3-receipts/lab-width-32-c1536-01/`.
+
 ### Decode leaf evidence: NextN plan and IQ3 resident reuse
 
 - **On-stream NextN K8 plan (`43577c22`, private):** removes an ID D2H,

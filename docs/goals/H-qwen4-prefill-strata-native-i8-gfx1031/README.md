@@ -23,16 +23,28 @@ checked with the production ROCm 10.2 build before the service state is restored
 ## Current qualification
 
 The [consolidation evidence](kfd-backing.md#clean-compute-consolidation-on-physical-200k)
-separates exact prefill paths, KFD backing and decode placement. The installed
-HC baseline is still the rollback reference. The private eight-path bundle
-reaches a 32K median above 1,350 PP with physical 200K and c2560 on the
-145K DEVICE / 55K HOST split. That result is not a deployment: prior 64K
-fresh-prefill TG pairs lose, and current idle VRAM does not admit c2560 with
-fully DEVICE backing under the original guard. Do not lower it. Demand KV
-now has separate hardware receipts for failed map/access rollback and
-post-RESTORE trim; a hard physical capacity guarantee and cache ownership
-handoff are different tests. The refreshed [NextN draft weights and W4](../H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07)
-are a separate campaign; only checkpoint identity has landed from it.
+separates exact prefill, KFD backing and decode placement. The eight-path
+bundle reaches medians above 1,350 PP at 32K/64K with physical 200K and c2560
+on the 145K DEVICE / 55K HOST developer profile. That is not an all-DEVICE
+c2560 throughput or TG result. Demand KV has separate hardware receipts for
+failed map/access rollback and post-RESTORE trim; a hard physical capacity
+guarantee and cache ownership handoff are different tests.
+
+The operator directed installing the measured exact bundle without another
+live qualification run. Source `05331a86` and the ROCm 10.2 gfx1031 ELF
+`3334a743…ae21` are selected for the next start of `strata.service` by
+`97-rdna2-exact-prefill.conf`. The preserved HC profile is the rollback.
+The unit remains inactive, as it was before the change. The installed policy
+is the original model and native W2, all-DEVICE Q8_0 physical 200K, c2560
+and T4096. No experimental KV backing or graft is enabled. Full-profile live
+performance was not remeasured; review the split-profile TG spread before
+attributing any production change. Remove only the 97 drop-in and reload the
+user unit to restore the previous HC selection. This engine includes the
+checkpoint identity fix: pre-fix native NextN SAVE files are incompatible;
+they are not deleted or rewritten.
+
+The refreshed [NextN draft weights and W4](../H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07)
+are the active, separate campaign. No new prefill candidate work in this round.
 
 ## Starting point and measured limits
 
