@@ -1179,7 +1179,12 @@ not qualification of HOST attention reads or the production placement policy.
 32K median **1,088.15 → 1,312.46 PP**, **81.02 → 83.58 TG**;
 64K **1,182.48 → 1,285.85 PP**, **85.86 → 83.22 TG**. Both slower C
 arms are retained. The 64K decode difference (−3.08%) has the same sign
-in both pairs; this series does not clear the no-regression gate. Within
+in both pairs; this series does not clear the no-regression gate. Both 64K
+arms per mode have the same expert hit count (16,636/21,120), and the CLI
+reports target CPU expert pool **5.33–5.51 → 5.88–5.93 ms/round** and
+ring wait **11.40–11.77 → 11.68–11.80 ms/round**. The counters and equal
+proposal counts do not identify a change to the verifier arithmetic or
+establish causality for the shorter TG measurement. Within
 each length, all 64 greedy IDs and native W2 match (32K `3b510df9`,
 29/33; 64K `74bc5c9c`, 30/32). PP route placement counts agree: DMA/resident
 69,888/11,226 and 139,776/22,509 respectively. All eight guards passed,
@@ -1192,6 +1197,48 @@ routes, residuals and the first two logit rows, but uses adaptive expert
 swaps (388 on that tape). Its later logit rows differ; it is not an oracle
 for the frozen runs. Match adaptation as well as cache size when comparing
 with production. `clean-qualification/c2560-split-64-forced-01/`.
+The separate 64K worker witness checks STOP before verification, rollback
+without advancing a cell, STOP after 8,192 of 12,288 fresh cells and exact
+retry, and committed SAVE before/after 64 generated IDs. A and C match the
+canonical trunk K/V, GDN/PLE and NextN state. A's cold SAVE restores in C
+and both continuations reuse 65,515 cells with one new input ID, identical
+outputs and identical canonical post-window state.
+`clean-qualification/c2560-split-64-state-01/`.
+
+The **adaptive** 64K teacher-forced A/C replay at the same fixed-split
+placement matches all route, residual and target-logit bytes. The earlier
+adaptive **full-VRAM** stock capture also matches these exact files (all
+64 rows) once swaps are enabled on both sides. This is expected for a tape
+whose referenced K/V are below the split; it does not qualify near-cap
+HOST reads. `clean-qualification/c2560-split-64-adapt-forced-01/`.
+
+The untraced adaptive C/A/A/C replay extends greedy generation to 256 IDs:
+
+| Arm | PP tok/s | TG tok/s | CPU verifier pool ms/round |
+| --- | ---: | ---: | ---: |
+| C | 1,366.00 | 90.57 | 4.377 |
+| A | 793.57 | 93.08 | 3.727 |
+| A | 1,071.88 | 91.95 | 4.008 |
+| C | 1,372.78 | 89.69 | 4.419 |
+
+C median **1,369.39 PP** vs A **932.73 PP**; keep the slow stock arm, so do
+not treat the relative difference as a kernel-speed estimate. All 256 IDs
+match (`7b569f87`, little-endian i32), W2 accepts 115/139 over 141 rounds,
+and all arms have 1,241 adaptive swaps and 77,418/89,600 hits. The bundle
+still loses **2.58% TG** (92.52 → 90.13 tok/s) with the longer generation
+and both pairs have the same sign. Ring time stays in 11.70–11.85 ms/round;
+the measured CPU-pool difference is larger and worth isolating, but these
+counters alone do not identify a causal component. All guards pass; min
+free 2,047.85 MiB. `clean-qualification/c2560-split-64-adapt-long-01/`.
+
+The single-opt-in ROCm 10.2 gfx1031 ELF (`629eff27…`) was separately tested
+at all-VRAM c1792 on the 32K teacher-forced tape. The A and C files are
+byte-identical and C also matches the original eight-path C files. The
+single pair is **1,191.28 → 1,362.63 PP**, with a slow forced A decode
+(**32.91 → 67.97 TG**); do not use that pair to claim a TG gain. The
+narrow HC consumer is compiled out with unqualified FP contraction flags;
+the verified gfx1031 ISA is unchanged in the normal build. Receipt:
+`clean-qualification/prod-exact-c1792-forced-32-01/`.
 
 An offline size screen separated Q8_0 codes and scale halves in the ten
 committed trunk K/V planes of the 64K SAVE (30 samples of 16 KiB per
@@ -1222,8 +1269,28 @@ Both normal and fault-enabled ROCm 10.2 gfx1031 executables linked. CTest
 and the real-worker CPU CLI checks (**16 normal, 21 fault-enabled**) passed
 without opening the model. The lab's `READY 200000` is only an addressable
 limit. A fault-only hook refuses a chosen create ordinal rather than
-provoking real GPU OOM; device refusal/retry and live rollback still need
-hardware receipts.
+provoking real GPU OOM; the guarded device witnesses below exercise that seam
+and the map/access seams.
+
+First guarded hardware receipts at c1792: stock worker, private demand with
+synthetic create refusal in `GEN`, and private demand with synthetic create
+refusal in `RESTORE`. Cold backing is **88 MiB** through the 1,047-cell
+committed prefix. The refusals at create #2 preserve its canonical SAVE digest;
+repeating the request admits **176 MiB** for the paired trunk/NextN pools.
+The direct 9,024-cell retry or cold disk RESTORE, and subsequent continuation,
+match stock committed SAVE and generated IDs. No guard stop. These faults are
+injected before the selected allocation call, not real GPU OOM.
+`clean-qualification/c1792-demand-{ctrl,gen,restore}-01/`.
+
+The later gfx1031 fault build (`8bfa449d`) refuses `GEN` at map #42 and
+`RESTORE` at set-access #41, after real mappings in **11** owned ranges
+including NextN. Each transaction creates **44** handles and maps **41**;
+**41 / 40** get access, respectively. Both rollback paths unmap all **41**
+and release all **44**. The preserved 1,047-cell canonical SAVE matches
+stock after refusal; the 9,024-cell retry or restore and warm append match
+stock IDs and committed state. Both guards pass. These are synthetic errors
+before the selected map/access call, not driver-failure or actual OOM tests.
+`clean-qualification/c1792-demand-{map-gen,access-restore}-01/`.
 
 ## Bounded next decisions
 
@@ -1263,6 +1330,7 @@ hardware receipts.
   probe above measures a reduced 32K backing at c2560; at the 197K canary
   rounded demand can reach the full aperture. The private prototype has no
   physical reservation/trim, can leave partially mapped VMM runs after a growth
-  failure, and RESTORE can continue after that error. Tested NextN growth uses
-  slack, not a verified failure-atomic decode contract. Do not promote it or
-  qualify it against different capacity/placement.
+  failure, and RESTORE can continue after that error. The separate atomic
+  implementation above fixes and tests clean refusals on the lab worker, not
+  hard physical admission or production cache sharing. Do not promote the
+  earlier prototype or qualify it against different capacity/placement.
