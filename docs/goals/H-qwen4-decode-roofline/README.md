@@ -134,6 +134,33 @@ Receipts: `q4-kv-base-DosOau/mtp3-cross-q4-01/{guard,witness}/` and
 state and ID parity for these direct-worker requests, not HTTP/W4
 rollout, near-cap W4, graft checkpoint interchange, or 120 TG.
 
+### Integrated Q4_0 HTTP lifecycle
+
+The guarded physical-200K Q4_0/c3200 worker used the exact-prefill
+candidate `28177895`, graft weights, W4 cap and live 8-cell/64-swap
+adaptation. The server used private frontend `e00f9533`, **not** the
+stock parser. That patch handles the compact closing `</think>` after
+a closed prose quote, which misclassified a correct `Green` as
+reasoning in the earlier Q8_0 witness. This is separate from target or
+vision state correctness.
+
+Two bounded AgentOps turns ran with actual W4 (16/26 and 13/20
+windows) and the second reused 32,233 IDs. Disconnect interrupted a
+separate decode after draft work; retry reused 32,758 of 32,759 prompt
+IDs and matched the completed turn's streamed reasoning, content,
+finish, and tool calls. The named tool and actual tool result both
+completed without offering drafts. The next long-thinking turn ran
+280 W4 windows and returned the checked numeric answer. Vision
+returned **Green / Red / Green**, then ordinary text completed. The
+guard minimum was **1,674.95 MiB**, with only historical warnings.
+The wrapper restored and checked the installed original W2 profile.
+
+Receipt: `q4-kv-base-DosOau/mtp3-http-lifecycle-q4-01/{guard,witness}/`.
+This passes the combined HTTP lifecycle with the private parser. It is
+not a stock-frontend qualification, an exact HTTP raw-ID comparison,
+or a SAVE/RESTORE check; the latter was measured separately on the
+same-weight direct-worker path. It does not qualify W4 for rollout.
+
 ### Paid Q4_0 AgentOps baseline and width screen
 
 RX 6700 XT / ROCm 10.2, physical 200K Q4_0 all-DEVICE, c3200 (3,606
