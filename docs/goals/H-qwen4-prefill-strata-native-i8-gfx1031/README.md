@@ -1027,10 +1027,10 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
    a CLR shader-copy fallback. Selective NoCU recovers SDMA and improves
    the bounded GTT ring versus its own blit control, but TG drops versus the
    registered baseline. A reverse 4 MiB test isolates long-term anonymous
-   pin. The full in-place arena mitigates long pauses and wins twice in PP,
-   with residual retry activity and a 4,873 MiB RAM minimum. Isolate deferred
-   registration and check scoped tails before qualifying. Guard and desktop
-   stay unchanged; retain every arm. See
+   pin. The isolated full-arena pin removes observed SVM starts in a profiled
+   PP bracket, but leaves USERPTR and retry activity, and the natural ABBA
+   does not consistently improve the tail. The ring and pinning are not
+   production fixes. Guard and desktop stay unchanged; retain every arm. See
    [backing evidence](kfd-backing.md).
 2. Use the private Q8_0 demand prototype to test c2560 without reducing
    cache placement. It passes forced and native state checks at 32K/64K,

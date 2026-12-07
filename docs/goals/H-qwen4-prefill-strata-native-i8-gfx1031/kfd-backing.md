@@ -913,6 +913,53 @@ adjacent pairs, not a repeatable reduction, and the copy engine in these
 arms is not separately profiled. Minimum free VRAM **2712.54 MiB**. Do not
 promote this repair for the TG loss. `safety-engine-nocu-0-ring-sdma-adapt*-*`.
 
+### Physical capacity with separate draft placement
+
+The headroom lead is independent of compaction and compute. A private ELF
+`4c9e08d1` keeps the full 200K trunk/draft Q8_0 KV allocation, exact draft
+weights and the same trunk settings, with only `blk.40`'s original **432 MiB**
+of routed weights placed in read-only HOST VMM. One arm lets the same kernel
+read the mapped weights; the other requests NoCU to eight device slots
+(**13.5 MiB**) on the original proposal stream. NoCU is not a measured copy
+engine in this series. At **c1792**, adaptation frozen, T4096, 32,745 fresh IDs:
+
+| Order | Draft weights | PP / TG, tok/s | 33 proposal times, total ms | Min. free VRAM, MiB |
+| --- | --- | ---: | ---: | ---: |
+| A1 | Resident | 1156.24 / 71.42 | 38.765 | 2144.18 |
+| B1 | GTT with device slots | 1190.33 / 73.71 | 56.177 | 2560.72 |
+| C1 | GTT direct | 1121.10 / 74.14 | 54.628 | 2619.83 |
+| A2 | Resident | 1086.80 / 59.62 | 38.933 | 2189.02 |
+
+All four emitted identical 64 greedy IDs and native W2 **29/33**. Each
+kept **2,010** trunk experts at decode; PP counters match **76,776** staged
+uploads / **4,672** resident. The draft proposal cost increases by roughly
+**0.48–0.53 ms/proposal** vs resident. PP and TG vary even across the two
+resident controls; no speed claim. This tests physical KV provision, not
+near-cap use. Idle was **10,546–10,548 MiB**, so even recovering 432 MiB
+leaves a ~290 MiB gap to the earlier c2560 rollout's **11,270.95 MiB**
+prelaunch sample, before allowing for normal headroom variation. The current
+HC profile passed from **11,350.84 MiB**; other receipts tripped the guard
+from higher prelaunch readings. This is not a substitute for sustained
+production headroom. `nextn-footprint/c1792-*-32k-*`.
+
+64K persistent state also passes with resident vs direct draft weights, same
+ELF/c1792/physical KV. STOP then SAVE before draft window gives the same
+`52eac15d` canonical digest; continuation and RESTORE each reuse **65,515**
++ one fresh, emit the same 64 IDs with W2 **30/33**, and give `bdc00a50`
+after the continuation in both arms. Decode placement is still c1792, so the
+W2 offers and after-state claim are for these arms, not c2560. Guard minima
+**2138.53 / 2569.68 MiB**. `nextn-footprint/c1792-state64-r2-{0,1}`; retain
+the earlier harness-path failure (`c1792-state64-0`, no 64K tape read).
+
+Near-cap **resident draft** CLI control: c1792, 200,000 cells physically
+provisioned, 198,000-ID tape (`172d601a`), **197,999** fresh IDs / 49 chunks,
+**1,109.04 PP / 61.91 TG**, 64 greedy IDs, W2 **31/32**. The prefill ran
+with **1,367** lent slots, **470,253** staged (all DMA) and **28,826**
+resident expert visits; 2,010 decode slots. The HIP health probe passed,
+no guard stop, and minimum **2,189.14 MiB** free. This verifies using
+near-full physical KV with native W2 at c1792, not production placement
+or a performance comparison. `nextn-footprint/c1792-resident-198k-1/`.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is
