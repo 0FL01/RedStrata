@@ -134,9 +134,51 @@ Receipts: `q4-kv-base-DosOau/mtp3-cross-q4-01/{guard,witness}/` and
 state and ID parity for these direct-worker requests, not HTTP/W4
 rollout, near-cap W4, graft checkpoint interchange, or 120 TG.
 
-Next: isolate original vs graft W2 and run matched-width AgentOps at
-c3200. Price the live widths again before selecting a policy; do not
-carry Q8_0/c1792 survival or paid time into the new baseline.
+### Paid Q4_0 AgentOps baseline and width screen
+
+RX 6700 XT / ROCm 10.2, physical 200K Q4_0 all-DEVICE, c3200 (3,606
+slots), T4096. Each arm starts a fresh worker and serves the same live
+AgentOps chain, **54,601 / 81,055 / 136,886 prompt IDs**, with 54,600
+and 81,054 cached on turns 2 and 3. PP and TG divide total IDs by the
+respective engine times across the three turns. This is one arm per
+configuration, without phase timing, not a paired repeat series.
+
+| Worker / placement policy | Draft | Cap | IDs | Offered / kept guesses | PP | TG |
+|---|---|---:|---:|---:|---:|---:|
+| Released `3334a743`, legacy 1-window/32 | Original | W2 | 343 | 186 / 154 | 1,159.31 | 88.70 |
+| Released `3334a743`, legacy 1-window/32 | Graft | W2 | 349 | 186 / 160 | 1,200.45 | 92.78 |
+| Integrated `28177895`, committed 8-cell/64 | Graft | W2 | 731 | 383 / 303 | 1,202.64 | 83.78 |
+| Integrated `28177895`, committed 8-cell/64 | Graft | W3 | 731 | 591 / 376 | 1,126.58 | 74.09 |
+| Integrated `28177895`, committed 8-cell/64 | Graft | W4 | 731 | 777 / 395 | 1,196.88 | 73.75 |
+
+- **Weight-only arm by configuration:** the released pair varies only
+  the alias. First-draft survival rises from **82.8% to 86.0%**, and
+  total paid decode falls from **3.867 to 3.762 s**. Completion counts
+  differ and parsed tool `pattern` arguments differ on the first two
+  turns. Reasoning and visible text match on all three. No raw target
+  IDs or task-grade equivalence; no weight rollout from this pair.
+- **Fixed width caps with live placement:** all three completion counts
+  (731 IDs in each arm) and streamed reasoning, content, finishes and tool calls reconcile
+  across the integrated W2/W3/W4 arms. They reached their caps; the
+  untraced release does not provide raw IDs or a paid width histogram.
+  W3's first turn was **48.53 TG**; its cause is unknown. Dropping turn
+  1 from all three leaves **84.32 / 83.51 / 72.94 TG**. The longest
+  turn is **83.40 / 83.68 / 71.18 TG**, so the first-turn tail does
+  not hide a demonstrated sustained W3 or W4 win. Do not compare the
+  integrated W2 against the released W2 as a width effect: different
+  adaptation policies and different emitted trajectories.
+- The five complete guards passed (minimum free **1,649.46 MiB**).
+  The integrated W1 arm stopped before its first completion at
+  **1,508.14 MiB** under the unchanged **1,536 MiB** floor; it is not
+  evidence of W1 performance or a W1-specific allocation problem.
+  Production Q4_0/c3200 original W2 was restored and health-checked.
+
+Receipts: `q4-c3200-agentops/{stable-q4-02,integrated-q4-02}/`.
+Next: complete the missing control under the same floor and measure paid
+round phases and raw ID equality separately. Before trusting a width
+policy, find which costs keep the integrated W2 about **3.6 ms per
+kept ID** short of 120 TG on this chain. Keep the release and rollback
+unchanged until equal-target execution and a repeatable gain are shown.
 
 ## Native MTP3 and refreshed weights (2026-12-07)
 
