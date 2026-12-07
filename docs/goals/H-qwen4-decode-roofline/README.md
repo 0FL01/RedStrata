@@ -11,10 +11,10 @@ behavior, but optimize the installed native W2 path. The target remains
 sustained **120+ TG** on Phoenix AgentOps, with the original target
 execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
 
-1. Finish original-weight W2 QSA raw-ID and near-cap checks, and limit
-   dispatch and rollout to what the paid and ISA evidence qualifies.
-   The matched gain is on the 136.9K turn; shorter control turns and
-   whole-chain signs are mixed. Keep the existing rollback.
+1. The original-weight W2 QSA overlay passed raw IDs and near-cap
+   state. Qualify the narrower native-W2 decode dispatch before
+   integration. The matched gain is on the 136.9K turn; shorter
+   control turns and whole-chain signs are mixed. Keep the rollback.
 2. Reprofile **original-weight W2 with the legacy 1-window/32-swap
    policy**. The private cell-clock and graft phase data are history,
    not a timing control for the installed worker. Separate phase and
@@ -428,6 +428,37 @@ for the long turn, not all contexts or production W4.
 Receipts: `q4-c3200-agentops/{selector-diag-q4-01,selector-stable-abba-q4-01}/`.
 Exact-ID and near-cap canonical-state checks on the original release
 are separate from the graft diagnostic and untraced paid comparison.
+
+### Original W2 raw IDs, near-cap state and selector admission
+
+On the production-matched `1268ae49…8cb`, a separate wire-observed A/B
+matches **343 raw engine IDs** (136/83/124), SSE and expert hit counts.
+Neither paid ABBA needed this observation wrapper. Both wire guards
+passed, minimum **1,740.62 MiB** free, and this is an equality witness,
+not another paid timing pair.
+
+Two independent workers on the same broad selector ELF restored the
+read-only **197,999**-cell Q4_0 anchor with c3200 and frozen placement.
+Both reuse 197,999, read one ID, emit the same **64 IDs**, accept
+**31/32** proposals, and seal the same canonical **198,063**-cell state
+as the original deployed-ELF receipt. Guard minimum **2,008.66 MiB**.
+The two runs restored the original service. This does not cover
+arbitrary sampled inputs or a new selector binary.
+
+Offline audit of the actual paid source with ROCm 10.2 / LLVM 24 shows
+matching normalized Wave32 stock and W1/W2 candidate instructions on
+**gfx1030–gfx1036**; the GPU tested was **gfx1031** only. Changing FP32
+contraction can change a score from `2^-46` to zero, and wave64 breaks
+the intended grouping. Use the qualified build and a runtime Wave32
+check; don't enable by RDNA2 name alone. The pending scoped candidate
+must mark actual decode calls, separately from any prompt graph that
+also omits an active-block count. Use a long-context-only gate, keep
+existing stock overrides, and recheck IDs, state, PP and paid gain on
+that exact ELF; the broad overlay is not deployed.
+
+Receipts: `q4-c3200-agentops/selector-stable-wire-q4-01/`,
+`qsa-decode-exact/selector-nearcap-q4-01/`, and
+`qsa-selector-gate-cpu-01/HANDOFF.md`.
 
 ### Two wider verifier discriminators
 
