@@ -751,6 +751,43 @@ remaining events by allocation, no 64K/state or physical-200K claim.
 Receipts `pin-series/`, `safety-engine-pinarena-{0-1,1-1,1-2,0-2}/`;
 ELF `46f565224e313178b11b787cc5d854304d9b23eceff25826798ebc8f1d9f6d4f`.
 
+### Isolating pin from deferred registration
+
+A second same-ELF series defers HIP registration until after loading in
+**both** arms. Only B pins the already-loaded anonymous backing with
+`IORING_REGISTER_BUFFERS`; both use the same arena, host RAM admission and
+HIP registration. Unprofiled natural greedy 32K, same c2560/200K VA demand
+placement, raw KFD/allocator taps:
+
+| Order | PP / TG, tok/s | Whole-process pause union / max, ms | SVM / USERPTR / retries | Min available RAM, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| A1 | 1139.82 / 82.56 | 2670.09 / 961.81 | 9 / 37 / 116 | 8186 |
+| B1 | 1208.18 / 83.71 | 1458.95 / 595.45 | 6 / 11 / 107 | 7830 |
+| B2 | 1205.85 / 80.60 | 1843.32 / 1063.72 | 3 / 62 / 383 | 7512 |
+| A2 | 1206.99 / 78.83 | 492.08 / 236.22 | 5 / 10 / 49 | 7443 |
+
+All arms pass the guard (minimum **2819.70 MiB**), emit the same 64 IDs and
+accept **29/33** drafts. PP median **1173.41→1207.02 (+2.86%)**. One paired
+win and one loss; the fastest control matches both pin arms. Worst pauses
+improve in one pair and worsen in the other. The earlier **+7.33%** is not
+reproduced as a pin-only effect.
+
+The independent clock-joined trace pair keeps the same **73,588** PP
+kernels. First T4096 embedding to first T1 embedding: **28.998→28.393 s**,
+pause union **1338.197→761.625 ms**, max **621.972→195.949 ms**, retries
+**55→99**. No SVM start with pin inside that PP bracket (**7→0**); USERPTR
+starts **8→39**, disjoint pause intervals **6→39**. Dispatch p50/p95/p99
+**0.077641/1.018329/5.185527→0.077400/1.016570/5.214689 ms**. Max dispatch
+**623.193→197.006 ms**, still **four** dispatches ≥50 ms in either arm.
+For the same full QSA shape, p50/p95/p99
+**0.366204/0.370604/0.416684→0.366364/0.372204/0.412524 ms**; max
+**1.479→26.124 ms**. Pin removes the large SVM source in the sampled phase
+but redistributes remaining USERPTR stalls; it is not a robust engine fix.
+No range/issuer attribution from this trace pair (BPF off).
+Receipts `piniso-dispatch.txt`, `pin-deferred/*.ram.jsonl`,
+`safety-engine-piniso-{0-1,1-1,1-2,0-2,0-trace,1-trace}/`.
+Private ELF `c926763421993b0bd319636e4b02f5f12c2933ea470c07abf985622df591c5bf`.
+
 ## Exact HC norm → D4, independent of backing
 
 Same-ELF guarded leaf uses original GGUF HC weights and deterministic
@@ -781,6 +818,36 @@ median difference with a slow control. No production dispatch; holdout,
 full physical KV and persistent state qualification remain separate.
 Receipts `hc-norm-d4/guard-T{4096,4073,edges}-01/`, `safety-engine-hcd4-*`.
 
+### Held-out 64K and two narrower leaves
+
+HC norm → D4 off/on/on/off at **65,515** IDs: natural PP **1286.75 /
+1250.94 / 1310.18 / 1261.50**, TG **85.23 / 87.63 / 85.03 / 86.22**.
+One adjacent PP loss and one win; median +0.51%, not a stable held-out
+speedup. Same 64 IDs (`47647e0dd670`) and W2 **30/32** in all arms, min
+free VRAM **2452.05 MiB**. Separate same-ELF 64K STOP, continuation, SAVE
+and new RESTORE match the committed state digests before (`52eac15d`) and
+after (`245d4b4c`) W2, 65,515 reused + one fresh, 64 IDs and W2 **30/32**.
+Guard minima **2392.99/2370.41 MiB** for the state pair. This validates
+KV/GDN/NextN state in demand mode, not physical 200K on this ELF.
+Receipts `safety-engine-hcd4-*-64k-*`, `hcd4-state64-{0,1}/`.
+
+- **Exact HC Q8_0 inject:** On RDNA2 dense N4/K8192, avoid the padded
+  N128 MMQ tile for four real rows. Keep original D4 with either producer,
+  ordered per-K-block signed integer dot, scale multiply, and FP32 FMA.
+  T4096/T4073 and extreme tagged Q8/D4 edges match all outputs, guards and
+  inactive rows. T4096 inject **0.564→0.143 ms**, down+inject **1.527→1.105
+  ms**; T4073 **0.564→0.141** and **1.529→1.105 ms**. About **0.270 s** at
+  640 matching calls before engine timing. `hc-q8-narrow/guard-{4096,4073,edges}-01`.
+- **QSA staged-score / local V partials:** No global `part_acc` in the
+  timed candidate; keep original stripe order, FP32 rounding, masking, and
+  math. Full 32K/64K operand tiles and both corner fixtures match all
+  **4,361,216** partial/scratch and **131,072** merged words. Guarded late
+  representative direct-Q/V2 + traced merge vs grouped V both-pass
+  medians **331.74→313.23 / 332.99→313.59 µs**. Existing merge-V2 is faster
+  still (**308.93/309.63 µs**) and also exact. The new dataflow fails the
+  **36.53 µs** admission; no engine merge of it. Consider the existing
+  merge-V2 separately. `qsa-dataflow/guard-{32k,64k}-{full,corners}/`.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is
@@ -788,9 +855,10 @@ Receipts `hc-norm-d4/guard-T{4096,4073,edges}-01/`, `safety-engine-hcd4-*`.
   GPU-visible migratable CPU PTEs. The combined whole-GTT run cuts long tails
   but uses nearly all GTT and silently switches to CU blit. Selective NoCU
   recovers that copy path and part of the bounded ring's throughput loss,
-  but not process-wide USERPTR exposure. Compare SDMA ring against the
-  registered baseline, and test the anonymous pin at arena scale only in a
-  bounded worker with sufficient host RAM. The temporary observer is not a
+  but not process-wide USERPTR exposure. Neither the bounded NoCU ring nor
+  the pin-only engine ABBA passes the production gate: the ring loses TG and
+  long-term pin needs a per-worker limit without consistently reducing tails.
+  The temporary observer is not a
   prerequisite for a production worker. No global memory policy is changed.
 - Carnelian [`STRATA_PF_PIECE`](https://github.com/Niko1221/Strata/blob/5c573dd23524418730286f9490fb769655b53b2b/docs/RX7900XTX.md#L323-L358)
   preserves an 8K arithmetic partition inside larger scheduling spans and
