@@ -1592,6 +1592,30 @@ bar for this leaf. Useful direction for further LDS/occupancy work, not
 an E2E result. At the observed QKV call count of 210, the single-shape
 projection is only ~**0.064 s**. `dense-q5-scalar-y/guard-qkv-8200-01/`.
 
+Separate same-ELF guarded shape replays test real T4096 QKV with `ld=8192`,
+SSM gate with `ld=4104`, and SSM output with `ld=2056`. Direct quant plus
+product timings (ABBA/BAAB; four paid paired wins per shape):
+
+| Projection | Clean wide, ms | Scalar Y, ms | Delta |
+|---|---:|---:|---:|
+| QKV, 8192 × 2048 | 8.994 | 8.696 | −3.30% |
+| SSM gate, 4096 × 2048 | 4.565 | 4.403 | −3.55% |
+| SSM output, 2048 × 4096 | 4.658 | 4.290 | −7.90% |
+
+All FP32 outputs, DS4 bytes, padding and address-reuse checks match. At
+210 calls per shape the summed leaf delta is **0.174 s**, versus **2.39 s**
+needed on the 32K critical path. Start with SSM output if testing whole-flow
+engagement; do not treat the projection as a measured PP gain.
+`dense-q5-scalar-shapes/guard-shapes-01/`.
+
+Halving the X panel while keeping the same scalar Y and ordered reduction
+is exact on padded QKV, including the sign-flip/restore control. It reduces
+LDS to **18,496 bytes**, with **179 VGPR / 105 SGPR** and no scratch,
+but needs two X-load/barrier epochs per original K256 panel. Paid median
+clean wide / scalar Y / half panel **9.270 / 8.730 / 10.168 ms**; half panel
+loses to scalar Y in all four pairs. Do not retry this mechanism based
+on occupancy alone. `dense-q5-half-panel/guard-qkv-8200-01/`.
+
 The private full-backed c1792 T4096 CLI dense scratch loan carves
 37,783,808 bytes from a disjoint region of the existing loan and drops
 the separate **39,845,888-byte (38 MiB) GPU BO**. Routes, residual dump
@@ -1631,6 +1655,17 @@ while protecting the 1,377-slot PP loan. The corresponding fixed suffix
 starts using ~**1,199 MiB** of HOST KV after ~84.5K but keeps the expert slots.
 These are two different placement policies, neither reduces the backing
 bytes by sharing VA, and neither is qualified for production.
+
+A subsequent private adapter (`4f19ca4f`) uses real `ExpertCache`
+admission, packed offsets and the live `host_res` after cache swaps. At the
+5,244 MiB sub-budget the pledge is BOs `[467,1091)`, and gives up slots
+`[642,1503)` including each boundary straddler at 200K. The layout preserves
+all 2,881 slots through **90,112 admitted cells**, then starts exchanging
+whole BOs. The 2,332 MiB of trunk and draft KV needs **542 dedicated + 624
+pledged** 2 MiB handles. C++ and ASan/UBSan cover 999 release boundaries,
+all 200,000 cell frontiers, rollback and uncertain-fence retirement. This
+is not worker-scale HIP admission; copy segmentation, loan and graph
+fences, and exact target behavior as slots drop are still open.
 
 ## Bounded next decisions
 
