@@ -565,6 +565,20 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   The 64K, persistent state and release-candidate gates remain. Mode 2 is not
   needed for this gain. Receipts: `hc32-{a1,b1,b2,a2}`.
 
+- **HC norm/cast 64K holdout:** On the same scratch ELF and c2560 profile,
+  untraced A/B/B/A at 65,515 tokens was 1,068.18 / 1,143.97 / 1,180.56 / 1,186.71
+  PP. The A/A spread straddles the candidates, so this does not establish a
+  64K speedup. Greedy IDs and W2 30/32 match in all four arms. The separate
+  teacher-forced pair also matches sampled residuals, routes and target-logit
+  bytes. Receipts: `hc64-mode1-{a1,b1,b2,a2,trace-0,trace-1}`.
+- **Q8 reuse bound with fixed reduction stripes:** On the layer-9 selected
+  lists from the final two chunks, only 9.25% / 7.85% of row reads are redundant
+  between pairs of adjacent queries within the *same* original 64-cell stripe
+  (32K / 64K). For four queries this is 18.32% / 15.83%. Whole-list dedup would
+  raise those four-query bounds to 48.83% / 42.82%, but a kernel must still write
+  each contribution into its original stripe and slot. The counts measure logical
+  duplicate cell addresses, not DRAM savings. Receipt: `q8-attn/stripe-roof.py`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
