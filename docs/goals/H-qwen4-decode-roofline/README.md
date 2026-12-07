@@ -1,6 +1,35 @@
 # Goal: H-qwen4-decode-roofline
 
-Status: active · 2026-12-05 · [Operator request (verbatim)](request.md)
+Status: paused by operator on 2026-12-07; resume only on explicit request · [Operator request (verbatim)](request.md)
+
+## Pause and resume
+
+The operator stopped the campaign and asked to free the GPU. `strata.service`
+and the benchmark scope are stopped, with both shared GPU locks free at
+handoff. The installed c2560/all-DEVICE exact Prefill profile and its HC
+rollback are unchanged; no automatic service restore was left running.
+
+- The resumed 64K graft ABBA was stopped by the operator during the
+  second arm. Only `01-old2` completed: **75.83 TG**, **116/138**
+  first drafts and matching target IDs against the earlier 64K original
+  arm. Do not combine this with the earlier partial pair as a completed
+  ABBA. Receipt: `phoenix-mtp3-receipts/w2-graft-64-abba-02/`.
+- Private `b09894fe` contains the HTTP fallback; its queued host-only
+  relink was stopped during compilation. There is no candidate ELF yet.
+  The earlier cell-clock ELF (`666ee87c`) and phase/width receipts remain.
+- The private Carnelian activation layout is in
+  `mmvq-il-gfx1031/actual-iq3-resident-il.patch`, with source in
+  `mmvq-il-gfx1031/actual-il-src/`. The opt-in block-major Q8_1 pack
+  operates on ragged resident IQ3_S groups at W3/W4; singleton groups,
+  SwiGLU, down, W1/W2 and prefill are unchanged. CPU comparison matched
+  **57,344 complete gate/up outputs bitwise**; ROCm 10.2 syntax and
+  isolated gfx1031 Wave32 code generation passed. No GPU runtime parity
+  or timing has been measured for this graft.
+
+After an explicit resume, link the fallback; check full streaming tool
+results, STOP/retry and state before timing the matched live W2/W4
+policy. Use that result to choose and price GPU verifier work. The
+frozen control is measured; **120 TG and live W4 are not qualified**.
 
 ## Objective
 
