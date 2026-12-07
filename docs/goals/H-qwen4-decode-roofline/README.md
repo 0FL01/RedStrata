@@ -251,6 +251,69 @@ and `draft-head-breakdown/oov.py`. Keep production W2. Screen exact
 GPU verifier savings and price any causal draft policy with untraced
 holdouts, rather than choosing a wider default by diagnostic TG.
 
+### Q4_0 follow-up screens
+
+**Width and drafting:** The eight-cell block replay can choose any
+of the *observed* cap trajectories after seeing each block's paid
+costs. On the 136.9K turn, dropping the same three blocks in all arms
+when any contained a verifier phase over 100 ms gives **88.66 TG** for
+this hindsight replay, versus observed block rates **81.12 / 81.79 /
+76.59** at fixed W2/W3/W4. It does not construct new intra-block paths
+or prove that a mixed schedule has the same placement. It does not
+offer a route to 120 TG on its own. A separate causal suffix-lookup
+rule trained on two Q8_0 tool turns was not retuned on Q4_0. At
+136.9K it kept **13/26** charged late IDs for W2→W4. On extensions
+that rejoined a recorded W2 boundary it priced whole skipped rounds
+at **99.41 ms**, against **98.89 ms** for extra verify columns and
+reseals. Even offering only correct late suffixes in that model
+saves **4.23%** of booked non-adaptation cost. Do not integrate lookup
+for sustained AgentOps on these receipts. The short tool turns have
+a different reuse rate.
+
+**Placement:** The CPU replay of the actual c3200 Q4_0 direct witness
+reproduces the 3,606-slot start, all boundary/swap counts, hit totals
+and committed route hashes. With Q8_0-calibrated CPU prices, smaller
+caps can cut modeled exchange during the three short W1 fallbacks;
+32 vs 64 is **0.007–0.016 ms/ID slower** on the W4 neutral retry
+across the three pricing scenarios. Do not change the episode-wide
+swap cap on this short replay. Overlap of ordered swaps with current
+commit/reseal has a private host prototype `24935f16`; the resident
+Q4_0/c3200 arena does not require outgoing D2H. The Q8_0 phase
+ceiling is only **0.10–0.15 ms/round** before contention. This is
+not a Q4_0 throughput or same-slot GPU result.
+
+**Guarded gfx1031 kernel leaves, ROCm 10.2:**
+
+- **QSA selector DPP plus ballot:** full score and selection bytes
+  match stock for synthetic 54.6K/81.1K/136.9K W1–W4 and 2,055/200,000
+  cell W1/W4 edge cases, including all-ties, padded and live-step
+  checks. Warm captured pair at 136.9K W2: stock **196.44–198.06 µs**,
+  candidate **96.70–114.47 µs**, both ABBA cuts win. The corresponding
+  W4 ranges are **281.34–283.52 → 127.60–145.30 µs**. Retain the
+  809.65 µs W3 candidate tail and slow 81.1K stock W4 arms; the cost
+  of ten selector visits cannot be inferred by multiplying the best
+  event result by ten. This is the leaf to try at full-engine scope.
+- **Q4_0 packed V nibble pairing:** **120** synthetic full scratch and
+  merged checks match, with a permuted physical-200K page table and
+  up to 2,051 selected IDs. Combined chunk+merge W2 **58.01–58.43 →
+  53.65–53.97 µs** in ABBA/BAAB; at ten trunk attention visits this is
+  only roughly **0.04 ms/window** on the leaf. Do not advance it as a
+  primary TG lever. No same-engine or real-operand claim.
+- **Decode HC up→mix:** both fresh fused-and-packed variants match raw
+  gate, product, mixed result and guards at W2–W4 after ordering the
+  harness poison copies with the nonblocking stream. The synthetic
+  80-read graph does not win: at W4 median **1.87 ms** stock vs
+  **2.44 / 2.45 ms** for inline/extra-pack. Leave stock HC. This is
+  not the shipped T4096 prefill fusion. GDN already shares recurrent
+  state across verifier rows; its old traced conv service is only
+  **0.074 ms/window** at W3, not a wide-state reread lever.
+
+Receipts: `q4-c3200-agentops/diag-q4-01/cell-width-bound.json`,
+`agentops-exact-lookup-cpu-01/`, `cell-placement-replay/q4-cross-replay.json`,
+`mtp3-ordered-overlap/.artifacts/ordered-overlap/`,
+`qsa-decode-exact/ordered-poison/`, `q4-attn-pair-decode/guard-abba-01/`,
+`gfx1031-gdn-hc-private/ordered-poison/`. No changes to the deployment.
+
 ## Native MTP3 and refreshed weights (2026-12-07)
 
 New operator target: **120+ TG** sustained on Phoenix single-stream AgentOps
