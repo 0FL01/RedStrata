@@ -356,6 +356,17 @@ resident experts read Q8_1; they are different activation images. The diagnostic
 kept the same 64 continuation IDs and W2 29/33 in all four arms; it does not license
 changing the production PCIe policy. Receipt: `guard-placement`.
 
+The independent 65,515-ID tape also checks the deployed c2560 pair. In both
+free and teacher-forced runs, all 64 verifier logit rows match; the forced
+pair also matches every captured route and sampled residual word. Free output
+IDs and W2 30/32 are identical. The unforced diagnostic reads 1,046.00/1,116.69 PP
+with dumps enabled (one pair, not a second throughput ABBA). At c1792 on the same
+forced tape, residuals and routes still match c2560; logits differ from row 0
+and the first target top-1 difference is at position 65,565 (`599` vs `1144`).
+The forced sequence is identical by construction, not a free-decode parity claim
+across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
+`same-elf64-c1792-forced-b`.
+
 ## Follow-up kernels
 
 - **SwiGLU→Q8_1 fusion:** Real T4096 layer 16 first changed DS4 byte 72,722 (`b0`
@@ -445,6 +456,75 @@ changing the production PCIe policy. Receipt: `guard-placement`.
   about cell IDs, not cache hits or DRAM traffic. Receipts: `qsa-real-{32k,64k}`,
   `q8-attn/real-locality.py` and the real selected-ID tapes.
 
+- **MoE decode-once outside the CTA:** A group-local slab holds the pinned IQ
+  GU decode panels, padded to 16 B. The prepass reads original slots once;
+  all token tiles then load the same decoded panel with aligned copies. Down
+  is unchanged. At true T4096, layers 0/8/16 match all 67,108,864 final down
+  words each. Counting the prepass, the chain takes ~19.69/19.50/20.13 ms vs
+  ~18.64/18.67/18.70 ms gathered stock, and is slower than decoding each tile
+  from the slot in the same leaf. The slab budget is 64 MiB, not production
+  storage. Reject this extra global round trip at these group widths; it does
+  not reject register/LDS-only decode reuse. Receipt: `guard-decoded-iq`.
+- **HC norm/cast and ordered write/norm:** Synthetic T1/17/512 passes complete
+  residual, `xn`, FP16, mix and canary checks on gfx1031. Both modes also
+  match all 16 output IDs, W2 6/9, sampled residual, routes and target logits
+  on the first T4096 chunk at c2560. Dual output (mode 1) uses the same software
+  half conversion as the split path; bulk conversion falls ~55 → 1 ms in the
+  short trace. Ordered write + norm (mode 2) additionally consumes the rounded
+  FP32 residual and starts the dot at the first square, not the second. Its
+  short trace replaces 78 writes/norms; PP 1,075 vs 1,131 stock and 1,138 mode
+  1, with unrelated trace buckets also moving. No long E2E claim from those
+  traced runs. Receipts: `guard-hc-leaf`, `hc-short-{0,1,2}`.
+- **Q8_0 real selections, synthetic values:** With actual late 32K/64K selected
+  IDs and synthetic queries/K/V, exact direct query float4 loads and exact
+  two-dimension V folding give larger gains than just swapping the LDS banks.
+  Against ~381/390/394 µs stock on three held-out 32-query windows, bypassing
+  query LDS takes ~336/342/343 µs, while XOR query layout plus paired V
+  takes ~326/325/327 µs. Paired V reads two codes and shares their half scale;
+  it preserves each output's original ascending-cell FMAs. Every partial and
+  merged output byte matches in the replay. This does not yet show engine
+  engagement or speed with real KV contents. Receipt: `guard-qsa-layout-real`.
+
+- **Q8_0 arithmetic corners:** Direct query plus paired V matches every partial
+  and merged byte for both masked and dense synthetic fixtures after injecting
+  signed zeros, subnormals, infinities, NaNs, and `-128` in Q8 codes. These are
+  targeted exceptional inputs, not an exhaustive nonfinite proof. It takes
+  ~295–300 µs vs ~383–384 µs on the dense 32-query fixture and ~152–153 µs
+  vs ~189 µs with masking. Receipt: `guard-qsa-corners`.
+- **Dense Q5_K aligned DS4:** Applying the 16-byte LDS alignment alone to the
+  fixed dense tile changes code generation; explicit aligned four-word reads
+  improve it further. Original layer-0 QKV weights and the genuine T4096 input
+  match all 33,554,432 FP32 words at ld8192 and ld8200. At either stride, pin
+  ~10.38 ms, aligned single-stage ~9.27 ms, explicit wide single-stage ~8.86 ms;
+  the wide dual-stage is slower (~9.56 ms). On the production 32K trace, the
+  exact N8192/K2048/T4096 predicate can cover 210 products / 2.173 s. Transferring
+  the leaf ratio would remove ~0.32 s of GPU span, not yet measured E2E; other
+  Q5_K products require separate coverage. Receipts: `dense-q5-wide/guard-wide-*`.
+
+
+- **Dense Q6_K integrated:** The covered 70 T4096 products hit the private
+  kernel for 0.755 s, replacing ~0.84 s of pinned launches. The 32K forced pair
+  matches sampled residual, routes and target-logit bytes; all 64 free IDs and
+  W2 29/33 match. Dump-free A/B/B/A was 1,043.63 / 1,167.52 / 1,156.83 /
+  1,140.20 PP. The A/A spread is far bigger than the ~0.09 s measured GPU
+  savings. Do not promote this shape alone based on the E2E series. Receipts:
+  `q6-engine-trace-{0,1}`, `q6-engine-{a1,b1,b2,a2}`.
+- **HC up→mix fusion:** On original layer-0 Q6_K attention and FFN weights
+  with synthetic `lo` and `xn`, the dual-stage tile remaps weight rows to 32
+  adjacent dimensions × 4 HC streams. The stock pinned FP32 gate words and all
+  mixed images (FP32, activation 16-bit, FP16, optional BF16 low) match at T4096
+  and T4073; all canaries pass. Prepared D4 up+mix takes ~1.89–1.90 ms vs
+  ~2.67–2.68 ms stock. The round trip of the 128 MiB gate image per T4096 half
+  is gone; 640 eligible trunk pairs make this ~0.5 s of potential 32K savings
+  if transferred, not yet an engine result. Receipts: `hc-upmix-cpu/guard-{attn,ffn}`.
+- **Q8_0 swizzle first engine attempt did not engage.** Both traced arms used
+  `attn_chunk_kernel_pre75<1,8,true,false>`. The research define was attached
+  to `strata_engine`, but the kernel compiles in `strata_kernels`; the faster
+  untraced B arms cannot be attributed to swizzling. Use a symbol check on
+  the replacement object and require distinct launches before evaluating time.
+  Receipts: `q8-engine-trace-{0,1}` and `q8-engine-{a1,b1,b2,a2}`.
+
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
@@ -459,6 +539,17 @@ trace. Borrow key sharing and tile scheduling, not those operand images or XOR t
 The V620 silicon guide at `7298fb9ca46760a2ae4901b14d1f66d8122d4278` shows that
 independent loads matter most at low occupancy; static VGPR cuts alone do not
 predict it. Our observed DS4-wide-load gain and smaller-Q8-stripe loss are examples.
+
+`edwinbrowwn/llama.cpp-rdna2` at `e194cbdd`: [PR #4](https://github.com/edwinbrowwn/llama.cpp-rdna2/pull/4)
+(`7ebde0f4`) widens already-aligned LDS reads, keeps Q5_K wide reads only at J≥64,
+and compacts routed tiles. Its synthetic Q4_K/Q6_K and a single TP4 Laguna pair
+are not a gfx1031 production forecast. [PR #24](https://github.com/edwinbrowwn/llama.cpp-rdna2/pull/24)
+(`e170226c`) avoids materializing Q8 KV to FP16 for dense GQA6 verify; our selected
+GQA8 pre75 kernel already reads compressed K/V. Neither path authorizes a different
+QSA mask or FP16 input image. [`ik_llama.cpp` PR #2913](https://github.com/ikawrakow/ik_llama.cpp/pull/2913)
+(`a4987594`) uses CPU experts and tiled delta-net, removes duplicate dense masks
+and aligns pinned CPU buffers. We use sorted selected IDs instead of those dense
+masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their tile.
 
 ## Active route and artifacts
 
