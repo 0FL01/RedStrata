@@ -190,13 +190,20 @@ The first processed 32,234 prompt IDs and emitted 64 (22 W4 of 24 rounds,
 **77.1 TG**). The engine retired 27.5 and 25.4 swaps/window. These are
 first-request observations, not a paired W2 comparison or sustained rates.
 
-The next request was a named tool call. The HTTP frontend uses `logit_bias`
-to prime the call; the committed adaptation worker rejected it before decode.
+The next request, a named tool call, was rejected before decode by the
+committed adaptation worker. The HTTP frontend primes the call by appending
+prompt tokens; the non-thinking Qwen4 sampling preset passes presence
+penalty 1.5 and `penalty_last_n=64` even at temperature zero. The refusal
+also covers explicit `logit_bias`, but the error does not identify a field.
 The scope failed on the request error, not GPU admission; the HIP probe
-passed and no new kernel diagnostics were recorded. The current policy is
-not an HTTP drop-in even at short context. Preserve the target's biased or
-sampled semantics on a narrow fallback; do not make unsupported requests
-use W3/W4. This run did not reach STOP/retry, vision or SAVE/RESTORE.
+passed and no new kernel diagnostics were recorded. This run did not reach
+STOP/retry, vision or SAVE/RESTORE.
+
+Private `b09894fe` caps these requests at W1 on either committed clock,
+without disabling the sampler, NextN seal or route retirement. The next
+eligible request can use W3/W4 again. Host native-window, adaptation and
+bias checks and 21 frontend tests pass; live rerun and placement-matched
+sampled parity are still required.
 Receipt: `phoenix-mtp3-receipts/lab-http-live-32-c1536-01/`.
 
 ### Decode leaf evidence: NextN plan and IQ3 resident reuse
