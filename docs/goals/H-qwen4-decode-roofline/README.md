@@ -1,8 +1,36 @@
 # Goal: H-qwen4-decode-roofline
 
-Status: active; operator resumed on 2026-12-07 · [Operator request (verbatim)](request.md)
+Status: active; native W2 only since 2026-12-08 · [Operator request (verbatim)](request.md)
 
-## Pause and resume
+## Active scope: native W2 only (2026-12-08)
+
+The operator removed W3/W4 from the active goal and stopped optimization
+for them. Their worktrees and evidence are retained as history; do not
+build, benchmark, tune or roll out wider windows. Keep normal W1 fallback
+behavior, but optimize the installed native W2 path. The target remains
+sustained **120+ TG** on Phoenix AgentOps, with the original target
+execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
+
+1. Finish original-weight W2 QSA raw-ID and near-cap checks, and limit
+   dispatch and rollout to what the paid and ISA evidence qualifies.
+   The matched gain is on the 136.9K turn; shorter control turns and
+   whole-chain signs are mixed. Keep the existing rollback.
+2. Reprofile **original-weight W2 with the legacy 1-window/32-swap
+   policy**. The private cell-clock and graft phase data are history,
+   not a timing control for the installed worker. Separate phase and
+   kernel diagnostics from untraced paid measurements.
+3. Prioritize reductions in paid W2 verifier work, and validate on real
+   inputs with exact target IDs. On the tuned 136.9K paid W2 arms, 124
+   IDs in 68 rounds cost a median **19.05 ms/round**, versus **15.20 ms**
+   at 120 TG: **3.85 ms/round** still to remove. Even a free credit for
+   all 67 offered drafts on that schedule gives **104.21 TG** at the
+   same cost. This is bookkeeping, not a bound for a different schedule.
+   Do not treat better acceptance alone as the route to 120.
+
+The previous W3/W4 route below is historical; where it calls for a
+follow-up, that follow-up is closed by scope, not by a throughput win.
+
+## Historical pause and resume
 
 The operator stopped the campaign and asked to free the GPU. `strata.service`
 and the benchmark scope were stopped, with both shared GPU locks free at
@@ -28,9 +56,9 @@ service state.
   isolated gfx1031 Wave32 code generation passed. The [GPU replay](#decode-leaf-evidence-nextn-plan-and-iq3-resident-reuse)
   later matched bitwise but did not meet the timing gate.
 
-After resume, finish the streaming and state witnesses, and measure the
-matched live W1–W4 policies. Use paid live round time and survival to
-choose and price verifier work. **120 TG and production W4 are not qualified.**
+After resume, the streaming and state witnesses and live width comparisons
+were run on the Q4_0 profile. The 120 TG target was not reached; the
+operator then limited subsequent work to native W2.
 
 ## Objective
 
@@ -417,14 +445,14 @@ No integration. Receipt: `q5-lane-reuse-cpu/guard-W{3,4}-shared-01/`.
 fixed INT4 top-R can omit the exact winner. A separate prototype for
 v2's 248,320×2,048 Q8_0 full head rescored all rows whose outward-rounded
 bound could beat an exact incumbent, including ties. No violation on
-**28,672** checked stock-tree scores with real head weights. On two FFN
+**28,672** checked stock-tree scores with real head weights. On two archived FFN
 Q8_1 proxy windows, the 4-bit bound leaves **74.80% / 8.72%** distinct
 survivors (W3/W4); 6+2 box leaves **48 / 22** of the 4,096 sampled IDs.
 These are not actual target-head activations or full vocab rates. At the
 old **1.455 ms** head price, 4-bit + eight norms needs at least **0.781 ms**
 of first-pass bytes at the historical bandwidth, before scan, queue,
 and sparse re-read. Do not build fixed top-R or assume an exact 4-bit
-win. Capture actual head Q8_1 and stock logits, then price 6+2 or
+win. Capture actual **W2** head Q8_1 and stock logits, then price 6+2 or
 progressive prefix refinement without a duplicate packed head. Preserve
 the full logits path for sampling and unsupported dispatch. Receipt:
 `draft-head-cert/private/README.md`.
