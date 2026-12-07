@@ -1024,15 +1024,22 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
    compaction as an invalidator, and four SVM validates return `-EAGAIN`
    during the 343 ms pause. Combined HOST VMM backing cuts the worst pauses
    in both matched repeats but loses PP, consumes almost all GTT and exposes
-   a CLR shader-copy fallback. A same-GPU leaf restores SDMA with NoCU; test
-   it in the engine with smaller backing. Guard and desktop stay unchanged; retain every
-   arm. See [backing evidence](kfd-backing.md).
+   a CLR shader-copy fallback. Selective NoCU recovers SDMA and improves
+   the bounded GTT ring versus its own blit control, but TG drops versus the
+   registered baseline. A reverse 4 MiB test isolates long-term anonymous
+   pin. The full in-place arena mitigates long pauses and wins twice in PP,
+   with residual retry activity and a 4,873 MiB RAM minimum. Isolate deferred
+   registration and check scoped tails before qualifying. Guard and desktop
+   stay unchanged; retain every arm. See
+   [backing evidence](kfd-backing.md).
 2. Use the private Q8_0 demand prototype to test c2560 without reducing
    cache placement. It passes forced and native state checks at 32K/64K,
    but reserves virtual addresses, not physical capacity at 200K. The
    five-candidate stack has three 32K pair wins and one loss; 64K ABBA gains
-   6.34% by median, exact IDs/W2 and private state. This is not a production
-   qualification. Do not conflate backing and kernel effects.
+   6.34% by median, exact IDs/W2 and private state. Adding exact HC norm→D4
+   reaches 1,350–1,352 PP in 32K, two matched wins over the stack alone; the
+   faster control is 1,317. This is not a production qualification. Do not
+   conflate backing and kernel effects.
 3. Keep the exact T4096 arithmetic and NextN append/seal order while
    testing wider scheduling and weight reuse. L0 pair traversal isolates
    this contract: real L0 replay saves 681 H2Ds, with exact tensors but no

@@ -631,6 +631,70 @@ blits, same as registered host. SDMA copy median **63.92–64.04 µs**, versus
 this proves transport choice and byte/order parity, not a leaf speedup.
 Receipts: `engine-gttarena-*-combined-*`, `combined-dispatch.txt`, `nocu/leaf-*`.
 
+## Selective SDMA on stable host memory
+
+On the exact ROCm 10.2 CLR source, `hipMemcpyDeviceToDeviceNoCU` sets the
+SDMA preference at submission. The private engine applies it only when the
+upload source is a proven HOST VMM arena or stager slot, on the same stream
+with the same slot-release events. Normal H2D and other copies are unchanged.
+
+At c2560, a 16-slot GTT ring, CPU-only packed arena and GTT engine owners
+use the same ELF in four 32K runs without BPF or ROCprof (low-overhead raw
+allocation/queue taps retained, private Q8_0 demand). Only the copy kind
+changes. All four generate the same 64 greedy IDs and native W2 **29/33**.
+
+| Order | Copy | PP / TG, tok/s | Whole-process pause union / max, ms | Retries |
+| --- | --- | ---: | ---: | ---: |
+| A1 | HOST VMM blit | 1099.42 / 74.31 | 235.75 / 58.48 | 32 |
+| B1 | NoCU | 1196.61 / 77.29 | 69.15 / 9.51 | 4 |
+| B2 | NoCU | 1178.15 / 69.05 | 294.90 / 252.71 | 71 |
+| A2 | HOST VMM blit | 1082.79 / 63.37 | 163.68 / 28.53 | 22 |
+
+PP median **1091.11→1187.38 tok/s**, **+8.82%** against the **same backing
+using CU blit**, not against the registered production baseline. Lowest
+guard margin **3007.07 MiB**. The long pause in B2 rules out treating the
+copy kind as an eviction fix. An initial run labeled `-trace` did not turn
+on ROCprof; it is retained as a tapped fifth arm (**1094.07/54.08 PP/TG**),
+not used as a trace or removed from the receipts.
+
+With the separate whole-GTT arena + owner experiment, the first same-ELF
+blit/NoCU pair measured **1114.44/83.17→1209.91/80.63 PP/TG**, same greedy
+IDs/W2, while whole-process union and max got worse (**1137.49/262.76→
+1921.62/1066.04 ms**). The next NoCU arm refused admission at **15,571.15
+MiB** free GTT; required **15,600 MiB**, no engine started. Keep the failed
+receipt and do not lower that threshold or treat one pair as repeatability.
+Receipts `safety-engine-nocu-0-ring-*`, `safety-engine-nocu-1-combined-*`.
+
+The matched ROCprof ring pair confirms actual execution: in the first
+T4096 embed → first T1 embed bracket, exactly **67,304** stream-3 expert
+uploads move from `__amd_rocclr_copyBuffer` to H2D records. Copy service is
+**5.392→4.243 s** for those uploads (another 345 blits,
+0.016 s, are unchanged and excluded).
+Bracket **30.437→28.720 s** while raw queue union **36.009→210.506 ms** and
+max **4.204→20.633 ms** increase. There is no ≥50 ms dispatch in either
+trace. Compare like grids: QSA chunk p50/p95/p99 **0.367/0.370/0.430→
+0.367/0.370/0.428 ms**, GDN norm **0.535/0.550/0.602→0.537/0.568/0.601 ms**.
+Do not compare pooled p99 with ~67K upload shaders removed from its mix.
+
+Against registered backing on the same ELF, lower PP noise does not make
+this a product replacement. These natural 32K runs use the same c2560
+placement, KV demand backing, raw taps and greedy decode:
+
+| Order | Backing | PP / TG, tok/s | Whole-process pause union / max, ms | Retries |
+| --- | --- | ---: | ---: | ---: |
+| A1 | Registered | 1198.95 / 85.24 | 5300.53 / 3714.97 | 59 |
+| B1 | CPU arena, GTT SDMA ring and GTT owners | 1191.47 / 72.76 | 265.62 / 99.90 | 45 |
+| C | Same ring, original owners | 1194.63 / 76.10 | 477.51 / 170.77 | 26 |
+| B2 | CPU arena, GTT SDMA ring and GTT owners | 1196.09 / 73.22 | 111.84 / 19.27 | 0 |
+| A2 | Registered | 1108.59 / 80.55 | 5774.76 / 1302.39 | 128 |
+
+B PP median **+3.47%** with one paired loss; TG **−11.95%**, two losses.
+All five have the same greedy IDs and native W2 **29/33**. Long pause
+suppression repeats at whole-process scope, but it doesn't compensate for
+the CPU arena's TG regression. No production dispatch or rollout.
+Receipts `nocu-ring-dispatch.txt`, `safety-engine-nocu-0-standard-32-*`,
+`safety-engine-nocu-0-ring-sdma*32-*` and `*ring-*-r2-trace`.
+
 ## Long-term anonymous pin isolates compaction without a GTT arena
 
 On the same GPU, fault two guard-separated anonymous 4 MiB ranges in
@@ -656,14 +720,77 @@ scaling requires a separate bounded per-worker limit and host RAM admission,
 not global policy. Receipts `pin-probe/obs-pin-A.3M8Dngs8/` and
 `pin-probe/obs-pin-B.iVyCezs4/`.
 
+### Full in-place 14.45 GiB arena, guarded natural ABBA
+
+One private gfx1031 ELF, c2560/T4096 with 200K VA and demand KV, unchanged
+2,881 resident and 1,377 loaned experts. The control is the original
+registered anonymous arena; the pin arm allocates base pages, loads once,
+then long-term pins and HIP-registers the same bytes. This also changes the
+registration ordering from the original sliced/overlapped load, not a pure
+single-API comparison. The unprivileged transient worker had a 16 GiB
+memlock limit and no swap; no host-wide change. Both pin runs measured
+**15,520,628,736 B** of `VmPin` in 15 ranges; neither duplicated the arena nor
+moved it to GTT.
+
+| Order | Backing | PP / TG, tok/s | Whole-process pause union / max, ms | SVM / USERPTR / retries | Min available RAM, MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A1 | Registered | 1093.15 / 67.81 | 6232.67 / 1662.28 | 17 / 9 / 83 | 5879 |
+| B1 | Long-term pin | 1159.58 / 84.25 | 2900.40 / 702.73 | 27 / 35 / 286 | 7478 |
+| B2 | Long-term pin | 1155.22 / 82.38 | 1306.77 / 810.09 | 34 / 11 / 213 | 4873 |
+| A2 | Registered | 1063.54 / 83.08 | 9796.00 / 5877.46 | 8 / 14 / 114 | 7383 |
+
+PP median **1078.35→1157.40**, **+7.33%**; both adjacent comparisons win.
+The original faster TG was **83.08**, against **84.25/82.38** with pin.
+All 64 greedy IDs and native W2 **29/33** match. Lowest guard free VRAM
+**2922.11 MiB**; the minimum pin-arm `MemAvailable` is **4873 MiB** under a
+4 GiB stop and 20 GiB admission. Whole-process union and max fall in both
+pairs, but retry and SVM counts rise. This is a material mitigation at this
+placement, not proof of process-wide elimination or PP-scoped dispatch
+quantiles. No BPF or ROCprof in these arms; no direct attribution of the
+remaining events by allocation, no 64K/state or physical-200K claim.
+Receipts `pin-series/`, `safety-engine-pinarena-{0-1,1-1,1-2,0-2}/`;
+ELF `46f565224e313178b11b787cc5d854304d9b23eceff25826798ebc8f1d9f6d4f`.
+
+## Exact HC norm → D4, independent of backing
+
+Same-ELF guarded leaf uses original GGUF HC weights and deterministic
+residuals. It omits the intermediate FP16 write/reload while keeping software
+FP16 rounding, RMS reduction, FP32 `xn` and D4 scale/layout. All active
+`xn`, D4, both HC Q8_0 products, inactive bytes and bookends match at
+T4096, T4073 and the edge fixture. ABBA/BAAB norm+quant medians are
+**1.924→1.144 ms** at T4096 and **1.906→1.110 ms** at T4073; including both
+products **3.369→2.549 ms** and **3.354→2.534 ms**. Across 640 pairs the T4096
+estimate is **0.499 s**, not an E2E measurement.
+
+On the five-candidate stack at c2560 Q8_0 demand, forced 32K off/on matches
+all residual, route and target-logit bytes (`a5ad34ec`, `41227052`,
+`54e45851`) and W2 **29/33** (PP **1257.03/1339.48**, no speed claim from
+forced arms). The natural same-ELF 32K ABBA without raw taps or ROCprof:
+
+| Order | Norm → D4 | PP / TG, tok/s |
+| --- | --- | ---: |
+| A1 | Off | 1316.82 / 84.07 |
+| B1 | On | 1349.96 / 84.95 |
+| B2 | On | 1352.21 / 81.04 |
+| A2 | Off | 1116.91 / 84.69 |
+
+Each generated the same 64 greedy IDs and W2; lowest free VRAM **2826.44
+MiB**. There are two paired wins, but the **2.52%** gain over the faster
+control better reflects the equal-shape leaf bound than the **11.03%**
+median difference with a slow control. No production dispatch; holdout,
+full physical KV and persistent state qualification remain separate.
+Receipts `hc-norm-d4/guard-T{4096,4073,edges}-01/`, `safety-engine-hcd4-*`.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is
   host compaction, but the process-wide suspension is contingent on live
   GPU-visible migratable CPU PTEs. The combined whole-GTT run cuts long tails
-  but uses nearly all GTT and silently switches to CU blit. Compare selective
-  NoCU on the same ELF for full GTT and for a small staging ring. Separate
-  residual runtime USERPTR from stalls due to copy and CPU staging. The observer is temporary, bounded, and not a
+  but uses nearly all GTT and silently switches to CU blit. Selective NoCU
+  recovers that copy path and part of the bounded ring's throughput loss,
+  but not process-wide USERPTR exposure. Compare SDMA ring against the
+  registered baseline, and test the anonymous pin at arena scale only in a
+  bounded worker with sufficient host RAM. The temporary observer is not a
   prerequisite for a production worker. No global memory policy is changed.
 - Carnelian [`STRATA_PF_PIECE`](https://github.com/Niko1221/Strata/blob/5c573dd23524418730286f9490fb769655b53b2b/docs/RX7900XTX.md#L323-L358)
   preserves an 8K arithmetic partition inside larger scheduling spans and
