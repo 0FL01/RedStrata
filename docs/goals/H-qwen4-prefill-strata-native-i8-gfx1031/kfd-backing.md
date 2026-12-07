@@ -1508,6 +1508,99 @@ TG variable. Guard min **1,814.47 MiB**. Do not equate this small TG shift
 with a repeatable decode gain or an all-VRAM qualification.
 `clean-qualification/c2560-split145k-64-adapt-01/`.
 
+### 198K adaptive repeat on the same physical split
+
+The 145K DEVICE / 55K HOST c2560 ELF has both A/C and C/A untraced
+near-cap runs. Each starts from the original 198,000-ID tape, processes
+197,999 fresh IDs in 49 pieces, and emits the same 51 greedy IDs up to
+EOS `248046` (little-endian int32 SHA-256 prefix `892d8b11b872ec7d`).
+All four accept W2 **23/27**, issue **428,064** staged transfers and
+**69,211** resident visits, and commit **490** adaptive swaps.
+
+| Arm | PP tok/s | TG tok/s | Guard min free MiB |
+| --- | ---: | ---: | ---: |
+| A | 986.87 | 68.56 | 1,861.67 |
+| C | 1,125.62 | 71.14 | 1,979.27 |
+| C | 1,129.97 | 69.67 | 1,960.79 |
+| A | 950.12 | 30.33 | 1,808.38 |
+
+PP improves in both pairs: median **968.50→1,127.80** (+16.45%). Keep
+the last slow A: its 1,681 ms TG over 51 outputs is not explained by
+small shifts in average CPU pool and ring waits. There is no independent
+trace assigning that delay to KFD. Do not infer a production TG gain
+from the two-number median on such a short continuation or compare
+this to all-DEVICE 200K as if placement were unchanged.
+`clean-qualification/c2560-split145k-198-adapt-{02,03}/`.
+First attempt `-01` was refused before launch (the 198K driver requires
+`--generation 64`, not `256`).
+
+### Profile of the 145K DEVICE-prefix comparison
+
+Separate ROCprof A/C pair on the same adaptive 32K tape (not the untraced
+ABBA). From the first T4096 embedding dispatch to the first T1 embedding,
+wall time **27.965→25.862 s**, kernel union **26.840→24.583 s**, and H2D
+union **4.474→4.990 s**. Only **0.285→0.267 s** of H2D is outside kernels;
+both arms issue **69,888** staged expert copies. The QSA partial kernel
+changes from **0.3663→0.2805 ms** median, **3.640→2.787 s** summed across
+10,240 calls. These device statistics are not additive wall savings.
+
+The SDK records paired queue spans, but no raw queue-start or successful
+resume records in this run. Paired union over that PP interval is
+**338.695→1,527.427 ms**, while retry records are **38→21**. No SDK drops
+were reported; missing raw transitions preclude assuming completeness or
+separating SVM from USERPTR in this pair. In C, QKV at grid
+`2048/512/1` has a median of about **8.86 ms** and a maximum of
+**347.915 ms**, of which **337.943 ms** intersect the paired KFD spans.
+A stock type-23 dispatch in C takes **405.216 ms**, **401.696 ms**
+overlapping KFD. A dense Q6 dispatch takes **114.847 ms** but overlaps
+only **22.418 ms**; do not ascribe the remainder to KFD. The SDK-relative
+join does not have the independent BOOTTIME bridge used in the causal
+receipt above. `clean-qualification/c2560-split145k-32-profile-01/relative-sdk-summary.txt`.
+
+At the untraced median **1,352.20 PP**, 32,745 IDs take about **24.22 s**.
+The 1,500 and 2,000 PP waypoints still need **2.39 and 7.84 s** off that
+wall time. Neither removing only the measured directly exposed copies
+nor pricing the worst profiled pause as a repeatable saving reaches 1,500.
+
+### Sparse exact HOST row staging (GPU leaf)
+
+Independent guarded runs replay both captured late-32K/64K selected-ID
+tapes with fresh allocations and deliberately varied HOST ratios. The
+stage clears, deduplicates selected HOST rows, scans, gathers to DEVICE
+scratch, then reads by logical row ID; timed below includes those costs,
+partial and merge. At high 62–68% selected HOST, width32 median paid
+**2.995→0.787 ms** (32K tape) and **3.074→0.952 ms** (64K tape), versus
+~**0.414–0.416 ms** all DEVICE. A 10,240-row stage covers all needed HOST
+rows; capacity 4,096 is slower on these tapes, especially the 64K tape
+with 9,527 unique HOST rows. At low 9–11% selected HOST, width32
+**0.597→0.533 ms**, **0.551→0.520 ms**, respectively. The two-row PP
+proxy improves at high share but **0.062→0.090 / 0.064→0.086 ms**
+at low share. Do not apply a blanket stage to W2 verification.
+All partial/output bytes, page remap, masks, short steps and canaries
+pass. The runs do not establish the fraction of HOST rows selected by
+actual near-cap 145K split workloads or an engine win.
+`kv-host-row-stage/{stage-high-01,stage-low-01}/`.
+
+### Scalar DS4 and dense workspace controls
+
+Wave-uniform scalar DS4 loads on real full QKV/T4096 with padded `ld=8200`
+remove Y LDS and leave the exact original X expansion and ordered FP32
+sums. All **33,554,432** output words, DS4 bytes and canaries match,
+including same-VA sign-flipped and restored DS4. Paid ABBA/BAAB median
+**9.002→8.695 ms** (−3.41%, four paired wins), short of the 5% continuation
+bar for this leaf. Useful direction for further LDS/occupancy work, not
+an E2E result. At the observed QKV call count of 210, the single-shape
+projection is only ~**0.064 s**. `dense-q5-scalar-y/guard-qkv-8200-01/`.
+
+The private full-backed c1792 T4096 CLI dense scratch loan carves
+37,783,808 bytes from a disjoint region of the existing loan and drops
+the separate **39,845,888-byte (38 MiB) GPU BO**. Routes, residual dump
+and 64 forced verifier logit rows are byte-exact, native W2 **29/33**.
+PP/TG **1,278.55/73.57 → 1,360.90/71.23** are one forced pair, not a
+throughput claim. Serving never admits this fixed carve: short prompt,
+RESTORE and reloan change ownership. Don't add these bytes to the
+qualified serving headroom. `clean-qualification/c1792-dense-loan-32-forced-01/`.
+
 ### Hard capacity by reassigning preheld BOs (CPU model)
 
 Private `kv-hard-admission` (`d505a4b9`) charges actual BO ownership and spare
@@ -1517,6 +1610,18 @@ failure restores old KV and cache ownership; uncertain fences or cleanup
 retire the worker. C++ and ASan/UBSan pass 171 clean failure/retry cases,
 6 fence failures and 177 cleanup failures. This is a CPU ledger, not proof
 of safe HIP VA handoff or a new production allocator.
+
+Separate guarded gfx1031 hardware probes (`7fa9c143`) exercise physically
+owned **whole 2 MiB DEVICE** handles in two expert and two target VA
+reservations. Four explicit fenced expert→KV→expert moves pass both
+kernel and HIP copy visibility, retain neighboring handles and rehydrate
+canonical weights; four lifetime-fixed two-VA alias cycles also pass
+in a separate process. No new handle is allocated between owners. The
+alias result is not concurrent permission: there must be just one
+writer/owner, and all outstanding kernels and DMA must be fenced
+before changing it. This does not qualify engine-wide pool accounting,
+slot-straddle eviction or arbitrary 13/1-style remaps.
+`kv-hard-admission/build-hard-kv-handoff/handoff-{move,alias}-01/`.
 
 With its modeled common 2 MiB BO grain, keeping all 2,881 c2560 experts
 and backing all 200K Q8_0 K/V into DEVICE memory requires **6,492 MiB**
