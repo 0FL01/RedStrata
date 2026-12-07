@@ -691,6 +691,17 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   replay. No production qualification; isolate IQ3_S if repeating and do not
   treat the two formats as interchangeable. Receipts: `iq3-perm-trace-{0,1}`.
 
+- **Wide DS4 on the rest of dense Q5_K:** At T4096, real L0 gate (4096×2048)
+  falls **5.18–5.19 → 4.44–4.45 ms** and SSM out (2048×4096) **5.28–5.30 →
+  4.48–4.52 ms**. Both use the original GGUF and independent operands captured
+  at the projection; the gate shares QKV's FP16 input, SSM uses post-recurrence
+  `y_h`. Both normal and padded stride match DS4 and all product/guard words.
+  A true T4073 tail (not cropped) also matches all bytes, but improves only
+  ~1.5–2% for gate/QKV and ~1% for SSM out, so keep the pinned tail. The three
+  full shapes account for 630 launches; the leaf deltas imply ~0.64 s at 32K
+  before engine engagement or wall timing. Receipts:
+  `dense-q5-coverage/guard-{gate,qkv,ssm-out}-*`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
