@@ -964,6 +964,24 @@ engine counters at 25–50 ms. Correlate with the first reproduced span, or
 report non-reproduction. Keep the untraced timing series separate. Reducer,
 clock-domain evidence and remaining limits: `phoenix-tail-attribution-01/`.
 
+**One profiled leaf tail correlates with KFD.** With original QKV/T4096
+inputs, a live recorder check on gfx1031 found a **126.575 ms** wide-Y
+span (same-symbol median **8.910 ms**). The clock-verified SDK paired
+KFD records on the same PID and GPU overlap **107.920 ms (85.3%)**:
+**12.620 ms SVM** and **95.300 ms USERPTR**. The SDK recorded **61 raw
+restore retries** inside the span, but not raw evict/restore endpoints;
+no drop record is not proof of complete coverage. There are no captured
+overlapping kernels on other queues or copies. Two 50 ms samples inside
+show **10,267.23 MiB** free, unchanged GTT and sampled memory-pressure
+counters, low busy **6%/3%** and SCLK **138/68 MHz** (2,254 MHz just before).
+That clock drop may follow the pause. The recorder sees no positive engine
+counter delta on the selected KWin/Xwayland clients in the interval, but
+cannot rule out every desktop client. The guard passed without fresh
+warnings; no slow batches were dropped. This is evidence for one profiled
+leaf tail, not attribution of the older engine tails. Full pinned A still
+requires sustained headroom. Launcher, clock join and receipt:
+`phoenix-tail-attribution-01/{TELEMETRY.md,leaf-readiness-01/}`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
