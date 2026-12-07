@@ -744,6 +744,23 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   against the new dispatch. Wait for higher idle VRAM and rerun matched controls;
   do not test a different cache placement and count it as a c2560 qualification.
   Receipts: `phase-loan-8192-0`, `q8-hc-release-32k-trace-0`.
+  After the successful HC live rollout, the Q8 trace retry also stopped in the
+  pair-disabled control, before prefill completion: **1,535.82 MiB** despite
+  **11,372.94 MiB** free at start and **1,749.95 MiB** early in the run.
+  The guard recorded no fresh diagnostics. A high idle reading alone did not
+  hold through this run; keep the desktop load low for the full series. No Q8
+  candidate ran. Receipt: `q8-hc-release-retry01-32k-trace-0`.
+
+- **HC-stacked Q8 forced parity without ROCprof:** At c2560, the cleaned
+  release ELF ran both arms on 32,745 and 65,515 fresh tokens. The pair-on
+  launch witness reports the direct-Q/V2 symbol at `n_q=32`, `cap=2051`;
+  the pair-off controls do not select it. Both arms match the previous HC
+  release's target logits, routes, sampled residuals and all 64 IDs, with
+  W2 **29/33** at 32K and **30/32** at 64K. Minimum free VRAM (off/on) was
+  **1,584.72 / 1,618.52 MiB** at 32K and **1,584.71 / 1,564.88 MiB** at 64K,
+  without fresh diagnostics. These runs show selection and parity, not a
+  count of all launches or a repeated speed comparison. Receipts:
+  `q8-hc-release-retry02-{32k,64k}-witness-{0,1}`.
 
 ### Secondary donors: transfer layout, not rounding
 
@@ -776,6 +793,13 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
 1. The large-chunk A/B and direct addressing alone did not beat the matched baseline.
    Keep the exact original-GGUF reference; test a materially different DOT4 issue/load
    schedule on the real captured routes, not another equivalent 64-row tile.
+   The next Q4_K down replay can keep the grouped 128×64 pin and unpack each
+   K128 half of X once per CTA into a reused LDS window, retaining the original
+   DS4 sums and paired affine epilogue. On L24/J64, ISA inspection estimates
+   336 fewer mask/shift instructions per wave per K256 at the cost of more LDS
+   traffic. This is a hypothesis, not a measured gain. Require the exact full
+   output, no new barrier/scratch, and a repeatable isolated win over the
+   aligned grouped pin before trying a full chain.
 2. Keep the qualified exact profile as the production baseline, with the original
    deployment for rollback. Repeat profiling after each measured integration.
 3. The tested small wins do not add up to the 1,500 waypoint. At 1,194 PP, reaching
