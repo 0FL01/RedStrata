@@ -428,6 +428,28 @@ price an exact kernel win; do not make W4 unconditional or forecast 120 TG
 from acceptance alone. Optimize both exposed CPU misses and the GPU
 verifier per column. Receipt: `phoenix-mtp3-receipts/cell-phase-http-physical-01/`.
 
+### Live cold-expert follow-ups (Q8_0 control)
+
+- **Committed-cell cap:** CPU replay at c1792 reproduced all 32 observed
+  boundaries and swap counts, eight hit totals, and committed route hashes
+  from the direct W1/W4 fixture. Cutting 64 to 32 swaps at stride eight
+  reduced modeled adapt time from **15.29 to 8.45 ms** on the W4 retry, but
+  made modeled exposed work plus exchange **0.114 ms/kept row slower**.
+  Sensitivity spans 0.015 ms faster to 0.191 ms slower; the held-out CPU
+  model error is larger than the policy delta. Short W1 fallback turns
+  favored 32 in the model. Keep 8/64 as the *Q8_0 lab control*, not a
+  production recommendation; reprice at Q4_0/c3200 before selecting a
+  live policy. Receipts: `cell-placement-replay/`.
+- **AVX2 cold down reuse (private):** share weight unpack across owners
+  without changing Q8_K activations or FP32 accumulation order.
+  Standalone Zen 3 two-owner down is **83.98→53.26 µs**;
+  four-owner **167.59→82.60 µs**. Exact against ggml across Q4_K,
+  IQ3_S and IQ4_XS, including the full native CPU expert pipeline.
+  Only **366/2,006** cold groups have multiple owners across 16 actual
+  W4 IQ4_XS layers; an eight-worker scheduling replay projects about
+  **0.20 ms/round**, not an engine measurement or a path to 120 TG on
+  its own. Receipts: `cpu-cold-down-zen3/HANDOFF.md`.
+
 ### Decode leaf evidence: NextN plan and IQ3 resident reuse
 
 - **On-stream NextN K8 plan (`43577c22`, private):** removes an ID D2H,
