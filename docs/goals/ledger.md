@@ -37,6 +37,8 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 - **Native NextN checkpoint identity (production fix on main):** the two local GGUF variants have the same legacy file samples but different full NextN loader-view digests. With `3576a8e6`, actual c1792 gfx1031/ROCm 10.2 workers using the same pack and full physical 200K restore their own state exactly; the graft rejects the old SAVE before payload and preserves the live state. Pre-fix native NextN sessions are deliberately refused. [Regression and MTP3 handoff](H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07). This does not qualify the graft for deployment or establish a TG change.
 
+- **Graft-only W2 (E2E worker, frozen c1792 all-DEVICE):** 32K ABBA, all 256 IDs match, original **103/152** vs graft **104/151**; yield **1.6732→1.6842**. TG **74.91 / 77.72 / 73.59 / 73.98**; no repeatable speedup. At measured graft yield, 120 TG needs **14.04 ms/round** rather than **21.67–22.88**. Higher-depth results must be measured independently. [Receipt summary](H-qwen4-decode-roofline/README.md#graft-only-w2-contrast-32k).
+
 ### H-qwen4-prefill-roofline-1k — compute and transport are different limits
 
 - **Batched NextN prompt append (E2E, accepted 2026-12-05):** `Prefill::nextn_prompt` writes the native NextN block's prompt K/V and indexer keys per chunk with batched MMQ products instead of per-row MMVQ. MMQ + T4096, same build: 64K **914.62→1,056.67**, 16K **916.82→1,028.87** tok/s; target IDs equal, W2 acceptance unchanged (16/18; 109/146 vs 110/145). Draft K/V are not bit-identical to the old path. Removed `STRATA_NEXTN_PROMPT_CHUNK`. [Report](H-qwen4-prefill-roofline-1k/nextn-prompt.md).

@@ -70,6 +70,30 @@ checkpoint patch cherry-picked as `423c38ed`. Its earlier 200-window and
 rates under the same placement and then checked live swaps; staged backing,
 MTP weights and target window width are not one variable.
 
+### Graft-only W2 contrast: 32K
+
+On RX 6700 XT / ROCm 10.2, the same compute-only ELF `3334a743…ae21`,
+physical Q8_0 200K all-DEVICE, c1792 (2,010 slots), frozen placement,
+32,746 repo-code IDs and 256 greedy outputs. The guard passed each arm.
+Only the Native NextN shard paths change (same trunk pack and target head).
+These are worker-protocol results, not HTTP or c2560 live-adaptation rates.
+
+| ABBA arm | Drafts accepted / offered | IDs/round | Mean ms/round | ms/ID | TG | Pipe p90 gap ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 103/152 | 1.6732 | 22.34 | 13.350 | 74.91 | 24.43 |
+| Graft | 104/151 | 1.6842 | 21.67 | 12.867 | 77.72 | 23.97 |
+| Graft | 104/151 | 1.6842 | 22.88 | 13.588 | 73.59 | 25.42 |
+| Original | 103/152 | 1.6732 | 22.62 | 13.517 | 73.98 | 25.01 |
+
+All 256 target IDs match in all four arms. Single-depth survival moves
+**67.76%→68.87%**, saving one round; the measured yield moves only **+0.66%**.
+Thus no reproducible W2 speedup (pair signs disagree). At that yield,
+120 TG needs **14.04 ms/round** on this workload, against the measured
+**21.67–22.88 ms**. The wider-window experiment needs its own paid
+break-even: this result cannot infer either higher-depth acceptance or cost.
+The per-request KFD union ranges from 0.42 to 1.46 s and includes prefill;
+do not subtract it from decode wall time. Receipt: `phoenix-mtp3-receipts/w2-graft-32-abba-01/`.
+
 ## Initial plan (clay, not rails)
 
 1. **P0/P1 RECON + profile.** Measure the production binary on a 32K prompt with a long decode.
