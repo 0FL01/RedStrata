@@ -982,6 +982,14 @@ leaf tail, not attribution of the older engine tails. Full pinned A still
 requires sustained headroom. Launcher, clock join and receipt:
 `phoenix-tail-attribution-01/{TELEMETRY.md,leaf-readiness-01/}`.
 
+[Follow-up: exact Fedora/ROCr paths, causal backing probe and the c1792 engine trace](kfd-backing.md).
+All five ≥50 ms dispatches in the c1792 replay overlap raw KFD markers by
+91.7–99.6%, including a 1.10 s GDN recurrence. This extends the evidence to
+engine prefill at diagnostic placement. A separate live c2560 observation
+identifies `kcompactd0` migrating both registered expert-arena and USERPTR
+pages during a 343 ms suspension. It does not back-attribute the isolated QKV
+or every historical tail, or identify who woke the compaction worker.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
@@ -1010,25 +1018,28 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
 
 ## Active route and artifacts
 
-1. Keep the qualified exact HC profile and rollback. Localize the long
-   dispatch spans before drawing throughput conclusions; retain every arm.
-   Correlate queue execution with KFD, desktop work, free VRAM and clocks;
-   report what the existing receipts cannot distinguish.
-2. Prioritize dense DOT4/Q6_K/HC dataflow and exact QSA multi-query reuse.
-   Q5_K wide has passed engagement and forced parity; retry its untraced timing
-   at sustained headroom comparable to the passed trace. The tested direct X
-   loader is exact but its incremental QKV gain does not justify extending
-   this schedule or adding a separate opt-in. For HC up→mix, qualify on
-   top of the installed HC norm, not on the old pre-HC build. Use the private
-   stacked HC candidate to test the combined dataflow; establish launch/output
-   parity, then repeated untraced speed and state before any promotion.
-3. QSA sharing must retain original stripes, slots and merge order. The exact
-   joint K/V reader saves only 7–11 µs before any device planning on the two
-   full captured batches. Revisit with materially cheaper metadata or more
-   reader gain, not another cyclic shift. Do not repeat the rejected MoE decode-once
-   dataflows without a different hypothesis. At 1,194 PP, reaching 1,500/2,000
-   PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time. Use
-   engaged span to prioritize; do not add leaf estimates and claim E2E speed.
+1. Keep the qualified exact HC profile and rollback. KFD notifiers can
+   quiesce unrelated work in the process, and raw queue markers cover most
+   of several real dispatch tails. A c2560 range/stack trace identifies host
+   compaction as an invalidator, and four SVM validates return `-EAGAIN`
+   during the 343 ms pause. Compare combined stable backing and residual
+   runtime BOs. Guard and desktop applications stay unchanged; retain every
+   arm. See [backing evidence](kfd-backing.md).
+2. Use the private Q8_0 demand prototype to test c2560 without reducing
+   cache placement. It passes forced and native state checks at 32K/64K,
+   but reserves virtual addresses, not physical capacity at 200K. The
+   five-candidate stack has three 32K pair wins and one loss; 64K ABBA gains
+   6.34% by median, exact IDs/W2 and private state. This is not a production
+   qualification. Do not conflate backing and kernel effects.
+3. Keep the exact T4096 arithmetic and NextN append/seal order while
+   testing wider scheduling and weight reuse. L0 pair traversal isolates
+   this contract: real L0 replay saves 681 H2Ds, with exact tensors but no
+   timing win in the forced screen. Extend only for a material critical-path
+   saving, not the raw transfer sum. QSA sharing must retain original
+   stripes, slots and merge order. The exact K/V reader saves only 7–11 µs
+   before device planning; revisit only with cheaper metadata or more reader
+   gain. At ~1,267 PP, 1,500/2,000 PP still requires ~4.0/9.5 s less wall time
+   on 32,745 IDs. Use measured critical-path time to choose the next experiment.
 
 Artifacts under `~/.cache/opencode-tmp/opencode/polystrata-runs/`:
 `recon-strata-rdna2.dK3VW0/` (operator RECON), `H-qwen4-decode-roofline/` (donor and

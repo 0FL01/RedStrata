@@ -1,0 +1,613 @@
+# Phoenix execution tails: queue pause, backing, and the next discriminator
+
+2026-12-07 · RX 6700 XT (`gfx1031`, `0000:2d:00.0`), Fedora 45,
+`7.2.15-300.fc45.x86_64`, ROCm 10.2. Receipts and private source are in
+`~/.cache/opencode-tmp/opencode/polystrata-runs/phoenix-kfd-backing-01/`
+unless stated otherwise. The 1,536 MiB guard, both GPU locks and inactive
+production state were preserved. No other GPU or global settings changed.
+
+## What the actual driver says
+
+The loaded `amdgpu` ELF build ID `ff4e0db7290771020303c54886bc5672886aa2df`
+matches the installed RPM and running boot. The
+[Fedora SRPM](https://kojipkgs.fedoraproject.org/packages/kernel/7.2.15/300.fc45/src/kernel-7.2.15-300.fc45.src.rpm)
+(SHA-256 `590cb51efeac146821e774d00838f679d0cf10cffcda93b8a9c1da5dba6e1dbf`)
+contains `linux-7.2.15`; the Fedora patch does not touch the paths below.
+
+- **SVM:** [`svm_range_cpu_invalidate_pagetables`](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdkfd/kfd_svm.c#L2660-L2697)
+  handles MMU intervals: `RELEASE` is ignored, CPU `UNMAP` takes a separate path,
+  other invalidations advance the sequence. [`svm_range_evict`](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdkfd/kfd_svm.c#L2024-L2070)
+  quiesces for a mapped range if XNACK is off **or** `GPU_ALWAYS_MAPPED` is set;
+  otherwise it unmaps for GPU fault recovery. CPU unmap of a queue-vital range
+  can quiesce separately. The eviction tag alone proves neither page migration
+  nor XNACK mode.
+- **USERPTR:** [`amdgpu_hmm_invalidate_hsa`](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdgpu/amdgpu_hmm.c#L103-L118)
+  declines a nonblockable callback. The MM core then returns its own `-EAGAIN`;
+  this is not a recorded restore retry. A blockable callback bumps the notifier
+  and BO counters; [`amdgpu_amdkfd_evict_userptr`](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdgpu/amdgpu_amdkfd_gpuvm.c#L2509-L2540)
+  stops queues on the first invalid BO. The delayed worker, not the notifier,
+  fetches host pages, validates the BO and GPU PTE/PD updates, then confirms
+  the invalidation generation. It can reschedule on reservation/validation
+  failure, stale sequence, HMM `-ENOMEM`, or a new invalidation despite `rc=0`.
+  The fetch loop intentionally clears `-EFAULT` rather than keeping all queues
+  blocked forever. HMM internally retries page-walk `-EBUSY`; an invalidated
+  snapshot returns `-EBUSY` to AMDGPU, which translates it to `-EAGAIN`.
+- **Restore is not resume:** [`svm_range_restore_work`](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdkfd/kfd_svm.c#L1927-L1989)
+  and the [USERPTR worker](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdgpu/amdgpu_amdkfd_gpuvm.c#L2839-L2886)
+  both emit the same `a … R` for validation reschedule (nominal 1 ms delayed
+  work). It has **no worker identity or errno**. Once `kgd2kfd_resume_mm` is
+  called, neither memory worker retries a hardware resume error there.
+  [Evict/restore SMI endpoints](https://github.com/gregkh/linux/blob/v7.2.15/drivers/gpu/drm/amd/amdkfd/kfd_process.c#L1965-L2044)
+  are before their DQM calls, and DQM depth is reference-counted. The event
+  union is an estimate based on driver notifications, not a count of inactive
+  CU cycles. Legacy 9/a has silent FIFO loss; successful pairing, low receive
+  lag, and no SDK drop record cannot certify an exhaustive negative.
+
+Installed TheRock `9a27442c` (HIP `7.17.26434`, ROCr `1.21.0`) uses
+[`rocm-systems` `43fa692e`](https://github.com/ROCm/rocm-systems/tree/43fa692e568e65a1fb84f2d1c74415b042839f10).
+The wheel manifest and actual runtime library hashes match. Its hotswap-default
+patch does not alter memory placement. In this source:
+
+- [`hipHostMalloc`](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/clr/hipamd/src/hip_memory.cpp#L393-L501)
+  uses a fine-grain/system CLR allocation and HSA CPU pool access. The
+  [Linux thunk](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/rocr-runtime/libhsakmt/src/fmm.c#L3013-L3084)
+  may back it with USERPTR, SVM, or GTT. `Mapped` and `Coherent` do not mean
+  non-migratable. The ordinary pool allocator does not request `AllocateNonPaged`;
+  explicit [CPU-pool VMM handles](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/rocr-runtime/runtime/hsa-runtime/core/runtime/hsa_ext_amd.cpp#L1985-L1993)
+  do.
+- [`hipHostRegister`](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/clr/hipamd/src/hip_memory.cpp#L1394-L1466)
+  wraps the existing CPU pages. ROCr locks/maps through the thunk, which
+  [tries SVM before USERPTR](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/rocr-runtime/libhsakmt/src/fmm.c#L4953-L5056).
+  [`hipHostUnregister`](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/clr/hipamd/src/hip_memory.cpp#L1469-L1509)
+  synchronizes device streams; for an SVM range with no thunk BO,
+  [deregister does not revoke access by default](https://github.com/ROCm/rocm-systems/blob/43fa692e568e65a1fb84f2d1c74415b042839f10/projects/rocr-runtime/libhsakmt/src/fmm.c#L5451-L5502).
+  Removing register/unregister from the hot path can eliminate a host wait but
+  is not sufficient to stop background invalidation of already-mapped pages.
+
+## Controlled cause and natural tails
+
+**Controlled MICRO.** The same six compute dispatches on the same compute stream
+ran while a CPU-only `MADV_DONTNEED` discarded a 4 MiB test range, never used by an
+in-flight GPU operation. There were two interleaved repetitions of 56 rounds
+for registered and unregistered anonymous memory and for the read-only original
+GGUF mapping. All 448 operations started with the last HIP event pending.
+`repeat/`: registered ranges gave **224/224** SVM evict/restore pairs exactly
+inside the CPU syscall/refault bracket, totaling **540.88 ms** suspended, and
+unregistered controls gave no observed queue events. HIP event p50 was **2.38–2.39 ms**
+in all arms; p95/p99 went from **2.40–2.42 / 2.44–3.14 ms** unregistered to
+**5.07–5.24 / 5.37–5.73 ms** registered. This proves an unused GPU-visible
+range can stall unrelated GPU work. It does not show that the engine calls
+`MADV_DONTNEED` on its live arena or identify the issuer of spontaneous callbacks.
+
+Two `hipHostMalloc(Mapped|Coherent)` create/free repetitions and two idle
+matched arms showed no queue evictions here. In the fixed-range DMA screen,
+a first-copy SVM pair on each arm preceded the timed window or fell outside
+its recorded compute span; within that span, spontaneous USERPTR bursts still
+occurred with pinned DMA (**6** events, **19.39 ms**) and ordinary pageable DMA
+(**34**, **114.48 ms**), but not on the other repeat of either backing. All
+compute/DMA checks passed. Do not rank DMA backings by one such burst. Receipts
+`repeat/`, `dma/`, `summary.json`; minima **10,567.22 / 10,573.59 MiB**.
+
+**Controlled USERPTR, including no GPU PTE.** Two repetitions test a 4 MiB
+anonymous KFD `USERPTR` BO in the same process as the HIP compute queue. The
+probe never passes the BO to a dispatch or copy. With the BO installed in GPUVM,
+**64/64** isolated CPU discards caused a USERPTR start and restore; another
+**64/64** did so with a live BO/notifier but *no* `MAP_MEMORY_TO_GPU` call.
+Every start was inside its CPU discard/refault BOOTTIME bracket. Two plain-anon
+controls with the same discards and two mapped-BO idle controls had no observed
+queue events. All events were pending at the action, computed outputs matched,
+and the guard minimum was **10,414.55 MiB**.
+
+Six HIP timings per round give p50 **2.39 ms** throughout; idle/plain-anon
+p95/p99 **2.39–2.42 / 2.40–2.53 ms** versus single-discard BO arms
+**5.44–5.62 / 6.10–6.67 ms**. Single discards produced no restore retries. With
+up to eight discard/refaults per round on the same mapping, two USERPTR arms
+gave **235/234** starts (all inside syscalls/refault brackets), **17/18** retry
+markers (all within their rounds' CPU action intervals), **726.75/763.29 ms**
+of queue union and p95/p99 **21.43/23.23 and 22.70/23.99 ms**. Both redirty
+plain-anon controls had no observed queue markers. This reproduces a retried
+process-wide USERPTR stall without kernel memory access, VRAM exhaustion,
+GPUVM PTE use, or a hot-path alloc/free. It does not assign an errno to a
+retry or show that spontaneous engine tails start with `madvise`. Receipts:
+`probe-userptr.hip`, `raw-userptr/`, `safety-raw-userptr/`.
+
+**Natural QKV; no expert arena or PLE.** The original real QKV/T4096 replay ran
+with raw own-PID SMI and no ROCprof in two repeats: total nesting union was
+**238.35 / 165.46 ms**, with **109 / 37** reschedules and peak interval
+**215.26 / 140.01 ms**. All three kernel arms and DS4/output/stride canaries
+passed. The strace and ROCprof auxiliary arms also saw USERPTR and SVM; the
+latter's entry bridge preceded SDK availability, so do not use that arm for
+an independently clock-verified per-dispatch join. The earlier `0f1e0584`
+126.575 ms leaf join remains valid. These new runs show the expert arena,
+preload profiler queue interception, and engine PP→TG transition are not
+necessary for the mechanism. They do not prove which runtime allocation was
+invalidated. Receipt `real-qkv/`.
+
+**Engine TRACE at c1792.** Same pinned-A ELF, real 32,745 fresh IDs, T4096,
+Q8_0 and 200K capacity, native W2. The smaller budget is 2,010 physical expert
+slots, **not** release c2560 (2,881). Guard minima **2,414.18 / 2,380.91 MiB**
+for no ROCprof and ROCprof, respectively. Raw+ioctl instrumentation is still
+present on both, so **1,129.80 / 1,113.77 PP** are single diagnostics, not a
+speed A/B. The profiled run has two passing direct SDK BOOTTIME brackets and a
+same-PID/node raw SMI join. For every dispatch ≥50 ms (all at the start of PP),
+raw nesting spans cover the following:
+
+| Dispatch | Path | Recorded ms | Overlapping SMI union ms |
+|---:|---|---:|---:|
+| 1051 | pinned dense MMQ | 76.727 | 70.369 |
+| 2234 | pinned dense MMQ | 190.058 | 179.187 |
+| 3162 | HC mix | 124.468 | 123.255 |
+| 4229 | pinned dense MMQ | 114.383 | 113.537 |
+| 4803 | GDN recurrence | 1,100.368 | 1,096.268 |
+
+No captured KFD allocate, map, unmap, free, SVM-attribute or queue ioctl was in
+any of those five spans. There are **44** `R` records in the last dispatch.
+The arena's setup really did install a **15,520,628,736 B SVM range** with
+`ACCESS_IN_PLACE`; stock host copies/runtime also installed many smaller SVM
+ranges and USERPTR BOs. Neither a static arena allocation nor queue creation
+is proof that one of those specific ranges triggered a timed callback. Overall
+nested union (**4.38/6.86 s**) includes load and teardown; do not charge it all
+to PP. During the 1.10 s tail, sampled busy drops from **99%** to mostly around
+**23–25%**, SCLK is below its preceding **2,302 MHz**, GTT grows by **6 MiB**
+and VRAM fluctuates. This is not a power-management-only stall. Receipt
+`engine-{base,trace}/`.
+
+**Clock order and migration.** In one repeat without ROCprof, a complete
+SCLK read inside a **26.98 ms** SVM marker interval still reads **2,283 MHz**
+(the pre-interval value); a later inside read is **214 MHz**. The clock drop
+followed the eviction marker in that episode, not necessarily every tail.
+Across two other long untraced QKV intervals (**76.68/37.37 ms**) the bracketing
+system `pgmigrate_success` grows by **13,161/18,056** and `compact_isolated`
+by **42,686/39,500**; several other pauses show zero migration delta. System
+counters corroborate compaction in some windows, but neither an owner nor
+invalidator stack. No process settings, THP or compaction knobs were changed.
+`leaf-pinmin/`.
+
+## Interventions and what they do not fix
+
+- **`HSA_USERPTR_FOR_PAGED_MEM=0`: rejected on this SDK.** The second private QKV
+  arm exits `out of memory` before parity or timing while idle VRAM is >10 GiB,
+  with dramatically different startup BO creation. The guard stops the
+  series on the failed command. This is consistent with the earlier full-model
+  load failure; do not deploy, retry unchanged, or report its bursts as zero.
+- **Raise only `GPU_PINNED_MIN_XFER_SIZE`: not isolated as a win.** Matched
+  ABBA/BAAB on QKV kept **15 USERPTR BOs** per arm. The stock timed-batch unions
+  were **0/0/76.68/65.36 ms** and the threshold arm **0/80.96/0/0 ms**. The
+  threshold arm still had an observed 29 USERPTR burst; not removal of the
+  backing, and not a qualified throughput switch. Keep all eight arms.
+- **Own one stable GTT allocation: possible, not a process-wide cure.** A
+  4 MiB DRM GTT BO with its own CPU map and HIP external-memory import failed
+  with `invalid argument` on this stack. Direct `hsa_amd_interop_map_buffer`
+  on the same dma-buf plus `hsa_amd_memory_async_copy` worked; CPU bytes and
+  device-copy parity passed. GTT arms drew **29.23/184.55 ms** in-window SMI
+  unions; matched pinned controls **2.45/51.12 ms**. Changing this one buffer
+  does not prevent USERPTR on other allocations in the same process. No
+  evidence that scaling this BO to the 14.45 GiB expert arena on this GTT
+  budget will fix those tails or respect the existing HIP stream contracts.
+  `gtt/`, `gtt-hsa/`.
+
+## Engine backing intervention (ABBA)
+
+Same wide-disabled pinned-A ELF, c1792/2,010 slots, T4096, native W2,
+32,745 fresh IDs, Q8_0 and 200K capacity. In all four arms the pageable
+copy threshold is 1 MiB and the same raw KFD/allocator tap is loaded; no
+ROCprof or forced tensors. `--mmap-experts` selects the GGUF source instead
+of the registered anonymous arena. It removes the 14.45 GiB SVM registration
+but also changes expert staging and RAM residency. It is not a one-variable
+intervention on the exact invalidating page.
+
+| Arm | SVM / USERPTR evictions | Retry | Whole-process union / max, ms | PP | TG |
+|---|---:|---:|---:|---:|---:|
+| Arena 1 | 9 / 26 | 282 | 5,474.35 / 1,798.20 | 1,173.11 | 73.91 |
+| GGUF 1 | 0 / 9 | 63 | 504.48 / 470.40 | 942.91 | 35.59 |
+| GGUF 2 | 0 / 1 | 0 | 4.45 / 4.45 | 1,150.02 | 36.00 |
+| Arena 2 | 13 / 299 | 190 | 16,003.60 / 7,073.63 | 1,131.87 | 73.86 |
+
+All four emitted the same 64 forced IDs (1/64 differed from the current
+argmax); this is not a free greedy comparison. Guard minima **2,253.76 / 2,240.20 /
+2,295.16 / 2,309.77 MiB**, with all four commands completing. The unions include
+load and teardown, not just prompt execution. No observed SVM tag in either
+GGUF run, but both retain USERPTR, including a 470 ms interval. With the
+registered arena, **76,776** prompt experts go by DMA; with the GGUF source,
+**0** of **74,192** streamed experts do. That replacement does not improve
+wall PP across repetitions and cuts TG in half. Do not ship it. The next
+backing test should preserve the resident data and DMA path while replacing
+its mapping, instead of selecting the file tier. Receipts:
+`engine-{arena1,file1,file2,arena2}/`, `safety-engine-*`.
+
+## Resident CPU arena + stable GTT prefill ring (ABBA)
+
+Same private ELF and c1792 recipe as the previous backing screen, but the
+candidate keeps the anonymous arena and its byte layout for CPU experts. It
+omits the persistent arena `hipHostRegister` and uses the existing prefill
+staging ring protocol, replacing the host slots with owned HOST-location VMM
+GTT BOs. No runtime-wide policy or SDMA switch changes between arms. The ring
+reuses a slot only after its existing DMA fence. This is not a replacement
+for every process USERPTR allocation: startup, non-stager copies, adaptive
+and mapped runtime buffers are untouched.
+
+| Arm | SVM / USERPTR evictions | Retry | Whole-process union / max, ms | PP | TG |
+|---|---:|---:|---:|---:|---:|
+| Registered arena 1 | 7 / 8 | 79 | 4,940.78 / 3,126.14 | 1,172.53 | 74.42 |
+| CPU arena + GTT 1 | 0 / 22 | 47 | 837.01 / 502.89 | 1,070.95 | 66.23 |
+| CPU arena + GTT 2 | 0 / 36 | 184 | 2,273.48 / 423.12 | 1,084.72 | 66.29 |
+| Registered arena 2 | 5 / 4 | 36 | 3,267.39 / 2,454.23 | 1,200.53 | 74.89 |
+
+All 64 forced IDs and W2 **29/33** match (1/64 differs from argmax); guard minima **2,394.32 / 2,377.54 /
+2,466.73 / 2,304.34 MiB**, with all commands completing. The whole-process
+union and longest marker interval were smaller in both candidates. The
+number of USERPTR starts is larger in both and validation retry counts vary
+in both directions. PP is **8.7–9.6% lower** and TG **11.0–11.5% lower** in the
+paired comparisons. The candidate must memcpy each miss from anonymous
+backing to the GTT slots before HIP submission; the engine's direct-arena DMA
+counter drops to zero (the staged path still copies to the card). This is a
+backing-effect discriminator, not a way to preserve throughput or eliminate
+USERPTR. Keep it private. Receipts `engine-stable-{0,1}-{1,2}/`,
+`safety-engine-stable-*`, `kv-aperture/strata-stable-v1`.
+
+**Clock-verified trace pair, supplementary to the ABBA.** Use raw 9/a with
+verified worker SDK BOOTTIME brackets and retain the other SMI events in the
+original log, not in the queue parser. The eight embedding/NextN triplets
+(`4096/2624/1472`, tail `4073/2624/1449`) delimit the PP bracket from first trunk
+embed to first T1 embed. Registered→stable was **759.82→129.72 ms** union
+and **71→15** retries in that bracket, but **1→5** disjoint pause intervals.
+Each arm still had one ≥50 ms dispatch: GDN **761.776 ms** (overlap **759.818**)
+vs grouped IQ3_S **76.876 ms** (overlap **75.736**).
+
+| Exact symbol and grid | Registered p50/p95/p99, ms | Stable p50/p95/p99, ms |
+|---|---:|---:|
+| GDN out norm, 524288×1×1 (240 each) | 0.537/0.563/0.608 | 0.537/0.575/0.602 |
+| IQ3_S MMQ, 256×72×16 (165 each) | 0.596/0.777/0.873 | 0.874/1.336/1.706 |
+| Q8 pre75, 8448×2×32 (10,230 each) | 0.367/0.370/0.399 | 0.367/0.370/0.388 |
+
+Pooled PP p50/p95/p99 **0.075/1.009/5.183→0.068/0.933/1.842 ms** are
+not apples-to-apples: runtime copy and kernel counts differ (73,899 vs
+147,939 total PP dispatches). In the trace pair PP/TG fell **1,159.07/56.00→
+1,057.05/54.37 tok/s**; a shorter suspension envelope did not make execution
+faster. Neither the traced pair nor the unprofiled ABBA eliminates USERPTR.
+Receipts `engine-stable-{0,1}-trace/`, `dispatch-compare.py`.
+
+## Footprint probe, separate from the KFD fix
+
+The guarded gfx1031/ROCm 10.2 VRAM VMM leaf reports the API supported with
+4 KiB minimum granularity. Reserving 256 MiB of VA consumed none of the
+reported HIP free budget; four 32 MiB physical allocations were mapped in
+order. `hipMemSetAccess` spanning two adjacent complete mappings worked.
+The device read every old and new word after each append without mismatches.
+This proves stable addressing across append, not state compatibility, forced
+parity, 200K capacity under pressure, or the absence of pauses at engine scale.
+Receipts `safety-vmm/`, `vmm-alloc.log`, `vmm-raw.log`.
+
+Cross-mapping HIP copies in both directions and async memset also succeeded
+in a separate 128 MiB transfer leaf; every downloaded word matched the
+cross-mapping device image. HOST-location VMM provided an 8 MiB CPU/GPU
+mapping backed by a KFD GTT BO (`flags=0x94000002`, not USERPTR). Ordinary HIP
+H2D and a GPU write read back by the CPU passed all bytes. HIP pointer query
+classified its VMM address as device memory, so do not equate that result with
+`hipHostMalloc` attributes or a proof of SDMA selection. No queue marker pair
+was observed in this one short host-VMM test. Receipts `safety-vmm_transfer/`,
+`safety-vmm_host/`, `vmm_{transfer,host}-alloc.log`.
+
+**Private c2560 demand backing, first real parity.** Start resident Q8_0 planes
+at 16,384 cells, retain original coordinates up to `--max-context 200000` and
+commit before submission, without borrowing from or adjusting expert cache
+slots. The 32K forced replay kept the **2,881** physical slots and **1,377-slot**
+prompt loan. It grew from **230,686,720 B** to **507,510,784 B** at 40,960 cells
+versus **2,445,279,232 B** of rounded VMM capacity, saving **1,848 MiB** against
+that full-aperture backing. Targets, routes, sampled residuals and a 64-ID forced tape
+(0/64 differ from argmax) match the full-backing `q5full-01-q5full-trace-a` receipt byte-for-byte; native W2
+**29/33**. Guard minimum **2,940.23 MiB**, **1,172.21 PP / 80.01 TG** for this one
+forced trial, not an untraced speed comparison. Growing into free VRAM is not
+pre-reservation of physical headroom; growth near 200K still needs almost the
+old budget. `engine-demand-32k2/`, `safety-engine-demand-32k2/`,
+`kv-aperture/strata-demand-v1` (SHA-256 `fad46507a5140a3a662f3d80d2f39698b06edea3078a4457402a0751baf187d8`).
+
+At **65,515** fresh tokens the same ELF grew to **73,728 cells / 922,746,880 B**
+(880 MiB, saving 1,452 MiB against rounded full backing). Again residuals,
+routes, and teacher-forced target logits match byte-for-byte, this time against
+`q8-hc-release-retry03-64k-count-0`; W2 **30/32** and the 64-ID tape (1/64 differs from argmax). Guard minimum
+**2,547.87 MiB**, **1,184.41 PP / 85.07 TG** with forced data and raw taps.
+These are 32K/64K capacity and parity witnesses at matched placement, not a
+near-200K physical budget guarantee or production timing. Receipt
+`safety-engine-demand-64k1/`.
+
+
+**Native state.** The first demand witness (`demand-state-1/`) reached `DONE`
+then lost the next buffered `GEN` + `STOP` to the previous request's scope.
+That failure was retained. Release STOP ownership before writing `DONE`:
+`3908e14a` fixes this independently of VMM. With that fix, `demand-state-2/`
+matched the full-backing c2560 32K live digest before and after the first W2
+window, and a fresh RESTORE and read of one token gave the same 64 greedy IDs,
+**29/33** and a matching post-window digest. Minimum free **2,679.34 MiB**.
+The separately built main fix without any VMM experiment also passed the full
+frozen STOP/rewind and SAVE/RESTORE witness (c1792, min **2,184.36 MiB**; same
+64 greedy IDs, no comparison of post-window digests across placements).
+
+## Wide Q5_K: untraced diagnostic, smaller cache
+
+Same pinned-A ELF, c1792/T4096, 32,745 fresh IDs, Q8_0/200K, native W2.
+ABBA then BAAB, no profiler, KFD preloads or forced tensor dumps; keep all
+arms. RX 6700 XT, KFD guard minima **2,175.92–2,372.04 MiB**. Separate research
+and desktop activity were not frozen. Do not equate this with production placement.
+
+| Matched pair | Wide off PP / TG | Wide on PP / TG | PP change |
+|---:|---:|---:|---:|
+| 1 | 1,175.36 / 72.42 | 1,174.47 / 67.32 | −0.08% |
+| 2 | 1,084.53 / 68.20 | 1,168.89 / 51.83 | +7.78% |
+| 3 | 1,107.11 / 67.93 | 1,144.30 / 58.38 | +3.36% |
+| 4 | 1,138.74 / 69.88 | 1,224.41 / 71.91 | +7.52% |
+
+PP median **1,122.93→1,171.68** (+4.34%); three of four pairs improve PP,
+three of four lose TG. All 64 forced IDs and native W2 **29/33** match
+(1/64 differs from argmax). Useful reason
+to retry at c2560 with the headroom prototype, not a production speed gate.
+`safety-engine-wide-{0,1}-{1,2,3,4}/`.
+
+## Queue priming: separate placement probe, not a KFD fix
+
+Carnelian [`651ce016`](https://github.com/Niko1221/Strata/commit/651ce016bb7c4b7b244c203a98d3c6084f7ee532)
+extends [`prime_hw_queues`](https://github.com/Niko1221/Strata/blob/5c573dd23524418730286f9490fb769655b53b2b/engine/src/program/generate.cpp#L3542-L3610)
+to discrete RDNA3. Eager nonblocking streams and tiny synchronized memsets
+change first use; observed AQL queue count does not reveal hardware-pipe
+assignment. Test the donor's `nn` order separately on gfx1031, with no
+RedStrata engine or change to the USERPTR policy. In ABBA then BAAB, the
+median-of-run p50 for serial/parallel compute+compute is **9.337/4.742 ms** off
+vs **9.338/4.745 ms** primed; compute+DMA **5.287/4.659** vs
+**5.289/4.660 ms**. All eight arms opened five AQL and two SDMA queues. USERPTR
+unions in the measured interval are **15.384/0/11.503/4.490 ms** off versus
+**7.983/10.270/0/19.715 ms** primed, two retries per arm. PASS, minimum free
+**10,498.34 MiB**. No measurable benefit in this workload and no conclusion
+about per-pipe placement. Do not port this as a KFD remedy.
+`probe-prime.hip`, `raw-prime-summary.txt`, `safety-raw-prime/`.
+
+## Replace host owners without changing the registered expert arena
+
+On the private c2560 demand ELF, move the native embedding, two PLE planes,
+16 prefill expert staging slots and one cache-fill scratch buffer from
+`hipHostMalloc` to nonpaged HOST VMM GTT. Keep the **14.45 GiB expert arena**
+registered. This controls for placement and keeps direct transfer, unlike
+`--mmap-experts` or the extra CPU copy in the stable-ring probe. The unprofiled
+ABBA includes KFD and allocation taps:
+
+| Arm | Peak live USERPTR MiB / BOs | SVM / USERPTR events | Retry | Whole-process union / max, ms | PP / TG |
+|---|---:|---:|---:|---:|---:|
+| Off 1 | 523.74 / 134 | 22 / 11 | 177 | 5,287 / 2,444 | 1,111.79 / 84.04 |
+| GTT 1 | 98.68 / 114 | 115 / 193 | 646 | 9,283 / 2,034 | 1,117.42 / 81.28 |
+| GTT 2 | 98.68 / 114 | 27 / 55 | 236 | 6,566 / 2,783 | 1,189.05 / 82.28 |
+| Off 2 | 523.74 / 134 | 74 / 31 | 143 | 7,165 / 1,371 | 1,083.19 / 78.13 |
+
+The allocation tap verifies **425.06 MiB / 20 BOs** move; 23 4 MiB USERPTR
+allocations are still observed, not part of those owners. All four passed
+(minimum **2,735.09 MiB**), same 64 greedy IDs and native W2 **29/33**.
+Whole-process queue union includes startup and teardown.
+
+Clock-joined ROCprof pair, first T4096 embedding to the first T1 embedding:
+PP **29.055→29.204 s**, markers **10→9** disjoint intervals, union
+**1,387.26→1,293.13 ms**, max **317.63→570.53 ms**. SVM/USERPTR/retry
+**6/10/30→5/16/23**. Aggregate dispatch p50/p95/p99
+**0.077/1.013/5.193→0.079/1.028/5.242 ms**; ≥50 ms dispatches **5→3**,
+maximum **318.78→581.10 ms**. For unchanged GDN out-norm (240 each),
+p50/p95/p99 **0.534/0.553/0.599→0.541/0.606/0.661 ms**. Raw non-queue
+records in these two traces are prefetch migrations and CPU-UNMAP-tagged SVM
+GPU unmaps, **none inside either PP window**. This does not exclude CPU
+MM invalidations: the `b` event is emitted only in the GPU-unmap path, not
+on every notifier or queue quiesce. It cannot identify the natural issuer.
+Replacing this large fraction of USERPTR bytes is **not** a tail fix and
+is not qualified for main. `engine-hostowned-*/`, `hostowned-dispatch.txt`.
+
+## Whole packed GTT arena, without a second CPU copy
+
+A separate single-BO private ELF leaves the direct HIP transfer path and
+existing staging ring intact. Allocation tap confirms the same
+**15,520,628,736 B** live span goes from SVM `ACCESS_IN_PLACE` to a nonpaged
+GTT BO (`0x94000002`), not to a hidden retained SVM registration. Both arms
+pass the same guard at c2560. Despite the `smoke` label, the IDs file was a
+comma-separated tape: **both actually processed all 32,745 IDs**, with
+**69,888 H2D experts** and **11,226 resident** in both. PP **1,105.06→1,105.06**,
+TG **83.73→77.63**, 64 greedy IDs and W2 **29/33** exact. Whole-process
+marker union/max **9.644/3.861→2.558/1.082 s**, while SVM/USERPTR/retry rise
+**14/10/58→69/42/475**. Less union in one pair is not suppression;
+independent repeats and the dispatch-window comparison are needed. Minimum
+sampled free VRAM **2,964.23/2,987.80 MiB**. This probe reserves nearly all
+current GTT; do not lower the separate GTT admission floor or the GPU guard
+to repeat it. `engine-gttarena-{0,1}-smoke/`, `gtt-arena/`.
+
+## Five-candidate stack on the c2560 demand prototype
+
+Same gfx1031 q4_lite ELF (`a4d00d23706724f5cae5cc93d0f3f547f5ed6f76da0100a55dd3331406bced8d`),
+Q8_0/200K resident aperture, T4096, 2,881 resident slots/1,377 lent, native W2,
+installed HC norm fixed. Candidates: full-piece wide Q5_K DS4, exact HC
+up→mix, Q8 paired selected attention, dense Q6_K dual, IQ3_S packed signs
+only (not IQ3_XXS). All five separately switchable. This is not a change to
+production backing or runtime defaults.
+
+| Natural greedy 32K ABBA | PP | TG |
+|---|---:|---:|
+| Off 1 | 1,192.26 | 80.14 |
+| All 1 | 1,272.22 | 81.90 |
+| All 2 | 1,261.24 | 61.90 |
+| Off 2 | 1,087.89 | 44.15 |
+
+No profiler or allocation/KFD taps in these arms; no forced logits/route
+inspection. The first pair gained 6.71% PP; the second gained 15.94% against
+a slow control, not a stable estimate of effect size. All 64 greedy IDs and
+W2 **29/33** match. Separate forced pair: routes, sampled residuals and target
+logits byte-identical between off/all.
+
+One untraced natural run apiece: wide Q5_K **1,174.41** PP, HC up→mix
+**1,125.76**, Q8 pair **1,240.52**, dense Q6_K **1,112.51**, IQ3_S signs
+**1,216.43**; later off runs **1,201.70/1,202.34**. All match the same greedy
+stream and W2. These single runs cannot rank individual contributions or
+show all five are needed. At 1,267 PP, the 32,745-ID request still needs
+about **4.0 s / 9.5 s** less wall time for **1,500 / 2,000 PP**. A difference
+in traced dispatch sums is not a demonstrated wall-clock saving. Receipts:
+`engine-stack-*`, `safety-engine-stack-*`, `candidate-stack/build-receipt.txt`.
+
+### 32K reverse order and measured engagement
+
+The reverse BAAB run is **937.96 / 1,083.86 / 1,158.42 / 1,246.68 PP**
+(all/off/off/all), and **81.44 / 80.23 / 70.29 / 66.58 TG**. All IDs and W2
+match. Include the slow candidate: the combined four-pair PP medians are
+**1,123.16→1,253.96** (+11.65%), but only three of four adjacent pairs win;
+the loss is **−13.46%**, another pair gained **+15.94%** against a slow control.
+Not a stable release estimate.
+
+One separate clock-joined pair confirms 630 Q5, 70 Q6, 640 HC fusion,
+2,976 IQ3_S permute calls and the Q8 chunk variant. The first-embedding to
+first-T1 span reduces **30.116→27.726 s** even as in-window queue marker
+union grows **1,013.47→1,958.63 ms** (11→9 intervals, 55→87 retry markers).
+Aggregate dispatch p50/p95/p99 **0.085/1.104/5.366→0.075/1.002/4.504 ms**
+and max **837.93→546.00 ms**, with **1→6** ≥50 ms dispatches. Dispatch mix
+changes and raw sums contain suspension time; this establishes engagement,
+not per-candidate contribution or KFD mitigation. `stack-dispatch.txt`.
+
+### Held-out 64K and persistent state
+
+Independent natural-greedy 65,515-ID tape, same untraced ELF and placement:
+
+| Arm | PP | TG |
+|---|---:|---:|
+| Off 1 | 1,182.91 | 81.63 |
+| All 1 | 1,258.92 | 87.94 |
+| All 2 | 1,240.98 | 86.53 |
+| Off 2 | 1,167.84 | 83.68 |
+
+PP median **1,175.38→1,249.95** (+6.34%), minimum free **2,354.12 MiB**,
+all 64 natural IDs and W2 **30/32** exact. Separate forced pair at 64K
+matches full captured routes, sampled residuals and target-logit bytes
+(`b66bbb13`, `f3e50dd3`, `721ea3b6` SHA-256 prefixes). Its 64 forced IDs
+are not all greedy. The private state build also contains `3908e14a`:
+at a 65,516-ID serve turn, on/off have identical committed KV, GDN and
+NextN SAVE digests before request continuation (`52eac15d`) and after
+(`245d4b4c`). Both reuse 65,515 + 1 fresh after STOP and after cold restore,
+produce the same 64 IDs with W2 30/32, and pass the guard (≥**2,444.93 MiB**).
+This verifies private CLI serve state, not HTTP, physical 200K capacity or
+an E2E timing claim from the state harness. `stack-state64-{0,1}/`.
+
+## L0 scheduling span with exact T4096 pieces
+
+Private CLI build: first perform L0 of adjacent pieces A and B in order,
+then complete A and B in order. Separate controls for stock, pair/no-bank
+reuse and pair/bank reuse. Same R384 loan with **233 bank + 151 rolling**
+slots in both pair arms; no changed tensor arithmetic or NextN subbatch.
+The successful real 32K triple has three pairs and all eight original
+NextN seams sealed. Canonical routes (normalized to chunk-major order),
+sampled final residual and forced target-logit bytes match all three; 64
+forced IDs/W2 **29/33** match. Actual bank reuse skips **681 H2D uploads**
+(**659 routed**). The forced/tapped stock, pair-off, pair-on arms yield
+**1,179.76 / 1,152.01 / 1,111.22 PP**, **71.74 / 75.32 / 48.45 TG**. They
+are not a repeated untraced speed test and do not support promotion. The
+first pair control refused the recipe without explicit group-copy and CPU
+share 0; that guard failure is retained, not counted as a timing arm.
+`piece-l0/`, `engine-piece-*-forced-r2/`.
+
+## Critical-path envelope, not a sum of leaf wins
+
+Scope: first embedding through final native seal, earlier pinned c2560
+32K traces. Whole window / kernel union is **27.539/26.718 s** (production)
+and **27.280/26.339 s** (HC norm release). For the c1792 original/stable
+backing traces, expert H2D service is **4.655/4.649 s**, of which only
+**0.197/0.195 s** is outside kernels. Host launch intervals cover **0.676 s**
+in one trace, with only **0.089 s** outside kernels. Removing all visible
+kernel gaps in the 27.280 s trace would recover <**0.95 s**; neither missing
+host dispatch nor raw transport busy time alone closes the 1,500 PP gap.
+Overlap is not proof of no contention. A 36.824 GB all-layer reuse estimate
+would remove **1.47 s of link service** at 25 GB/s, not 1.47 s of wall time.
+The offline ideal cross-piece J64 merge saves **8.4%** of padded rows on
+three pairs (~0.45 s if proportional to the pre-stack **5.38 s** expert
+kernel time). The pre-stack c2560 dense Q5_K/Q6_K footprint is **8.36 s** of
+kernel time. Even at 1,300 PP, reaching 1,500 would need >18% of the combined
+expert+dense budget if the entire visible gap could be removed; a route,
+layout or dot-loop change needs to show a gain on the actual critical path.
+
+## Live invalidator: background compaction in the real 32K prefill
+
+On the exact running kernel, a temporary observer filtered by the worker's
+`mm`, not by the CPU task triggering the callback. The guarded private c2560
+CLI serve (2,881 resident slots, 1,377 lent, 200K virtual Q8_0 aperture)
+processed the normal natural-greedy 32K tape. Use **request through DONE**
+on BOOTTIME, not startup/teardown. This run completed at **1,194.7 PP /
+81.4 TG**, native W2 **29/33**. Receipt `notifier-bpf/obs-natural.Cx8VBBaU/`.
+
+- All **6,396** delivered in-request SVM and **458** USERPTR callbacks were
+  blockable `MMU_NOTIFY_CLEAR` from actor 121, `kcompactd0`. The stack contains
+  `try_to_migrate_one → try_to_migrate → migrate_folio_unmap → migrate_pages →
+  compact_zone → kcompactd`. Anonymous rmap SVM subranges are contained in the
+  live **14.45 GiB expert arena** registration. File rmap notifications match
+  exact live USERPTR ranges: **398** to the 333.44 MiB native token embedding,
+  **21** to a 32 MiB PLE BO, **29** to 4 MiB BOs, **6** to 1,703,936-byte BOs
+  and **4** to a 585,728-byte BO. These are counts of delivered callbacks,
+  not distinct BOs or pages. The observer lost **266** ring records in the
+  full armed scope; no unreconciled records or stack failures. This is
+  positive attribution, not an exhaustive account or proof of negatives.
+- First recorded SVM invalidation at **854364205940547 ns**, KFD eviction at
+  **854364205958877 ns** (**18.330 µs** later), then USERPTR eviction within
+  the same **343.165 ms** union. A separate SVM interval adds **33.456 ms**.
+  The first has **four** SVM validation returns `-EAGAIN` followed by matching
+  restore retry records. The observed USERPTR retry has both phase `rc=0`;
+  the inlined generation check is not directly traced and loss prevents a
+  complete intervening-callback test. The last SVM attempt validates **32**
+  times successfully before resume (the two workers overlap), and the
+  recorded resumes return zero. Neither a hardware resume failure nor lack
+  of GPU-local memory explains this episode.
+- At **−19.8 / +5.2 / +30.3 ms** from the first eviction, SCLK is
+  **2,264 / 2,040 / 131 MHz**, GPU busy **99 / 65 / 5%**. VRAM remains
+  **9,317.75 MiB** to sampling precision; GTT dips **7.59 MiB** and returns.
+  Over the first ~80 ms the system migrates **14,559** pages successfully
+  and reports **2,579** unsuccessful migrations (global counters, not a
+  count attributed to the worker). At **+380.2 ms** busy is **97%** and SCLK
+  **2,257 MHz**. The first sampled low clock follows invalidation/quiescence;
+  this cannot exclude an unsampled earlier transient. THP alloc/collapse
+  counters do not move in those intervals, and the request that woke
+  `kcompactd0` is unknown.
+
+This explains the captured prefill pauses without an engine free, re-register,
+cache swap or PP→TG transition. It does not back-attribute the original isolated
+QKV or every historical stall to compaction. The separate controlled 4 MiB
+USERPTR smoke (`obs-smoke.Rsie2CgV`) establishes a different sufficient trigger,
+CPU `madvise`: 1,795 delivered records with zero observed loss, **256** blockable
+CLEAR callbacks, and all **23** retry groups with phase results zero and a new
+invalidation after update returns and before validation returns. The first
+smoke's nested sudo failed before attach; its receipt is kept. The repeated
+full-engine run `obs-natural-gtt-control.nrlpoQ7l` hit the observer's **32 MiB**
+output cap. The engine finished, but the observer and guard returned failure;
+keep the receipt without treating it as a valid comparator or a loss audit.
+
+## Bounded next decisions
+
+- Separate backing ownership from system policy. The natural initiator is
+  host compaction, but the process-wide suspension is contingent on live
+  GPU-visible migratable CPU PTEs. Compare same executable with both arena
+  and large host owners moved to stable GTT, preserving DMA and placement;
+  time it without BPF first. Verify residual runtime-owned mappings rather
+  than assuming zero USERPTR. The observer is temporary, bounded, and not a
+  prerequisite for a production worker. No global memory policy is changed.
+- Carnelian [`STRATA_PF_PIECE`](https://github.com/Niko1221/Strata/blob/5c573dd23524418730286f9490fb769655b53b2b/docs/RX7900XTX.md#L323-L358)
+  preserves an 8K arithmetic partition inside larger scheduling spans and
+  reuses staged experts. It is not a smaller scratch allocation. Phoenix
+  needs 4K arithmetic pieces, causal same-layer state, and separate native
+  NextN appends/seals at each original 4K boundary (including original
+  2,624 + 1,472 inner split). Once the trunk of piece 1 is ahead, do not
+  publish piece 0 as reusable without its own matching checkpoint. A bounded
+  prototype can share just an early-layer band across two full pieces without
+  retaining weights first. One extra FP32 residual is **128 MiB**; the compact
+  private MoE carve frees **176.93 MiB inside the loan**, not physical VRAM.
+  Offline routing replay reconstructs all **69,888 H2D experts** and **11,226
+  resident** on the exact c2560 32K fixture. Across three pairs of full pieces,
+  L0 reuse saves at most **0.815 GB** of routed misses (650 transfers), versus
+  **36.824 GB** (24,321) if all 40 layers reuse. L0 alone is an ordering and
+  parity probe: reserve up to 233 of the existing R384 slots for its fixed
+  bank and leave 151 for rolling uploads. Share that partition in the
+  bank-off control. PLE starts at L1, so a first L0-only test preserves PLE
+  order. The older T512 private span explicitly rejects T4096 and its bank
+  is in the `!stream_all` branch, so it is not a drop-in path for Phoenix.
+- Physical headroom is a separate constraint. The ~1.93 GiB prefill arena is
+  already an expert-cache loan at c2560. Shrinking it alone does not return
+  VRAM. A disjoint dense-MMQ slab in that loan could avoid **36.03 MiB** of
+  separately allocated scratch, not the current ~550 MiB gap. The Q8_0 demand
+  probe above measures a reduced 32K backing at c2560; at the 197K canary
+  rounded demand can reach the full aperture. The private prototype has no
+  physical reservation/trim, can leave partially mapped VMM runs after a growth
+  failure, and RESTORE can continue after that error. Tested NextN growth uses
+  slack, not a verified failure-atomic decode contract. Do not promote it or
+  qualify it against different capacity/placement.
