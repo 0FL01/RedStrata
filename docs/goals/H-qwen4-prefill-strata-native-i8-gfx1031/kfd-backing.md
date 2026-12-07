@@ -520,6 +520,18 @@ kernel time. Even at 1,300 PP, reaching 1,500 would need >18% of the combined
 expert+dense budget if the entire visible gap could be removed; a route,
 layout or dot-loop change needs to show a gain on the actual critical path.
 
+In the later c2560 stack-off/on 32K trace, both arms record **69,888**
+stream-3 H2D copies. Their union takes **17.41% / 17.52%** of first T4096
+embedding to first T1. Excluding recorded KFD intervals and 10 ms after
+resume, stratify one full wide QKV symbol and grid by whether copy overlaps
+zero or at least 20% of a fixed, same-shape median-length window starting
+at dispatch. Its medians are **8.875/8.901 ms** (112/29 calls, stack-on).
+For the busiest sampled pinned Q6_K product grid in stack-off they are
+**1.708/1.728 ms** (554/150 calls); smaller routed shapes move in both
+directions. Natural scheduling confounds these strata; do not turn this
+into a simulated savings or a proof that SDMA contention is absent.
+`dma-natural.py`, `dma-natural.txt`.
+
 ## Live invalidator: background compaction in the real 32K prefill
 
 On the exact running kernel, a temporary observer filtered by the worker's
@@ -959,6 +971,38 @@ resident expert visits; 2,010 decode slots. The HIP health probe passed,
 no guard stop, and minimum **2,189.14 MiB** free. This verifies using
 near-full physical KV with native W2 at c1792, not production placement
 or a performance comparison. `nextn-footprint/c1792-resident-198k-1/`.
+
+A separate same-ELF diagnostic (`873fa8ca`) adds two independent draft-only
+moves: the four full-size Q8_0 NextN K/V planes (**217,600,000 B**), not the
+state metadata, and the original requantized Q5_K draft head (**92,663,296 B**),
+not the **515.31 MiB** target head. Both use stable HOST VMM. Along with the
+432 MiB direct expert planes, nominal payload moved off VRAM is **727.89 MiB**.
+The 32K c1792 controls use identical 200K physical allocation and 2,010
+trunk slots, with adaptation frozen. They all emit the same 64 greedy IDs and
+W2 **29/33**.
+
+| Order | Draft placement change | PP / TG, tok/s | 33 proposal times, total ms | Min. free VRAM, MiB |
+| --- | --- | ---: | ---: | ---: |
+| A | None | 1192.06 / 74.49 | 38.712 | 2190.46 |
+| B | K/V only | 1193.50 / 74.91 | 42.519 | 2397.70 |
+| C | Head only | 1084.54 / 64.87 | 153.476 | 2234.61 |
+| D | Direct experts, K/V and head | 1187.80 / 64.06 | 172.660 | 2918.83 |
+
+Moving the draft head adds **3.48 ms/proposal** in this screen; moving only
+K/V adds **0.12 ms/proposal**. These samples are not a timed ABBA. The triple
+move recovers **728.37 MiB** at the sampled minimum, but c2560 would have
+only a few MiB of nominal startup headroom against the earlier 11,270.95 MiB
+prelaunch reference at the observed 10,547–10,548 MiB idle. Do not treat
+this as sustained headroom, unchanged draft placement, or a candidate for
+rollout. The test fetches the same GGUF data and does not change KV format.
+Receipts `nextn-kv-host/c1792-{control,kv,head,all}-32k-1/`.
+
+The resident and triple arms also pass the same-ELF 64K STOP/rewind and
+SAVE/RESTORE witness. All seven canonical state images match, including
+`52eac15d` at the window boundary and `bdc00a50` after the continuation and
+post-RESTORE window. Both replay paths reuse **65,515** + one fresh, emit
+identical 64 greedy IDs and accept **30/33** drafts. Guard minima **2137.74 /
+2868.13 MiB** and HIP health passes. `nextn-kv-host/c1792-state64-{0,1}/`.
 
 ## Bounded next decisions
 
