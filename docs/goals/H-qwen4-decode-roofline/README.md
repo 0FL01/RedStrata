@@ -206,6 +206,62 @@ bias checks and 21 frontend tests pass; live rerun and placement-matched
 sampled parity are still required.
 Receipt: `phoenix-mtp3-receipts/lab-http-live-32-c1536-01/`.
 
+### Physical 200K: same-frontier width screen and paid AgentOps rounds
+
+**Worker, frozen placement:** RX 6700 XT / ROCm 10.2, graft, c1792
+(2,010 slots), physical 200K Q8_0 all-DEVICE, T4096. One worker stopped
+after the prompt, saved its 32,745-cell frontier and warmed each width.
+Every measured arm restored it, reused those cells, read the final prompt
+ID and emitted the same 256 greedy IDs. All nine canonical end-state
+hashes match (trunk and native NextN). No state or per-round logit dump
+was enabled during the timed decode. W3 and W4 genuinely ran (129 W3
+windows per W3 arm; 117 W4 and one W3 per W4 arm).
+
+| Fixed cap | Measured arms | IDs/round | Mean round ms, range | TG, range | Pipe p90 gap ms, range |
+|---|---:|---:|---:|---:|---:|
+| W1 | 1 | 1.000 | 17.55 | 56.99 | 19.61 |
+| W2 | 4 | 1.684 | 20.71–21.42 | 78.61–81.33 | 22.98–23.88 |
+| W3 | 2 | 1.954 | 26.66–26.82 | 72.87–73.31 | 28.21–29.07 |
+| W4 | 2 | 2.133 | 32.76–32.92 | 64.80–65.12 | 34.90–35.23 |
+
+W1 ran last (one arm). Interleaved W2/W4 and W2/W3 comparisons agree in
+sign. W4 needs **17.78 ms/round** at its measured yield for 120 TG.
+This qualifies frozen-state width parity on this fixture, not live
+placement, non-greedy fallback, or a wider default.
+Receipt: `phoenix-mtp3-receipts/warm-32-physical-01/`.
+
+**HTTP phase diagnostic, separate workers:** same model, hardware, c1792,
+physical capacity, frozen placement and T4096. Three untruncated real
+AgentOps repo turns used **54,601 / 81,055 / 136,886** prompt tokens
+(directory name `32` does not describe the HTTP lengths). Both caps
+reused **54,600 / 81,054** on the later turns. Both emitted 102/161/233
+IDs by reported count, with equal reasoning, content, parsed tool calls
+and finish reason. The HTTP comparison does not expose raw emitted IDs.
+The deferred BOOTTIME diagnostic reconciles all reported output counts
+and instrumented phase sums; neither arm had new guard warnings.
+
+| Cap | Paid rounds | IDs/round | TG, all three | Mean verify ms/round, per-turn range | Proposal ms/round | Seal ms/round | SSE p90 gap ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| W2 | 274 | 1.810 | 65.36 | 25.95–26.12 | 1.16–1.24 | 0.45–0.46 | 30.75–31.74 |
+| W4 | 197 | 2.518 | 55.73 | 40.98–41.41 | 3.20–3.47 | 0.60–0.64 | 48.31–51.16 |
+
+W2 accepts **222/270** first drafts. Among the 191 actual W4 windows,
+**149/191, 97/191, 52/191** survive depths 1, 2 and 3 unconditionally
+(conditional **78.0%, 65.1%, 53.6%**); all four W4 accepted-prefix
+lengths occur. W4 saves 77 rounds but raises wall time by **17.3%**.
+At this yield, 120 TG needs **20.98 ms total** or about **17 ms verify**
+with the measured proposal and seal. Verify in this frozen case spends
+**23.0–24.0 ms** draining CPU expert work versus **12.4–12.7 ms** at W2;
+GPU-reach wait also grows (W2 **10.8–11.7**, W4 **14.3–15.9 ms**). The
+host and GPU categories are not independent removable costs. Frozen
+W4 hit rate is only **47.9–51.6%**. First measure the same HTTP chain
+with matched committed-cell adaptation and its actual residency/swaps;
+only then size the GPU kernel and cache-policy opportunities. Faster
+NextN alone cannot close the gap. This diagnostic is not a timed live
+ABBA and does not qualify W4. Production c2560 all-DEVICE native W2 was
+restored and passed `/health` after the series.
+Receipt: `phoenix-mtp3-receipts/phase-http-32-physical-01/`.
+
 ### Decode leaf evidence: NextN plan and IQ3 resident reuse
 
 - **On-stream NextN K8 plan (`43577c22`, private):** removes an ID D2H,
