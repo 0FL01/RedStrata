@@ -363,6 +363,72 @@ Receipts: `q4-c3200-agentops/selector-abba-q4-01/`, including
 production-profile tests and independent arithmetic review. It does
 not imply a W3/W4 rollout or sustained 120 TG.
 
+### Original-weight QSA comparison and exact graft IDs
+
+A separate diagnostic same-ELF pair (`d151794a…9ec`) kept the graft,
+W2 and the 8-cell/64-swap policy. Stock and DPP+ballot matched all
+**731 raw target IDs** (129/90/512), parsed SSE and expert hit counts.
+This instrumented pair is not paid timing. Both guards passed, with
+**1,761.36 MiB** as the minimum sampled free VRAM.
+
+The paid series uses a different, production-matched ELF (`1268ae49…8cb`):
+only the selector object is overlaid on exact-Prefill `3334a743…ae21`.
+Same original trunk and NextN weights, physical 200K Q4_0 all-DEVICE,
+c3200, T4096, native W2 and legacy 1-window/32-swap adaptation in all
+four arms. Only DPP and ballot are switched; the two kernels logged
+first launch in B. The **343** completion counts (136/83/124), parsed
+SSE and cache-hit counts match, but the paid runs do not retain raw IDs.
+
+| AgentOps input IDs | A1 stock TG | B1 tuned TG | B2 tuned TG | A2 stock TG |
+|---:|---:|---:|---:|---:|
+| 54,601 | 90.20 | 87.78 | 93.25 | 87.41 |
+| 81,055 | 92.13 | 86.39 | 75.26 | 70.45 |
+| 136,886 | 90.24 | 94.94 | 96.52 | 91.71 |
+| Whole chain | 90.67 | 89.88 | 89.18 | 83.95 |
+
+Both longest-turn pairs gain **5.21–5.25% TG**, with median paid decode
+**1,363.10 → 1,295.40 ms**. Shorter turns and whole-chain pairs have
+mixed signs (whole chain **−0.88% / +6.24%**); do not claim a universal
+win. Longest-turn PP is **−0.08% / −0.28%**, and whole-chain PP is
+**+2.64% / −1.00%**. The first turn PP varies even more. The ordinary
+counted prefill path did not select either candidate kernel. The guard
+minimum was **1,786.74 MiB**, with only historical warnings; production
+was restored healthy with the previous ELF. Keep dispatch qualification
+separate from this broad private flag: the repeatable speed result is
+for the long turn, not all contexts or production W4.
+
+Receipts: `q4-c3200-agentops/{selector-diag-q4-01,selector-stable-abba-q4-01}/`.
+Exact-ID and near-cap canonical-state checks on the original release
+are separate from the graft diagnostic and untraced paid comparison.
+
+### Two wider verifier discriminators
+
+**Raw Q5_K shared-Y:** in eight guarded real-weight GDN layers on
+gfx1031, the prototype loads each stock Q8_1 fragment and derives its
+integer compensation once for both existing output rows. No prep kernel
+or new resident backing. W3 and W4 match **344,064 / 458,752** FP32 words
+and bookends; the source activation capture is from T4096, not an actual
+decode round. W3/W4 median leaf savings **2.59 / 19.22 µs/layer** project
+**0.078 / 0.577 ms** over 30 layers, both below the **1.00 ms** gate. The
+large W3 static instruction drop did not translate to a material gain.
+No integration. Receipt: `q5-lane-reuse-cpu/guard-W{3,4}-shared-01/`.
+
+**Certified target head (CPU, no GPU performance claim):** QEngine's
+fixed INT4 top-R can omit the exact winner. A separate prototype for
+v2's 248,320×2,048 Q8_0 full head rescored all rows whose outward-rounded
+bound could beat an exact incumbent, including ties. No violation on
+**28,672** checked stock-tree scores with real head weights. On two FFN
+Q8_1 proxy windows, the 4-bit bound leaves **74.80% / 8.72%** distinct
+survivors (W3/W4); 6+2 box leaves **48 / 22** of the 4,096 sampled IDs.
+These are not actual target-head activations or full vocab rates. At the
+old **1.455 ms** head price, 4-bit + eight norms needs at least **0.781 ms**
+of first-pass bytes at the historical bandwidth, before scan, queue,
+and sparse re-read. Do not build fixed top-R or assume an exact 4-bit
+win. Capture actual head Q8_1 and stock logits, then price 6+2 or
+progressive prefix refinement without a duplicate packed head. Preserve
+the full logits path for sampling and unsupported dispatch. Receipt:
+`draft-head-cert/private/README.md`.
+
 ## Native MTP3 and refreshed weights (2026-12-07)
 
 New operator target: **120+ TG** sustained on Phoenix single-stream AgentOps
