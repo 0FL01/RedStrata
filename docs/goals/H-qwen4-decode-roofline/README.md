@@ -323,6 +323,49 @@ ABBA and does not qualify W4. Production c2560 all-DEVICE native W2 was
 restored and passed `/health` after the series.
 Receipt: `phoenix-mtp3-receipts/phase-http-32-physical-01/`.
 
+### Live AgentOps width costs, physical 200K
+
+On RX 6700 XT / ROCm 10.2, the `b09894fe` candidate with deferred
+BOOTTIME phase/ID logging (`3aa68c9b…4984`) served the unbounded real
+54,601 / 81,055 / 136,886-ID AgentOps prompt chain. Each arm started a
+new worker, with graft, c1792 (2,010 slots), physical 200K Q8_0 all-DEVICE,
+T4096, eight-cell boundaries and at most 64 swaps at a boundary. This
+binary does not include the exact Prefill bundle. Each width cap ran once;
+all four guards passed, with historical warnings only. Turn 3 reused
+81,054 cached IDs; turn 2 reused 54,600. Each HTTP turn reconciled one
+native phase/ID group with its usage and SSE payload. All **815 emitted
+IDs** and streamed reasoning, content, finish and tool calls matched
+across the four caps. The phase logs do not prove per-layer route or slot
+identity. This is diagnostic timing, not an untraced release ABBA.
+
+| Cap | Paid rounds | IDs/round | Mean paid ms/round | TG, all three | 120 TG budget, ms/round |
+|---|---:|---:|---:|---:|---:|
+| W1 | 815 | 1.000 | 19.09 | 52.39 | 8.33 |
+| W2 | 472 | 1.727 | 23.18 | 74.50 | 14.39 |
+| W3 | 396 | 2.058 | 28.33 | 72.65 | 17.15 |
+| W4 | 372 | 2.191 | 34.37 | 63.75 | 18.26 |
+
+Among actual W4 windows, **196/241, 110/241, 54/241** drafts survived
+depths 1–3 (unconditional); all accepted-prefix lengths occurred. On
+actual W3, **247/300, 136/300** survived depths 1–2. W3 took about
+**2.5%** more paid time than W2, W4 **16.9%** more. W4's first turn
+has a 26.32 ms mean GPU-reach wait versus 14.11/15.31 ms later; the
+cause is unestablished. Even excluding the first turn from every arm,
+W2/W3/W4 give **75.10 / 73.28 / 68.37 TG**. The longest turn gives
+**76.22 / 73.77 / 68.41 TG**, with CPU expert drains **5.69 / 7.94 /
+9.33 ms per round**, GPU-reach waits **12.44 / 13.85 / 15.31 ms** and
+adaptation **0.82 / 0.96 / 1.00 ms**. The measured cold leg on that
+turn is substantially smaller than in the separate frozen screen.
+Removing only the booked CPU drain and adaptation, with the other
+buckets unchanged, would still leave **15.96 / 18.43 / 20.59 ms** there
+for budgets **14.27 / 16.80 / 17.63 ms**. This subtraction is a cost
+check, not a causal counterfactual: placement also changes GPU work.
+
+Keep W2 as control. W3 is closer to break-even and the first place to
+price an exact kernel win; do not make W4 unconditional or forecast 120 TG
+from acceptance alone. Optimize both exposed CPU misses and the GPU
+verifier per column. Receipt: `phoenix-mtp3-receipts/cell-phase-http-physical-01/`.
+
 ### Decode leaf evidence: NextN plan and IQ3 resident reuse
 
 - **On-stream NextN K8 plan (`43577c22`, private):** removes an ID D2H,
