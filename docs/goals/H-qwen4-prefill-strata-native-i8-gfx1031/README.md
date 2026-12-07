@@ -627,6 +627,27 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   loads do not, on their own, justify concentrating the fold on 64 threads.
   Keep V2 for integrated evaluation. Receipt: `guard-qsa-v4`.
 
+- **Engaged Q8 pair in the engine:** On gfx1031/c2560, the corrected build
+  defines the experiment at both the prompt dispatch and kernel build targets.
+  Direct query loads and two value channels per thread replace 10,230 calls
+  at 32 queries, saving **3.872 → 3.022 s** in that chunk symbol. The decode-size
+  1/2-query and ragged 9-query symbols stay on the original path. The forced
+  32K pair matches every captured route and target-logit byte, sampled residuals,
+  all 64 IDs and W2 29/33. The traced PP pair (1,129 / 1,211) is diagnostic;
+  TG varied 66.35 / 16.28 and is not a decode result. Require untraced repetition
+  and SAVE/RESTORE on the release build before enabling the path. Receipts:
+  `q8-pair-cmake-{0,4}`.
+- **Fully fused grouped GU→Hq:** Remap gate/up into the same CTA so it writes
+  the pinned D4/DS4 image directly, no global GU/H round trip. On actual T4096
+  for L8 and L16, all 33,554,432 GU words, 16,777,216 H words, 18,874,368 Hq
+  bytes and 67,108,864 down words per layer match, including canaries and a
+  separate finite edge fixture. Full chain saves only ~0.16–0.20 ms at L8 and
+  at most ~0.08 ms at L16; GU→Hq savings are ~0.20 and ~0.12 ms. This is less
+  than the earlier detached SwiGLU→Hq savings on these captures. Do not ship
+  it for speed. Revisit only if direct expert addressing or smaller memory
+  loans benefit from writing Hq at the tile boundary. Receipts:
+  `campaign/native-fused-gu/guard-{8,16,edges}`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
