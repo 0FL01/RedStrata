@@ -681,6 +681,28 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   It would need two live accumulators and pay for score execution and dispatch
   mapping; neither the schedule nor the byte counts predict latency.
 
+- **QSA joint K+V sharing, oracle reader (partial):** One CTA pairs original
+  stripes, reuses packed K at matching ranks, and reads V once in common runs
+  of at least four cells. It scatters the scores to the original slots and
+  keeps each value fold in slot order. No global K/V expansion. CPU checks
+  cover all 8,169 selection pairs; packed metadata averages **7,717 / 7,398
+  bytes per 32 queries** at 32K/64K. On the RX 6700 XT, the same-ELF direct-Q/V2
+  control and oracle match all **4,361,216 scratch words** and **131,072
+  output words** per capture. Both full outputs match the captured attention;
+  masked pages, empty/short stripes and width corners also match each other.
+  The full-tape ABBA midpoints are **289.55 → 278.60 µs (−3.78%)** at 32K and
+  **290.53 → 283.60 µs (−2.39%)** at 64K, for the chunk kernel alone. The corner
+  fixture has slower oracle timings in both arms (single-repetition batches;
+  not a throughput estimate). The guard passed all four runs; minimum free
+  VRAM **10,440.83 MiB**, no fresh diagnostics. Planner, upload and merge are
+  outside timing. Only **~11 / 7 µs** per launch are available to pay for
+  metadata generation and extra dispatch cost on these tapes, or ~0.112 /
+  0.142 s total if the kernel delta transfers to the 32K/64K launch counts.
+  Do not implement a device planner for this reader on the leaf gain alone.
+  Revisit if an existing selection stage can expose reuse almost for free,
+  or a reader saves substantially more against the same direct-Q/V2 control.
+  Evidence: `phoenix-qsa-kv-reader-01/guard-{32k,64k}{,-corners}-01`.
+
 - **Fixed-placement HC state:** At c2560, the narrow release candidate and
   control produce identical committed trunk/draft SAVE digests after 32K STOP
   and again after the continuation. Rewind and same-process restore passed in
@@ -982,9 +1004,10 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
    top of the installed HC norm, not on the old pre-HC build. Use the private
    stacked HC candidate to test the combined dataflow; establish launch/output
    parity, then repeated untraced speed and state before any promotion.
-3. QSA sharing must retain original stripes, slots and merge order. The cyclic
-   shift reuse bound is too small; price a wider reuse schedule's metadata and
-   traffic before building it. Do not repeat the rejected MoE decode-once
+3. QSA sharing must retain original stripes, slots and merge order. The exact
+   joint K/V reader saves only 7–11 µs before any device planning on the two
+   full captured batches. Revisit with materially cheaper metadata or more
+   reader gain, not another cyclic shift. Do not repeat the rejected MoE decode-once
    dataflows without a different hypothesis. At 1,194 PP, reaching 1,500/2,000
    PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time. Use
    engaged span to prioritize; do not add leaf estimates and claim E2E speed.
