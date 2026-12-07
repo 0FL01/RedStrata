@@ -507,6 +507,28 @@ nonfinite fallback, head ownership and stock prefill before integrating.
 Leaf receipts: `draft-head-cert/private/gfx1031-w2/guard-01-{0,1,2}/`;
 operand receipt: `draft-head-cert/private/nearcap-w2-01/`.
 
+The original-weight observer then matches **343 wire IDs**, SSE and cache
+hits in a fresh AgentOps chain. The first eight actual W2 verifier
+windows of its 136,886-ID turn (cells 136886–136899) leave **71–845**
+distinct survivors. All **3,973,120 logits and bounds**, both picks per
+window, and forced overflow pass the guarded replay. Stock/candidate
+medians are **1.472–1.483 / 1.028–1.034 ms**; the paired cuts save
+**0.435–0.472 ms**. Capture drops no tokens but adds GPU copies and is
+not a paid end-to-end comparison. The observer guard minimum was
+**1,856.67 MiB** and the installed service was restored. Receipt:
+`draft-head-cert/private/agentops-head-q4-01/`.
+
+**Keep the head leaf private.** The same-size nibble layout cannot alias
+the raw head read by stock W1, prompt and NextN loading paths. Keeping
+raw weights plus just the high plane adds **242.5 MiB**; do not trade
+expert slots or guard headroom for the screen. The default `high` HTTP
+preset samples, so it still needs full logits; the AgentOps witness used
+explicit temperature zero. Full real-weight CPU pack/unpack is exact,
+but the dense materializer on the nibble layout was not timed, and the
+other planar dense control lost. Revisit with a screened path over stock
+storage or an exact same-size layout that first preserves dense fallback,
+prefill and sampling. No target-head code or profile change.
+
 ### Two wider verifier discriminators
 
 **Raw Q5_K shared-Y:** in eight guarded real-weight GDN layers on
