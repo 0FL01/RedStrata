@@ -573,14 +573,97 @@ full-engine run `obs-natural-gtt-control.nrlpoQ7l` hit the observer's **32 MiB**
 output cap. The engine finished, but the observer and guard returned failure;
 keep the receipt without treating it as a valid comparator or a loss audit.
 
+## Removing both large migration targets exposes a different copy path
+
+Same-ELF c2560 32K ABBA, T4096, 200K virtual Q8_0 and unchanged 2,881 resident /
+1,377 loaned slots. B changes both the full expert arena and the engine's
+largest USERPTR owners to nonpaged HOST VMM GTT. Raw KFD and allocation taps
+remain on; ROCprof and BPF are off. All four runs emit the same natural 64 IDs
+and native W2 **29/33**. Guard minimum **2,815.80 MiB** on gfx1031.
+
+| Arm | PP / TG | Whole-process marker union | Max | SVM / USERPTR / retries |
+| --- | ---: | ---: | ---: | ---: |
+| A1 | 1,205.77 / 81.97 | 7.857 s | 4,663.825 ms | 36 / 27 / 435 |
+| B1 | 1,109.64 / 81.73 | 0.479 s | 18.756 ms | 3 / 136 / 8 |
+| B2 | 1,114.52 / 82.21 | 0.303 s | 16.994 ms | 19 / 66 / 7 |
+| A2 | 1,195.53 / 79.88 | 2.272 s | 809.787 ms | 11 / 10 / 92 |
+
+B cuts long suspension intervals in both repeats; it does not eliminate
+evictions, and PP loses **7.37%** by median. The whole-process union includes
+startup and cannot be subtracted from PP wall time. Peak own mapped GTT goes
+**426.15→15,646.90 MiB** against **16,002.50 MiB** total. This consumes almost
+the entire GTT budget and is not a production backing choice.
+
+A separate live B observation (`notifier-bpf/obs-natural-gtt-combined.D8mud2J3`)
+starts before GEN and ends ~0.1 s before DONE. **580** residual USERPTR
+callbacks still come from `kcompactd0`; no SVM callback in the attached span,
+with zero observed loss. The **13** observed pauses total **35.478 ms**,
+max **4.435 ms**. One USERPTR update returns `-EAGAIN`, before validate. This
+contrasts with the registered arena and establishes that stable backing removes
+the large invalidation targets in the observed phase, not KFD's process-wide
+sensitivity. Allocation stack taps tie one recurring **585,728-byte** BO to
+`hsa_executable_load_agent_code_object → LoadSegmentsV2 → RegionMemory::Allocate`
+on first MMQ use. Runtime `VirtualGPU::ManagedBuffer::Create` stacks account
+for 4 MiB allocations reached from stream/graph/lazy-copy setup. A smaller
+CPU-only expert arena plus GTT stager and owners leaves these runtime BOs too;
+its one timed arm yields **1,099.60 PP / 69.80 TG**, not a recovery.
+
+Clock-joined same-ELF trace, first prompt embedding to first T1 embedding:
+**28.413→29.765 s**, queue union **848.354→3.117 ms**, retries **30→0**,
+recorded dispatches ≥50 ms **4→0**, max **343.526→36.964 ms**. Aggregate
+dispatch p50/p95/p99 **0.077/1.014/5.182→0.056/0.980/1.658 ms** compare
+*different* populations: **73,588→144,861** kernels. A has **71,404** copy
+records (4.491 s duration sum); B has **131** such records and **71,530**
+`__amd_rocclr_copyBuffer` shader dispatches (4.191 s duration sum). These are
+not wall-time savings. B's `hipMemcpyHostToDevice` on HOST VMM is hitting CLR's
+GPU buffer copy path, taking CUs from the compute stream.
+
+The installed ROCm API supports `hipMemcpyDeviceToDeviceNoCU`; matching
+[CLR source](https://github.com/ROCm/rocm-systems/blob/43fa692e/projects/clr/hipamd/src/hip_memory.cpp#L543-L693)
+selects an SDMA preference for two known memory objects with this copy kind.
+In a guarded leaf on the same GPU, two passes each of registered host, HOST
+VMM ordinary H2D and HOST VMM NoCU copied a 1,600 KiB interior slice per upload
+128 times, with stream event handoff and a GPU byte check after each upload.
+All six runs pass parity. Ordinary HOST VMM emits **128 shader blits** and no
+H2D copy records in each pass; NoCU yields **128 H2D records** and no upload
+blits, same as registered host. SDMA copy median **63.92–64.04 µs**, versus
+**60.04–60.28 µs** per ordinary HOST VMM blit. The chain wall timings scatter;
+this proves transport choice and byte/order parity, not a leaf speedup.
+Receipts: `engine-gttarena-*-combined-*`, `combined-dispatch.txt`, `nocu/leaf-*`.
+
+## Long-term anonymous pin isolates compaction without a GTT arena
+
+On the same GPU, fault two guard-separated anonymous 4 MiB ranges in
+alternating page order, pin only one with `IORING_REGISTER_BUFFERS`
+(`FOLL_LONGTERM`), then register both identically with HIP. In each guarded
+15 s natural-compaction window, alternate the interior copies and verify all
+bytes and destination canaries. Reverse which lane gets the fixed-buffer pin.
+No CPU discard, induced compaction or global setting change in either arm.
+
+| Fixed buffer lane | `kcompactd0` SVM migration CLEAR in pinned range | Same in control | Copy pairs | Max whole pair |
+| --- | ---: | ---: | ---: | ---: |
+| A | 0 | 104 | 60 | 7.114 ms |
+| B | 0 | 106 | 60 | 6.597 ms |
+
+BPF covers both windows with zero observed loss or stack failures. Both runs
+pass byte parity; `VmPin` **0→4,096→0 KiB** and fdinfo confirm actual fixed
+buffer pin/unpin. The first run sees **883 USERPTR** and **36 SVM** migration
+callbacks outside the two probe ranges: the pin only removes one class of
+migration target, not process-wide susceptibility. This validates anonymous
+backing only. File-rmap USERPTR, 14.45 GiB-scale behavior and PP/TG effects
+are separate tests. The normal worker hard memlock limit is **8 MiB**;
+scaling requires a separate bounded per-worker limit and host RAM admission,
+not global policy. Receipts `pin-probe/obs-pin-A.3M8Dngs8/` and
+`pin-probe/obs-pin-B.iVyCezs4/`.
+
 ## Bounded next decisions
 
 - Separate backing ownership from system policy. The natural initiator is
   host compaction, but the process-wide suspension is contingent on live
-  GPU-visible migratable CPU PTEs. Compare same executable with both arena
-  and large host owners moved to stable GTT, preserving DMA and placement;
-  time it without BPF first. Verify residual runtime-owned mappings rather
-  than assuming zero USERPTR. The observer is temporary, bounded, and not a
+  GPU-visible migratable CPU PTEs. The combined whole-GTT run cuts long tails
+  but uses nearly all GTT and silently switches to CU blit. Compare selective
+  NoCU on the same ELF for full GTT and for a small staging ring. Separate
+  residual runtime USERPTR from stalls due to copy and CPU staging. The observer is temporary, bounded, and not a
   prerequisite for a production worker. No global memory policy is changed.
 - Carnelian [`STRATA_PF_PIECE`](https://github.com/Niko1221/Strata/blob/5c573dd23524418730286f9490fb769655b53b2b/docs/RX7900XTX.md#L323-L358)
   preserves an 8K arithmetic partition inside larger scheduling spans and

@@ -1022,8 +1022,10 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
    quiesce unrelated work in the process, and raw queue markers cover most
    of several real dispatch tails. A c2560 range/stack trace identifies host
    compaction as an invalidator, and four SVM validates return `-EAGAIN`
-   during the 343 ms pause. Compare combined stable backing and residual
-   runtime BOs. Guard and desktop applications stay unchanged; retain every
+   during the 343 ms pause. Combined HOST VMM backing cuts the worst pauses
+   in both matched repeats but loses PP, consumes almost all GTT and exposes
+   a CLR shader-copy fallback. A same-GPU leaf restores SDMA with NoCU; test
+   it in the engine with smaller backing. Guard and desktop stay unchanged; retain every
    arm. See [backing evidence](kfd-backing.md).
 2. Use the private Q8_0 demand prototype to test c2560 without reducing
    cache placement. It passes forced and native state checks at 32K/64K,
