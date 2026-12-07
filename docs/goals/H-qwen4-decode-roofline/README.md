@@ -1,11 +1,11 @@
 # Goal: H-qwen4-decode-roofline
 
-Status: paused by operator on 2026-12-07; resume only on explicit request · [Operator request (verbatim)](request.md)
+Status: active; operator resumed on 2026-12-07 · [Operator request (verbatim)](request.md)
 
 ## Pause and resume
 
 The operator stopped the campaign and asked to free the GPU. `strata.service`
-and the benchmark scope are stopped, with both shared GPU locks free at
+and the benchmark scope were stopped, with both shared GPU locks free at
 handoff. The installed c2560/all-DEVICE exact Prefill profile and its HC
 rollback are unchanged; no automatic service restore was left running.
 
@@ -15,8 +15,8 @@ rollback are unchanged; no automatic service restore was left running.
   arm. Do not combine this with the earlier partial pair as a completed
   ABBA. Receipt: `phoenix-mtp3-receipts/w2-graft-64-abba-02/`.
 - Private `b09894fe` contains the HTTP fallback; its queued host-only
-  relink was stopped during compilation. There is no candidate ELF yet.
-  The earlier cell-clock ELF (`666ee87c`) and phase/width receipts remain.
+  relink was stopped during compilation and completed after resume
+  (see the [200K HTTP witness](#live-cell-clock-http-witness-physical-200k)).
 - The private Carnelian activation layout is in
   `mmvq-il-gfx1031/actual-iq3-resident-il.patch`, with source in
   `mmvq-il-gfx1031/actual-il-src/`. The opt-in block-major Q8_1 pack
@@ -26,10 +26,9 @@ rollback are unchanged; no automatic service restore was left running.
   isolated gfx1031 Wave32 code generation passed. No GPU runtime parity
   or timing has been measured for this graft.
 
-After an explicit resume, link the fallback; check full streaming tool
-results, STOP/retry and state before timing the matched live W2/W4
-policy. Use that result to choose and price GPU verifier work. The
-frozen control is measured; **120 TG and live W4 are not qualified**.
+After resume, finish the streaming and state witnesses, and measure the
+matched live W1–W4 policies. Use paid live round time and survival to
+choose and price verifier work. **120 TG and production W4 are not qualified.**
 
 ## Objective
 
@@ -231,9 +230,42 @@ STOP/retry, vision or SAVE/RESTORE.
 Private `b09894fe` caps these requests at W1 on either committed clock,
 without disabling the sampler, NextN seal or route retirement. The next
 eligible request can use W3/W4 again. Host native-window, adaptation and
-bias checks and 21 frontend tests pass; live rerun and placement-matched
-sampled parity are still required.
+bias checks and 21 frontend tests pass. See the [live rerun below](#live-cell-clock-http-witness-physical-200k); placement-matched sampled parity is still required.
 Receipt: `phoenix-mtp3-receipts/lab-http-live-32-c1536-01/`.
+
+### Live cell-clock HTTP witness, physical 200K
+
+On resume, private `b09894fe` linked for gfx1031 q4_lite / ROCm 10.2
+(ELF `d6c2a3b17543052c3197061d005fd963e35af825370f66d6da2bb1a8ebaf73ab`;
+HIP fatbin unchanged). The first bounded AgentOps run used graft, c1792
+(2,010 slots), physical 200K Q8_0 all-DEVICE, T4096, W4 cap and live
+swaps at absolute eight-cell boundaries (up to 64 swaps). It did not
+include the production exact Prefill bundle. The first two turns emitted
+53/49 IDs at **45.8/78.3 TG**, with 15/13 actual W4 windows and 32,233
+cached prompt IDs on turn two. This is not a matched timing comparison.
+
+The named tool returned the requested slot; its tool result returned
+`AMBER-961`. Both requests had zero drafts. A subsequent eligible
+reasoning request drafted again. Green/red/green vision and the following
+text request passed. The trace shows 167 adapt boundaries, all multiples
+of eight, and 10,469 swaps. The first disconnect reached the worker's
+completion and the server logged `disconnect, cancel=True`, but the
+harness accepted only `cancel, cancel=True` and exited before retry. The
+health probe passed and warnings were historical only. That failed scope
+is not a STOP/retry or SAVE/RESTORE pass.
+
+A second run observed cancellation and worker completion, then retried
+using **32,758 of 32,759** cached prompt IDs: 49 output IDs by count, 42
+drafts offered, and equal streamed reasoning, content, finish and tool
+payload to the pre-disconnect turn. It passed both fallback tool checks
+again but the long-reasoning canary reached its 1,024-ID output limit
+before the final answer repeated the correct number. Do not count this
+as a green combined lifecycle scope. The first run reached vision and
+the second reached retry; neither checked exact ID or checkpoint parity.
+
+Receipts: `phoenix-mtp3-receipts/cell-lifecycle-32-physical-{01,02}/`.
+Next: compare raw IDs and canonical state against matched placement.
+Use separate, unbounded AgentOps turns for W1–W4 phase timing.
 
 ### Physical 200K: same-frontier width screen and paid AgentOps rounds
 
