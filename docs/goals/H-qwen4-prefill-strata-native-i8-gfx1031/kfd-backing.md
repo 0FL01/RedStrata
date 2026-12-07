@@ -1699,6 +1699,14 @@ bundle together; don't require isolated timing wins from its small leaves.
   **69.28→66.80 TG**. Keep the count-enabled pair separate from untraced
   performance; this does not change all-DEVICE PP or qualify HOST placement.
   `kv-host-row-stage-engine/screen-01/`.
+  The untraced 197,999-ID ABBA with that same physical split and 2,881
+  decode slots held all four arms: PP **1,116.45 / 1,247.75 / 1,240.23 /
+  1,139.24**, TG **68.91 / 72.35 / 70.68 / 71.68**. Median PP **1,127.85→
+  1,243.99** (+10.3%); all 51 EOS-terminated IDs and W2 23/27 match, and all
+  guards pass. Decode has opposite pair signs and each arm only emits 51
+  IDs; do not infer a TG change. Useful for the split developer baseline,
+  but not a reason to migrate production placement. Receipt:
+  `kv-host-row-stage-engine/timed-01/`.
 - A one-panel follow-up keeps half of X packed to hit **31,824 B LDS**
   without the previous extra barrier. It is exact on QKV T4096, but the
   paid three-arm clean / scalar / hybrid median is **9.085 / 8.893 /
@@ -1712,6 +1720,12 @@ bundle together; don't require isolated timing wins from its small leaves.
   expert data. CPU rollback, copy splitting and fail-closed checks pass.
   It is not a worker: bulk copies/device graphs, adaptive gating and actual
   combined VRAM above the guard margin remain separate requirements.
+  The guarded gfx1031 cold boot now passed with **1,168 DEVICE handles,
+  5,244 MiB physically held, 670 maps** and 2,881 expert slots at 256 cells.
+  Free VRAM after this isolated allocation was **6,842 MiB** and teardown
+  was clean. This is a separately allocated inventory, not the combined
+  engine footprint or an inference/mapping-transfer result. Receipt:
+  `kv-elastic-runtime/build-kv-elastic-runtime/boot-01/`.
 
 ## Bounded next decisions
 
