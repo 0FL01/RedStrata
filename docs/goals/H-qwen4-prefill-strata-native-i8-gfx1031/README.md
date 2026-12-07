@@ -762,6 +762,31 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   count of all launches or a repeated speed comparison. Receipts:
   `q8-hc-release-retry02-{32k,64k}-witness-{0,1}`.
 
+- **HC-stacked Q8 launch count and state pass; speed not qualified:** A host HIP
+  launch counter (not GPU timing) observes **10,230 / 20,470** successful
+  pinned-to-paired replacements at 32K/64K, all `n_q=32`; the other pinned
+  geometry stays at 63/62 launches. Forced tensors, routes, IDs and W2 again
+  match HC. Both state arms match the installed HC prefill and continuation
+  SAVE digests after STOP/rewind. Cold cross-RESTORE works in both directions:
+  **32,745 reused + 1 fresh**, all **64 IDs** and **W2 29/33**. The unchanged
+  guard passed without fresh diagnostics; minimum sampled free VRAM was
+  **1,636.40 MiB** in the count series and **1,588.61 MiB** in the state series.
+  Receipts: `q8-hc-release-retry03-{32k,64k}-count-{0,1}` and
+  `q8-pair-with-hc/guard-state-{0,1,cross}`.
+
+  On the same HC-stacked ELF, gfx1031/c2560/T4096 with 200K Q8_0 and native W2,
+  untraced 32K greedy PP in ABBA/BAAB order was **1,185.61 / 1,220.95 /
+  1,153.88 / 1,194.90** and **1,244.93 / 1,010.12 / 1,168.00 / 1,142.28**.
+  Arm medians: **1,176.81 → 1,187.42 PP (+0.90%)**; two adjacent pairs favor
+  each arm. TG medians **82.59 / 83.01**; one off arm read **46.73 TG** and the
+  remaining seven read **82.29–84.14 TG**. All eight arms match all 64 IDs and
+  W2 29/33, with **1,605.13 MiB** minimum free VRAM and no fresh diagnostics.
+  The timing spread is larger than the median change. Do not promote or
+  stage a live Q8 candidate on these results; the HC profile stays in use.
+  Revisit with a quieter same-profile repeat and a same-build measured leaf
+  discriminator, not the pre-HC prototype timings. Continue wide Q5_K over HC.
+  Receipts: `q8-hc-release-retry02-wall32-{a1,b1,b2,a2,b3,a3,a4,b4}`.
+
 ### Secondary donors: transfer layout, not rounding
 
 The vLLM RDNA2 traces at `160184aa5cc12de3886e1e7e7ade34bf2df25c37` are useful
