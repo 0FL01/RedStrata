@@ -94,6 +94,104 @@ break-even: this result cannot infer either higher-depth acceptance or cost.
 The per-request KFD union ranges from 0.42 to 1.46 s and includes prefill;
 do not subtract it from decode wall time. Receipt: `phoenix-mtp3-receipts/w2-graft-32-abba-01/`.
 
+### 64K W2 interrupted control and width build
+
+The matching frozen c1792/all-DEVICE 200K 64K series completed only its
+first pair, with the same 65,516-ID code continuation and 256 generated
+IDs. The IDs match exactly. Original: **116/138**, 1.8286 IDs/round,
+**24.39 ms/round**, **74.98 TG**, pipe p90 **27.95 ms**. Graft:
+**113/141**, 1.7902 IDs/round, **24.07 ms/round**, **74.37 TG**, pipe p90
+**27.48 ms**. The first pair does not show a W2 graft benefit. At the
+observed 64K graft yield, 120 TG needs **14.92 ms/round**. The third arm
+was stopped during prefill: VRAM fell from **2,678 to 299 MiB** between
+samples (default floor 1,536 MiB). Health probe passed; there were no
+fresh kernel-fault warnings in this receipt. The fourth arm did not
+start. Keep the two completed arms and the guard failure separate from
+a complete ABBA or a kernel regression. Receipt:
+`phoenix-mtp3-receipts/w2-graft-64-abba-01/`.
+
+Private width worker `d5938c15` also refuses file-slot reassignment or
+GGUF device roles when provisioning W3/W4: the former can change
+placement in flight, the latter cannot guarantee the W2 fallback
+verifier layout. Both admission checks reject before model load. The
+ROCm 10.2 gfx1031 `q4_lite` ELF `ac8c6c1b…95d13` linked and passed
+`native_mtp_window_test`, `native_mtp_adapt_test` and
+`conversation_file_test`. The first full-200K width attempt did not
+start the worker after the guard stop. These are not W3/W4 GPU state or
+serving results. A separate bounded instrumentation build captures
+actual committed target logit rows by source cell for W1–W4; the first
+post-prefill logit alone tests only the W1 anchor. Its timings must not
+be used as untraced throughput.
+
+### First actual W4 target-logit witness (32K, bounded lab)
+
+The full model would not admit at the available idle VRAM. A separate
+lab-only pair kept Q8_0 and all-DEVICE placement, with **36,000 physical
+cells**, c1536 (**1,717 frozen slots**), T4096, the graft and 32,746
+input IDs. This is not a reduction of the 200K production requirement.
+The shared GPU guard passed both arms. Against W2, W4 matched **all 64
+FP32 target logit rows bit for bit** (248,320 logits per row) at the same
+committed source cells, including **60 rows actually computed in W4**,
+3 in W3 and the initial W1 anchor. The 64 emitted IDs also match. This
+is not merely a first-anchor comparison.
+
+| Graft width cap | Windows | Kept drafts by depth (accepted/offered) | IDs/window | 120 TG budget |
+|---|---:|---|---:|---:|
+| W2 | 35 | 29/33 | 1.8286 | 15.24 ms |
+| W4 | 24 | 19/23, 14/23, 7/22 | 2.6667 | 22.22 ms |
+
+W4 had 22 full W4 rounds, one W3 and the W1 anchor. It kept 0, 1, 2 or
+3 drafts in **5/5/7/7** rounds respectively (includes the anchor in the
+zero class). Survival conditional on reaching the depth was **82.6%,
+73.7%, 53.8%**; rate per offer was **82.6%, 60.9%, 31.8%**. The first 64
+outputs favor W4 yield, not necessarily performance: it can afford
+**1.46×** the matched W2 cost, but the instrumented/noisy round costs
+were 81.51 and 139.78 ms. Neither those costs nor their ratio are an
+untraced throughput qualification. Request-wide KFD union was 3.69 and
+4.34 s; it cannot account for or be subtracted from the verify time
+without a decode-aligned trace. Receipt:
+`phoenix-mtp3-receipts/lab-round-32-c1536-01/committed-contrast.json`.
+
+### Decode leaf evidence: NextN plan and IQ3 resident reuse
+
+- **On-stream NextN K8 plan (`43577c22`, private):** removes an ID D2H,
+  host routing fence and plan H2D from a serial proposal. Guarded gfx1031
+  fixture: all 19 plans, flags, expert parts and FP32 ordered combines
+  exact, including every invalid-ID rank and status reset. The original
+  traced seam is **50–53 µs** per proposal; eliminating all three would
+  save at most **~0.15 ms** per full W4 round under those traces. This is
+  a plausible small optimization, not a way to close the throughput
+  budget. Receipt: `nextn-onstream/.private/guard-plan-01/`. Actual model
+  and untraced improvement still unmeasured.
+- **IQ3 resident sign predecode (MMVQ_IL-inspired, private):** guarded
+  same-ELF W2/W4 layers 0/8/16. Original quantized weights and real W2
+  route IDs; estimated residence, four-row grouping is a replay proxy,
+  and Q8_1 activations are generated. All gate/up, SwiGLU Q8_1 and down
+  bytes match. W2 IQ3_XXS and IQ3_S hot gate/up already lose to the raw
+  control before charging fill (L0 **33.27→37.28 µs**, L8
+  **34.67→41.30 µs**). At W4 L0 the hot decode is faster
+  (**312.90→278.23 µs** vs raw-specialized), but one paid fill costs
+  **315.85 µs**; W4 L8 raw-specialized **66.93 µs** beats the hot
+  predecode **70.52 µs**. Do not extrapolate the L0 hot-only number:
+  this W2/W4 ABBA proxy does not meet the **0.45/0.8 ms**
+  exposed round gates, and expanded backing also costs **304/208 KiB**
+  per IQ3_XXS/S slot. Keep resident weight reuse as a direction, not
+  this cache-fill layout. Receipts:
+  `mmvq-il-gfx1031/guard-route-w{2,4}-02/`.
+
+- **Dense Q5_K correction panel, W3/W4:** in the saved gfx1031 trace
+  QKV, gate and SSM-out rise **2.512→4.329 ms/round** from W2 to W3;
+  share the exact integer compensation in an activation panel and reuse
+  one pack across QKV and gate. The guarded same-ELF leaf matched
+  **344,064 / 458,752** FP32 words at W3/W4 plus canaries, with original
+  weights from 8 layers and real L0 prefill activations. Price both pack
+  launches: first noisy W3 paired median projects **+0.68 ms/round**
+  over 30 layers, but only 5/8 positive pairs and dropping the single
+  best pair reduces projection to **+0.11 ms**. W4 projects a
+  **0.55 ms loss** (2/8 positive). W3 timing remains inconclusive;
+  this is not a clean W4 verifier improvement. Receipts:
+  `wide-dense-verifier/guard-W{3,4}-01/`.
+
 ## Initial plan (clay, not rails)
 
 1. **P0/P1 RECON + profile.** Measure the production binary on a 32K prompt with a long decode.
