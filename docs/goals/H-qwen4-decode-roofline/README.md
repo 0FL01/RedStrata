@@ -270,6 +270,21 @@ saves **4.23%** of booked non-adaptation cost. Do not integrate lookup
 for sustained AgentOps on these receipts. The short tool turns have
 a different reuse rate.
 
+**Acceptance alone, on the recorded schedule:** Reconcile diagnostic
+round widths and kept counts with the untraced arms, then credit every
+already offered position as kept without charging additional reseal or
+changing time. On 136.9K this credits **579 / 678 / 803** IDs in the
+recorded W2/W3/W4 time budgets, versus **737 / 735 / 864** required for
+120 TG. The credited rates are **94.31 / 110.80 / 111.63 TG**. At W4,
+recovering half the missing yield slots would still require **23.8%**
+less paid decode time; crediting all would still require **7.0%** less.
+Later slots behind a rejected draft are counted as missed yield, not
+as individually tested guesses. This accounting does not predict a new
+schedule, which can move the cell boundaries, placement, EOS and paid
+rounds. It rules out claiming that raw survival improvements on the
+same paid offers alone meet the target. Receipt:
+`draft-head-breakdown/{yield-budget.py,q4-yield-budget.jsonl}`.
+
 **Placement:** The CPU replay of the actual c3200 Q4_0 direct witness
 reproduces the 3,606-slot start, all boundary/swap counts, hit totals
 and committed route hashes. With Q8_0-calibrated CPU prices, smaller
