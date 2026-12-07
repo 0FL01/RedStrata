@@ -654,6 +654,15 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   loans benefit from writing Hq at the tile boundary. Receipts:
   `campaign/native-fused-gu/guard-{8,16,edges}`.
 
+- **Q8 untraced prototype holdout:** Same ELF, c2560, REC_DIRECT (before HC),
+  32,745 fresh IDs, A/B/B/A **1,141.72 / 1,158.52 / 1,182.29 / 1,155.18 PP**
+  (arm midpoints **1,148.45 → 1,170.41**, +1.91%). Both B runs engaged and
+  beat their adjacent controls; all 64 IDs and W2 29/33 were exact. TG ranges
+  overlap (62.94–81.04 vs 73.85–81.76). This is one untraced prototype series,
+  not a benchmark of the cleaned candidate stacked on HC. The latter builds
+  on gfx1031 and passes the 53-case CPU admission check; independent review
+  found no source-level blocker. Require release A/B and persisted state.
+  Receipts: `q8-pair-wall32-{a1,b1,b2,a2}`, `q8-pair-with-hc/`.
 - **Real Q/K/V attention holdout:** Capture layer 9 after KV population on
   the 32K and independent 64K tapes (28,672 and 61,440 backed cells), with
   FP32 Q, original Q8_0 codes/scales, selected IDs and step metadata. Each
