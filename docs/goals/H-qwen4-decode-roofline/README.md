@@ -488,6 +488,23 @@ only the recorded CPU drain from rounded total leaves **16.72 ms**. Use
 these cost deletions to prioritize the verifier, not as predictions that
 either cut is achievable. Receipt: `w2-release-phase-01/phase-01/01-tuned/`.
 
+**W2 bandwidth budget, not a measured roofline.** The original GGUF has
+**692.1 MB** of GDN Q5_K projection weights, **103.2 MB** of shared expert
+weights and a **540.3 MB** target head. In the 136.9K turn, 39,280 of
+43,200 routed owner rows hit VRAM across one one-row and 67 two-row
+windows. Two owners can share one resident weight group within a layer.
+Allocating the hit count within the actual 8/16/16 layer classes gives
+**433–891 MB/round** of logical resident weight payload before cache
+reuse, from maximal possible grouping to no grouping. The listed GPU
+weights total **1.77–2.23 GB/round**. At a hypothetical flat **337.8 GB/s**
+(the historical 12 MiB streaming test), those bytes alone would take
+**5.23–6.59 ms**. This excludes HC, QSA/KV, other projections and
+control/CPU work; the rate is not a measurement for the grouped kernels.
+The **12.69 ms** GPU-reach bracket cannot be priced as either bytes or
+kernel service from this budget. Get current per-queue service and
+actual resident group counts before choosing a weight-layout or
+scheduling change. Reproducer: `w2-byte-budget/budget.py`.
+
 An isolated **certified target-head** leaf now passes on real original
 W2 operands captured at cells **198000, 198001 and 198003**. Unlike a
 fixed approximate top-R, it reads the high signed nibbles of the
