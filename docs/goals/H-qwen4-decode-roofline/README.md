@@ -80,10 +80,30 @@ and restart the service. The previous exact preset (97) and HC fallback
 or SAVE portability. No graft or W3/W4 changes are deployed.
 
 Receipts: `q4-kv-base-DosOau/{c2560,c3200-64k,c3200-live}/` and their
-GPU guards. Next: measure the near-cap continuation and SAVE/RESTORE on
-this physical Q4_0 profile, then repeat old/graft W2 and matched-width
-AgentOps at c3200. Price the live widths again before selecting a policy;
-do not carry Q8_0/c1792 survival or paid time into the new baseline.
+GPU guards.
+
+### Q4_0 near-cap continuation
+
+On the deployed ELF, freeze adaptation after preloading the same c3200
+profile so both branches see the same expert placement. The guarded
+worker read **198,000** fresh IDs at **1,124.50 PP** on physical 200K
+Q4_0, then STOPped before decode and saved at frontier **197,999**.
+The greedy continuation and its RESTORE replay each reused 197,999 cells
+and read one ID. All **64 emitted IDs**, **31/32** accepted drafts, and
+the canonical sealed state at frontier **198,063** matched.
+
+Free VRAM was **1,682.83 MiB** loaded and at least **1,673.52 MiB** in
+the GPU guard. The historical warnings were from before the command;
+the HIP health probe passed and the guard did not stop the run. The
+service restarted with Q4_0/c3200 and passed `/health`. The two short
+decode arms measured **32.66 / 75.43 TG** with identical output and
+state; the timing difference is not attributed. This is a fixed-placement
+state witness, not a live-adaptation or sustained TG result.
+
+Receipt: `q4-kv-base-DosOau/nearcap-q4-01/{guard,witness}/`.
+Next: isolate original vs graft W2 and run matched-width AgentOps at
+c3200. Price the live widths again before selecting a policy; do not
+carry Q8_0/c1792 survival or paid time into the new baseline.
 
 ## Native MTP3 and refreshed weights (2026-12-07)
 
