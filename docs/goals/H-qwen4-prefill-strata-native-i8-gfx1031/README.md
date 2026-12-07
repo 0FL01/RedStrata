@@ -571,6 +571,15 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   64K speedup. Greedy IDs and W2 30/32 match in all four arms. The separate
   teacher-forced pair also matches sampled residuals, routes and target-logit
   bytes. Receipts: `hc64-mode1-{a1,b1,b2,a2,trace-0,trace-1}`.
+- **Narrow HC release candidate, 32K:** With the T≥512 gate, the traced
+  forced pair matches the same three byte-level checks and confirms 0/640 new
+  norm launches. Stock spends 0.764 s in `gr_norm_kernel` and 0.442 s in
+  `to_f16_kernel` (688 casts); the candidate spends 0.763 s across its 16 old
+  and 640 new norm launches and removes 640 casts. Total kernel spans fall
+  27.647 → 27.139 s; the trace pair is not a wall qualification. Untraced ABBA
+  gives 1,193.14 / 1,208.07 / 1,087.37 / 1,176.77 PP and exact IDs/W2 29/33.
+  The slow second B cannot be discarded without a cause. Repeat timing before
+  enabling the opt-in in production. Receipts: `hc-norm-release32-*`.
 - **Q8 reuse bound with fixed reduction stripes:** On the layer-9 selected
   lists from the final two chunks, only 9.25% / 7.85% of row reads are redundant
   between pairs of adjacent queries within the *same* original 64-cell stripe
