@@ -736,6 +736,22 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   before engine engagement or wall timing. Receipts:
   `dense-q5-coverage/guard-{gate,qkv,ssm-out}-*`.
 
+- **Wide Q5_K integrated trace over HC:** On the guarded gfx1031 32K pair
+  (c2560/T4096, 200K Q8_0, native W2), all **630** full products switch to wide
+  Q5_K (210 per shape). Both arms keep **90** pinned T4073 products and **640**
+  exact HC norm launches. The sampled residuals, routes, teacher-forced logits,
+  64 IDs and W2 **29/33** match. Minimum free VRAM was **1,618.02 / 1,674.66
+  MiB**, with no fresh diagnostics.
+
+  Median per-launch spans for QKV/gate/SSM out fell **10.37→9.03**,
+  **5.19→4.54**, and **5.31→4.60 ms**, but the **raw** 630-launch sum rose
+  **4.933→5.629 s**. Both arms include very long recorded spans (one pinned
+  gate **521 ms**, one wide gate **821 ms**; several other kernels exceed
+  100 ms). Trace wall prefill also fell from **1,097.15 to 1,078.67 PP**.
+  The typical leaf improvement does not justify discarding slow runs or claiming
+  an E2E gain. Use untraced, balanced-order timings and state parity before
+  considering promotion. Receipts: `q5full-01-q5full-trace-{a,b}`.
+
 - **Low-headroom guard stops:** The next c2560 T8192 compact-loan series
   stopped at **1,494.08 MiB free** in the control before the candidate arm.
   The HC-stacked Q8 32K pair stopped at **1,531.14 MiB** in its pair-disabled
