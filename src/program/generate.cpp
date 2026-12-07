@@ -11817,11 +11817,13 @@ int main(int argc, char** argv) {
             }
             struct NativeStopScope {
                 StdinShared* st;
-                ~NativeStopScope() {
+                void finish() {
                     if (!st) return;
                     std::lock_guard<std::mutex> lk(st->mu);
                     st->native_active = false;
+                    st = nullptr;
                 }
+                ~NativeStopScope() { finish(); }
             } native_stop_scope{o.native_mtp && is_gen(line) ? in_shared.get() : nullptr};
             // --batch: BSTOP <slot> ends that slot at its next batch window; BGEN <slot> <max_new> ... reads the
             // request's prompt and first token as a GEN 1, then continues it in that slot
@@ -15302,6 +15304,9 @@ int main(int argc, char** argv) {
             if (o.lookup_chain > 0)
                 std::snprintf(chain_txt, sizeof(chain_txt), " %lld %lld %lld %lld %lld", (long long) chain_ok,
                               (long long) chain_drafts, (long long) sfx_ok, (long long) sfx_drafts, (long long) dec_windows);
+            // A client can send the next GEN + STOP as soon as it sees DONE.
+            // Release STOP ownership before publishing request completion.
+            native_stop_scope.finish();
             if (yielded_at >= 0) std::printf("YIELDED %d %lld\n", yielded_slot, (long long) yielded_at);
             std::printf("DONE %lld %lld %.1f %.1f %s %lld %lld %lld %lld %lld %lld %lld %.1f %lld %lld%s chunk=%lld "
                         "experts_streamed=%lld\n",
