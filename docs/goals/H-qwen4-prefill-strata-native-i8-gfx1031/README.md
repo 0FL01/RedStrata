@@ -443,6 +443,21 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   in full, eight chunks × sixteen layers × ~0.4 ms is only ~0.05 s at 32K. Keep
   both as evidence, not as pinned-dependency forks in production. Receipt:
   `campaign/native-grouped-align/guard-grouped`.
+- **CTA K128 Q4_K decode-once loses to the aligned pin:** On real L24/T4096,
+  RX 6700 XT gfx1031, ROCm 10.2 / LLVM 24, both arms replayed the same 16
+  resident grouped weight and stock DS4 snapshots. The candidate kept the
+  original DS4 sums and ordered pair epilogue. All **67,108,864** original-slot
+  FP32 words matched and both arms left **16,384** bookend bytes intact.
+  Isolated down ABBA: aligned **6.229 / 6.222 ms**, K128 **6.506 / 6.499 ms**
+  (**4.45% slower** by median). Static J64 shows 249 → 223 VGPRs, the same
+  six barriers and zero scratch, and no repeated nibble extraction in the
+  inner loop. However, the extra **327 MiB** of logical LDS stores is an
+  address-count estimate; static 128-bit reads rise 64 → 96 and waits
+  114 → 138. The replay does not isolate the cause of the slowdown. The
+  guard passed without fresh diagnostics; four VRAM samples do not bound
+  the short preparation peak. Reject this stage-expanded X schedule; no
+  full-chain or engine trial. Receipt in the sibling run
+  `phoenix-q4-cta-k128-01/guard-l24-01`.
 - **Q8_0 pre75 striping:** NC8 → NC4/2 lowered static VGPRs from 115 to 103/98,
   fixed LDS unchanged. Full partials and merged output are byte-identical across
   synthetic 32/64K and masked/tail cases. At 32 queries and no missing pages,
@@ -845,15 +860,14 @@ masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their
 1. The large-chunk A/B and direct addressing alone did not beat the matched baseline.
    Keep the exact original-GGUF reference; test a materially different DOT4 issue/load
    schedule on the real captured routes, not another equivalent 64-row tile.
-   The next Q4_K down replay can keep the grouped 128×64 pin and unpack each
-   K128 half of X once per CTA into a reused LDS window, retaining the original
-   DS4 sums and paired affine epilogue. On L24/J64, ISA inspection estimates
-   336 fewer mask/shift instructions per wave per K256 at the cost of more LDS
-   traffic. This is a hypothesis, not a measured gain. Require the exact full
-   output, no new barrier/scratch, and a repeatable isolated win over the
-   aligned grouped pin before trying a full chain.
-2. Keep the qualified exact profile as the production baseline, with the original
-   deployment for rollback. Repeat profiling after each measured integration.
+   The CTA K128 expansion into LDS was exact but slower than the aligned
+   grouped pin. Revisit only with a materially different way to share decode
+   without the same widened LDS traffic.
+2. Keep the qualified exact HC profile as the production baseline, with the
+   original deployment for rollback. Q5_K wide has passed engagement and
+   forced parity; retry its untraced timing at sustained headroom comparable
+   to the passed trace. Check state before any promotion. Repeat profiling
+   after each measured integration.
 3. The tested small wins do not add up to the 1,500 waypoint. At 1,194 PP, reaching
    1,500/2,000 PP on the same 32,745 IDs would require ~5.6/11.0 s less wall time.
    Use the captured T4096 operands and the refreshed production trace to target
