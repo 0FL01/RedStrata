@@ -101,6 +101,39 @@ state; the timing difference is not attributed. This is a fixed-placement
 state witness, not a live-adaptation or sustained TG result.
 
 Receipt: `q4-kv-base-DosOau/nearcap-q4-01/{guard,witness}/`.
+
+### Integrated Q4_0 width and checkpoint witness
+
+Private `28177895` retains the exact Prefill bundle and full NextN
+checkpoint identity. It checks the verifier stage count and resolved
+tail-skip rank before allocating a wide verifier; an admitted W3
+allocates three rows, not four. The fresh ROCm 10.2 gfx1031 `q4_lite`
+ELF `0e01a227…5370` passed the window, adaptation, conversation file
+and Q8 pair admission host tests. The device-code check found no
+unexplained kernel-body or constant changes against the deployed ELF:
+15 HIP bundles moved offsets around path diagnostics; the rest of the
+instruction and data differences resolve to code or constant addresses.
+The two fat binaries are not byte-identical.
+
+In the guarded Q4_0 all-DEVICE 200K c3200 run, independently loaded
+W1-cap and W4-cap workers started on the original 32K tape and the
+same 3,606 preloaded expert slots. With the original NextN and an
+8-cell/64-swap policy, explicit bias, seeded sampling and penalties
+used W1; a predecode STOP made no swaps or state changes. The retry
+ran **8 real W4 and 2 W3 windows out of 17** (15/31 kept drafts).
+Across the four completed requests, all **128 raw IDs**, ordered
+committed router rows, and cell boundary positions and swap counts
+matched. Each cap restored the other's post-retry checkpoint at
+frontier **32,873** with the same canonical sealed state. The final
+W1 restore used a fresh worker with matching route and placement
+history, not a dirty session. Minimum free VRAM was **1,666.63 MiB**;
+there were only historical guard warnings and production was restored.
+
+Receipts: `q4-kv-base-DosOau/mtp3-cross-q4-01/{guard,witness}/` and
+`mtp3-exact-profile/.artifacts/device-identity-28177895/`. This proves
+state and ID parity for these direct-worker requests, not HTTP/W4
+rollout, near-cap W4, graft checkpoint interchange, or 120 TG.
+
 Next: isolate original vs graft W2 and run matched-width AgentOps at
 c3200. Price the live widths again before selecting a policy; do not
 carry Q8_0/c1792 survival or paid time into the new baseline.
