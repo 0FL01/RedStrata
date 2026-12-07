@@ -289,6 +289,13 @@ rounding). `STRATA_HIP_ADAPT_KERNEL_COPY=1` (#884) copies the adaptive tier's sw
 engine, a workaround for the gfx1030 hang seen with the MMQ prompt path and adaptive swaps (untested on the reporter's
 machine). Windows HIP: the doorbell kernels fence their store (#697), and the shared-expert fork is off on HIP (#816).
 
+**Native dense weight arena (`STRATA_NATIVE_DENSE_ARENA=1`):** on an RDNA2 build with built-in `q4_lite`, a single-stage
+Qwen4 model with embedded NextN can load the original GGUF dense matrices into aligned views of a device allocation per
+shard. Matrix bytes, kernels and scratch are unchanged. The default still allocates matrices individually. A guarded
+allocation replay of the 552 Abliterated Multilingual v2 dense matrices saved about 287–292 MiB on the RX 6700 XT with
+ROCm 10.2. This is a startup memory option, not a prefill speedup by itself. See the
+[qualification report](goals/H-qwen4-prefill-strata-native-i8-gfx1031/README.md#production-memory-gate).
+
 **The shared-expert stream fork (`STRATA_SH_STREAM`):** it is off by default on HIP, except for the gfx1151 table, and
 that default stays. The measurements disagree by platform. 2x RX 6900 XT on Linux (#1272): turning it off costs 5-13%
 of decode (one card 47.5 / 46.9 / 48.3 -> 50.5 / 48.5 / 51.3 tok/s with it on). RX 6800 on Windows (#816,

@@ -57,13 +57,13 @@ Donor `f60fcb314f0e6e58f0609fbcd1b1e83eb263e800` (MIT): `i8_expert.cuh`,
 adds Q4_K down; neither revision supplies exact IQ3_S/IQ4_XS down for our layout. Use the donor's
 slot pointers, tiling and decode-once scheduling, not its arithmetic contract. Oracle is
 pinned GGML `3cf03257f219afbe7334045ff7c6a06ac68c627d` (combined MMQ), not the legacy
-FP16 fallback. The independent arithmetic review established:
+FP16 fallback. The independent arithmetic review and the deployed pack’s `native_experts.txt` establish:
 
 | Trunk layers | GU (1024×2048) | Down (2048×512) |
 |---|---|---|
 | 0–7 | IQ3_XXS, D4 | IQ3_S, D4 |
-| 8–23 | IQ3_S, D4 | IQ4_XS, D4 |
-| 24–39 | IQ4_XS, D4 | Q4_K, DS4 |
+| 8–15, 32–39 | IQ3_S, D4 | IQ4_XS, D4 |
+| 16–31 | IQ4_XS, D4 | Q4_K, DS4 |
 
 - D4 holds FP32 scales. DS4 holds half2 `(dx,sx)`; `sx` is the original FP32 sum,
   not `dx × sum(codes)`. Both form codes using FP32 `inv=127/amax`, `roundf(x*inv)`;
@@ -99,6 +99,48 @@ FP16 fallback. The independent arithmetic review established:
   weight-stationary Wave32 mapping, narrower control-heavy tails and pinned tile direct
   loading, rather than adding this kernel as an opt-in.
 
+### Real T4096 routes: address-only control and Wave32 remap
+
+`capture-l{0,8,16,24}` preserves the first full chunk's original activation and
+router IDs. The replay compares all 67,108,864 FP32 down words in original routed
+slot order per layer, after stock SwiGLU and pinned down quantization. It covers
+IQ3_XXS/IQ3_S, IQ3_S/IQ4_XS and IQ4_XS/Q4_K. All measured tiles match. This covers
+real weights/routes, not a scheduler integration or exceptional activations.
+
+| Layer | Stock group chain | Best M64 native | Best Wave32 remap | Pinned MMQ body, direct slots |
+|---|---:|---:|---:|---:|
+| 0 | 18.57 ms | 23.06 ms | 29.21 ms | 18.71 ms |
+| 8 | 18.74 ms | 24.44 ms | 29.40 ms | 18.76 ms |
+| 16 | 18.71 ms | 26.10 ms | 33.55 ms | 19.26 ms |
+| 24 | 18.56 ms | 25.92 ms | 33.46 ms | 19.18 ms |
+
+Times are typical of the matching pairs on gfx1031/LLVM 24; `guard-actual` and
+`guard-pinned` record the full paired sweeps. The Wave32 remap (32 adjacent weight
+rows per wave instead of 16, separate code/scale arrays and CTA-uniform tail skips)
+regresses despite its simpler weight loads. The pinned control uses the 128-row tile,
+stock DOT4 body and output writer but reads all resident or staged blob pointers
+and unexpanded GU activations. It roughly ties on layers 0/8 and is ~3% slower on
+both Q4_K-down layers; J32/J48 lose. This excludes real DMA and slot hold time.
+The current `STRATA_MMQ_DIRECT` path can bypass some resident gathers but keeps
+streamed blobs and GU expansion; it is not the all-slot control. No native leaf
+has passed the speed gate. Next isolate fused SwiGLU/DS4 and D4 with an activation
+byte oracle; don't promote a new tile on nominal issue width alone.
+
+The first standalone SwiGLU→Q8_1 fusion, with a stock FP32 GU image, matches every
+used D4 byte and final down word on layers 0/8 and saves ~0.26–0.32 ms per
+32,768-route layer chain. Its DS4 byte oracle stops on layer 16 at byte 72,722
+(offset 2 of block 505, the sum half): `b0` stock vs `af` fused. The first
+implementation cannot replace the stock epilogue for Q4_K. Audit the removed FP32
+store boundary and emitted contractions before attributing the difference.
+
+The Q8_0 row-map reuse and a separate XOR16 reduction specialization built on
+LLVM 24 and matched the chunk partials and merged output byte-for-byte on the
+synthetic 1/2/9/32-query and masked cases. The 32K/32-query primary case took
+380.89/398.05 µs stock, 383.81/370.44 µs row reuse and 380.48/374.66 µs reduction
+(45-launch means). At masked 64K the reduction was slower (193.66–195.70 vs
+190.83–191.94 µs). Lower static VGPRs and ISA count did not establish a stable
+win; no dispatch change from this screen. Details: `q8-attn/`, `guard-qsa-leaf/`.
+
 ## Memory lifecycle: T8192 fits a smaller ring
 
 At cache budget 1,792, the profile produces 2,010 physical slots / 2,911.95 MiB.
@@ -123,6 +165,19 @@ trace 2,797.82 MiB), no guard stop. 32,745 fresh IDs, 4 chunks, 1,049.59 PP;
 and verifier-logit dump match byte-for-byte (`cmp`). This was untraced against a traced
 control and is **not** a qualified speed gain or full state proof. Benchmark both
 unchanged ELF arms untraced; ring size and chunk size independently affect residency.
+
+The untraced six-arm comparison with the recurrence + dense candidate at c1792
+(`chunk-*`) did not find a large-chunk speed win:
+
+| Chunk / ring | 32K fresh PP, two runs | Decode tok/s, 64 IDs |
+|---|---:|---:|
+| 4096 / 384 | 1,194.34 / 1,188.16 | 74.00 / 67.55 |
+| 6144 / 384 | 1,182.59 / 1,124.75 | 73.95 / 72.33 |
+| 8192 / 96 | 1,181.70 / 1,093.87 | 64.32 / 65.70 |
+
+All arms retained W2 28/35 and the same 64 IDs. T8192/R96 is a feasibility result;
+keep T4096 as the measured baseline. This compares the combinations, not the chunk
+size at fixed ring width.
 
 Donor KV offload pins the full host backing rather than just the tail. For this geometry
 32,768 resident cells could save ~1,527 MiB net in PP after staging but add ~2.03 GiB
@@ -151,22 +206,132 @@ The direct quantizer changes how an existing FP16 dense operand is read, not how
 model represents prompt rows. The Q4 prefill attention from `516a70eb` does not match
 our Q8_0 format; current trace uses `attn_chunk_kernel_pre75<1,8,true>`.
 
+### Recurrence plus direct dense, no CONVL2
+
+On the same deployed ROCm 10.2 executable, c1792/T4096 with 200K Q8_0 and native W2,
+these untraced ABBA series keep placement, prompt tapes and greedy settings fixed:
+
+| Tape | Stock PP, A₁/A₂ | Candidate PP, B₁/B₂ | Change in midpoint | Stock TG, A₁/A₂ | Candidate TG, B₁/B₂ | W2 accepted |
+|---|---:|---:|---:|---:|---:|---:|
+| 32,745 fresh IDs | 1,051.37/1,054.62 | 1,166.30/1,094.32 | +7.3% | 72.91/70.98 | 74.55/75.20 | 28/35 |
+| 65,515 fresh IDs | 1,064.73/1,032.18 | 1,132.09/1,171.08 | +9.8% | 69.62/79.77 | 69.61/79.27 | 30/32 |
+
+All 64 IDs match within each series. The 64K series sampled at least 2,586.87 MiB free
+across all four arms. The explicit policies are `STRATA_GDN_HEAD=1`, `STRATA_GDN_PP=2`,
+`STRATA_GDN_NOY=0`, `STRATA_GDN_CONVL2=0`, and `STRATA_DENSE_MMQ_F16_DIRECT=1` on the
+existing `STRATA_DENSE_MMQ=1` path. These are existing engine paths, not a native I8 port.
+
+A fresh `q4_lite` ELF from `28a55afc` was built with ROCm 10.2, LLVM 24 and `gfx1031` (no
+engine edits from `c07dee2a`). Native W2 wire A/B tests at c1792 with placement frozen
+include STOP before decode, marked turn rewind, partial STOP/retry, and same-process
+SAVE/RESTORE on the real 32K prompt. Canonical live SAVE digests match before the
+first window (32,745 committed cells) and after the 64-ID continuation (32,809).
+The digest includes live trunk/draft K/V and index, the recurrent state and other
+committed state, but deliberately excludes unwritten page tails and the trailer that
+checksums them. This is not a claim that arbitrary older files are interchangeable. Cold A→B and B→A restores each reused
+all 32,745 cells with the same 64 subsequent IDs and W2 29/33 (the wire workload,
+not the one-shot wall clock). On the original executable, the teacher-forced
+32K pair matches all 64 kept logit rows over vocab 248,320 (63,570,432 bytes),
+16,781,312 bytes of sampled FP32 residual and 94,305,600 bytes of routes.
+
+Fresh traces on the rebuilt ELF (`main-trace-a/b`) match sampled residuals and
+verifier logits. At 32K they read 987.73 → 1,099.59 PP with profiler and dumps enabled.
+Kernel spans sum to 31.905 → 29.505 s, including 2.867 → 1.666 s of GDN,
+1.167 → 0 s FP16 widening and 0.813 → 0.852 s MMQ quantization. Q5_K and Q6_K
+MMQ still total **8.547 s** in the candidate; the four expert formats total **5.440 s**.
+The Q8_0 pre75 attention chunk alone consumes **4.499 s**. Span sums can overlap
+and are not E2E times; don't use the traced TG as a throughput result.
+
+
+### Production memory gate
+
+The unchanged c2560 profile failed the live guard at **1,405.57 MiB free** during startup
+(`guard-live-baseline`), below the **1,536 MiB** floor. Prelaunch free VRAM was 11,280.39 MiB;
+the earlier passing rollout started with about 11,835 MiB free on the same board. That
+headroom difference is larger than the difference in minima, but the workload and host
+state also differed. The new direct dense path reserves an additional 27.01 MiB per live
+Gemm (4,096 instead of 1,024 rows of worst-case K=8,192 backing), outside the loan.
+Do not treat c1792 results as a c2560 deployment receipt or shrink the decode cache to
+claim a prefill win. The old ELF/config remain installed; cleanup returned the worker to
+its original inactive state. No floor change, new deployment or RUN approval follows from
+this test. Repeat paired guarded c2560 bring-up with at least the earlier passing headroom,
+or an exact, measured reduction in overlapping allocations.
+
+Under the same guard, the **isolated c1792** HTTP canary passed authenticated text,
+rewritten-turn reuse (1,238 of 1,239 original IDs), real CPU vision then text again,
+and 15,004 fresh text IDs with capacity 200,000. The log confirms dense direct at
+4,096 rows. This used an ephemeral localhost endpoint, not the production unit.
+
+The original GGUF has 552 resident dense matrices (1,346,224,128 payload bytes).
+A guarded allocation-only ABBA with these exact sizes and synchronized nonzero writes
+used 1,572.63/1,576.59 MiB in sysfs for individual allocations versus 1,286.00/1,284.76
+MiB for one aligned arena. The paired savings were **286.63/291.83 MiB** in sysfs and
+**280/284 MiB** in `hipMemGetInfo`. Every matrix's endpoints were checked. This supports
+packing unchanged bytes, not moving live K/V to the host. A per-shard arena with aligned
+views now needs in-engine parity and a guarded c2560 replay; the leaf is not that replay.
+Receipt: `campaign/dense-arena/abba.*`. The isolated c2560 HTTP canary with the arena
+started with 11,219.49 MiB free and passed at **1,670.59 MiB minimum** (134.59 MiB above
+the unchanged floor). It loaded 2,881 resident slots (4.06 GiB), kept 200,000 Q8_0
+cells, engaged the 4,096-row dense path, and passed the same 15,004-fresh-ID,
+rewritten-turn and vision checks. Receipt: `guard-http-canary-arena-c2560` and
+`http-canary-arena-c2560/engine.log`. This was not the production systemd unit.
+
+The opt-in loader (`STRATA_NATIVE_DENSE_ARENA=1`) keeps the allocation base owned
+separately from each read-only tensor view. It aligns the views, zeroes their guards,
+and leaves the ordinary per-matrix path, MMQ scratch and split planner unchanged.
+At c1792 on the same rebuilt ELF, arena off/on both admitted the same dense quantizer
+and reproduced the old ELF's 64 IDs, all 64 kept teacher-forced logit rows, sampled
+residuals and expert routes byte-for-byte. The arena also reproduced both 32K live
+SAVE digests with W2 on, and passed STOP, rewind and same-process restore. Timed with
+dumps enabled, the off/on pair read 1,166.28/1,166.17 PP; there is no arena PP claim.
+Receipts: `arena-forced-{0,1}`, `guard-state-realArena`.
+
+## Follow-up kernels
+
+- **SwiGLU→Q8_1 fusion:** Real T4096 layer 16 first changed DS4 byte 72,722 (`b0`
+  vs `af`). LLVM 24 contracted the final multiply of SwiGLU into the sum of four
+  FP32 activations, skipping the rounding that stock gets from the FP32 store.
+  A local `#pragma clang fp contract(off)` restores that boundary (CPU witness:
+  FP16 `0x3cb0` vs `0x3caf`). The corrected probe matches all used D4/DS4 bytes
+  and all checked FP32 down words on layers 0/8/16/24; finite ties, signed zero,
+  subnormal and nonfinite fixtures also match. It saves ~0.3–0.4 ms per resident
+  layer chain; extrapolating over 320 layer calls at 32K predicts only ~0.1 s.
+  The private build confirms both fused kernels engage. The 32K ABBA is 1,154.50 / 1,192.34
+  PP stock vs 1,179.85 / 1,194.27 fused; all 64 IDs and W2 28/35 match. The ~0.1 s
+  leaf estimate is below the A/A spread; no production dispatch change.
+- **Ragged vs typical width:** Real T4096 layers 8/16 show ~1.6–2.1% for a sparse
+  worklist with stock width, not for the typical-width heuristic. On the *real*
+  512-row append after reuse of 32,745, using mean routed width for tile selection
+  yields ~6.48 → 5.80 ms and ~6.80 → 5.60 ms respectively with the same rectangular
+  grid policy; the ragged list trims these to ~5.68 and ~5.41 ms. Full FP32 output
+  matches. Private wire ABBA of 128/256/512/1,024 appended rows matched all 8 IDs and
+  W2 counts per length; the repeated 512-row arms overlapped at ~0.84–0.86 s once
+  warm. The 1.84 s first-A outlier is not a speed baseline. No dispatch change.
+
+- **Aligned DS4 LDS reads:** Give LLVM the existing 16-byte LDS alignment in the
+  J64 direct-slot Q4_K down body, without changing panel layout, ingress, dot or order.
+  The LLVM 24 object uses 64 instead of zero 128-bit LDS reads and 117 instead of 213
+  static waits; registers rise from 233 to 254 VGPRs, scratch stays zero. On actual
+  T4096 routes from layers 16/24, all 67,108,864 FP32 down words per layer match stock.
+  Isolated direct down drops 7.534/7.515 → 6.698/6.677 ms; whole direct chains are
+  ~18.34/18.26 ms vs ~18.73/18.57 ms for grouped stock. This is a leaf gain, not an
+  engine speedup. Isolate the same compiler hint against gathered MMQ before deciding
+  whether direct-slot dispatch pays. Receipt: `campaign/native-next-tile/guard-aligned`.
+
 ## Active route and artifacts
 
-1. Isolate direct-slot leaf GU and down; qualify layers 0/8/16/24 and real T4096 routes.
-   Inspect LLVM 24 VGPR/LDS allocation and issue mix, then optimize the fastest exact body.
-   Device worklist, double-buffering and GU epilogue may each change performance; measure
-   before coupling them. Few-row work stays on the known exact path until a measured cutover.
-2. Use the smaller-ring T8192 arm as a memory feasibility result, test T6144 and repeated
-   matched controls before changing defaults. Separately compare existing GDN and direct
-   dense quantization arms with actual engagement and arithmetic receipts.
-3. Integrate and reprofile only a qualified winner. Exercise matched 32K and independent
-   64K, then serving/state gates. Remaining QSA/HC/dense work follows attribution, with
-   FP32 reduction order and QSA masks, cell budget and tie handling unchanged.
+1. The large-chunk A/B and direct addressing alone did not beat the matched baseline.
+   Keep the exact original-GGUF reference; test a materially different DOT4 issue/load
+   schedule on the real captured routes, not another equivalent 64-row tile.
+2. Isolate measured overlapping allocations to reattempt c2560 without reducing the
+   cache, context or guard. Distinguish quantizer scratch from persistent allocation.
+3. Test the short-append width hint and fused epilogue in isolated dispatches. Promote
+   only a measured, exact change and reprofile. For further gains, the trace points
+   to Q5_K/Q6_K dense MMQ and Q8_0 attention as well as expert kernels.
 
 Artifacts under `~/.cache/opencode-tmp/opencode/polystrata-runs/`:
 `recon-strata-rdna2.dK3VW0/` (operator RECON), `H-qwen4-decode-roofline/` (donor and
 32K/64K tapes), `H-qwen4-prefill-roofline-1k/` (prior replays), and
 `H-qwen4-prefill-strata-native-i8-gfx1031/{guard-roof,baseline-trace,t8192-ring96,native-leaf}`.
 Receipt paths are relative to that last directory. Guards ran on gfx1031, not the 780M.
-No code or deployment changes are qualified yet.
+The native expert tile and other experimental kernels remain out of `main`.
