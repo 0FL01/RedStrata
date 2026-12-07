@@ -207,6 +207,50 @@ policy, find which costs keep the integrated W2 about **3.6 ms per
 kept ID** short of 120 TG on this chain. Keep the release and rollback
 unchanged until equal-target execution and a repeatable gain are shown.
 
+### Q4_0 AgentOps raw IDs and round costs
+
+On the same RX 6700 XT / ROCm 10.2 Q4_0 c3200 physical-200K profile,
+private phase ELF `4cd39d48…1f11b` ran three independent graft arms at
+8 cells/64 swaps. Each of the 54.6K, 81.1K and 136.9K HTTP turns had
+one native phase group. All **731 raw IDs** (129/90/512) and streamed
+payloads matched at W2, W3 and W4. The paid runs had the same SSE,
+but no retained raw IDs. These logs do not establish equal router rows
+or live slot tables across the full HTTP chain. All three diagnostics
+passed the guard (minimum **1,681.44 MiB**, historical warnings only),
+and restored production. No W1 arm in this series.
+
+| Cap | Rounds | IDs/round | Actual cap: survival by depth | Diagnostic TG | Mean round / 120 TG budget (ms) |
+|---|---:|---:|---|---:|---:|
+| W2 | 428 | 1.708 | 303/383 | 67.10 | 25.45 / 14.23 |
+| W3 | 355 | 2.059 | 217/274, 124/274 | 82.26 | 25.03 / 17.16 |
+| W4 | 336 | 2.176 | 173/220, 100/220, 40/220 | 77.36 | 28.12 / 18.13 |
+
+Do **not** read the diagnostic ranks as a width win. Three W2 verifier
+windows on the last turn took **354.72 / 754.36 / 971.56 ms**; median
+and p90 were **17.96 / 20.96 ms**. Excluding those three windows and
+their five IDs takes that turn from **61.34 to 81.01 TG**; its separate
+untraced result was **83.40 TG**. The slow windows are observed, not
+attributed to HIP instrumentation, KFD, or a particular kernel. The
+separate untraced W3 first-turn outlier likewise remains unattributed.
+
+The 81.1K turn was tail-free by the same 100 ms cutoff. W2/W3/W4
+paid **19.26 / 22.56 / 25.98 ms** per round there, with **2.72 / 3.37 /
+4.89 ms** booked CPU drain, **0.52 / 0.62 / 0.66 ms** adaptation and
+**12.53 / 14.18 / 15.29 ms** GPU-reach wait. Even subtracting the booked
+CPU drain and adaptation leaves **16.02 / 18.58 / 20.43 ms** against
+120 TG budgets of **14.42 / 17.05 / 18.29 ms**. This subtraction is not
+a causal speedup prediction. It makes a reduced swap cap or CPU-only
+leaf an insufficient primary lever. On the observed target tape, only
+**10/731** IDs lie outside the configured 65,536+special draft head;
+just **5/80, 4/158, 7/212** first rejections at W2/W3/W4 could not be
+proposed from the prefix head. The shortlist is not the main observed
+failure mode; this does not bound the effects of draft head quantization.
+
+Receipts: `q4-c3200-agentops/diag-q4-01/{phase-report.json,*-graft*/}`
+and `draft-head-breakdown/oov.py`. Keep production W2. Screen exact
+GPU verifier savings and price any causal draft policy with untraced
+holdouts, rather than choosing a wider default by diagnostic TG.
+
 ## Native MTP3 and refreshed weights (2026-12-07)
 
 New operator target: **120+ TG** sustained on Phoenix single-stream AgentOps
