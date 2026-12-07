@@ -97,6 +97,8 @@ struct SessionModelFile {
 // with them are kept.  `beat` (optional) is called after each distinct file is read.
 bool session_model_fingerprint(const std::vector<SessionModelFile>& files, uint64_t& fingerprint, std::string& error,
                                const std::function<void()>& beat = {});
+// Domain separation also refuses pre-existing native NextN sessions with no verified weight identity.
+uint64_t session_bind_native_nextn(uint64_t model_fingerprint, uint64_t weights_fingerprint);
 
 // What the engine loaded, as its loaders resolved it (generate.cpp fills it).  `experts`: (role, file) of the expert
 // source - the pack's experts.bin, or every expert tensor read from a GGUF in place, per layer and role, as

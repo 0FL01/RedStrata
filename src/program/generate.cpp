@@ -9214,6 +9214,9 @@ int main(int argc, char** argv) {
                 if (next_file) next_file();
                 if (!strata::core::session_model_fingerprint(files, fp, e, next_file))
                     return false;
+#if defined(STRATA_NATIVE_NEXTN)
+                if (o.native_mtp) fp = strata::core::session_bind_native_nextn(fp, native_nextn.weights_fingerprint());
+#endif
                 model_fp = fp;
             }
             if (!config_fp) {

@@ -9,6 +9,54 @@ gfx1031 + Ryzen 7 5700X, 32 GB DDR4, PCIe 4.0 x16) as far as the hardware allows
 starting range gives way to 50 and then 60 tok/s waypoints, not ceilings. Primary test: 32K prompt; 64K is
 the control. Production capacity stays 200,000 cells, Q8_0 KV, direct SSD PLE, native MTP.
 
+## Native MTP3 and refreshed weights (2026-12-07)
+
+New operator target: **120+ TG** sustained on Phoenix single-stream AgentOps
+(150+ as a research target), without giving back qualified PP, physical 200K,
+or target correctness. First qualify prefill with the original GGUF; keep
+checkpoint identity, draft weights, verifier width, and KV backing as separate
+changes. After W2 old/new, compare W1–W4 and test adaptive widths only if saved
+rounds cover measured cost. Include 32K/64K continuations and a near-cap canary:
+per-depth unconditional acceptance and conditional survival, IDs/round,
+round latency, ms/emitted ID and p90 delivery. W4 must handle every accepted
+prefix, including all rejected or all accepted, while preserving streamed
+commit/STOP, live adaptation, prefix reuse and SAVE/RESTORE.
+
+[Qwen update](https://huggingface.co/Qwen/Qwen4-35B-A3B/commit/e45bb9529f2e6c3f4c2c91984926a3e1619f296d)
+and [Unsloth notes](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/400b9113d44de8dfb8541a690aebbeaf8f597d3b/MTP/README.md):
+reported unconditional depth rates **0.87/0.49/0.16 → 0.85/0.68/0.54**,
+W4 yield **2.51 → 3.07**. The first-depth figure is not a forecast of W2
+improvement. With these yields alone W4 could afford about **1.66×** new W2
+round cost (3.07/1.85); at 120 TG the round budget would be **25.58 ms**
+for W4 versus **15.42 ms** for W2. These are scenario bounds, not gfx1031
+measurements. Reuse the saved `w3-chain-plus-lazy.patch` as a one-shot reference,
+not a serving implementation. Prioritize a correct cheap chained NextN
+transaction and a wide verifier reusing weights (Carnelian MMVQ_IL donor).
+DFlash2 remains a separate follow-up, not part of this comparison.
+
+The local transplanted Abliterated Multilingual v2 GGUF is already present;
+`MTP-GRAFT-RECEIPT.json` describes all 30 replaced tensors, unchanged trunk and
+Q8_0 target head, and BF16-exact routers. Native NextN opens `o.native_shards`
+independently of the trunk pack. In the actual CPU regression, both original
+and graft shard sets share the previous sample fingerprint `403ecd39663cc342`.
+The new full loader-view digest is `fd70b618106dc739` vs `daaff8eb164393b1`
+(32 views include the fused HC splits). The reader accepts the same identity
+and refuses the graft before restore admission. Sample-only Native NextN
+sessions are likewise refused, not silently rebuilt or accepted. No change
+to the disk format or to identities without native NextN. No inference
+qualification of the graft is implied by this regression.
+
+The ROCm 10.2 gfx1031 worker also verifies this at c1792 with physically
+backed Q8_0 200,000 cells. Private symlinks with the pack's old basenames
+resolve to the new shards; the untouched `native_experts.txt` pack loads.
+The saved model IDs are `06ce578b22fdea30` (old) and `1e510e1f3f19d39a`
+(graft), with identical config ID `ad6b9e23b923b78c`. Both same-model
+SAVE→RESTORE round-trips are byte-exact in canonical state. The graft
+worker refuses the old checkpoint (`SERR invalid 0`) before reading payload;
+a fresh SAVE proves the refused restore did not change its live state.
+Both original GPU guards passed. Receipt: `phoenix-kfd-backing-01/native-nextn-identity/real-01/`.
+This check uses a short original tape and is not a throughput or acceptance result.
+
 ## Initial plan (clay, not rails)
 
 1. **P0/P1 RECON + profile.** Measure the production binary on a 32K prompt with a long decode.

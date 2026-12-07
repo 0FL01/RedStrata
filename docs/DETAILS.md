@@ -1423,9 +1423,11 @@ samples (size, first and last MiB) every file the engine loads, by its role: the
 `--native-dense-gguf`, the head shards and `--embd-gguf`), the PLE shard, the pack's index/dense/embedding files and
 `native_experts.txt`, every file the expert source resolved - the pack's `experts.bin`, or for a pack read in place each
 layer's gate/up/down GGUF as `native_experts.txt` names it, also one outside the CLI shards - and the MTP's files; not
-other files in those folders, and not the path, so a moved model folder still matches. A
-change in the middle of a file that keeps its size is not seen: do not change model files while their sessions are
-kept. The config fingerprint covers the engine version string (another version is refused; two builds of the same version
+other files in those folders, and not the path, so a moved model folder still matches. Native NextN also hashes
+all the draft tensor bytes and their layouts as the loader reads them, so replacing weights in the middle of a
+shard invalidates its saved sessions. Native NextN sessions from builds that only sampled files are refused; reread
+the conversation with the current model. Other file contents are still sampled: do not change model files while
+their sessions are kept. The config fingerprint covers the engine version string (another version is refused; two builds of the same version
 are not told apart - there is no build hash), CUDA or HIP,
 `--kv`, `STRATA_KV_ROT`, `--kv-resident`, `--max-context`, `--mtp-window`, the resolved rope configuration (type,
 base, factor, freq scale, original context, the YaRN knobs - the cached K is post-RoPE), the loaded control vector (a

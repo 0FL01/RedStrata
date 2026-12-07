@@ -998,6 +998,13 @@ bool session_model_fingerprint(const std::vector<SessionModelFile>& files, uint6
     return true;
 }
 
+uint64_t session_bind_native_nextn(uint64_t model_fingerprint, uint64_t weights_fingerprint) {
+    SessionIdentityBuilder h(0x5345534e4e455831ull);   // "SESNNEX1"
+    h.u64("model samples", model_fingerprint);
+    h.u64("native NextN weights", weights_fingerprint);
+    return h.digest();
+}
+
 namespace {
 uint64_t sat_add(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
 uint64_t sat_mul(uint64_t a, uint64_t b) { return a && b > UINT64_MAX / a ? UINT64_MAX : a * b; }

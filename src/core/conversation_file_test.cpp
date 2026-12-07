@@ -1,6 +1,7 @@
 // CPU-only tests for the on-disk session format (include/strata/core/conversation_file.hpp).
 // Built with -DSTRATA_BUILD_CONVERSATION_TESTS=ON; no CUDA, no model.
 #include "strata/core/conversation_file.hpp"
+#include "strata/core/native_nextn_weights.hpp"
 #include "strata/core/session_save_reclaim.hpp"
 
 #include <array>
@@ -150,7 +151,11 @@ bool rejects(const fs::path& p, const SessionFileIdentity& id, const char* expec
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 1 && (argc != 4 || std::strcmp(argv[1], "--nextn-graft") != 0)) {
+        std::fprintf(stderr, "usage: %s [--nextn-graft OLD_FIRST_GGUF NEW_FIRST_GGUF]\n", argv[0]);
+        return 2;
+    }
     const fs::path dir = fs::temp_directory_path() / ("strata-session-test-" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
@@ -511,6 +516,45 @@ int main() {
         std::swap(swapped.experts[0].second, swapped.experts[1].second);
         check(session_model_fingerprint(session_model_inputs(swapped), c, error) && c != b,
               "inputs: the role each expert file plays enters the fingerprint");
+    }
+    // A native session with an unbound identity is never treated as belonging to either draft.
+    {
+        const fs::path p = dir / "native-nextn.bin";
+        auto bound = [&](uint64_t weights) {
+            return SessionFileIdentity{session_bind_native_nextn(id.model, weights), id.config};
+        };
+        check(session_file_write(p.string(), original, bound(1), written, error), "NextN identity: write");
+        check(!rejects(p, bound(1)), "NextN identity: same weights restore");
+        check(rejects(p, bound(2), "model"), "NextN identity: different weights refuse");
+        check(rejects(good, bound(1), "model"), "NextN identity: sample-only legacy save refuses");
+        if (argc == 4) {
+            uint64_t sampled[2]{}, drafts[2]{};
+            for (size_t i = 0; i < 2; ++i) {
+                SessionInputs in;
+                in.native_shards = strata::gguf_split_paths(argv[2+i]);
+                check(session_model_fingerprint(session_model_inputs(in), sampled[i], error), "graft: sample GGUFs");
+                const strata::GgufModel model(in.native_shards);
+                ModelGeometry g;
+                int64_t k = 0;
+                check(geometry_from_gguf(model.meta(), g, k, error), "graft: load GGUF geometry");
+                check(g.n_layers == 40 && g.n_mtp_layers == 1, "graft: native NextN geometry");
+                size_t views = 0;
+                drafts[i] = visit_native_nextn_weights(model, g, [&](auto&&...) { ++views; });
+                check(views > 0, "graft: native tensor views resolved");
+                std::printf("graft %s: shard sample=%016llx, native NextN=%016llx (%zu views)\n",
+                            i == 0 ? "old" : "new", (unsigned long long) sampled[i],
+                            (unsigned long long) drafts[i], views);
+            }
+            check(sampled[0] == sampled[1] && drafts[0] != drafts[1], "graft: real interior change breaks sample identity");
+            const SessionFileIdentity old_model{session_bind_native_nextn(sampled[0], drafts[0]), id.config};
+            const SessionFileIdentity new_model{session_bind_native_nextn(sampled[1], drafts[1]), id.config};
+            check(session_file_write(p.string(), original, old_model, written, error), "graft: write old identity");
+            check(!rejects(p, old_model), "graft: same weights restore");
+            bool admitted = false;
+            SessionReadLimits limits;
+            limits.admit = [&](uint64_t, std::string&) { admitted = true; return true; };
+            check(rejects(p, new_model, "model", limits) && !admitted, "graft: new weights refuse before admission");
+        }
     }
     // R2: runtime limits bound every array before it is allocated, and the file size follows from them
     {

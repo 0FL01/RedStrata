@@ -1,9 +1,8 @@
 #include "strata/core/native_nextn.hpp"
 
-#include "strata/artifact/gguf_reader.hpp"
-#include "strata/core/family_layout.hpp"
 #include "strata/core/layer.hpp"
 #include "strata/core/native_head.hpp"
+#include "strata/core/native_nextn_weights.hpp"
 #include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/gr.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -176,6 +175,7 @@ struct NativeNextn::Impl {
     GrShapes shape;
     NativeExpertLayout expert_layout;
     int64_t frontier = 0;
+    uint64_t weights_fingerprint = 0;
     bool pending = false;
     float *previous = nullptr, *residual = nullptr, *embedding = nullptr, *en = nullptr, *hn = nullptr,
           *pair = nullptr, *mixed = nullptr, *inject = nullptr, *block = nullptr, *parts = nullptr, *logits = nullptr;
@@ -197,6 +197,7 @@ struct NativeNextn::Impl {
 NativeNextn::NativeNextn() = default;
 NativeNextn::~NativeNextn() = default;
 uint64_t NativeNextn::bytes() const { return p_ ? p_->allocated : 0; }
+uint64_t NativeNextn::weights_fingerprint() const { return p_ ? p_->weights_fingerprint : 0; }
 
 bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeometry& g, const WeightTable& trunk,
                        const NativeHead& head, const QsaState& trunk_qsa, std::string& err,
@@ -232,32 +233,11 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
         d->scratch = d->alloc(native_q8_1_bytes(N * HC)); // one HC read, separate from the four [e | h] columns
         auto* eh_scratch = d->alloc(native_q8_1_bytes(2 * N, HC));
 
-        std::map<std::string, std::pair<TensorInfo, size_t>> views;
-        for (const char* role : {"hc_attn_down_inject.weight", "hc_ffn_down_inject.weight"}) {
-            size_t shard = 0;
-            if (const auto* t = model.find(d->prefix + role, &shard)) {
-                if (!model.in_bounds(*t, shard)) throw std::runtime_error("truncated " + t->name);
-                for (auto& part : qwen4_split_rows(*t, g)) {
-                    const std::string name = part.name;
-                    views.emplace(name, std::make_pair(std::move(part), shard));
-                }
-            }
-        }
         d->expert_layout = native_expert_layout(Q4_K, Q4_K, N, FF);
         d->experts = d->alloc(NE * d->expert_layout.bytes);
-        for (const TensorWant& want : layer_tensors(g, g.n_layers)) {
-            const auto name = d->prefix + want.name;
-            size_t shard = 0;
-            const TensorInfo* t = model.find(name, &shard);
-            if (!t) {
-                const auto it = views.find(name);
-                if (it != views.end()) { t = &it->second.first; shard = it->second.second; }
-            }
-            if (!t || !model.in_bounds(*t, shard) || t->shape.size() != want.shape.size() ||
-                !std::equal(t->shape.begin(), t->shape.end(), want.shape.begin()))
-                throw std::runtime_error("missing or malformed " + name);
-            const size_t bytes = tensor_payload_bytes(*t);
-            const auto* raw = model.shard(shard).tensor_data(*t);
+        d->weights_fingerprint = visit_native_nextn_weights(model, g, [&](const TensorWant& want,
+            const std::string& name, const TensorInfo& tensor, const uint8_t* raw, size_t bytes) {
+            const auto* t = &tensor;
             if (t->shape.size() == 3) {
                 if (t->type != Q4_K) throw std::runtime_error("expected Q4_K expert rows: " + name);
                 size_t offset = 0;
@@ -266,7 +246,7 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                 else if (want.name != "ffn_gate_exps.weight") throw std::runtime_error("unknown NextN expert tensor " + name);
                 for (int e = 0; e < NE; ++e)
                     d->upload(d->experts + e * d->expert_layout.bytes + offset, raw + e * (bytes / NE), bytes / NE);
-                continue;
+                return;
             }
 
             WeightRef ref;
@@ -303,7 +283,7 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                 }
             }
             d->table.table_.emplace(name, ref);
-        }
+        });
 
         const auto cells = trunk_qsa.max_cells;
         auto* state = d->alloc(qsa_state_bytes(g, cells, false, -1));

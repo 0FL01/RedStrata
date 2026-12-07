@@ -61,6 +61,8 @@ public:
     /// Restore running state at an earlier frontier whose K/V and completed pools are still resident.
     bool rewind(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
     uint64_t bytes() const;
+    /// Full digest of the NextN tensor views used by load(), for disk session identity.
+    uint64_t weights_fingerprint() const;
 
 private:
     struct Impl;
