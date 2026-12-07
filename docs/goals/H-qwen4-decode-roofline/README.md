@@ -460,6 +460,53 @@ Receipts: `q4-c3200-agentops/selector-stable-wire-q4-01/`,
 `qsa-decode-exact/selector-nearcap-q4-01/`, and
 `qsa-selector-gate-cpu-01/HANDOFF.md`.
 
+### Original W2: verifier wall and certified target head
+
+The BOOTTIME diagnostic overlaid only the host generation object on the
+original-weight QSA test ELF, using the exact release command line and
+legacy 1-window/32-swap adaptation. It matches all **343 raw engine IDs**,
+parsed SSE and expert hit counts against the separate wire receipt.
+This is one tuned diagnostic chain, not a second paid comparison.
+`STRATA_VERIFY_PROFILE` stayed unset. The guard passed on gfx1031, with
+**1,959.92 MiB** minimum free; the original service was restored.
+
+| AgentOps input IDs | IDs / rounds | Proposal | Verifier | Seal | Adaptation | Total | 120 TG budget |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 54,601 | 136 / 74 | 1.17 | 18.66 | 0.47 | 0.15 | 20.46 | 15.32 |
+| 81,055 | 83 / 47 | 1.17 | 17.11 | 0.45 | 0.11 | 18.85 | 14.72 |
+| 136,886 | 124 / 68 | 1.28 | 17.66 | 0.48 | 0.14 | 19.57 | 15.20 |
+
+Times are mean ms per actual round; output delivery and other booked
+costs are omitted from the component columns (at most 0.011 ms/round
+combined). At 136.9K the normal host counters report **12.69 ms** waiting
+for GPU reach and **2.85 ms** draining CPU work inside the verifier. These
+are wall brackets, not additive kernel-service estimates. The slowest
+verifier was **22.27 ms**, unlike the multi-hundred-ms outliers in the
+older graft diagnostic. Even removing all measured work outside the
+verifier leaves **17.66 ms**, versus the **15.20 ms** total budget. Removing
+only the recorded CPU drain from rounded total leaves **16.72 ms**. Use
+these cost deletions to prioritize the verifier, not as predictions that
+either cut is achievable. Receipt: `w2-release-phase-01/phase-01/01-tuned/`.
+
+An isolated **certified target-head** leaf now passes on real original
+W2 operands captured at cells **198000, 198001 and 198003**. Unlike a
+fixed approximate top-R, it reads the high signed nibbles of the
+same-size Q8_0 re-layout, bounds the low-nibble residual and stock FP32
+rounding, and exactly scores all rows that could tie or win. It kept
+**78 / 12 / 29** distinct rows across 248,320 candidates. On gfx1031 the
+replay matches **1,489,920 stock FP32 logits** on its full exact path,
+checks as many upper bounds against those logits, and matches both picks
+per window including forced overflow. The median stock and candidate
+prices were **1.467→1.027 / 1.480→1.035 / 1.469→1.029 ms** per W2 head,
+including activation packing, selection, sparse rescore and tie handling.
+Both sequence orders save **0.439–0.461 ms**; the separated-Q8 exact
+control is slower (**1.530–1.538 ms**). These are hot leaf timings on
+three nearby code windows, not engine timings or a general fallback
+qualification. Check actual AgentOps operand coverage, full-logit and
+nonfinite fallback, head ownership and stock prefill before integrating.
+Leaf receipts: `draft-head-cert/private/gfx1031-w2/guard-01-{0,1,2}/`;
+operand receipt: `draft-head-cert/private/nearcap-w2-01/`.
+
 ### Two wider verifier discriminators
 
 **Raw Q5_K shared-Y:** in eight guarded real-weight GDN layers on
