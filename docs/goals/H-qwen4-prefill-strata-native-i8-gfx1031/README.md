@@ -42,10 +42,13 @@ start. No prompt or throughput was measured. This startup does not qualify
 all-DEVICE PP/TG, nor does it change the benchmark guard. Receipt:
 `phoenix-kfd-backing-01/exact-live-rollout-L7GQ3t/`.
 
-No experimental KV backing or graft is enabled. Remove only the 97 drop-in,
-reload the user unit and restart to restore the previous HC selection. This
-engine includes the checkpoint identity fix: pre-fix native NextN SAVE files
-are incompatible; they are not deleted or rewritten.
+The operator subsequently changed the [live Decode baseline to Q4_0/c3200](../H-qwen4-decode-roofline/README.md#deployed-baseline-200k-q4_0-and-c3200).
+Drop-in 98 selects it with the same ELF; 97 is now the Q8_0 exact-Prefill
+rollback and the HC profile remains below it. The Q8-only attention path
+is not used with Q4_0. No experimental KV backing or graft is enabled.
+To return to HC, remove both 98 and 97, reload the user unit and restart.
+This engine includes the checkpoint identity fix: pre-fix native NextN
+SAVE files are incompatible; they are not deleted or rewritten.
 
 The refreshed [NextN draft weights and W4](../H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07)
 are the active, separate campaign. No new prefill candidate work in this round.

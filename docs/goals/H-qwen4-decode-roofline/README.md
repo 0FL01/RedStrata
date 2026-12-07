@@ -6,8 +6,10 @@ Status: active; operator resumed on 2026-12-07 · [Operator request (verbatim)](
 
 The operator stopped the campaign and asked to free the GPU. `strata.service`
 and the benchmark scope were stopped, with both shared GPU locks free at
-handoff. The installed c2560/all-DEVICE exact Prefill profile and its HC
-rollback are unchanged; no automatic service restore was left running.
+handoff. The c2560/all-DEVICE Q8_0 exact Prefill profile and its HC
+rollback were preserved; no automatic service restore was left running.
+The [Q4_0 cutover](#deployed-baseline-200k-q4_0-and-c3200) supersedes that
+service state.
 
 - The resumed 64K graft ABBA was stopped by the operator during the
   second arm. Only `01-old2` completed: **75.83 TG**, **116/138**
@@ -35,7 +37,53 @@ choose and price verifier work. **120 TG and production W4 are not qualified.**
 Speed up single-stream decode of the original Qwen4-35B-A3B UD-IQ3_S on Phoenix (RX 6700 XT
 gfx1031 + Ryzen 7 5700X, 32 GB DDR4, PCIe 4.0 x16) as far as the hardware allows. The 39–45 tok/s
 starting range gives way to 50 and then 60 tok/s waypoints, not ceilings. Primary test: 32K prompt; 64K is
-the control. Production capacity stays 200,000 cells, Q8_0 KV, direct SSD PLE, native MTP.
+the control. Production keeps 200,000 all-DEVICE cells, direct SSD PLE,
+and native MTP. The operator changed production KV from Q8_0 to **Q4_0**
+and assigned the recovered memory to experts. Earlier Q8_0 results are
+historical controls, not this baseline.
+
+## Deployed baseline: 200K Q4_0 and c3200
+
+The operator selected Q4_0 for physical KV and asked to use the recovered
+VRAM for more experts. On RX 6700 XT / ROCm 10.2, `strata.service` is
+active with **200,000 all-DEVICE cells, Q4_0 KV, c3200, native W2 and T4096**.
+The original split model, native turn reuse, exact Prefill ELF
+`3334a743…ae21`, and existing 1-window/32-swap adaptation are unchanged.
+The Q8-only prefill branch does not run with Q4_0. The `/health` check
+confirmed the loaded model, 200,000 cells, vision and API-key configuration.
+The startup log confirms **3,606 of 3,606 resident/preloaded expert slots**
+(5.08 GiB), up from **2,881** (4.06 GiB): **725 more slots**.
+
+| RX 6700 XT profile | Idle VRAM (MiB) | Loaded free VRAM (MiB) | Expert slots |
+|---|---:|---:|---:|
+| Q8_0 c2560, previous live startup | 10,935.95 | 1,606.11 | 2,881 |
+| Q4_0 c2560, guarded same-cache startup | 10,871.38 | 2,368.86 | 2,881 |
+| Q4_0 c3200, guarded 64K worker | 10,896.39 | 1,682.24 | 3,606 |
+| Q4_0 c3200, guarded live startup | 11,259.54 | 1,701.73 | 3,606 |
+
+At c2560, correcting for the two different idle readings, total startup
+VRAM use dropped **827.32 MiB**. This is a startup footprint comparison,
+not an isolated allocation or an estimate from quantization ratios. The
+Q4_0 c3200 worker processed **65,516 fresh prompt IDs and 128 greedy IDs**
+at **1,159.64 PP / 92.89 TG** with **58/68** drafts accepted and **90.4%**
+expert-cache hits. The guard sampled at least **1,664.75 MiB** free (floor
+1,536 MiB); **1,703.25 MiB** were free after the request. This is one
+code continuation, not a paired Q8_0 comparison or an AgentOps TG
+qualification. The live startup was a separate guard and health check.
+
+Only `98-q4-kv-experts.conf` selects the new config in
+`~/.local/share/strata-deployments/qwen4-ablitv2-r102-rdna2-exact-05331a86-q4kv-c3200/`.
+The executable still lives in the original exact-Prefill deployment. To
+return to Q8_0/c2560, remove only 98, reload the user systemd configuration
+and restart the service. The previous exact preset (97) and HC fallback
+(96) are preserved. Q4_0 may change target IDs; don't assume Q8_0 cache
+or SAVE portability. No graft or W3/W4 changes are deployed.
+
+Receipts: `q4-kv-base-DosOau/{c2560,c3200-64k,c3200-live}/` and their
+GPU guards. Next: measure the near-cap continuation and SAVE/RESTORE on
+this physical Q4_0 profile, then repeat old/graft W2 and matched-width
+AgentOps at c3200. Price the live widths again before selecting a policy;
+do not carry Q8_0/c1792 survival or paid time into the new baseline.
 
 ## Native MTP3 and refreshed weights (2026-12-07)
 
