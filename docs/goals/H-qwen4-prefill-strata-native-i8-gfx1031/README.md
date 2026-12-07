@@ -526,7 +526,13 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   and T4073; all canaries pass. Prepared D4 up+mix takes ~1.89–1.90 ms vs
   ~2.67–2.68 ms stock. The round trip of the 128 MiB gate image per T4096 half
   is gone; 640 eligible trunk pairs make this ~0.5 s of potential 32K savings
-  if transferred, not yet an engine result. Receipts: `hc-upmix-cpu/guard-{attn,ffn}`.
+  if transferred. The private 32K c2560 integration engaged all 640 trunk
+  fusions, leaving the 16 NextN mix calls unchanged. It matches forced logits,
+  expert routes, sampled residuals, all 64 IDs and W2 29/33. The sum of the
+  affected Q6_K grid bucket and mix bucket fell **2.658 → 2.208 s** (includes
+  unmatched Q6_K launches); the 1,140.58 → 1,159.13 traced PP pair does not
+  qualify wall time. Receipts: `hc-upmix-cpu/guard-{attn,ffn}` and
+  `hc-upmix-trace-{0,1}`.
 - **Q8_0 swizzle first engine attempt did not engage.** Both traced arms used
   `attn_chunk_kernel_pre75<1,8,true,false>`. The research define was attached
   to `strata_engine`, but the kernel compiles in `strata_kernels`; the faster
@@ -675,6 +681,15 @@ across placements. Receipts: `deployed64-{a,b,forced-a,forced-b}` and
   FP32 evaluation, nonfinite ties, GPU interval arithmetic or its overhead;
   keep the original scorer and weighted cell selection. Receipt:
   `q8-attn/score-screen/cpu-report-refined.txt`.
+
+- **IQ3 packed sign decode, integrated scratch:** On the guarded 32K c2560
+  forced pair, all 3,982 qualifying grouped launches switched to the alternate
+  symbol; sampled residuals, routes, full kept target logit rows, 64 IDs and
+  W2 29/33 match. Covered span **2.497 → 2.441 s** hides a format split:
+  IQ3_S GU **1.417 → 1.337 s**, IQ3_S down **0.370 → 0.332 s**, but IQ3_XXS
+  GU **0.710 → 0.771 s** on this run despite the faster isolated layer-0
+  replay. No production qualification; isolate IQ3_S if repeating and do not
+  treat the two formats as interchangeable. Receipts: `iq3-perm-trace-{0,1}`.
 
 ### Secondary donors: transfer layout, not rounding
 
