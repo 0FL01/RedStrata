@@ -4216,9 +4216,68 @@ bool native_mmvq_pair(int ggml_type, const void* w1, const void* w2, const void*
     return true;
 }
 
+#if defined(__HIP_PLATFORM_AMD__) && defined(__linux__)
+// W2 at K=256 has eight Q8_0 blocks. Stock's warp 0 computes all eight with four lanes per block;
+// the other three only add zero through LDS. Give each wave two adjacent outputs instead.
+__global__ __launch_bounds__(128) void phoenix_q8_hc_up_w2(const Q80Block* __restrict__ w,
+                                                         const Q81Block* __restrict__ x,
+                                                         float* __restrict__ y) {
+    using F = SmallTraits<Q80Block, 8>;
+    constexpr int width = 8192, blocks = 8;
+    const int lane = int(threadIdx.x), kbx = lane / F::T, kqs = F::kqs(lane);
+    const int first = (int(blockIdx.x) * 4 + int(threadIdx.y)) * 2;
+#pragma unroll
+    for (int i = 0; i < 2; ++i) {
+        const int row = first + i;
+        const auto v = F::load(w + row * blocks + kbx, kqs);
+#pragma unroll
+        for (int t = 0; t < 2; ++t) {
+            float result = 0.0f;
+            result += F::apply(v, x + t * blocks + kbx, kqs);
+            // Preserve the stock reduction's additions of +0, including its signed-zero behavior.
+#pragma unroll
+            for (int z = 1; z < WARPS; ++z) result += 0.0f;
+            result = warp_sum(result);
+            if (lane == i) y[t * width + row] = result;
+        }
+    }
+}
+
+static bool try_phoenix_q8_hc_up_w2(const void* weights, const void* x, float* y, int ni, int no, int t, void* stream) {
+    if (t != 2 || ni != 256 || no != 8192 || !g_multi_exact || g_b6_rows > 0 || s26_tsum_on()) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_GSQ_Q8_HC");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    if (!enabled) return false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess) return false;
+    static thread_local int last = -1;
+    static thread_local bool admitted = false;
+    if (dev != last) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
+        admitted = p.warpSize == 32 && gfx_arch_is(p.gcnArchName, "gfx1103");
+        last = dev;
+    }
+    if (!admitted) return false;
+    validate_pointer(weights);
+    validate_pointer(x);
+    validate_pointer(y);
+    validate_stream(stream);
+    phoenix_q8_hc_up_w2<<<8192 / 8, dim3(32, 4), 0, static_cast<cudaStream_t>(stream)>>>(
+        static_cast<const Q80Block*>(weights), static_cast<const Q81Block*>(x), y);
+    launch_check();
+    return true;
+}
+#endif
+
 void native_q8_0_mmvq(const void* weights, const void* x_q8_1, float* y,
                        int n_in, int n_out, int ncols, void* stream) {
     if (q8_packed_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream)) return;   // STRATA_Q8_PACKED=1 tensors
+#if defined(__HIP_PLATFORM_AMD__) && defined(__linux__)
+    if (try_phoenix_q8_hc_up_w2(weights, x_q8_1, y, n_in, n_out, ncols, stream)) return;
+#endif
     small_mmvq<Q80Block, 8>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
 }
 

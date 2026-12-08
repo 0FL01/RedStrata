@@ -210,9 +210,20 @@ int sweep(bool exact, cudaStream_t s, Totals& t) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     cudaStream_t s;
     if (!ck(cudaStreamCreate(&s), "stream create")) return 1;
+    if (argc == 2 && std::strcmp(argv[1], "--q8-hc") == 0) {
+        const Case c{"Q8_0 HC-up", 8, 256, 8192, 32, 34, {0, -1}};
+        long long nf = 0, dfin = 0;
+        bool ran = false;
+        strata::kernels::native_mmvq_set_multi_exact(true);
+        const auto diff = compare(c, 2, s, nf, dfin, ran);
+        cudaStreamDestroy(s);
+        std::printf("Q8_0 HC-up: W2 vs W1 x2, %d words, %lld differing, %lld nonfinite\n", 2 * c.n_out, diff, nf);
+        return ran && nf == 0 && diff == 0 ? 0 : 1;
+    }
+    if (argc != 1) { cudaStreamDestroy(s); return 2; }
 
     Totals on, off;
     const int bad = sweep(true, s, on);
