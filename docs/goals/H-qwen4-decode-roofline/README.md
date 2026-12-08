@@ -11,14 +11,16 @@ behavior, but optimize the installed native W2 path. The target remains
 sustained **120+ TG** on Phoenix AgentOps, with the original target
 execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
 
-1. The original-weight W2 QSA overlay passed raw IDs and near-cap
-   state. Qualify the narrower native-W2 decode dispatch before
-   integration. The matched gain is on the 136.9K turn; shorter
-   control turns and whole-chain signs are mixed. Keep the rollback.
-2. Reprofile **original-weight W2 with the legacy 1-window/32-swap
-   policy**. The private cell-clock and graft phase data are history,
-   not a timing control for the installed worker. Separate phase and
-   kernel diagnostics from untraced paid measurements.
+1. The [scoped W2 QSA selector](#scoped-w2-selector-removed) passed
+   raw IDs and near-cap state and sped up the 136.9K turn, but did not
+   improve the whole chain. Remove it from the main checkout instead of
+   committing an opt-in. The installed ELF and rollback stayed unchanged.
+2. The [selective verifier trace](#selective-w2-verifier-trace) used
+   the then-installed original draft and legacy 1-window/32-swap policy.
+   Use it to identify dispatches, not as paid timings. The operator has
+   since retained only the renamed MTP graft split. The [graded comparison](#paid-time-to-a-correct-solution)
+   on that **same** split did not show a Q8_0 Engram advantage. Keep
+   embedded IQ4_NL in production and use it in the next W2 controls.
 3. Prioritize reductions in paid W2 verifier work, and validate on real
    inputs with exact target IDs. On the tuned 136.9K paid W2 arms, 124
    IDs in 68 rounds cost a median **19.05 ms/round**, versus **15.20 ms**
@@ -109,6 +111,91 @@ or SAVE portability. No graft or W3/W4 changes are deployed.
 
 Receipts: `q4-kv-base-DosOau/{c2560,c3200-64k,c3200-live}/` and their
 GPU guards.
+
+### Renamed split and Engram comparison
+
+The operator removed the old files and selected the split in
+`~/.lmstudio/models/unsloth/Qwen4-35B-A3B-UD-IQ3_S-Abliterated-Multilingual-v2/`
+with `-MTP-20261207-00001/00002-of-00002.gguf` shard suffixes. The
+previous deployment section describes the earlier split. The retained
+shard 1 contains the refreshed NextN block; its graft receipt records
+byte equality outside that block. The renamed embedded IQ4_NL shard
+matches the deleted file still open in the old worker by full SHA-256
+(`419b9385…c4b4`). Change the native and vision model references for the
+live, exact-Prefill rollback and HC rollback profiles to the surviving
+split. This changes their draft block, not their binary, profile flags,
+KV choices, or production Engram. Old model files were not recreated.
+
+Test `Qwen4-35B-A3B-ngram-Q8_0.gguf` separately. The installed ELF can
+read both tables. Both are one tensor `[128,160003584]` at byte 192,
+with **72 / 136 B** per row and **10.73 / 20.27 GiB** payloads. In 184
+paired rows, decoded cosine was **0.99704** median (**0.99573** min)
+against **0.02262** for adjacent-row controls, evidence for matching
+row order, not a proof over all rows. All 332 direct test reads per
+file returned complete rows. Keep `--native-dense-gguf` explicit for
+both real model shards in both arms: the external table advertises
+`split.no=1` without the PLE-only architecture marker, so it must not
+be appended to the native dense list. Change only `--ple-gguf`; both
+variants use the model's same hash constants and direct SSD I/O.
+
+#### Paid time to a correct solution
+
+On the RX 6700 XT, the same deployed ELF `3334a743…ae21`, renamed
+trunk/NextN split, Q4_0 all-DEVICE physical 200K, c3200 (3,606 slots),
+T4096, SSD direct with a 32,768-row cache, and legacy 1-window/32-swap
+adaptation were held fixed. Four fresh loopback workers ran in **BAAB**
+order (B = Q8_0): paired seeds **42** and **79**, production `high`
+sampling (temperature 1.0, top-p 0.95, top-k 20). Only the Engram file
+differed. Each worker exposed the selected file as an `O_DIRECT` FD
+without a persistent mapping and served real native W2. Across the four
+arms, minimum free VRAM was **1,673.10 MiB** and no guard stopped a run.
+
+Each arm ran seven cases: short logic, Python and JSON, two fixture-read
+debug tasks, a billing repair with an 88-vector expression probe, and a
+54,142-ID repository-background debug case. These are six distinct task
+specs, not 14 independent problems per variant. The client returned
+actual allowlisted results with the streamed call IDs, not canned next
+assistant turns. Wall time runs from the first request through grading
+of the terminal answer, including intervening tool dispatch and results,
+excluding worker startup. Failures have no time to a correct solution.
+The two earlier IQ4_NL-only pilots stopped on harness accounting (one
+HTTP request can span multiple native generations and insert forced
+wrap-up tokens); neither is included in the comparison.
+
+| Paired task outcome | Embedded IQ4_NL | External Q8_0 |
+|---|---:|---:|
+| Strict task grade by deadline | 7/14 | 6/14 |
+| Median time among that arm's strict successes | 0.939 s | 1.007 s |
+| Correct content if one fenced answer with surrounding prose is also accepted (post hoc) | 13/14 | 13/14 |
+| Native drafts accepted/offered | 1,701/2,120 | 1,927/2,472 |
+| Aggregate native decode across the differing trajectories | 93.77 tok/s | 90.98 tok/s |
+
+Across the **six pairs that both passed strictly**, all short non-tool
+cases, Q8_0 was faster in **2/6**; the median paired ratio was **1.126×**
+and the median difference **+0.114 s**. In the **12 joint passes** under
+the separate fenced-answer check, Q8_0 was faster in **5/12**; median
+ratio **1.125×**, median difference also **+0.114 s**. The 54K debug
+task failed strict answer format on both sides; including its correct
+fenced answers gives **50.32→48.76 s** (seed 42) and **48.90→57.00 s**
+(seed 79). Correctness on billing was seed-dependent under that check;
+only IQ4_NL solved seed 42, only Q8_0 solved seed 79. Do not rank
+correctness or latency on the shorter, failed attempts, or infer an
+intrinsic PP/TG difference from open-ended responses with different IDs,
+cache reuse and tool steps. This pilot does not establish a Q8_0 win;
+keep IQ4_NL in production. Receipt: `engram-q8-agentops-01/pair-03/`.
+
+**136,691-ID repository holdout.** One additional pair (seed 123,
+IQ4_NL then Q8_0) used pinned repository excerpts and required two
+ordered replay-guard tool reads, a repair predicate and the first unread
+native token ID. Both arms completed the real tool loop and reused more
+than 136K IDs on the follow-ups. The 384-case bounded AST grader failed
+both answers: IQ4_NL got the seam ID but accepted an invalid tool-result
+role; Q8_0 failed strict answer format and, even when its fenced answer
+was graded, passed the predicate but gave the wrong seam ID. Wall time to
+**failed** answers was **147.79 / 136.50 s**; neither has a time to a
+correct solution. Guard minimum **1,753.80 MiB** and production restored.
+Keep this single held-out pair separate from the paired seven-case pilot.
+Receipt: `engram-heldout-repo-cpu-01/pair-01/report.json`.
 
 ### Q4_0 near-cap continuation
 
@@ -460,6 +547,58 @@ Receipts: `q4-c3200-agentops/selector-stable-wire-q4-01/`,
 `qsa-decode-exact/selector-nearcap-q4-01/`, and
 `qsa-selector-gate-cpu-01/HANDOFF.md`.
 
+### Scoped W2 selector removed
+
+Private `bc7a00c8` (`46a54f54…1258f`) scopes DPP + ballot to actual
+native W2 verifier/proposal calls with physical 200K all-DEVICE Q4_0 at
+131,072 committed cells or later. This cutoff defines the tested scope,
+not a measured crossover. gfx1030–gfx1036 code checks and the gfx1031
+HIP build passed. On gfx1031, the scoped build matched all **343 raw HTTP
+IDs**, parsed SSE and expert hit counts. The near-cap STOP/RESTORE
+pair matched **64 IDs** and canonical state; one-row and seeded W2
+follow-ups passed.
+
+In the separate untraced paid pairs, 136.9K TG was **90.76/87.83 →
+93.86/92.19** (+3.41%/+4.96%), but overall chain TG was **87.85/89.56 →
+84.97/87.53** (−3.28%/−2.26%). The candidate did not dispatch at 54.6K,
+so the slowdown there is not attributed to the selector. Neither broad
+overlay gains nor the 131K dispatch limit qualify a whole-chain win.
+The staged patch was removed from the main checkout; no opt-in was
+committed or deployed. Receipts: `q4-c3200-agentops/selector-scoped-{paid,wire}-q4-01/`
+and `qsa-decode-exact/scoped-nearcap-q4-01/`.
+
+### Selective W2 verifier trace
+
+On the original-draft tuned W2 diagnostic ELF `600c6ef5…afe9`, the
+selective gfx1031 trace of **12 actual W2 calls** (ordinals 13–24) in
+turn 136,886 matches **343 wire IDs**, SSE, hit counters and all three
+turns' round trajectories. All 24 boundary markers join to BOOTTIME
+within **±40 ns** with no clipping, and graph membership and both
+selector kernel counts passed. Guard minimum **1,790.91 MiB**; the
+original production worker was restored after the trace.
+
+The sampled verifier phase is **20.83 ms** versus **16.96 ms** in the
+matched historical diagnostic (median per-cell inflation **3.92 ms**).
+Inside `Verifier::run`, elapsed dispatch/copy union is **15.47 ms** and
+uncovered time **5.13 ms** (**5.07 ms internal**, **0.014 ms** after the
+last kernel). Inclusive category unions per sampled round:
+
+| Resident/routing | Q5 dense | GDN/QSA | HC | Shared | Head | Mixed wait/copy | Other |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.716 | 2.310 | 2.108 | 1.296 | 1.251 | 1.472 | 1.719 | 2.734 |
+
+These are overlapping intervals in ms, not pure GPU execution time or
+costs to subtract from the paid baseline. **1.226 ms** of the **1.385 ms**
+`wait_copy_i32` time is at layer 0; **1.214 ms** overlaps the host graph
+launch annotation. The wait ends just **11.0–15.6 µs** after that launch
+returns. All subsequent plan waits together cover **0.159 ms** per
+traced round, including copy and fences. Internal uncovered wall is
+spread over short graph edges (main-queue median **3.80 µs**), not a
+few long pauses. Do not treat either figure as a production CPU stall or
+combine it with separate KFD evidence. Timing further CPU plan rewrites
+is not supported by this receipt. Reproducers: `w2-verifier-service-cpu-01/profile-01/01-tuned/service-report.json`
+and `w2-host-handoff-cpu-01/handoff.py`.
+
 ### Original W2: verifier wall and certified target head
 
 The BOOTTIME diagnostic overlaid only the host generation object on the
@@ -545,6 +684,34 @@ but the dense materializer on the nibble layout was not timed, and the
 other planar dense control lost. Revisit with a screened path over stock
 storage or an exact same-size layout that first preserves dense fallback,
 prefill and sampling. No target-head code or profile change.
+
+**Zen 3 singleton cold gate/up (no integration).** Three no-expansion
+AVX2 approaches for IQ3_XXS, IQ3_S and IQ4_XS preserve the release's
+Q8_K activation bytes, FMA order and SwiGLU. The hardware test passes
+**400,896 bitwise FP32 checks** using real weights from 27 historical
+W2-route experts and generated activations. Combining the private leaf
+measurements with historical format shares and the 136.9K singleton
+census gives only **0.010–0.016 ms/round** at ideal eight-way scaling
+and full exposure, versus a **0.35 ms** gate. This is a work estimate,
+not a measured CPU/GPU critical-path delta. Guessing one next cold expert
+per layer from the previous W2 visit covers only **3.7–7.8%** of next
+singleton bytes and adds **31.7–39.2 MB** of unused reads per modeled
+round. No CPU dispatch or speculative prefetch change. Receipts:
+`cpu-cold-gu-zen3/{HANDOFF.md,parent-timing-yk3OQN/roof.txt}`.
+
+### W2 mapped CPU row copy and combine
+
+The released verifier can fold the ready wait into the mapped CPU row
+copy, then run a separate combine that adds resident GPU rows. A private
+Wave32 leaf reads the same mapped CPU rows in the combine, after the same
+flag and system fence, and bypasses the zeroed hit-row buffer without
+changing the `+0` add, first product or ordered FMAs. The guarded gfx1031
+leaf matched **983,040 FP32 values**, including signed zeros and a delayed
+producer. For K8/N2048, the 128-thread candidate takes **0.247/0.261 ms**
+versus **0.492/0.488 ms** over 40 graph pairs with one/two CPU misses per
+layer; this clears the **0.18 ms** leaf gate. It does not time the live
+producer or the shared-expert queue join. No main dispatch change from the
+leaf. Receipt: `w2-row-combine-01/guard-01/command.log`.
 
 ### Two wider verifier discriminators
 

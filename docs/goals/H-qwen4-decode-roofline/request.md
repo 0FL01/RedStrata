@@ -329,3 +329,18 @@ https://github.com/0FL01/RedStrata/tree/main/docs/goals/rocm102-migration/tools
 В финале production binary должен использовать согласованный ROCm 10.2 compiler/runtime stack. Проверь фактически загруженные библиотеки через /proc, а не только CMakeCache.
 
 Приступай. Действуй агрессивно.
+
+
+### Последующие уточнения оператора
+
+> фокус тогда на оптимизации W2, W3/W4 убрать из scope и прекратить оптимизации для них
+>
+> никаких закреплений, добивайся корректной работы либо выпиливай из код базы этот мусор
+>
+> я сделал переименование и cleanup от старых весов
+>
+> теперь это используем /home/stfu/.lmstudio/models/unsloth/Qwen4-35B-A3B-UD-IQ3_S-Abliterated-Multilingual-v2/ и engram q8_0 пробуем /home/stfu/.lmstudio/models/unsloth/Qwen4-35B-A3B-UD-IQ3_S-Abliterated-Multilingual-v2/Qwen4-35B-A3B-ngram-Q8_0.gguf
+>
+> и далее продолжить
+>
+> сравнивай engram текущий с q8_0, интересует `time-to-correct-solution на Q8_0`
