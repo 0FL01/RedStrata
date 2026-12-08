@@ -2688,6 +2688,60 @@ __global__ void q6k_kernel(const uint8_t* __restrict__ w, const Q81Block* __rest
     }
 }
 
+// Q6_K with one super-block per row (K = 256, the original Qwen4 HC up projections, 80 per W2 round): q6k_kernel's
+// lane map, sudot4, FMA and wsum32 order, but R rows per Wave32. With nsb == 1 every lane does one FMA per row, so a
+// one-row wave is all launch and reduction; R rows keep R rows of loads in flight before the R reductions. All loads,
+// then all FMAs, then the reductions and stores: a store under lane == 0 inside the row loop stops the compiler from
+// hoisting the next row's loads. Measured on gfx1103 (80 real matrices, 2 columns): 2.34 -> 2.07 ms per sweep
+// including hc_silu_q8, every FP32 output bit-identical to q6k_kernel<2, 2, 4>.
+template<int NC, int R, int Waves>
+__launch_bounds__(32 * Waves)
+__global__ void q6k256_rows_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x, float* __restrict__ y,
+                                   int n_out) {
+    const int tid = int(threadIdx.x), lane = tid & 31;
+    const int base = (int(blockIdx.x) * Waves + (tid >> 5)) * R;
+    const int n = lane >> 4, qd = (lane >> 2) & 3, l = (lane & 3) * 8;
+    const int ql_off = n * 64 + (qd & 1) * 32 + l, qh_off = 128 + n * 32 + l, sc_off = 192 + n * 8 + (l >> 4) + 2 * qd;
+    const int xb = n * 4 + qd, xi = l >> 2, hs = 2 * qd, ns = (qd >= 2) ? 4 : 0;
+    int q0[NC], q1[NC];
+    float ax[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        const Q81Block* xx = x + c * 8 + xb;
+        const int* q = reinterpret_cast<const int*>(xx->qs) + xi;
+        q0[c] = q[0];
+        q1[c] = q[1];
+        ax[c] = __low2float(xx->ds);
+    }
+    float a[R][NC];
+#pragma unroll
+    for (int r = 0; r < R; ++r) {
+        const uint8_t* b = w + std::size_t(min(base + r, n_out - 1)) * 210;
+        const uint32_t l0 = ld32u(b + ql_off), l1 = ld32u(b + ql_off + 4);
+        const uint32_t h0 = ld32u(b + qh_off), h1 = ld32u(b + qh_off + 4);
+        const int sc = int(static_cast<int8_t>(b[sc_off]));
+        const float d = __half2float(*reinterpret_cast<const __half*>(b + 208));
+        const uint32_t lo0 = (l0 >> ns) & 0x0f0f0f0fu, lo1 = (l1 >> ns) & 0x0f0f0f0fu;
+        const uint32_t hi0 = ((h0 >> hs) & 0x03030303u) << 4, hi1 = ((h1 >> hs) & 0x03030303u) << 4;
+        const int w0 = int((((lo0 | hi0) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const int w1 = int((((lo1 | hi1) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const float ds = d * float(sc);
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            int s = STRATA_DP4A(w0, q0[c], 0);
+            s = STRATA_DP4A(w1, q1[c], s);
+            a[r][c] = fmaf(ds * ax[c], float(s), 0.0f);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const float v = wsum32(a[r][c]);
+            if (lane == 0 && base + r < n_out) y[std::size_t(c) * n_out + base + r] = v;
+        }
+}
+
 template<int FMT> struct KFmt;
 template<> struct KFmt<12> { static constexpr int B = 144; };
 template<> struct KFmt<13> { static constexpr int B = 176; };
@@ -3288,6 +3342,12 @@ void launch_q6k(const void* weights, const void* x_q8_1, float* y, int n_in, int
     const auto* wb = static_cast<const uint8_t*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+    // STRATA_PHOENIX_Q6_HC_COMPACT=1 (gfx1103 R&D opt-in): the K = 256 W2 HC up projections, two rows a wave
+    static const bool hc_compact = [] { const char* v = std::getenv("STRATA_PHOENIX_Q6_HC_COMPACT"); return v && std::strcmp(v, "1") == 0; }();
+    if (hc_compact && n_in == 256 && ncols == 2) {
+        q6k256_rows_kernel<2, 2, 8><<<unsigned((std::size_t(n_out) + 15) / 16), 256, 0, s>>>(wb, x, y, n_out);
+        return;
+    }
     if (wave4) {
         const unsigned more = unsigned((std::size_t(n_out) + 3) / 4);
         switch (ncols) {
