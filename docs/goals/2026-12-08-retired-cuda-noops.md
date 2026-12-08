@@ -176,3 +176,51 @@ mapped-role scheduler. No HIP allocation or performance gain is inferred from th
   `tools/batch_test.py --n 16` prompts (solo and batch) were identical too, and to those of a build without the
   option. The uniform cache (no profile) holds no resident expert when a native pack's prompt is read (serve needs the
   profile, and a one-shot run fills the cache only while it decodes), so `expert_cache_slot_guard_test` covers it.
+
+## NVFP4 Blackwell W4A4 retirement
+
+The NVFP4-only FP4 activation path, its scale buffers, `strata_mmq_w4a4` build target and Poly NVFP4 template
+instance were removed on 2026-12-08. W4A8 remains, with Q8_1 activations and the existing per-expert global
+weight scales. The legacy pack-engine selector retains its separate `fp16` reference path and rejects `w4a4`.
+Poly uses its existing W4A8 admission automatically and no longer reads `STRATA_PREFILL_NVFP4`. AMD W4A8, its
+RDNA2 specializations and Phoenix admission remain. MXFP4's independent CUDA implementation is outside this
+retirement. The following text is preserved from the pre-cleanup documentation as historical evidence only.
+
+### Historical prompt precision and build notes
+
+`STRATA_PREFILL_NVFP4` picks how the batched prompt path multiplies the experts:
+
+| mode | kernel | activations | one product vs FP64 (`mmq_nvfp4_parity`) |
+|---|---|---|---|
+| `w4a8` (default) | llama.cpp MMQ, int8 tensor cores | q8_1, float block scales | 0.53% |
+| `w4a4` | llama.cpp MMQ, Blackwell FP4 MMA (sm_120a only) | NVFP4 | 8.6% |
+| `fp16` | dequantize + cuBLAS FP16 GEMM | FP16 | reference |
+
+`src/prefill/mmq_nvfp4_w4a8.cu` compiles mmq.cuh's int8 NVFP4 path with Blackwell's FP4 MMA hidden from both the
+device code and the host's tile config, so it is the same on every architecture; decode already multiplies at this
+precision. The FP4 MMA exists only in the arch-specific target, so `src/prefill/mmq_nvfp4_w4a4.cu` (the FP4 x FP4
+kernel and its FP4 activation quantizer) is the one unit CMake builds with `12x` -> `12xa` (`strata_mmq_w4a4`);
+the rest of the engine keeps the architectures as given and runs on sm_121 too. A card without that unit's image
+(another architecture, or sm_121 against a 120a build) falls back to `w4a8` with a note.
+
+First-token KL divergence against `fp16`, 8 prompts (code and prose, 1K-8K tokens). The noise floor is the same
+`fp16` path cut into 4096-token chunks instead of 8192: another summation order, same arithmetic.
+
+| mode | KL mean | KL median | KL max | top-1 agreement | prefill, 4-8K prompts |
+|---|---|---|---|---|---|
+| noise floor | 0.00023 | 0.00003 | 0.0016 | 8/8 | - |
+| `w4a8` | 0.0018 | 0.0010 | 0.0096 | 8/8 | 2,503 tok/s |
+| `w4a4` | 0.0080 | 0.0027 | 0.040 | 7/8 | 2,904 tok/s |
+| `fp16` | reference | | | | 1,905 tok/s |
+
+`w4a8` is the default. It is 4.5x closer to the reference than `w4a4`, at 86% of its speed, and it is the precision
+every generated token already runs at. `fp16` is the choice when the prompt must be read exactly.
+
+`STRATA_DUMP_MOE_INPUT` + `mmq_nvfp4_parity --real` test one product on a real prompt's rows: layer 20, its 12
+busiest experts, max|x|/rms 4 median and 9 at most. The errors:
+
+| mode | gate/up | down (heavier SwiGLU tails) |
+| --- | ---: | ---: |
+| `w4a8` | 0.46% | 0.90% |
+| `w4a4` | 7.2% | 8.4% |
+| `fp16` | 0.017% | 0.021% |

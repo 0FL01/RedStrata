@@ -96,7 +96,7 @@ Decode experts (`nvfp4_decode_bench`, 64 distinct experts per call, the share of
 Each weight is decoded once for all the tokens of a verify window (before the port's kernel work: 2.26 ms on the 3060
 at 4 tokens), bit for bit the same results.
 
-Prompt experts on the RTX 5070 (`mmq_expert_bench`, one launch of 16 experts with 625 rows each, gate/up + down): w4a8
+Historical prompt experiment (the W4A4 variants below are retired): on the RTX 5070 (`mmq_expert_bench`, one launch of 16 experts with 625 rows each, gate/up + down): w4a8
 1.52 ms, w4a4x2 (`STRATA_PREFILL_NVFP4=w4a4x2`) 1.13 ms, w4a4x2 with down too (`STRATA_PREFILL_X2_MIN_K=640`)
 0.995 ms, UD-IQ4_XS's experts 1.20 ms. First-token KL against the exact FP16 path (24 prompts, 1.5-8K tokens): w4a8
 0.0068, w4a4x2 0.0056, w4a4x2 with down 0.0044. On a 64 GB PC the prompt waits for the experts read from the SSD,
@@ -126,42 +126,18 @@ FP16's range.
 
 ## Prompt path precision
 
-`STRATA_PREFILL_NVFP4` picks how the batched prompt path multiplies the experts:
+The CUDA pack engine's `STRATA_PREFILL_NVFP4` accepts `w4a8` (default: Q8_1 activations and int8 MMQ) or `fp16`
+(the dequantize + FP16 GEMM reference). `src/prefill/mmq_nvfp4_w4a8.cu` hides Blackwell's FP4 MMA from both the
+device code and the host tile choice, keeping the W4A8 arithmetic across architectures.
 
-| mode | kernel | activations | one product vs FP64 (`mmq_nvfp4_parity`) |
-|---|---|---|---|
-| `w4a8` (default) | llama.cpp MMQ, int8 tensor cores | q8_1, float block scales | 0.53% |
-| `w4a4` | llama.cpp MMQ, Blackwell FP4 MMA (sm_120a only) | NVFP4 | 8.6% |
-| `fp16` | dequantize + cuBLAS FP16 GEMM | FP16 | reference |
+The NVFP4 W4A4 selector, kernels and activation-scale buffers were removed on 2026-12-08. The pack engine rejects
+`w4a4` as an invalid mode. Poly uses W4A8 automatically where its existing admission permits it and no longer
+reads this selector; its AMD runtime controls are documented below. MXFP4's independent CUDA path is unchanged.
+The original W4A4 error, KL, throughput and build measurements remain in the
+[retirement record](goals/2026-12-08-retired-cuda-noops.md#nvfp4-blackwell-w4a4-retirement).
 
-`src/prefill/mmq_nvfp4_w4a8.cu` compiles mmq.cuh's int8 NVFP4 path with Blackwell's FP4 MMA hidden from both the
-device code and the host's tile config, so it is the same on every architecture; decode already multiplies at this
-precision. The FP4 MMA exists only in the arch-specific target, so `src/prefill/mmq_nvfp4_w4a4.cu` (the FP4 x FP4
-kernel and its FP4 activation quantizer) is the one unit CMake builds with `12x` -> `12xa` (`strata_mmq_w4a4`);
-the rest of the engine keeps the architectures as given and runs on sm_121 too. A card without that unit's image
-(another architecture, or sm_121 against a 120a build) falls back to `w4a8` with a note.
-
-First-token KL divergence against `fp16`, 8 prompts (code and prose, 1K-8K tokens). The noise floor is the same
-`fp16` path cut into 4096-token chunks instead of 8192: another summation order, same arithmetic.
-
-| mode | KL mean | KL median | KL max | top-1 agreement | prefill, 4-8K prompts |
-|---|---|---|---|---|---|
-| noise floor | 0.00023 | 0.00003 | 0.0016 | 8/8 | - |
-| `w4a8` | 0.0018 | 0.0010 | 0.0096 | 8/8 | 2,503 tok/s |
-| `w4a4` | 0.0080 | 0.0027 | 0.040 | 7/8 | 2,904 tok/s |
-| `fp16` | reference | | | | 1,905 tok/s |
-
-`w4a8` is the default. It is 4.5x closer to the reference than `w4a4`, at 86% of its speed, and it is the precision
-every generated token already runs at. `fp16` is the choice when the prompt must be read exactly.
-
-`STRATA_DUMP_MOE_INPUT` + `mmq_nvfp4_parity --real` test one product on a real prompt's rows: layer 20, its 12
-busiest experts, max|x|/rms 4 median and 9 at most. The errors:
-
-| mode | gate/up | down (heavier SwiGLU tails) |
-| --- | ---: | ---: |
-| `w4a8` | 0.46% | 0.90% |
-| `w4a4` | 7.2% | 8.4% |
-| `fp16` | 0.017% | 0.021% |
+`mmq_nvfp4_parity` retains the W4A8 product tests, including `--real` for rows dumped with `STRATA_DUMP_MOE_INPUT`.
+The benchmark and parity executable reject modes that would mislabel their W4A8 measurements.
 
 ## CPU experts
 
@@ -203,7 +179,7 @@ window and ~12% below at four. The CPU's memory decides, not its vector width.
 
 ## Other GPUs
 
-Only the optional `w4a4` needs Blackwell. The default `w4a8` is ggml's int8 MMQ (sm_75 and up), and decode uses the
+The retained `w4a8` is ggml's int8 MMQ (sm_75 and up), and decode uses the
 engine's own q8_1 kernels, which decode UE4M3/E2M1 in software. The engine was built for sm_75/86/89 as PTX and run
 on the RTX 5090 with the host answering as that generation. On those builds `mmq_nvfp4_parity` and
 `nvfp4_expert_gpu_parity` gave results identical to sm_120.
@@ -222,9 +198,7 @@ too small for the blocks' E4M3 scales, and llama.cpp multiplies the product by t
   Q8_1 rows. `native_mmvq()` hands type 40 to them.
 - Prompt: llama.cpp's MMQ tiles. On CUDA they are W4A8 by default, the precision decode runs at
   (`src/poly/mmq_nvfp4.cu`, built the way `mmq_nvfp4_w4a8.cu` above is). HIP RDNA2 supports opt-in W4A8 for
-  Inkling-2-Mini's expert shapes (see below). On an RTX 50 card (sm_120),
-  `STRATA_PREFILL_NVFP4=w4a4` takes llama.cpp's FP4 x FP4 tiles on its FP4 tensor cores instead: the instance is built
-  for 12.0a beside MXFP4's, and the rows' per-row float scale goes behind their FP4 blocks.
+  Inkling-2-Mini's expert shapes (see below). NVFP4 always uses Q8_1 activations.
 - CPU experts: ggml-cpu's `ggml_vec_dot_nvfp4_q8_0`.
 - Global scales: a dense matrix's on its product (`Engine::lin()`). A routed expert's gate and up scales go on their
   products before the activation (`ExpertScales`, in each path's SwiGLU), and its down scale on its weight in the
@@ -252,7 +226,7 @@ all projections of that layer fit. The three kernel variants are opt-in and requ
 The other switches only change eligible NVFP4 prompt products. With MMQ disabled or an unsupported device/shape,
 `Mmq::fits()` rejects NVFP4 and the model uses its existing non-MMQ path. Calls below 32 rows keep the existing
 small-call path. MMQ and the fallback can differ in rounding.
-These flags do not select the weight quantization, change KV precision or enable Blackwell W4A4. Decode uses
+These flags do not select the weight quantization or change KV precision. Decode uses
 the existing NVFP4 MMVQ kernels; CPU experts use ggml-cpu.
 
 For an experimental run with all four variants available, add to the existing Inkling launch environment:
@@ -278,7 +252,10 @@ The runtime gates and dispatch are in [mmq.cu](../src/poly/mmq.cu), with impleme
 [mmq_nvfp4_lean.cu](../src/poly/mmq_nvfp4_lean.cu), and
 [mmq_nvfp4_scale_bits.cuh](../src/poly/mmq_nvfp4_scale_bits.cuh).
 
-### CUDA measurements
+### Historical CUDA measurements
+
+These pre-cleanup measurements preserve the W4A8/W4A4 comparison. W4A4 was retired on 2026-12-08; it is no longer
+a selectable execution path.
 
 Measured on lab-pro6000 (RTX PRO 6000 Blackwell Server Edition, sm_120, other users' jobs on the same card), with
 `WhiskyAKM/LFM2.5-24B-A2B-NVFP4-GGUF` (every matrix NVFP4, no global scales).
@@ -340,8 +317,7 @@ times the KL. The file is 2.2 GB smaller than UD-Q4_K_M, so a card that cannot h
 
 ## Tests
 
-- `poly_expert_parity MODEL.gguf`: strata-poly's NVFP4 products against ggml's dequantized weights (with
-  `STRATA_PREFILL_NVFP4=w4a4` the MMQ ones are W4A4, and fail its bar, as above).
+- `poly_expert_parity MODEL.gguf`: strata-poly's NVFP4 W4A8 products against ggml's dequantized weights.
 - `nvfp4_expert_gpu_parity`: the decode kernels against ggml's reference.
 - `nvfp4_avx512_parity`: the CPU rows against ggml-cpu (with `--expert`: one whole expert).
 - `mmq_nvfp4_parity`: the prompt path's products against FP64 (with `--real`: rows dumped by `STRATA_DUMP_MOE_INPUT`).

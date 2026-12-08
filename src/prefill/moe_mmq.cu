@@ -305,11 +305,6 @@ unsigned blocks(int64_t n) { return (unsigned) ((n + 255) / 256); }
 
 // mmq_nvfp4_w4a8.cu: mmq.cuh's int8 NVFP4 path, compiled for this GPU with Blackwell's FP4 MMA hidden
 void run_nvfp4_w4a8(ggml_backend_cuda_context& ctx, const mmq_args& a, cudaStream_t s);
-// mmq_nvfp4_w4a4.cu (the one unit built for 12xa): FP4 x FP4 and its activation quantizer, if this card runs it
-bool w4a4_available();
-void run_nvfp4_w4a4(ggml_backend_cuda_context& ctx, const mmq_args& a, cudaStream_t s);
-void quantize_nvfp4_w4a4(const float* x, const int32_t* ids, void* xq, float* yscale, bool aligned, int64_t cols,
-                         int64_t ld, int64_t rows, int64_t padded, cudaStream_t s);
 
 bool built() { return true; }
 
@@ -317,9 +312,8 @@ Nvfp4Mode nvfp4_mode() {
     static const Nvfp4Mode m = [] {
         const char* e = std::getenv("STRATA_PREFILL_NVFP4");
         if (e == nullptr || std::strcmp(e, "w4a8") == 0) return Nvfp4Mode::W4A8;
-        if (std::strcmp(e, "w4a4") == 0) return Nvfp4Mode::W4A4;
         if (std::strcmp(e, "fp16") == 0) return Nvfp4Mode::FP16;
-        std::fprintf(stderr, "STRATA_PREFILL_NVFP4=%s: expected w4a8, w4a4 or fp16\n", e);
+        std::fprintf(stderr, "STRATA_PREFILL_NVFP4=%s: expected w4a8 or fp16\n", e);
         std::exit(1);
     }();
     return m;
@@ -420,21 +414,6 @@ __global__ void scale_down_rows_kernel(float* __restrict__ d, int64_t ld, const 
 }
 }  // namespace
 
-bool fp4_activations(int t) {
-#if defined(GGML_USE_HIP)   // no NVFP4 MMQ on HIP (and no W4A4 unit)
-    (void) t;
-    return false;
-#else
-    if (t != GGML_TYPE_NVFP4 || nvfp4_mode() != Nvfp4Mode::W4A4) return false;
-    static const bool on = [] {
-        const bool ok = w4a4_available();
-        if (!ok) std::fprintf(stderr, "prefill mmq: STRATA_PREFILL_NVFP4=w4a4 needs an sm_12x card in a 12x build; W4A8\n");
-        return ok;
-    }();
-    return on;
-#endif
-}
-
 void scale_gu_rows(float* gu, int64_t ld, int64_t n_ff, const int32_t* bounds, int n, const float* tails,
                    int64_t row0, int64_t nrows, void* stream) {
     if (nrows <= 0 || n <= 0) return;
@@ -448,19 +427,8 @@ void scale_down_rows(float* d, int64_t ld, const int32_t* bounds, int n, const f
     ck(cudaGetLastError(), "scale_down_rows");
 }
 
-void quantize(const float* x, const int32_t* ids, void* xq, int t, int64_t cols, int64_t ld, int64_t rows, void* stream,
-              float* yscale) {
+void quantize(const float* x, const int32_t* ids, void* xq, int t, int64_t cols, int64_t ld, int64_t rows, void* stream) {
     if (rows <= 0) return;
-#if !defined(GGML_USE_HIP)
-    if (fp4_activations(t)) {
-        if (yscale == nullptr) { std::fprintf(stderr, "prefill mmq: NVFP4 activations need a scale buffer\n"); std::exit(1); }
-        const bool aligned = ((uintptr_t) x % 32 == 0) && ((size_t) ld * sizeof(float)) % 32 == 0;
-        quantize_nvfp4_w4a4(x, ids, xq, yscale, aligned, cols, ld, rows, pad512(cols), (cudaStream_t) stream);
-        ck(cudaGetLastError(), "quantize");
-        return;
-    }
-#endif
-    (void) yscale;
     quantize_mmq_q8_1_cuda(x, ids, xq, activation_layout_type(t), cols, ld, rows * ld, rows * ld, pad512(cols), rows, 1, 1,
                            (cudaStream_t) stream);
     ck(cudaGetLastError(), "quantize");
@@ -490,7 +458,7 @@ void Context::run(const Product& p, void* stream) {
     if (p.n <= 0 || p.max_rows <= 0) return;
     const ggml_type t = (ggml_type) p.type;
     const int64_t qk = ggml_blck_size(t), bpr = p.w_cols / qk;
-    const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, p.bounds, p.dst, p.y_scale,
+    const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, p.bounds, p.dst, nullptr,
                         p.w_cols, p.w_rows, p.total_rows, bpr, p.total_rows, p.ld_dst,
                         p.n, p.n, (int64_t) (p.expert_bytes / ggml_type_size(t)), 0, 0,
                         1, 1, 0, 0, 0,
@@ -512,7 +480,7 @@ void Context::run(const Product& p, void* stream) {
         case GGML_TYPE_IQ3_S: {
 #if defined(STRATA_RDNA2_EXACT_PREFILL)
             if (rdna2_exact::enabled() && p.original_gguf_group && p.ids && p.bounds &&
-                p.n > 1 && p.n <= 16 && p.ld_dst == p.w_rows && !p.y_scale &&
+                p.n > 1 && p.n <= 16 && p.ld_dst == p.w_rows &&
                 p.expert_bytes == static_cast<size_t>(p.w_rows * bpr) * ggml_type_size(t) &&
                 ((p.w_rows == 1024 && p.w_cols == 2048) || (p.w_rows == 2048 && p.w_cols == 512)) &&
                 iq3s_perm_rdna2()) {
@@ -544,8 +512,7 @@ void Context::run(const Product& p, void* stream) {
 #endif
 #if !defined(GGML_USE_HIP)   // NVFP4: CUDA only (no HIP instance, no W4A8 unit)
         case GGML_TYPE_NVFP4:
-            if (fp4_activations(t)) run_nvfp4_w4a4(ctx, a, s);
-            else run_nvfp4_w4a8(ctx, a, s);
+            run_nvfp4_w4a8(ctx, a, s);
             break;
 #endif
         default:
