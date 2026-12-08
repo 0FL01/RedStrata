@@ -1485,7 +1485,10 @@ static bool s26_tsum_on() {
 // S26 STRATA_LFUSE (PAIR): blocks n_out.. compute the same rows of w2 into y2 (two matrices of one shape on one
 // input in one launch; each output's code is the single matrix's)
 // the multi-column kernel's body for its row block bxi (native_mmvq_multi_kernel, native_mmvq_pair_kernel)
-template<typename F, int NCOLS, int NW, int ROWS, bool TS>
+// FULL (gfx1103 R&D, STRATA_PHOENIX_Q8_PAIR_NB): every row of the block is in range, so the main loop has no per-row
+// branch. With the branch each row's loads sat in their own basic block and the wave waited for them row by row (6 loads,
+// then s_waitcnt, twice per iteration); without it both rows' loads are in flight together. The sums are unchanged.
+template<typename F, int NCOLS, int NW, int ROWS, bool TS, bool FULL = false>
 __device__ __forceinline__ void native_mmvq_multi_body(const typename F::Block* __restrict__ w, const Q81Block* x_,
                                                        float* y_, int n_in, int n_out, int bxi) {
     const Q81Block* STRATA_PDL_RESTRICT x = x_;   // __restrict__ below sm_70 only (pdl.hpp, #1469)
@@ -1522,6 +1525,19 @@ __device__ __forceinline__ void native_mmvq_multi_body(const typename F::Block* 
         }
         kbx += BPI;
     }
+    if constexpr (FULL) {
+        const Q81Block* __restrict__ xr = x_;   // read-only here, never the output
+        const int kqs = F::kqs(tid);
+        for (; kbx < blocks_per_row; kbx += BPI) {
+            const int kby = kbx * F::KBY;
+#pragma unroll
+            for (int i = 0; i < ROWS; ++i) {
+                const typename F::W wv = F::load(w + std::size_t(row0 + i) * blocks_per_row + kbx, kqs);
+#pragma unroll
+                for (int j = 0; j < NCOLS; ++j) tmp[j][i] += F::apply(wv, xr + std::size_t(j) * x_stride + kby, kqs);
+            }
+        }
+    } else
     for (; kbx < blocks_per_row; kbx += BPI) {
         const int kby = kbx * F::KBY;
         const int kqs = F::kqs(tid);
@@ -1591,13 +1607,13 @@ __global__ void native_mmvq_multi_kernel(const typename F::Block* __restrict__ w
 
 // Two matrices of one format and input width but different heights on one input in one launch: blocks n_out / ROWS..
 // run w2's rows into y2 (n_out2 rows). Every row is the multi-column kernel's row (the same body).
-template<typename F, int NCOLS, int ROWS, bool TS>
+template<typename F, int NCOLS, int ROWS, bool TS, bool FULL = false>
 __launch_bounds__(WARPS * WARP, (ROWS <= 2 ? 4 : 1))
 __global__ void native_mmvq_pair_kernel(const typename F::Block* __restrict__ w, const Q81Block* x, float* y, int n_in,
                                         int n_out, const typename F::Block* __restrict__ w2, float* y2, int n_out2) {
     const int bxi = int(blockIdx.x);
-    if (bxi >= n_out / ROWS) native_mmvq_multi_body<F, NCOLS, WARPS, ROWS, TS>(w2, x, y2, n_in, n_out2, bxi - n_out / ROWS);
-    else native_mmvq_multi_body<F, NCOLS, WARPS, ROWS, TS>(w, x, y, n_in, n_out, bxi);
+    if (bxi >= n_out / ROWS) native_mmvq_multi_body<F, NCOLS, WARPS, ROWS, TS, FULL>(w2, x, y2, n_in, n_out2, bxi - n_out / ROWS);
+    else native_mmvq_multi_body<F, NCOLS, WARPS, ROWS, TS, FULL>(w, x, y, n_in, n_out, bxi);
 }
 // MODEL-UPDATE: the dense Q8_0 projections of Unsloth's files (all of attention, SSM and the shared expert are Q8_0
 // there) take one row per block where that was measured faster - the same per-row sums and reduction as two rows per
@@ -4003,6 +4019,16 @@ void q8_0_pair_launch(const Q80Block* w, float* y, int n_out, const Q80Block* w2
     using F = SmallTraits<Q80Block, 8>;
     const unsigned blocks = unsigned(n_out / 2 + (n_out2 + 1) / 2);
     const dim3 threads(WARP, WARPS);
+#if defined(__HIP_PLATFORM_AMD__)
+    // STRATA_PHOENIX_Q8_PAIR_NB=1 (gfx1103 R&D opt-in): both heights even, so no row of a block is out of range. The
+    // 80 real HC down+inject pairs (8192 -> 256 + 4, two columns): 2.62 -> 2.38 ms per sweep, every output bit-identical.
+    static const bool nb = [] { const char* v = std::getenv("STRATA_PHOENIX_Q8_PAIR_NB"); return v && std::strcmp(v, "1") == 0; }();
+    if (nb && n_out % 2 == 0 && n_out2 % 2 == 0 && rdna3_mmvq::enabled()) {
+        if (s26_tsum_on()) native_mmvq_pair_kernel<F, NCOLS, 2, true, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out, w2, y2, n_out2);
+        else native_mmvq_pair_kernel<F, NCOLS, 2, false, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out, w2, y2, n_out2);
+        return;
+    }
+#endif
     if (s26_tsum_on()) native_mmvq_pair_kernel<F, NCOLS, 2, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out, w2, y2, n_out2);
     else native_mmvq_pair_kernel<F, NCOLS, 2, false><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out, w2, y2, n_out2);
 }
