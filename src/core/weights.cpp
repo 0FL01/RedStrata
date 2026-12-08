@@ -216,6 +216,14 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
             kind = kind == 4 ? (int) WeightKind::Bf16InF32 : (int) WeightKind::F16InF32;
         }
         r.kind = (WeightKind) kind;
+        // BF16 bytes are either copied or narrowed. Never let the plane-copy path reinterpret them.
+        if (r.kind == WeightKind::Bf16InF32 &&
+            (r.code_bits || r.code_bias || r.codebook || r.has_offset || r.codes_bytes || r.scales_bytes ||
+             r.offset_bytes || r.scales_fp16)) {
+            err = r.name + ": a BF16 row must not describe quantized planes";
+            std::fclose(idx);
+            return false;
+        }
         rows.push_back(r);
     }
     std::fclose(idx);

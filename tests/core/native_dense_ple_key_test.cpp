@@ -164,6 +164,21 @@ int main() {
               "no key in the skip set: the index is not read");
     }
 
+    std::printf("4. BF16 rows cannot describe quantized planes\n");
+    {
+        const fs::path pack = tmp.path / "bad";
+        fs::create_directories(pack);
+        for (const int kind : {1, 4}) {
+            std::ofstream(pack / "index.txt") << "# align 256 pool 2048 tensors 1\n"
+                << KEY << " 0 " << kind << " 0 2048 0 2048 256 4 8 0 4 0 0 1024 1024 0 0 0\n";
+            WeightTable wt;
+            std::string err;
+            check(!wt.load(pack.string(), nullptr, 0, err) &&
+                  err == std::string(KEY) + ": a BF16 row must not describe quantized planes",
+                  "reject ambiguous BF16 row before opening the arena (kind " + std::to_string(kind) + ")");
+        }
+    }
+
     std::printf(g_fail ? "native_dense_ple_key_test: %d FAILED\n" : "native_dense_ple_key_test: all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
