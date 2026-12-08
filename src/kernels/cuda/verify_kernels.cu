@@ -497,7 +497,11 @@ __global__ void __launch_bounds__(32 * SavedHeadsPerBlock) gdn_commit_saved_w2_k
     }
 }
 
-__global__ void __launch_bounds__(S * RG) gdn_step_norm_fold_w2_kernel(float* __restrict__ state,
+// HIP's minimum of 8 waves per SIMD: gfx1103 has 1024 VGPRs a SIMD and the 512-thread block spreads over a WGP.
+// Unbounded the fold apply raised the step's 78 VGPRs to 138, one block per WGP (32 blocks in six rounds); bounded it
+// takes 107 VGPRs with no spill and two blocks per WGP. 780M: steady W2 verify 44.25 -> 43.66 ms (12 waves per SIMD:
+// 80 VGPRs, 45 spilled, 44.78).
+__global__ void __launch_bounds__(S * RG, 8) gdn_step_norm_fold_w2_kernel(float* __restrict__ state,
     const float* __restrict__ h, int C, const float* __restrict__ gate, const float* __restrict__ beta,
     const float* __restrict__ z, const float* __restrict__ gamma, float eps, float* __restrict__ y,
     int h_k, int h_v, int T, GdnFold fold) {
@@ -505,7 +509,6 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_fold_w2_kernel(float* __
                                                       nullptr, 0, nullptr, {}, nullptr, nullptr, fold);
 }
 
-// pend: [0] n pending, [1] first slot, [2] this window's slot, [3..] keep per slot
 __global__ void gdn_fold_consume_kernel(int32_t* pend) {
     const int n = pend[0], w = (pend[1] + n) % kGdnFoldRing;
     pend[2] = w;
