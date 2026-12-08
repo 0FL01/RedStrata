@@ -8,9 +8,7 @@
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q8_quant.cuh"
 #include "strata/kernels/router_top10.hpp"
-#if defined(STRATA_PHOENIX_GDN_QUAD2C)
 #include "strata/kernels/qsa_select.hpp"
-#endif
 #include "strata/core/emulate.hpp"
 
 #include <cuda_fp16.h>
