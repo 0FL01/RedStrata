@@ -98,6 +98,29 @@ fresh worker stay noisy in both arms (24.8–33.4 TG at 4,352; one package arm s
 its first request), as in the baseline.
 Independent review of the kernel diff: no defects (bit-identity, launch geometry, preprocessor guards).
 
+### Production cutover 1 (2026-12-08)
+
+`strata.service` on phoenix-nxm (127.0.0.1:8080) now loads
+`~/.local/share/strata-deployments/qwen4-780m-decode-accel-a986482c/` through
+`~/.config/systemd/user/strata.service.d/95-decode-accel.conf`: ELF from main `a986482c` (code `7afa0da4`), SHA-256
+`083516727778a8dd1ebef6a9af2e7a17005cb69013d1f036157d7e66a190e775` (bit-identical to the qualified `strata-cand1`),
+the previous `qwen4-780m-native-turn-cache/server.json` plus the six package switches, and without `--no-spec-split`
+(removed by `b28ce2a5`; its value was the default). Rollback: delete the 95 drop-in, `systemctl --user daemon-reload`,
+restart; the previous ELF `ced92be7…` and its config are untouched. The slot directory was empty, so no saved slot is
+stranded by the session fingerprint change.
+
+Live HTTP, same request as the earlier UMA receipts (prompt-16k doubled, count to 800; 32,722 fresh IDs, 512 greedy
+outputs, 255/255 drafts), a restart before each pair, `livepair1` = old then new:
+
+| config | first request after restart TG / PP | second request TG / PP |
+|---|---:|---:|
+| `ced92be7`, production env | 37.1 / 382.0 (`live-pre1`), 37.4 / 380.7 | 37.6 / 378.3 |
+| `08351672`, package env | 36.8 / 378.1 (`live-post1`), 36.0 / 374.5 | **38.6 / 380.1, 38.5 / 377.0** |
+
+The steady request is 2.5–2.7% faster; the first request after a restart is 0.3–1.4 TG slower in this sample (one-time
+start costs; not investigated yet). `smoke.py` after the cutover: text 323, vision "green", text after vision 323, a
+forced tool call and its follow-up `FERN-29`; no guard stop.
+
 ## Live plan
 
 1. Count dispatches in the bundle trace; drop what does not fire on the direct-role path.
