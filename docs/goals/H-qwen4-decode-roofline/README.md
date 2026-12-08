@@ -30,8 +30,8 @@ execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
    Do not treat better acceptance alone as the route to 120.
 4. The [mapped CPU row copy + combine](#w2-mapped-cpu-row-copy-and-combine)
    is now normal RDNA2 native W2 dispatch in `main`: 349 equal IDs and
-   0.18–0.35 ms less decode per W2 round against the installed ELF, which
-   was left in place. The same-size [dense head fallback](#original-w2-verifier-wall-and-certified-target-head)
+   0.18–0.35 ms less decode per W2 round against the previous ELF. It is
+   installed in production since 2026-12-08 (ELF `f3c6ad26…e14c`). The same-size [dense head fallback](#original-w2-verifier-wall-and-certified-target-head)
    is slower on W1 and W2, which closes the certified head. The
    [resident census](#w2-resident-gudown-payload-census) leaves room for
    a GU/down layout trial (719.6 MB per window, below the 833 MB screen).
@@ -843,8 +843,16 @@ From the 197,999-cell anchor both ELFs stopped an active W2 decode at
 receipt: **64 IDs**, **30/32** drafts and sealed state at **198,063**, plus
 the one-row and seeded W2 follow-ups. Guard minima **1,878.1 MiB** (ABBA)
 and **1,915.1 MiB** (near-cap); production was restored after each run.
-The speedup is about 1–2% of chain TG, well short of 120 tok/s. The
-installed service was not replaced. Receipts: `mapped-main-01/{main-abba-01/report.json,nearcap-02/comparison.json}`.
+The speedup is about 1–2% of chain TG, well short of 120 tok/s.
+
+**Production (2026-12-08).** The service now runs `f3c6ad26…e14c` from
+`strata-deployments/qwen4-ablitv2-r102-rdna2-exact-2585e5ad-q4kv-c3200/`
+through drop-in `99-w2-mapped-combine.conf`, with the same argv, KV,
+c3200, T4096, native W2, adapt 1/32 and IQ4_NL Engram. Health, auth,
+worker ELF, argv and open model files pass the production check, and a
+160-token chat request decoded at 98.9 tok/s. Rollback: remove that
+drop-in, `systemctl --user daemon-reload`, restart; the previous
+`3334a743…ae21` deployment and its drop-in are unchanged. Receipts: `mapped-main-01/{main-abba-01/report.json,nearcap-02/comparison.json}`.
 
 ### W2 resident GU+down payload census
 
