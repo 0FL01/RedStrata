@@ -188,7 +188,6 @@ were not attempted.
   server refuses a request that has it (as it does with `--batch` for Flash-Next).
 - A slot that stopped being alone goes back to the solo path only through the server's own hand-over; the MTP block's cache has holes for
   the tokens a slot decoded in batch windows (the drafts of a later solo stretch are a little worse; the text is not affected).
-- Intel Arc (SYCL) does not run this family.
 
 ## Testing
 

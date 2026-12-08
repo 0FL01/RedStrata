@@ -1,5 +1,8 @@
 # PolyStrata on an Intel Arc
 
+> Archived on 2026-12-08. RedStrata retired the Intel/SYCL backend and its installer.
+> The measurements and commands below describe the historical implementation; they are not current installation instructions.
+
 PolyStrata's engine is CUDA. On an Intel Arc it runs as **PolyStrata's own engine, ported to SYCL** (`sycl/`, the
 section "The engine itself on Intel" below), behind the same PolyStrata server: OpenAI and Anthropic APIs, streaming,
 tool calls, MCP and the web app all unchanged. llama.cpp's SYCL backend is the comparison point in the tables (it

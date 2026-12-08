@@ -50,7 +50,6 @@ The installer sets up everything else. Two or three cards can share the model ([
 Experimental, written and tested by community members on their own machines:
 
 - **Older graphics cards** (Tesla P40 / V100, GTX 10, Radeon VII / MI50, RX 6700 XT, RX 5500 XT): [Older GPUs](../OLDER_GPUS.md).
-- **Intel Arc**, built from source on Linux: [Intel Arc](../INTEL_ARC.md).
 - **AMD Ryzen AI Max (Strix Halo)**, built from source on Linux: [Strix Halo](../STRIX_HALO.md).
 - **Older processors without AVX2**: they work, but slowly. [Older CPUs](../INSTALL.md#older-cpus-experimental).
 

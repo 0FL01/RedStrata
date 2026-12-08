@@ -50,7 +50,6 @@ NVIDIA：Q2_0 用的是引擎 0.1.36，其他各行用的是 0.1.26（4K 回答�
 实验性支持，由社区成员在自己的机器上编写和测试：
 
 - **较老的显卡**（Tesla P40 / V100、GTX 10、Radeon VII / MI50、RX 6700 XT、RX 5500 XT）：[较老的 GPU](../OLDER_GPUS.md)。
-- **Intel Arc**，在 Linux 上从源码构建：[Intel Arc](../INTEL_ARC.md)。
 - **AMD Ryzen AI Max（Strix Halo）**，在 Linux 上从源码构建：[Strix Halo](../STRIX_HALO.md)。
 - **不支持 AVX2 的老处理器**：能用，但很慢。[较老的 CPU](../INSTALL.md#older-cpus-experimental)。
 

@@ -124,11 +124,9 @@ public:
     void set_segment_bytes(int64_t seg_bytes) { seg_req_ = seg_bytes > 0 ? seg_bytes : 0; }
     /// STRATA_MMQ_DIRECT: `open_sized` leaves at least `g` bytes of room after each slot's blob (the prompt MMQ
     /// reads a little past a down matrix when it reads an expert in its slot).  Set before opening, like
-    /// `set_segment_bytes`; `close` keeps it.  0 (the default): no guard.  The uniform `open` ignores it, and so does
-    /// the SYCL engine's open_sized (its slots then have no guard, and `slot_tail` finds no room).
+    /// `set_segment_bytes`; `close` keeps it.  0 (the default): no guard.  The uniform `open` ignores it.
     void set_slot_guard(int64_t g) { guard_req_ = g > 0 ? g : 0; }
-    /// The guard the open slots were laid out with: what `open_sized` applied (0 for uniform slots, when closed, and
-    /// on SYCL, whose open_sized applies none).
+    /// The guard the open slots were laid out with: what `open_sized` applied (0 for uniform slots or when closed).
     int64_t slot_guard() const { return guard_; }
     /// A sized slot's arena bytes: the blob plus the guard, 256-byte aligned.
     static int64_t slot_stride(int64_t blob, int64_t guard = 0) { return (blob + guard + 255) / 256 * 256; }

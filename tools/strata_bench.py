@@ -555,7 +555,7 @@ def config_view(cfg: dict) -> dict:
             out[k] = json.loads(json.dumps(v))
     env = cfg.get("env")
     if isinstance(env, dict):
-        out["env"] = {k: base_if_path(str(v)) for k, v in env.items() if k.startswith(("STRATA_", "HIP_", "CUDA_", "ROCR_", "ONEAPI_", "SYCL_")) and not SECRET_KEY.search(k)}
+        out["env"] = {k: base_if_path(str(v)) for k, v in env.items() if k.startswith(("STRATA_", "HIP_", "CUDA_", "ROCR_")) and not SECRET_KEY.search(k)}
     return out
 
 

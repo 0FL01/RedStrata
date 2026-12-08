@@ -50,7 +50,6 @@ Alles andere richtet der Installer ein. Zwei oder drei Karten können sich das M
 Experimentell, von Community-Mitgliedern auf ihren eigenen Rechnern geschrieben und getestet:
 
 - **Ältere Grafikkarten** (Tesla P40 / V100, GTX 10, Radeon VII / MI50, RX 6700 XT, RX 5500 XT): [Ältere GPUs](../OLDER_GPUS.md).
-- **Intel Arc**, unter Linux aus dem Quellcode gebaut: [Intel Arc](../INTEL_ARC.md).
 - **AMD Ryzen AI Max (Strix Halo)**, unter Linux aus dem Quellcode gebaut: [Strix Halo](../STRIX_HALO.md).
 - **Ältere Prozessoren ohne AVX2**: Sie funktionieren, aber langsam. [Ältere CPUs](../INSTALL.md#older-cpus-experimental).
 

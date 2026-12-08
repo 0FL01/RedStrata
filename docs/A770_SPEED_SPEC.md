@@ -1,5 +1,8 @@
 # A770 decode optimization specification
 
+> Archived on 2026-12-08. RedStrata retired the Intel/SYCL backend and its installer.
+> The measurements and commands below describe the historical implementation; they are not current installation instructions.
+
 ## Objective and completion criteria
 
 Achieve **at least 20 generated tokens/second in decode on the local Intel Arc

@@ -336,7 +336,6 @@ at 196608, each a fresh server:
 Greedy with `--no-draft`, seven prompts: the four short ones gave the same answers; a docstring, a two-sentence
 summary of a 24K-character prompt and a list of names from a 60K-character one took other words from the 249th,
 14th and first character on, each answer as right as the fp16 one.
-- **SYCL:** not applicable; that is a separate engine.
 
 ## The int8 pair for Gemma 4 (`strata-poly --kv int8` and `--kv int8k`)
 

@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP = ("src/", "include/", "tests/", "cmake/", "third_party/", "bench/", "sycl/src/", "sycl/tools/", "tools/vision/",
+SKIP = ("src/", "include/", "tests/", "cmake/", "third_party/", "bench/", "tools/vision/",
         "docs/paper/", "docs/COMMUNITY_BENCHMARKS.md", "docs/FAQ.md", "tools/polystrata_names.py")
 KINDS = (".md", ".py", ".html", ".js", ".css", ".bat", ".sh", ".yml", ".yaml")
 NAMES = ("Dockerfile",)
@@ -32,7 +32,6 @@ KEEP = "|".join((
     r"Strata\.Example",                                 # a host name a test spells in capitals
     r"class Strata\b|: Strata(?=[,)])|\bStrata\(",      # the MCP server's class
     r"Desktop[\\/]Strata",                              # a path on a developer's own PC
-    r"\\\(Strata SYCL engine",                          # a label the Intel page strips; another program writes it
     r'replace\("Strata ",',                             # the engine's own build_info, which the benchmark strips
     r"NVFP4(?:-GPTQ)?-Strata",                          # the NVFP4 packs' Hugging Face repositories
 ))

@@ -1,5 +1,8 @@
 # Intel Arc (experimental)
 
+> Archived on 2026-12-08. RedStrata retired the Intel/SYCL backend and its installer.
+> The measurements and commands below describe the historical implementation; they are not current installation instructions.
+
 PolyStrata 0.1.39 includes an **experimental Intel Arc engine**: PolyStrata's own engine ported to SYCL (Intel oneAPI).
 maxfridbe wrote it in [#423](https://github.com/Niko1221/Strata/pull/423), with fixes from the people testing it.
 The code is in `sycl/`, and the port's own notes, measurements and maintenance procedure are in

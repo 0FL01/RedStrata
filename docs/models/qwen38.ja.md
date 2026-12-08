@@ -50,7 +50,6 @@ NVIDIA：Q2_0 はエンジン 0.1.36、ほかの行は 0.1.26 で測定（回答
 試験的なサポート。コミュニティのメンバーが自分のマシンで書き、テストしたものです：
 
 - **古いグラフィックカード**（Tesla P40 / V100、GTX 10、Radeon VII / MI50、RX 6700 XT、RX 5500 XT）：[Older GPUs](../OLDER_GPUS.md)。
-- **Intel Arc**（Linux でソースからビルド）：[Intel Arc](../INTEL_ARC.md)。
 - **AMD Ryzen AI Max（Strix Halo）**（Linux でソースからビルド）：[Strix Halo](../STRIX_HALO.md)。
 - **AVX2 のない古いプロセッサー**：動きますが、遅いです。[Older CPUs](../INSTALL.md#older-cpus-experimental)。
 

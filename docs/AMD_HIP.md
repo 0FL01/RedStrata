@@ -168,9 +168,7 @@ with the same backend, geometry and toolchain options as the test's reference
 build, plus `-DSTRATA_BUILD_FAULT_TESTS=ON`. Build the `strata` target there; its
 executable is named `strata-fault-test` (`.exe` on Windows). Point the integration
 driver at that executable and set its hook only in the test worker's environment.
-CUDA and the separate SYCL build use the same option and executable name for
-the hooks their implementations support. For SYCL, configure with `-S sycl` and
-point `STRATA_SYCL_BIN` at the resulting `strata-fault-test`. A verifier-stall test
+The inherited CUDA build uses the same option and executable name. A verifier-stall test
 needs host doorbells (`STRATA_VERIFY_NO_HOST=0`); require the timeout and wait-release
 diagnostics, not just worker exit.
 

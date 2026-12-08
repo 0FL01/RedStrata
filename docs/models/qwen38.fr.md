@@ -50,7 +50,6 @@ L'installateur s'occupe de tout le reste. Deux ou trois cartes peuvent se partag
 Expérimental, écrit et testé par des membres de la communauté sur leurs propres machines :
 
 - **Cartes graphiques plus anciennes** (Tesla P40 / V100, GTX 10, Radeon VII / MI50, RX 6700 XT, RX 5500 XT) : [Older GPUs](../OLDER_GPUS.md).
-- **Intel Arc**, compilé depuis les sources sous Linux : [Intel Arc](../INTEL_ARC.md).
 - **AMD Ryzen AI Max (Strix Halo)**, compilé depuis les sources sous Linux : [Strix Halo](../STRIX_HALO.md).
 - **Processeurs plus anciens sans AVX2** : ça marche, mais lentement. [Older CPUs](../INSTALL.md#older-cpus-experimental).
 
