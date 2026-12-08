@@ -130,3 +130,49 @@ The original Pascal/Turing/Volta measurements and numerical limitations remain i
 [older-GPU report](../OLDER_GPUS.md) and [Volta report](../NVIDIA_V100.md). The measured Pascal equality belonged
 to the tested cuBLAS 12.4.5.8 shapes and chunk sizes; it was not a universal identity. CUDA backend retirement
 outside these three selectors remains separate scope.
+
+## Pointer-table MMQ retirement
+
+The CUDA-only pointer-table scheduler, direct-plan counters, scratch/guard APIs and dedicated instantiations were
+removed. Uniform and sized slots keep their ordinary capacity and 256-byte alignment; retained layout tests check
+both shapes and reopen. The shared `whole_tiles()`/`overread_bytes()` helpers, exact mapped GGUF roles, IQ1_M admission,
+model-conditional identity and AMD `STRATA_MMQ_DIRECT_LOG` diagnostics remain. This is separate from the retained
+mapped-role scheduler. No HIP allocation or performance gain is inferred from the historical CUDA numbers.
+
+### Preserved CUDA implementation notes and measurements
+
+- **`STRATA_MMQ_DIRECT=1`: the prompt's MMQ reads resident experts in their cache slots** (CUDA, native packs; needs an
+  engine built with `-DSTRATA_MMQ_TAB=ON`, which is off by default). The prompt path multiplies its experts in groups of
+  16 with llama.cpp's MMQ, which wants a group's weights in one buffer at a fixed stride, so every expert a chunk routes
+  to is copied there first (2.3-3.1 MB each, per chunk and layer), resident ones too. With this on, a PolyStrata-side copy of
+  MMQ's outer scheduler (`src/prefill/moe_mmq_tab.cuh`) takes one pointer per expert instead, and a resident expert is
+  read where it is; streamed, peer-GPU and other experts are still copied. The launch (tile size, stream-k split,
+  fixup) is the one MMQ makes for the copied group and the tile code is llama.cpp's own, so the answers are the same
+  bits (`prefill_mmq_tab_test`: 874 products bitwise equal to the copied path, all nine types - Q2_0, IQ2_XXS, IQ2_XS,
+  IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, Q8_0 - and every tile size; the optional Q5_0 and K-quant experts get no
+  pointer table and keep the copy). Each sized cache slot keeps 256 bytes after its expert, because MMQ reads up to
+  136 bytes past a 640-wide down matrix; they are zeroed before each group. That is about 2.3 MiB over 9,300 slots (one
+  slot fewer out of 6,998 on one RTX 3090). `STRATA_MMQ_DIRECT=2` keeps that layout but copies as before (an A/B
+  reference); 0 or unset is the default path, byte for byte. `STRATA_MMQ_DIRECT_LOG=1` adds each stage's count of experts
+  read in place to the log after every prompt. Under HIP, on a build without `STRATA_MMQ_TAB`, or when CMake turned
+  that option off (it does so, with a message, when the llama.cpp tree's `mmq.cuh` differs from the one the copy
+  mirrors), the variable is ignored.
+  **Why the build option is off:** the engine loads every kernel at start (`CUDA_MODULE_LOADING=EAGER`), and the nine
+  pointer-table instances (+15 MB of binary) take 36-38 MiB of VRAM on every GPU (sm_86), with the variable unset too -
+  expert slots every model would lose, as with `STRATA_MMQ_KQUANTS`. They also cost ~70% of the upstream MMQ instances'
+  compile time per CUDA arch (175 s of CPU at sm_86). Without the option the device code is byte for byte that of a
+  build without the feature.
+  Measured on 4x RTX 3090, UD-IQ4_XS, split `12,24,36` with `--trim-stage-weights` and `--batch 16` (every expert
+  resident), the engine driven directly, its "read in" time, medians of 8: a 170-token prompt 331 -> 251 ms (-24%) and
+  369 -> 290 ms (-21%) in two series, a 1,217-token prompt 773 -> 634 ms (-18%) and 838 -> 675 ms (-19%). A hack that
+  skipped the copies altogether ran 225 and 577 ms, but it is no bound for an exact implementation: it changes the
+  routing (12,003 expert-layer entries fell to 777 on one prompt) and so does less work. On one RTX 3090 with most
+  experts streamed from RAM the copies of streamed experts stay, and the prompt time did not move (within 1.5%).
+  Exactness, with `STRATA_PREFILL_CPU_SHARE=0` and no adaptive swaps: the first decode window's logits after the prompt
+  (`STRATA_DUMP_FIRST_LOGITS`, fp32) and 32 greedy tokens were byte-identical between 2 and 1 (and 0) for prompts of
+  180-2,619 tokens - on the 4-GPU split with `--prefill 2048` (chunks of 1,024 tokens and more: the streamed walk),
+  the same with 9 GB less expert cache per GPU (20-31% of the expert reads streamed, so groups mix in-place, copied and
+  mid-group flushed experts), and on one GPU with `--expert-cache-per-layer`; the 150 greedy tokens of each of
+  `tools/batch_test.py --n 16` prompts (solo and batch) were identical too, and to those of a build without the
+  option. The uniform cache (no profile) holds no resident expert when a native pack's prompt is read (serve needs the
+  profile, and a one-shot run fills the cache only while it decodes), so `expert_cache_slot_guard_test` covers it.

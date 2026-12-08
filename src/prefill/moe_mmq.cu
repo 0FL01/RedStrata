@@ -12,9 +12,6 @@
 template <ggml_type type>
 void strata_iq1m_mul_mat_q_case(ggml_backend_cuda_context&, const mmq_args&, cudaStream_t);
 #endif
-#if defined(STRATA_MMQ_TAB) && !defined(__HIPCC__)
-#include "moe_mmq_tab.hpp"   // declarations only: the tab kernels live in the per-type mmq-tab-*.cu TUs
-#endif
 
 #include "strata/prefill/mmq_kq_abi.hpp"
 
@@ -303,58 +300,6 @@ __global__ void set_bounds_kernel(int32_t* d, int32_t rows) {
 
 unsigned blocks(int64_t n) { return (unsigned) ((n + 255) / 256); }
 
-#if defined(STRATA_MMQ_TAB) && !defined(__HIPCC__)
-// STRATA_MMQ_DIRECT: a group's guards (y < g.n, byte stores) and its two zero tails (y == g.n: gate/up, y == g.n + 1:
-// down; uint4 stores when `tail16`, which the host checked: both pointers and the size 16-byte aligned).  Only in a
-// STRATA_MMQ_TAB build: the engine loads every kernel at start (EAGER), so a build without it keeps today's image.
-__global__ void prep_group_kernel(GuardTab g, int64_t guard, uint8_t* tail_gu, uint8_t* tail_d, int64_t tail, bool tail16) {
-    const int y = (int) blockIdx.y;
-    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-    if (y < g.n) {
-        if (i < guard) g.p[y][i] = 0;
-        return;
-    }
-    uint8_t* t = y == g.n ? tail_gu : tail_d;
-    if (t == nullptr) return;
-    if (tail16) {
-        if (i < tail / 16) ((uint4*) t)[i] = make_uint4(0, 0, 0, 0);
-    } else if (i < tail) {
-        t[i] = 0;
-    }
-}
-
-// the pointer-table MMQ per type: the native packs' nine types (CMake's _strata_mmq_tab_types, all of them checked
-// bit for bit by prefill_mmq_tab_test).  false: no instance - the optional Q5_0 and K-quant experts keep the gather
-bool run_tab(ggml_backend_cuda_context* ctx, const mmq_args* a, const mmq_x_tab* tab, cudaStream_t s) {
-    const ggml_type t = a ? a->type_x : GGML_TYPE_COUNT;
-#define STRATA_TAB_CASE(T) case T: return ctx == nullptr || mul_mat_q_tab_case<T>(*ctx, *a, *tab, s)
-    switch (t) {
-        STRATA_TAB_CASE(GGML_TYPE_Q2_0);
-        STRATA_TAB_CASE(GGML_TYPE_IQ2_XXS);
-        STRATA_TAB_CASE(GGML_TYPE_IQ2_XS);
-        STRATA_TAB_CASE(GGML_TYPE_IQ2_S);
-        STRATA_TAB_CASE(GGML_TYPE_IQ3_XXS);
-        STRATA_TAB_CASE(GGML_TYPE_IQ3_S);
-        STRATA_TAB_CASE(GGML_TYPE_IQ4_NL);
-        STRATA_TAB_CASE(GGML_TYPE_IQ4_XS);
-        STRATA_TAB_CASE(GGML_TYPE_Q8_0);
-        default: return false;
-    }
-#undef STRATA_TAB_CASE
-}
-// whether run_tab has an instance for type t (no launch)
-bool tab_has_type(int t) {
-    mmq_args a{};
-    a.type_x = (ggml_type) t;
-    return run_tab(nullptr, &a, nullptr, nullptr);
-}
-#else
-bool run_tab(ggml_backend_cuda_context*, const mmq_args*, const void*, cudaStream_t) {
-    std::fprintf(stderr, "prefill mmq: this build has no pointer-table MMQ (STRATA_MMQ_TAB)\n");
-    std::exit(1);
-}
-bool tab_has_type(int) { return false; }
-#endif
 
 }  // namespace
 
@@ -547,30 +492,11 @@ void Context::run(const Product& p, void* stream) {
     const int64_t qk = ggml_blck_size(t), bpr = p.w_cols / qk;
     const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, p.bounds, p.dst, p.y_scale,
                         p.w_cols, p.w_rows, p.total_rows, bpr, p.total_rows, p.ld_dst,
-                        p.n, p.n, p.tab ? 0 : (int64_t) (p.expert_bytes / ggml_type_size(t)), 0, 0,
+                        p.n, p.n, (int64_t) (p.expert_bytes / ggml_type_size(t)), 0, 0,
                         1, 1, 0, 0, 0,
                         p.max_rows, p.max_rows};
     auto& ctx = *(ggml_backend_cuda_context*) ctx_;
     const cudaStream_t s = (cudaStream_t) stream;
-    if (p.tab) {
-        if (p.n > kGatherGroupMax) {
-            std::fprintf(stderr, "prefill mmq: a pointer table holds at most %d experts (got %d)\n", kGatherGroupMax, p.n);
-            std::exit(1);
-        }
-#if defined(STRATA_MMQ_TAB) && !defined(__HIPCC__)
-        mmq_x_tab tab{};
-        for (int z = 0; z < p.n; ++z) tab.p[z] = (const char*) p.tab->p[z];
-        if (!run_tab(&ctx, &a, &tab, s)) {
-            std::fprintf(stderr, "prefill mmq: no pointer-table MMQ for %s with %lld rows\n", ggml_type_name(t),
-                         (long long) p.w_rows);
-            std::exit(1);
-        }
-#else
-        run_tab(&ctx, &a, nullptr, s);
-#endif
-        ck(cudaGetLastError(), "mul_mat_q (pointer table)");
-        return;
-    }
     switch (t) {
 #if defined(STRATA_PREFILL_IQ1M_MMQ)
         case GGML_TYPE_IQ1_M: strata_iq1m_mul_mat_q_case<GGML_TYPE_IQ1_M>(ctx, a, s); break;
@@ -585,7 +511,7 @@ void Context::run(const Product& p, void* stream) {
         case GGML_TYPE_IQ3_XXS: mul_mat_q_case<GGML_TYPE_IQ3_XXS>(ctx, a, s); break;
         case GGML_TYPE_IQ3_S: {
 #if defined(STRATA_RDNA2_EXACT_PREFILL)
-            if (rdna2_exact::enabled() && p.original_gguf_group && p.ids && p.bounds && !p.tab &&
+            if (rdna2_exact::enabled() && p.original_gguf_group && p.ids && p.bounds &&
                 p.n > 1 && p.n <= 16 && p.ld_dst == p.w_rows && !p.y_scale &&
                 p.expert_bytes == static_cast<size_t>(p.w_rows * bpr) * ggml_type_size(t) &&
                 ((p.w_rows == 1024 && p.w_cols == 2048) || (p.w_rows == 2048 && p.w_cols == 512)) &&
@@ -627,19 +553,6 @@ void Context::run(const Product& p, void* stream) {
             std::exit(1);
     }
     ck(cudaGetLastError(), "mul_mat_q");
-}
-
-// ---- STRATA_MMQ_DIRECT ----
-bool tab_built() {
-#if defined(STRATA_MMQ_TAB) && !defined(__HIPCC__)
-    return true;
-#else
-    return false;
-#endif
-}
-
-bool tab_fits(int t, int64_t w_rows) {
-    return tab_built() && w_rows % 128 == 0 && tab_has_type(t) && fits(t, w_rows);
 }
 
 size_t overread_bytes(int t, int64_t cols) {
@@ -701,44 +614,6 @@ bool whole_tiles(int t, int64_t w_rows, int n_experts, [[maybe_unused]] bool mat
         }
     }
     return true;
-}
-
-int direct_mode() {
-    static const int mode = [] {
-        const char* v = std::getenv("STRATA_MMQ_DIRECT");
-        const int m = v ? std::atoi(v) : 0;
-        if (m != 1 && m != 2) return 0;
-        if (!tab_built()) {
-            std::fprintf(stderr, "strata: STRATA_MMQ_DIRECT=%d is ignored: this build has no pointer-table MMQ "
-                                 "(CUDA with STRATA_MMQ_TAB only)\n", m);
-            return 0;
-        }
-        return m;
-    }();
-    return mode;
-}
-
-size_t direct_slot_guard() { return direct_mode() != 0 ? kSlotGuard : 0; }
-
-void prep_group(const GuardTab& g, size_t guard_bytes, void* tail_gu, void* tail_d, size_t tail_bytes, void* stream) {
-#if !defined(STRATA_MMQ_TAB) || defined(__HIPCC__)
-    // never reached: only a direct group calls it, and direct_mode() is 0 without the pointer-table MMQ
-    (void) g; (void) guard_bytes; (void) tail_gu; (void) tail_d; (void) tail_bytes; (void) stream;
-    std::fprintf(stderr, "prefill mmq: this build has no pointer-table MMQ (STRATA_MMQ_TAB)\n");
-    std::exit(1);
-#else
-    const int n = g.n > 0 ? std::min(g.n, kGatherGroupMax) : 0;
-    const size_t guard = n > 0 ? guard_bytes : 0;
-    const size_t tail = tail_gu || tail_d ? tail_bytes : 0;
-    if (guard == 0 && tail == 0) return;
-    GuardTab gt = g;
-    gt.n = guard > 0 ? n : 0;
-    const bool tail16 = ((uintptr_t) tail_gu | (uintptr_t) tail_d | tail_bytes) % 16 == 0;
-    const size_t span = std::max(guard, tail);
-    prep_group_kernel<<<dim3(blocks((int64_t) span), (unsigned) (gt.n + 2)), 256, 0, (cudaStream_t) stream>>>(
-        gt, (int64_t) guard, (uint8_t*) tail_gu, (uint8_t*) tail_d, (int64_t) tail, tail16);
-    ck(cudaGetLastError(), "prep_group");
-#endif
 }
 
 void gather_native(const void* gate, const void* up, size_t gu_half_bytes, const void* down, size_t d_bytes,
