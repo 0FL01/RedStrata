@@ -1,5 +1,6 @@
 // src/core/device.cu - P2.S1: the CUDA side of the runtime core.
 #include "strata/core/device.hpp"
+#include "strata/kernels/gfx_arch.hpp"
 
 #include <cuda_runtime.h>
 
@@ -28,7 +29,7 @@ __global__ void poison_kernel(float* p, uint64_t n_floats) {
 #if !defined(STRATA_HIP_ARCHS)
 #error "STRATA_HIP_ARCHS (the compiled HIP architectures) is set by cmake/hip_backend.cmake"
 #endif
-// "gfx1201:sramecc-:xnack-" -> "gfx1201"
+// "gfx1103:sramecc-:xnack-" -> "gfx1103"
 std::string base_arch(const char* gcn_arch_name) {
     std::string arch(gcn_arch_name);
     const size_t colon = arch.find(':');
@@ -51,6 +52,10 @@ bool compiled_for(const std::string& arch) {
 std::string arch_problem(const cudaDeviceProp& p, int ordinal) {
     const std::string arch = base_arch(p.gcnArchName);
     const std::string card = "GPU " + std::to_string(ordinal) + " (" + p.name + ", " + arch + ")";
+    if (!kernels::gfx_arch_is_rdna2(p.gcnArchName) && !kernels::gfx_arch_is_rdna3(p.gcnArchName)) {
+        return card + " is outside Strata's supported RDNA2 (gfx1030-gfx1036) and RDNA3 (gfx1100-gfx1103) families; "
+               "choose a supported GPU with HIP_VISIBLE_DEVICES (docs/AMD_HIP.md)";
+    }
     if (!compiled_for(arch)) {
         return card + " is not an architecture this Strata engine was compiled for (" + STRATA_HIP_ARCHS +
                "); compile it for this card (./setup.sh --backend hip, or -DCMAKE_HIP_ARCHITECTURES=" + arch +
