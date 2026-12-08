@@ -57,7 +57,6 @@ std::vector<std::pair<std::string, std::string>> arch_default_env(const char* gc
         {"STRATA_TOPK_REG_MIN_BLOCKS", "4096"},   // the register top-k from 16K cells, not 28K: same ids; per 2,048 queries the ref takes 1.0 / 2.4 / 3.9 ms at 16K / 20K / 24K cells, the scan 0.87 / 0.93 / 1.00
         // decode
         {"STRATA_Q8_PACKED", "1"},       // the packed Q8_0 decode layout: +2.3% (S26)
-        {"STRATA_Q6_PACKED", "1"},       // the packed Q6_K heads (S26)
         {"STRATA_MMVF_ROWS", "1"},       // bf16 multi-row GEMV, 4 rows per block (S25)
         {"STRATA_ATTN_LANECELL", "1"},   // decode attention scores, one cell per thread (S25)
         {"STRATA_EXPERT_V2", "1"},       // the grouped decode experts, IQ3_S gate/up + IQ4_NL down (S26)
