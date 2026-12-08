@@ -37,7 +37,7 @@ class RocmPick(unittest.TestCase):
     def test_every_family_gets_a_version_its_index_has(self):
         for arch in setup.ROCM_INDEXES:
             if setup.rocm_family(setup.ROCM_INDEXES[arch]) not in LISTINGS:
-                continue                                  # the gfx1150 opt-in (#2147): no saved version list for its index yet
+                continue                                  # no saved version list for this index
             with self.subTest(arch=arch):
                 version, note = self.want(arch)
                 self.assertIn(version, LISTINGS[setup.rocm_family(setup.ROCM_INDEXES[arch])])
@@ -49,14 +49,10 @@ class RocmPick(unittest.TestCase):
         self.assertEqual(self.want("gfx1031"), ("7.13.0a20260515", None))
         self.assertEqual(self.want("gfx1032"), ("7.13.0a20260515", None))
 
-    def test_gfx120X_and_gfx110X_keep_the_tested_version(self):
-        for arch in ("gfx1201", "gfx1200", "gfx1100", "gfx1101", "gfx1102"):
+    def test_gfx110X_keeps_the_tested_version(self):
+        for arch in ("gfx1100", "gfx1101", "gfx1102"):
             self.assertEqual(self.want(arch), ("7.10.0a20251120", None))
 
-    def test_gfx1151_is_off_the_7_10_wheel(self):                      # #1267
-        version, note = self.want("gfx1151")
-        self.assertEqual((version, note), ("7.14.0a20260608", None))
-        self.assertGreaterEqual(setup.rocm_vkey(version)[:2], (7, 11))
 
     def test_pinned_version_gone_falls_back_to_the_same_line_with_a_warning(self):
         old = setup.ROCM_FAMILY_PINS["gfx103X-all"]
@@ -103,20 +99,9 @@ class RocmPick(unittest.TestCase):
         with mock.patch.object(setup, "ROCM_VERSION_OVERRIDE", "7.12.0a20260311"), \
                 mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("no lookup")):
             self.assertEqual(setup.rocm_wanted(setup.ROCM_INDEXES["gfx1030"]), ("7.12.0a20260311", None))
-        with mock.patch.object(setup, "ROCM_VERSION_OVERRIDE", "7.10.0a20251120"):      # forced, but still warned about
-            version, note = setup.rocm_wanted(setup.ROCM_INDEXES["gfx1151"])
-        self.assertEqual(version, "7.10.0a20251120")
-        self.assertIn("segfault", note)
-
-    def test_gfx1151_on_the_7_10_wheel_warns(self):                    # #1267 with an override or a fallback
-        version, note = None, None
-        with mock.patch.dict(setup.ROCM_FAMILY_PINS, {"gfx1151": "7.10.0a20251120"}):
-            version, note = setup.rocm_wanted(setup.ROCM_INDEXES["gfx1151"], page("gfx1151"))
-        self.assertEqual(version, "7.10.0a20251120")
-        self.assertIn("segfault", note)
 
     def test_version_order(self):
-        v = setup.rocm_index_versions(page("gfx1151"))
+        v = setup.rocm_index_versions(page("gfx103X-all"))
         self.assertEqual(v, sorted(v, key=setup.rocm_vkey))
         self.assertEqual(v[-1], "7.14.0a20260612")
         self.assertLess(setup.rocm_vkey("7.9.0rc20251008"), setup.rocm_vkey("7.10.0a20251009"))   # 7.9 before 7.10

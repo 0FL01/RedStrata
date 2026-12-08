@@ -2,7 +2,7 @@
 """Package the Windows HIP engine as the ready-made zip setup.py downloads (strata-windows-x64-hip.zip).
 
     python tools/hip/package_windows.py --build build-hip-win --rocm <rocm-sdk path --root> \\
-        --archs "gfx1100;gfx1201" --rocm-version 10.2.0a20260930 --out dist
+        --archs "gfx1100;gfx1031" --rocm-version 10.2.0a20260930 --out dist
 
 tools/hip/build_windows.bat runs it after the build.  The zip holds:
 
@@ -122,7 +122,7 @@ def main() -> int:
     for f in (rbin / "rocblas" / "library").iterdir():
         m = re.search(r"gfx[0-9a-f]+", f.name)
         if m is None or m.group() in archs:
-            if f.is_dir():                                # the gfx1151 wheel keeps its rocBLAS kernels in library/gfx1151/
+            if f.is_dir():                                # some wheels nest rocBLAS kernels below library/<arch>/
                 shutil.copytree(f, lib / f.name)
             else:
                 shutil.copy2(f, lib / f.name)

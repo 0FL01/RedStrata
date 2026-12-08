@@ -1144,7 +1144,7 @@ typedef _Float16 qsa_h16 __attribute__((ext_vector_type(16)));
 typedef float qsa_f8 __attribute__((ext_vector_type(8)));
 
 __device__ __forceinline__ qsa_f8 qsa_wmma_f16(qsa_h16 a, qsa_h16 b, qsa_f8 c) {
-#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || defined(__gfx1150__) || defined(__gfx1151__)
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
     return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a, b, c);
 #else
     (void) a; (void) b; (void) c;

@@ -287,39 +287,20 @@ __global__ void __launch_bounds__(128) block_scores_tc_kernel(const float* __res
 }
 
 #if defined(__HIPCC__)
-// ---- gfx12 (RDNA4: gfx1200 / gfx1201) scorer on v_wmma_f32_16x16x16_bf16 (wave32).  Same GEMM as above: for a tile of 16
-// queries, every block's score is sum over the 4 indexer heads of relu(q_h . k), K = 128.  FP32-level accuracy from a
-// three-way bf16 split of both operands (x = hi + mid + lo EXACTLY - the top 8, next 8 and last 8 bits of the fp32
-// mantissa, so bf16's fp32-sized exponent range needs no scaling) and the six products of order <= 2, smallest first;
-// like the TF32 kernel it sums in another order than the warp kernel (not bitwise).  The tail block n_bid is the warp
-// kernel's arithmetic (block_scores_tail_kernel).
-//   D = A x B with A = 16 key blocks (row l%16 of a lane, k = 8*(l/16)+i), B = 16 queries (column l%16, same k):
-//   a lane ends up with 8 consecutive blocks of ONE query, written as one run.  No LDS for keys: a lane reads its
-//   32-byte slice of the key row from global (the 16 query tiles of a launch re-read them from L2); the queries are
-//   split once per CTA into LDS.
-// gfx11 (RDNA3 / RDNA3.5) has the same instruction with another fragment layout: a lane holds all 16 k of its row
-// (A) or column (B) - lanes 16..31 repeat lanes 0..15 - and D[2i + l/16][l%16]; SEL_KL is the k per lane, SEL_KOFF(g)
-// the first, SEL_ROW(i, g) the D row of element i.  Same products, same order per element as on gfx12.
-#if defined(__gfx1200__) || defined(__gfx1201__)
-#define STRATA_SEL_GFX12 1
-#define STRATA_SEL_GFX11 0
-#elif defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || defined(__gfx1150__) || \
-    defined(__gfx1151__)
-#define STRATA_SEL_GFX12 0
+// RDNA3 scorer on v_wmma_f32_16x16x16_bf16 (wave32). For each tile of 16 queries,
+// sum relu(q_h . k) over the four indexer heads, K=128. Both operands use an exact
+// three-way BF16 split and the six products of order <=2, smallest first. This
+// summation order differs from the warp kernel; the tail keeps its arithmetic.
+// A lane holds all 16 K values of its row/column (lanes 16..31 repeat 0..15).
+// D lane l holds D[2*i+l/16][l%16].
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
 #define STRATA_SEL_GFX11 1
 #else
-#define STRATA_SEL_GFX12 0
 #define STRATA_SEL_GFX11 0
 #endif
-#if STRATA_SEL_GFX11
 constexpr int SEL_KL = 16;
 #define SEL_KOFF(g) 0
 #define SEL_ROW(i, g) (2 * (i) + (g))
-#else
-constexpr int SEL_KL = 8;
-#define SEL_KOFF(g) ((g) * 8)
-#define SEL_ROW(i, g) ((g) * 8 + (i))
-#endif
 typedef short sel_s8 __attribute__((ext_vector_type(SEL_KL)));
 typedef float sel_f8 __attribute__((ext_vector_type(8)));
 typedef uint32_t sel_u4 __attribute__((ext_vector_type(SEL_KL / 2)));
@@ -328,9 +309,7 @@ constexpr int WITER = 4;                   // key tiles per warp (the CTA covers
 constexpr int WQS = IDX_DIM + 8;           // bf16 elements per LDS row: 272 bytes, conflict-free 16-byte reads
 
 __device__ __forceinline__ sel_f8 wmma_bf16(const sel_s8& a, const sel_s8& b, const sel_f8& c) {
-#if STRATA_SEL_GFX12
-    return __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, c);
-#elif STRATA_SEL_GFX11
+#if STRATA_SEL_GFX11
     return __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32(a, b, c);
 #else
     __trap();
@@ -345,7 +324,7 @@ __device__ __forceinline__ void split3(float x, uint32_t& hi, uint32_t& mid, uin
     lo = __float_as_uint(r1 - __uint_as_float(mid)) & 0xffff0000u;   // exact: at most 8 significant bits left
 }
 __device__ __forceinline__ uint32_t pack_bf16x2(uint32_t a, uint32_t b) {   // low half = a's bf16, high half = b's
-#if STRATA_SEL_GFX12 || STRATA_SEL_GFX11
+#if STRATA_SEL_GFX11
     return __builtin_amdgcn_perm(b, a, 0x07060302u);
 #else
     return (a >> 16) | (b & 0xffff0000u);
@@ -445,16 +424,15 @@ __global__ void __launch_bounds__(128) block_scores_wmma_kernel(const float* __r
     }
 }
 
-// the WMMA kernel needs gfx12 (gfx1200/gfx1201) or gfx11 (gfx110x/gfx115x: the other fragment layout) code objects
-bool sel_gfx12_device() {
+// the WMMA kernel needs gfx1100-gfx1103 code objects
+bool sel_gfx11_device() {
     static thread_local int ok[64] = {};   // per thread and device: 0 unknown, 1 yes, 2 no
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return false; }
     if (ok[dev] == 0) {
         cudaDeviceProp prop;
         ok[dev] = (cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
-                   (std::strncmp(prop.gcnArchName, "gfx1200", 7) == 0 || std::strncmp(prop.gcnArchName, "gfx1201", 7) == 0 ||
-                    strata::kernels::gfx_arch_is_gfx11_wmma(prop.gcnArchName)))
+                   strata::kernels::gfx_arch_is_gfx11_wmma(prop.gcnArchName))
                       ? 1 : 2;
         cudaGetLastError();
     }
@@ -1303,8 +1281,8 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
     }
 }
 
-// gfx1100 and RDNA2 are opt-in. gfx12 retains the default exact-thread path. Neither selection nor attention changes.
-enum class ThreadScoreArch { Other, Gfx1100, Rdna4, Rdna2 };
+// gfx1100 and RDNA2 are opt-in. Neither selection nor attention changes.
+enum class ThreadScoreArch { Other, Gfx1100, Rdna2 };
 int scores_thread_mode() {
     static const int mode = [] {
         const char* value = std::getenv("STRATA_SCORES_THREAD");
@@ -1321,8 +1299,7 @@ ThreadScoreArch scores_thread_arch() {
         cudaDeviceProp properties{};
         arch = ThreadScoreArch::Other;
         if (cudaGetDeviceProperties(&properties, device) == cudaSuccess) {
-            if (gfx_arch_is_gfx12(properties.gcnArchName)) arch = ThreadScoreArch::Rdna4;
-            else if (gfx_arch_is_gfx11_wmma(properties.gcnArchName)) arch = ThreadScoreArch::Gfx1100;
+            if (gfx_arch_is_gfx11_wmma(properties.gcnArchName)) arch = ThreadScoreArch::Gfx1100;
             else if (gfx_arch_is_rdna2(properties.gcnArchName)) arch = ThreadScoreArch::Rdna2;
         }
         cached_device = device;
@@ -1840,7 +1817,7 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
     }
     const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
 #if defined(__HIPCC__)
-    // STRATA_SCORES_THREAD: 1 = opt in on supported parts, 0 = off, unset = on for gfx12 only.
+    // STRATA_SCORES_THREAD: 1 = opt in on supported parts; otherwise off.
     const int thread_env = scores_thread_mode();
     // The bound is the ACTUAL live extent. A reserved 256K context never enables this by itself.
     const bool may_be_rdna2 = thread_env == 1 && nq == 256 && active_blocks >= 4097;
@@ -1850,7 +1827,7 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
     // RX 6700 XT micro: exact at nq=256 and 4097..49501 live blocks. Leave shorter calls on the warp path.
     const bool rdna2_long = arch == ThreadScoreArch::Rdna2 && may_be_rdna2;
     const bool other_long = long_shape &&
-                            (arch == ThreadScoreArch::Rdna4 || (thread_env == 1 && arch == ThreadScoreArch::Gfx1100));
+                            (thread_env == 1 && arch == ThreadScoreArch::Gfx1100);
     if (rdna2_long || other_long) {
         static thread_local bool logged = false;
         if (!logged && (thread_env == -1 || std::getenv("STRATA_SCORES_THREAD_TRACE"))) {
@@ -1987,7 +1964,7 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
 #else
     constexpr bool phoenix_exact = false;
 #endif
-    if (simt_on && (phoenix_exact || !(wmma_on && sel_gfx12_device()))) {
+    if (simt_on && (phoenix_exact || !(wmma_on && sel_gfx11_device()))) {
         const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
         const bool rdna2 = sel_gfx103_device();
         static std::atomic<bool> said{false};
@@ -1996,7 +1973,7 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
                          rdna2 ? "32/128/16/8 (gfx103x)" : "32/64/32/4");
         return block_scores_simt(pooled, dead, q_idx, steps, nq, max_blocks, reach, scores, (cudaStream_t) stream, rdna2);
     }
-    if (!wmma_on || !sel_gfx12_device()) return false;
+    if (!wmma_on || !sel_gfx11_device()) return false;
     {
         const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
         const int64_t per = (int64_t) 4 * WITER * 16;

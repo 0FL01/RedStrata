@@ -48,19 +48,18 @@ public:
                     err = "invalid tuning header at line " + std::to_string(line_number);
                     return false;
                 }
-                // A table's solution IDs are scoped to its hipBLASLt version and its architecture FAMILY:
-                // gfx1200/gfx1201 (RDNA4) share them, as gfx1100/gfx1101/gfx1102 (RDNA3) do.  A card can report
-                // its sibling - an R9700 (gfx1201) under HSA_OVERRIDE_GFX_VERSION=12.0.0 reports gfx1200 - and
-                // must still load its own calibration.  A solution ID that does not exist on the running card
-                // fails the per-solution gate in prefill/gemm.cu (getAlgosFromIndex / matmulIsAlgoSupported) and
-                // falls back to hipBLASEx, so the header gate does not need to be exact.
-                const auto is_rdna4 = [](const std::string& a) { return a == "gfx1200" || a == "gfx1201"; };
+                // RDNA3 dGPU siblings share solution IDs, still checked per launch in gemm.cu.
+                // Phoenix requires its own calibrated table; unsupported families are never admitted.
+                const auto supported = [](const std::string& a) {
+                    return a == "gfx1100" || a == "gfx1101" || a == "gfx1102" || a == "gfx1103" ||
+                           a == "gfx1030" || a == "gfx1031" || a == "gfx1032" || a == "gfx1033" ||
+                           a == "gfx1034" || a == "gfx1035" || a == "gfx1036";
+                };
                 const auto is_rdna3 = [](const std::string& a) {
                     return a == "gfx1100" || a == "gfx1101" || a == "gfx1102";
                 };
-                if (arch != expected_arch &&
-                    !(is_rdna4(arch) && is_rdna4(expected_arch)) &&
-                    !(is_rdna3(arch) && is_rdna3(expected_arch))) {
+                if (!supported(arch) || !supported(expected_arch) ||
+                    (arch != expected_arch && !(is_rdna3(arch) && is_rdna3(expected_arch)))) {
                     err = "tuning architecture mismatch: file=" + arch + " runtime=" + expected_arch;
                     return false;
                 }

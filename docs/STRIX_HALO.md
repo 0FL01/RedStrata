@@ -1,4 +1,13 @@
-# Strix Halo (Ryzen AI Max, gfx1151): build from source on Linux
+# Archived Strix Halo measurements (gfx1151)
+
+**Historical evidence, archived 2026-12-08.** Current `main` supports RDNA2/RDNA3 and rejects
+gfx1151. The recipes and support claims below describe earlier revisions, not a current
+installation route. They remain to preserve the measurements and provenance. Retired
+tuning tables moved to [archive/hip-tuning](archive/hip-tuning/README.md).
+See [AMD_HIP.md](AMD_HIP.md) for the current backend.
+
+---
+
 
 PolyStrata runs on the Ryzen AI Max "Strix Halo" APUs (Radeon 8060S / 8050S, RDNA3.5, `gfx1151`, one pool of LPDDR5X shared by the
 CPU and the GPU) through the same HIP backend as the Radeon cards in [AMD_HIP.md](AMD_HIP.md). **Status: experimental.**

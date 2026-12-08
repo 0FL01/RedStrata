@@ -1739,7 +1739,7 @@ def engine_archs(toolkit=13):
 
 
 def engine_archs_hip():
-    """The AMD architectures the installed HIP engine was compiled for ("gfx1201", ...), or None."""
+    """The AMD architectures the installed HIP engine was compiled for ("gfx1100", ...), or None."""
     try:
         meta = json.loads((ROOT / "engine" / "BUILD.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -2702,35 +2702,19 @@ def cuda_lib_dirs(toolkit=13):
 
 
 # ------------------------------------------------------------------------------------------------ AMD
-# The RX 7900 XT / XTX (gfx1100) and the RX 9070 series / Radeon AI PRO R9700 (gfx1201) on Linux, through the HIP
-# backend (docs/AMD_HIP.md); the RX 7800 XT / 7700 XT (gfx1101, #254) and the RX 9060 XT (gfx1200, #256) were run by
-# their owners; the RX 6800 / 6900 series (gfx1030, #311) and the RX 6700 XT (gfx1031, #524) and the RX 6600 / 6600 XT / 6650 XT (gfx1032, one run reported) run but are unvalidated; the RX 5700 XT (gfx1010) has run on Windows only (PR 102).  There is no ready-made AMD engine: ROCm comes from AMD's TheRock Python wheels into .venv (no sudo;
-# a system ROCm 7 in /opt/rocm is used when it has hipcc and hipBLAS) and the engine is compiled here for the cards.
-# No images yet.
-ROCM_INDEXES = {"gfx1100": "https://rocm.nightlies.amd.com/v2/gfx110X-dgpu/",   # TheRock's wheels per GPU family
-                "gfx1101": "https://rocm.nightlies.amd.com/v2/gfx110X-dgpu/",
-                "gfx1102": "https://rocm.nightlies.amd.com/v2/gfx110X-dgpu/",
-                "gfx1200": "https://rocm.nightlies.amd.com/v2/gfx120X-all/",
-                "gfx1201": "https://rocm.nightlies.amd.com/v2/gfx120X-all/",
-                "gfx1030": "https://rocm.nightlies.amd.com/v2/gfx103X-all/",
-                "gfx1031": "https://rocm.nightlies.amd.com/v2/gfx103X-all/",
-                "gfx1032": "https://rocm.nightlies.amd.com/v2/gfx103X-all/",
-                "gfx1010": "https://rocm.nightlies.amd.com/v2/gfx101X-dgpu/",  # RDNA1: run on Windows only so far
-                "gfx1151": "https://rocm.nightlies.amd.com/v2/gfx1151/",       # Strix Halo (docs/STRIX_HALO.md)
-                "gfx1150": "https://rocm.nightlies.amd.com/v2/gfx1150/",       # Strix Point: only with STRATA_EXPERIMENTAL_GFX1150=1
-                "gfx1103": "https://rocm.nightlies.amd.com/v2/gfx110X-all/"}   # Radeon 780M: only with STRATA_EXPERIMENTAL_GFX1103=1
-# The TheRock nightly indexes are pruned and move on, and each GPU family's index holds its own range (#1103: gfx103X-all
-# starts at 7.13.0a20260422 and has no 7.10; #1267: the 7.10 wheel segfaults on a Strix Halo with kernel 7.2.8), so one
-# version for every card cannot work.  The wheel is chosen per index (the family): a preferred version, tried first; when
-# the index no longer offers it, the newest one of the same 7.x line, else of the same major, with a warning (rocm_pick).
-# STRATA_ROCM_VERSION still forces one exact version (no lookup).
-ROCM_VERSION_DEFAULT = "7.10.0a20251120"                 # what PolyStrata's HIP build was tested with (gfx120X, gfx110X)
-ROCM_FAMILY_PINS = {"gfx103X-all": "7.13.0a20260515",    # #1103: 7.13.0a20260515 runs; the 7.14 nightlies time out
-                    "gfx110X-all": "7.10.0a20251121",    # the experimental gfx1103: this index has no ...20251120
-                    "gfx1151": "7.14.0a20260608"}        # #1267: 7.14.0a20260529 to 20260608 run on kernel 7.2.8; the 7.10 wheel segfaults
+# Supported AMD installation policy: RDNA2 gfx1030-gfx1036 and RDNA3 gfx1100-gfx1103.
+# Hardware detection still names retired devices so setup can explain why they cannot be used.
+ROCM_INDEXES = {**{f"gfx103{i}": "https://rocm.nightlies.amd.com/v2/gfx103X-all/" for i in range(7)},
+                **{f"gfx110{i}": "https://rocm.nightlies.amd.com/v2/gfx110X-dgpu/" for i in range(3)},
+                "gfx1103": "https://rocm.nightlies.amd.com/v2/gfx110X-all/"}
+# Indexes are pruned and each family carries a different range. Prefer a measured version,
+# then the newest available one of the same line/major, with a warning (rocm_pick).
+ROCM_VERSION_DEFAULT = "7.10.0a20251120"
+ROCM_FAMILY_PINS = {"gfx103X-all": "7.13.0a20260515",    # #1103: the 7.14 nightlies time out
+                    "gfx110X-all": "7.10.0a20251121"}  # Phoenix's index has no ...20251120
 ROCM_VERSION_OVERRIDE = os.environ.get("STRATA_ROCM_VERSION") or None
 ROCM_VERSION = ROCM_VERSION_OVERRIDE or ROCM_VERSION_DEFAULT   # kept for callers that read one version
-ROCM_SYSTEM_MIN = (7, 0)       # an older system ROCm is passed over for the wheels (gfx1201 needs ROCm 6.4 or newer)
+ROCM_SYSTEM_MIN = (7, 0)       # an older system ROCm is passed over for the wheels
 # Windows: the same ROCm from AMD's TheRock Windows wheels, into .rocm-win (the private venv tools/hip/build_windows.bat
 # uses; a package per card family, so the device wheels are asked for by arch).  The Windows HIP engine itself is
 # ready-made (WIN_HIP_ASSET); only strata-poly is compiled here, for its card (build_engine_poly_hip_win).
@@ -2742,19 +2726,10 @@ ROCM_WIN_VERSION_OVERRIDE = os.environ.get("STRATA_ROCM_WIN_VERSION") or \
 ROCM_WIN_VERSION = ROCM_WIN_VERSION_OVERRIDE or ROCM_WIN_VERSION_DEFAULT
 ROCM_WIN_INDEX = "https://nightly.repo.amd.com/rocm/whl-next/"
 ROCM_WIN_VENV = ".rocm-win"
-# STRATA_EXPERIMENTAL_GFX1103=1 (opt-in, unsupported): the Radeon 780M / 760M / 740M iGPU (Ryzen 7040 / 8040, gfx1103) is taken
-# as a unified-memory AMD card like Strix Halo, with the native dot4 and gfx11 WMMA kernels, the gfx1103 exact speed switches
-# and a hipBLASLt table when one matches (measured on one machine: Ryzen 7 8745HS).  Unset: unchanged.
+# Phoenix/Hawk Point keeps its existing explicit setup opt-in and measured profile.
 GFX1103_OPT_IN = os.environ.get("STRATA_EXPERIMENTAL_GFX1103") == "1"
-# STRATA_EXPERIMENTAL_GFX1150=1 (opt-in, unvalidated): the Radeon 890M / 880M iGPU (Ryzen AI 300, Strix Point, gfx1150)
-# is taken as a unified-memory AMD card like Strix Halo.  The engine builds and runs for gfx1150 from 0.1.40.2 (#1217;
-# tools/hip/gfx1150-hipblaslt-100401.txt is calibrated on it), but no release ships a ready-made Windows engine for it:
-# build one with `STRATA_HIP_ARCHS=gfx1150 tools\hip\build_windows.bat` and start setup with `--prebuilt dist\`.
-# Unset: unchanged.
-GFX1150_OPT_IN = os.environ.get("STRATA_EXPERIMENTAL_GFX1150") == "1"
-AMD_ARCHS = ("gfx1100", "gfx1101", "gfx1102", "gfx1200", "gfx1201", "gfx1030", "gfx1031", "gfx1032", "gfx1010",
-             "gfx1151") \
-            + (("gfx1103",) if GFX1103_OPT_IN else ()) + (("gfx1150",) if GFX1150_OPT_IN else ())
+AMD_ARCHS = tuple(f"gfx103{i}" for i in range(7)) + ("gfx1100", "gfx1101", "gfx1102") \
+            + (("gfx1103",) if GFX1103_OPT_IN else ())
 # The exact speed switches measured with the gfx1103 profile. A gfx1103 install
 # takes them from here (setup writes them into the config's "env"), the same way the table is written: one 780M measured
 # the same greedy answers with all 17 on and with all 17 off, +13% to +15% prompt and decode +3.2% (the decode half
@@ -2769,10 +2744,6 @@ GFX1103_SWITCHES = {
     "STRATA_EXPERT_V2": "1", "STRATA_TSUM": "1", "STRATA_LFUSE": "1", "STRATA_GDN_SPLIT": "1",
     "STRATA_QFUSE": "1", "STRATA_PLE_BATCH": "1", "STRATA_SH_STREAM": "1",
 }
-# The same set for a gfx1150 install (Radeon 890M / 880M). The Radeon 890M report (docs/AMD_HIP.md; bench/results/2026-10-07-community-gfx1150) measured the
-# same greedy answers with all 17 on and with all 17 off, decode +2% and prompts +3-6%.  The engine's arch defaults are not used
-# for gfx1150 (src/core/arch_defaults_test.cpp asserts gfx1150 stays empty), so this keeps the default path byte-identical.
-GFX1150_SWITCHES = dict(GFX1103_SWITCHES)
 AMD_NAMES = {"gfx1100": "AMD Radeon RX 7900 series (gfx1100)",   # when sysfs has no product name
              "gfx1101": "AMD Radeon RX 7800 XT / 7700 XT (gfx1101)",
              "gfx1102": "AMD Radeon RX 7600 / 7600 XT (gfx1102)",
@@ -2787,10 +2758,8 @@ AMD_NAMES = {"gfx1100": "AMD Radeon RX 7900 series (gfx1100)",   # when sysfs ha
              "gfx1150": "AMD Radeon 890M / 880M (Ryzen AI 300, Strix Point, gfx1150)",
              "gfx1152": "AMD Radeon 860M / 840M (Ryzen AI 300, Krackan Point, gfx1152)",
              "gfx1103": "AMD Radeon 780M / 760M / 740M (Ryzen 7040 / 8040, Phoenix / Hawk Point, gfx1103)"}
-AMD_CARDS = ("the RX 7900 XT / XTX (gfx1100), RX 7800 XT / 7700 XT (gfx1101), RX 9060 XT (gfx1200) and "
-             "RX 9070 / 9070 XT / Radeon AI PRO R9700 (gfx1201), and the RX 6800 / 6900 series (gfx1030) and RX 6700 XT "
-             "(gfx1031, #524), the RX 6600 / 6600 XT / 6650 XT (gfx1032, one run reported), the RX 5600 XT / 5700 / 5700 XT (gfx1010, run on Windows only), and the RX 7600 / 7600 XT (gfx1102, one run reported, #942), all unvalidated, and the Ryzen AI Max \"Strix Halo\" APU (Radeon 8060S / 8050S / 8040S, "
-             "gfx1151: experimental, docs/STRIX_HALO.md)")
+AMD_CARDS = ("RDNA2 (gfx1030-gfx1036) and RDNA3 (gfx1100-gfx1102); "
+             "Phoenix / Hawk Point (gfx1103) uses STRATA_EXPERIMENTAL_GFX1103=1")
 
 
 def rocm_index(arch):
@@ -2846,52 +2815,32 @@ def rocm_wanted(index, listing=None):
             except (OSError, ValueError):
                 listing = ""
         version, note = rocm_pick(rocm_index_versions(listing), preferred)
-    if rocm_family(index) == "gfx1151" and (rocm_vkey(version) or (9, 0))[:2] < (7, 11):
-        note = ((note + "; ") if note else "") + (
-            "the ROCm 7.10 wheels segfault in the HSA runtime on a Strix Halo with a new kernel (7.2.8, #1267): "
-            "the 7.14 line (docs/STRIX_HALO.md) is the one that works")
     return version, note
 
 
-# Strix Halo (Ryzen AI Max 380 / 385 / 390 / 395 + PRO: Radeon 8040S / 8050S / 8060S, RDNA 3.5, gfx1151) and the other
-# integrated Radeons it must never be taken for.  pci.ids lists ONE device id for the whole Strix Halo family
-# ("1586  Strix Halo [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S Graphics]"; the 8040S shares it: the
-# three differ by their CU count, 40 / 32 / 16, not by id).  Aurora's real answers (tools/test_setup_strix_halo.py):
-# KFD gfx_target_version 110501, vendor_id 4098, device_id 5510 (0x1586), simd_count 80.
-STRIX_HALO_ARCH = "gfx1151"
-STRIX_HALO_PCI_IDS = frozenset({0x1586})
+# Device IDs are identification only; AMD_ARCHS decides installation support.
 AMD_IGPU_PCI = {0x1586: "gfx1151",                                    # Strix Halo
                 0x150E: "gfx1150",                                    # Strix Point: Radeon 880M / 890M
                 0x1114: "gfx1152", 0x1902: "gfx1152",                 # Krackan Point (Krackan2): Radeon 840M / 860M
                 0x15BF: "gfx1103", 0x15C8: "gfx1103", 0x164F: "gfx1103",   # Phoenix: Radeon 740M / 760M / 780M
                 0x1900: "gfx1103", 0x1901: "gfx1103"}                 # Hawk Point
-STRIX_HALO_BY_SIMDS = {80: "8060S", 64: "8050S", 32: "8040S"}   # KFD simd_count (2 per CU): 40 / 32 / 16 CUs
 UMA_OS_LEFT_GB = 6             # the share of the unified memory kept for the OS: what the engine's device_free_bytes() leaves
 
 
 def gfx_arch_is(arch, name) -> bool:
-    """include/strata/kernels/gfx_arch.hpp's gfx_arch_is: `arch` (gcnArchName, "gfx1151" or "gfx1151:sramecc-:xnack-")
-    is exactly `name`, never a prefix: gfx1150 and gfx1152 are not gfx1151 (and gfx1151 is not gfx115)."""
+    """Exact architecture name, optionally followed by HIP feature suffixes; never a prefix match."""
     arch = str(arch or "")
     return arch == name or arch.startswith(name + ":")
 
 
-def is_strix_halo(g) -> bool:
-    return isinstance(g, dict) and gfx_arch_is(g.get("arch"), STRIX_HALO_ARCH)
-
-
 def is_uma_apu(g) -> bool:
-    """A unified-memory AMD APU whose "VRAM" is a BIOS carve-out plus shared system memory: Strix Halo (gfx1151), and
-    the opt-in gfx1150 (Strix Point) / gfx1103 (Phoenix / Hawk Point) iGPUs.  Everything else is a discrete card."""
+    """The supported Phoenix/Hawk Point APU uses a BIOS carve-out plus shared system memory."""
     arch = g.get("arch") if isinstance(g, dict) else None
-    return (is_strix_halo(g)
-            or (GFX1150_OPT_IN and gfx_arch_is(arch, "gfx1150"))
-            or (GFX1103_OPT_IN and gfx_arch_is(arch, "gfx1103")))
+    return GFX1103_OPT_IN and gfx_arch_is(arch, "gfx1103")
 
 
 def amd_apply_uma(g: dict, gtt_gb: float = 0.0, ram: float | None = None) -> dict:
-    """Strix Halo is an APU with unified memory.  Its "dedicated VRAM" is a BIOS carve-out (512 MB to 96 GB; 2 GB on the
-    maintainers' box) and the GPU also reaches shared system memory (Linux: the GTT pool, `mem_info_gtt_total`, half the
+    """A supported APU's "dedicated VRAM" is a BIOS carve-out; the GPU also reaches shared system memory (Linux: the GTT pool, `mem_info_gtt_total`, half the
     RAM unless the kernel was told otherwise; Windows: "shared GPU memory", half the RAM).  The shared part IS the RAM
     the model's experts live in, so it is not extra room beside the RAM.  g gets: uma, dedicated_gb (the carve-out: the
     only part that adds to the RAM, which the low-RAM mode counts) and vram_gb = the memory the GPU can use in all
@@ -2918,10 +2867,6 @@ def amd_mem_text(g) -> str:
         return (f"unified memory: {g['dedicated_gb']:.1f} GB BIOS carve-out + {g['shared_gb']:.0f} GB shared with the "
                 f"RAM, {g['vram_gb']:.0f} GB usable by the GPU")
     return f"{g['vram_gb']:.0f} GB VRAM"
-
-
-STRIX_HALO_FAMILY, STRIX_HALO_MODEL = "unsloth", "UD-IQ4_XS"    # the model docs/STRIX_HALO.md measures
-STRIX_HALO_MIN_GB = 80         # UD-IQ4_XS keeps all of its experts in memory from ~80 GB (its menu line says so)
 
 
 RECOMMENDED_SIZES = {"qwen": ("IQ3_S",), "swift": ("IQ3_S",), "unsloth": ("UD-Q4_K_XL", "UD-IQ4_XS")}   # owner's pick, 0.1.44
@@ -3018,12 +2963,6 @@ def family_menu_note(family: str, hip: bool, gpu, avx2: bool = True, avx512: boo
     return ""
 
 
-def strix_halo_recommends(gpu, ram) -> bool:
-    """Is UD-IQ4_XS the recommended model here: a Strix Halo whose unified memory (the OS's RAM plus the BIOS carve-out)
-    holds it - the model docs/STRIX_HALO.md measures.  A recommendation only: the menus still list every size."""
-    return is_strix_halo(gpu) and bool(gpu.get("uma")) and ram + gpu.get("dedicated_gb", 0.0) >= STRIX_HALO_MIN_GB
-
-
 def amd_device_access_problem(dev="/dev", access=os.access, listing=glob.glob) -> str | None:
     """Linux AMD: /dev/kfd and the render nodes must be readable and writable by this user (the render / video groups).
     None when they are, else a sentence for the user.  A missing /dev/kfd is not this problem (no driver / no ROCm)."""
@@ -3040,32 +2979,14 @@ def amd_device_access_problem(dev="/dev", access=os.access, listing=glob.glob) -
 
 
 def gfx1103_notes(gpu, ram) -> list[str]:
-    """What setup tells the owner of a Radeon 780M / 760M / 740M (Phoenix / Hawk Point, gfx1103, unified memory): never
-    the Strix Halo text, which is about another chip (gfx1151).  Opt-in only (STRATA_EXPERIMENTAL_GFX1103=1)."""
+    """Phoenix/Hawk Point unified-memory guidance for the explicit gfx1103 setup profile."""
     notes = [f"  Radeon 780M / 760M class (gfx1103, Ryzen 7040 / 8040): the CPU and the GPU share one memory pool ({ram:.0f} GB "
              f"seen by the OS + a {gpu.get('dedicated_gb', 0.0):.1f} GB BIOS carve-out), so the model's experts live in "
              "that pool and the expert cache is sized from the memory the OS can give back."]
     notes.append("  " + ("The engine is compiled here for gfx1103" if not WIN else "This GPU has no ready-made Windows engine")
                  + " with the native dot4 and WMMA kernels and the 780M's exact speed switches"
-                 + " (experimental opt-in, STRATA_EXPERIMENTAL_GFX1103=1; measured on one machine, not validated on a real "
-                 "card): see docs/AMD_HIP.md and docs/RADEON_780M.md. This is not a Strix Halo.")
-    if not WIN and gpu.get("shared_gb", 0) < 0.75 * ram - 1:
-        notes.append(f"!the GPU can reach {gpu.get('shared_gb', 0):.0f} GB of shared memory (the GTT pool; the kernel's "
-                     "default is about half of the RAM). The kernel option ttm.pages_limit raises it; setup changes no "
-                     "host setting - a bigger model needs the room, a smaller one runs as it is")
-    return notes
-
-
-def gfx1150_notes(gpu, ram) -> list[str]:
-    """What setup tells the owner of a Radeon 890M / 880M (Ryzen AI 300, Strix Point, gfx1150, unified memory): never
-    the Strix Halo text, which is about another chip (gfx1151).  Opt-in only (STRATA_EXPERIMENTAL_GFX1150=1)."""
-    notes = [f"  Radeon 890M / 880M class (gfx1150, Strix Point): the CPU and the GPU share one memory pool ({ram:.0f} GB "
-             f"seen by the OS + a {gpu.get('dedicated_gb', 0.0):.1f} GB BIOS carve-out), so the model's experts live in "
-             "that pool and the expert cache is sized from the memory the OS can give back."]
-    notes.append("  " + ("The engine is compiled here for gfx1150" if not WIN else
-                         "Windows has no ready-made engine for gfx1150: build one with STRATA_HIP_ARCHS=gfx1150 "
-                         "tools\\hip\\build_windows.bat and start setup with --prebuilt dist\\")
-                 + " (experimental opt-in, STRATA_EXPERIMENTAL_GFX1150=1, unvalidated: docs/AMD_HIP.md).")
+                 + " (STRATA_EXPERIMENTAL_GFX1103=1; measured on one Ryzen 7 8745HS): "
+                 "see docs/AMD_HIP.md and docs/RADEON_780M.md.")
     if not WIN and gpu.get("shared_gb", 0) < 0.75 * ram - 1:
         notes.append(f"!the GPU can reach {gpu.get('shared_gb', 0):.0f} GB of shared memory (the GTT pool; the kernel's "
                      "default is about half of the RAM). The kernel option ttm.pages_limit raises it; setup changes no "
@@ -3074,43 +2995,13 @@ def gfx1150_notes(gpu, ram) -> list[str]:
 
 
 def igpu_notes(gpu, ram) -> list[str]:
-    """The unified-memory notes for exactly this chip: Strix Halo (gfx1151) or the gfx1150 / gfx1103 opt-in, nothing else."""
-    if is_strix_halo(gpu):
-        return strix_halo_notes(gpu, ram)
-    if GFX1150_OPT_IN and gfx_arch_is(gpu.get("arch"), "gfx1150"):
-        return gfx1150_notes(gpu, ram)
-    if gfx_arch_is(gpu.get("arch"), "gfx1103"):
-        return gfx1103_notes(gpu, ram)
-    return []
-
-
-def strix_halo_notes(gpu, ram) -> list[str]:
-    """What setup tells a Strix Halo owner (a leading "!" = a warning): the unified memory, the build, the guide, and the
-    memory settings that give the GPU room.  Nothing is changed or refused: recommend, never force."""
-    notes = [f"  Strix Halo (gfx1151, Ryzen AI Max): the CPU and the GPU share one memory pool ({ram:.0f} GB seen by the "
-             f"OS + a {gpu.get('dedicated_gb', 0.0):.1f} GB BIOS carve-out), so the model's experts live in that pool "
-             "and the expert cache is sized from the memory the OS can give back, not from the carve-out."]
-    notes.append("  " + ("The engine is compiled here for gfx1151" if not WIN else "Windows uses the ready-made AMD engine, "
-                                                                                     "which must be built for gfx1151")
-                 + " (experimental, measured on one machine): see docs/STRIX_HALO.md.")
-    if not WIN and gpu.get("shared_gb", 0) < 0.75 * ram - 1:
-        notes.append(f"!the GPU can reach {gpu.get('shared_gb', 0):.0f} GB of shared memory (the GTT pool; the kernel's "
-                     f"default is about half of the RAM). docs/STRIX_HALO.md boots with ttm.pages_limit and "
-                     "ttm.page_pool_size to give it most of the RAM; setup changes no host setting - a bigger model "
-                     "needs the room, a smaller one runs as it is")
-    if gpu.get("dedicated_gb", 0.0) > 16:
-        notes.append(f"!the BIOS carve-out is {gpu['dedicated_gb']:.0f} GB: that memory is taken from the OS, while the GPU "
-                     "reaches the shared memory anyway. A small carve-out (the BIOS's default or 512 MB - 2 GB) leaves "
-                     "the RAM to the model")
-    if strix_halo_recommends(gpu, ram):
-        notes.append(f"  Recommended model: {STRIX_HALO_MODEL} (the one docs/STRIX_HALO.md measures); the menus list the "
-                     "others.")
-    return notes
+    """Unified-memory guidance only for the retained Phoenix/Hawk Point path."""
+    return gfx1103_notes(gpu, ram) if is_uma_apu(gpu) else []
 
 
 def amd_rank(g):
     """The order setup picks a card in, best first: a discrete card before an APU (its own GDDR is faster than the
-    shared LPDDR5X), then the most memory.  A Strix Halo beside a Radeon RX / PRO card is therefore left to --gpu N."""
+    shared LPDDR5X), then the most memory.  An APU beside a discrete Radeon is therefore left to --gpu N."""
     return (bool(g.get("uma")), -round(g["vram_gb"]), g["index"])
 
 
@@ -3175,9 +3066,6 @@ def amd_gpus(sysfs="/sys"):
             name = f"AMD Radeon ({arch})"
         if name == f"AMD Radeon ({arch})" and arch in AMD_NAMES:
             name = AMD_NAMES[arch]
-            if gfx_arch_is(arch, STRIX_HALO_ARCH) and int(props.get("simd_count") or 0) in STRIX_HALO_BY_SIMDS:
-                name = (f"AMD Radeon {STRIX_HALO_BY_SIMDS[int(props['simd_count'])]} "
-                        "(Ryzen AI Max, Strix Halo, gfx1151)")   # the CU count tells the 8060S / 8050S / 8040S apart
         try:
             gtt = int((dev / "mem_info_gtt_total").read_text()) / 2 ** 30
         except (OSError, ValueError):
@@ -3187,14 +3075,13 @@ def amd_gpus(sysfs="/sys"):
             g["pci_id"] = int((dev / "device").read_text().strip(), 16)
         except (OSError, ValueError):
             pass
-        found.append(amd_apply_uma(g, gtt))            # Strix Halo: unified memory (carve-out + shared)
+        found.append(amd_apply_uma(g, gtt))            # supported APU: carve-out + shared memory
     return found
 
 
 def amd_problem(g):
     if g["arch"] not in AMD_ARCHS:
-        return (f"not supported - PolyStrata's AMD backend runs on {AMD_CARDS} only, this is {g['arch']}"
-                + (" (an integrated Radeon, not Strix Halo)" if g["arch"] in ("gfx1150", "gfx1152", "gfx1103") else ""))
+        return f"not supported - PolyStrata's AMD backend runs on {AMD_CARDS}; this is {g['arch']}"
     if g.get("cannot_run"):                            # Windows: the installed engine's own check (--list-devices)
         return g["cannot_run"]
     return None
@@ -3373,7 +3260,7 @@ def amd_gpus_windows(adapters=None, registry=None) -> list[dict]:
         name = ad.get("name") or AMD_NAMES.get(arch, f"AMD Radeon (device {did:04X})")
         g = {"index": len(found), "name": name, "vram_gb": vram, "arch": arch or f"unknown (PCI {did:04X})",
              "driver": driver or "amd", "vendor": "amd", "pci_id": did}
-        found.append(amd_apply_uma(g))                 # Strix Halo: the registry's figure is the BIOS carve-out only
+        found.append(amd_apply_uma(g))                 # supported APU: the registry's figure is the BIOS carve-out only
     return found
 
 
@@ -3571,12 +3458,6 @@ def get_prebuilt_hip(url_base, gpu, updating=False) -> Path | None:
     elif gpu["arch"] not in meta.get("archs", []):
         why = (f"it is built for {', '.join(meta.get('archs', []))}; your GPU is {gpu['arch']}.  A card it has no code "
                "for runs from a self-build of the engine: see docs/AMD_HIP.md (--build)")   # #881
-        if is_strix_halo(gpu):                         # never a zip without gfx1151 code: say so, and what to do
-            why = (f"it is built for {', '.join(meta.get('archs', [])) or 'other GPUs'} and has no gfx1151 code: your "
-                   f"{gpu['name']} (Strix Halo) needs a ready-made engine from PolyStrata 0.1.40 or newer, whose zip is "
-                   "built for gfx1151 too.  Until then: the Linux guide docs/STRIX_HALO.md, or compile the engine "
-                   "here with tools\\hip\\build_windows.bat (its default list has gfx1151) and start setup with "
-                   "--prebuilt <its dist folder>")
     if why:
         warn(f"the ready-made AMD engine at {base} cannot be used: {why}")
         shutil.rmtree(tmp, ignore_errors=True)
@@ -3654,7 +3535,7 @@ def rocm_root(archs):
     if not (root / "llvm" / "bin" / "clang++").exists():
         fail(f"ROCm was installed but its compiler is missing ({root})",
              f"remove {stamp} and run this again; or install ROCm 7 system-wide")
-    # the card family's libraries only (gfx120X-all -> _rocm_sdk_libraries_gfx120X_all): another family's
+    # the card family's libraries only (gfx103X-all -> _rocm_sdk_libraries_gfx103X_all): another family's
     # libhipblaslt.so first on the path would have no kernels for this card
     family = "_rocm_sdk_libraries_" + index.rstrip("/").rsplit("/", 1)[-1].replace("-", "_")
     dirs = [str(root / "lib")]
@@ -5297,7 +5178,7 @@ SETUP_KEYS = frozenset({"exe", "args", "cwd", "tokenizer", "model_name", "log", 
                         "gpu", "gpus_asked", "layer_split", "host", "api_key", "draft_vocab", "vision",
                         "display_name", "cuda"})
 SETUP_ENV = frozenset({"STRATA_HIPBLASLT_TUNING", "STRATA_ROCBLAS_TUNING", "STRATA_RESIDENT_PIN", "STRATA_NO_ARENA_THP", "STRATA_MMQ_KQ", "STRATA_HC_Q8",
-                       "STRATA_ROUTE_TAIL_SKIP"}) | frozenset(GFX1103_SWITCHES) | frozenset(GFX1150_SWITCHES)   # the "env" entries setup writes (the gfx1103 switches are setup's too: a re-run refreshes them, they do not linger)
+                       "STRATA_ROUTE_TAIL_SKIP"}) | frozenset(GFX1103_SWITCHES)   # the "env" entries setup writes (the gfx1103 switches are setup's too: a re-run refreshes them, they do not linger)
 # 0.1.44 added these three, written for Unsloth's files only (unsloth_default_env).  In any other model's config they are the
 # user's own (STRATA_ROUTE_TAIL_SKIP=0 to turn the tail skip off, STRATA_MMQ_KQ=1 ...): a setup run again keeps them there
 # (0.1.44 dropped them with the rest of SETUP_ENV).
@@ -7944,12 +7825,6 @@ def main() -> int:
             acc = amd_device_access_problem()
             if acc:
                 warn(acc)
-        if not amd and not WIN:                        # the KFD topology is empty: name a Strix Halo the kernel sees
-            for d in amd_pci_devices():
-                if d["pci_id"] in STRIX_HALO_PCI_IDS:
-                    say(f"    The kernel lists an AMD Strix Halo (PCI 1002:{d['pci_id']:04x}) but /dev/kfd's topology is "
-                        "empty: ROCm cannot use it yet (docs/STRIX_HALO.md: the amdgpu driver and /dev/kfd access, "
-                        "your user in the render and video groups)")
         if not usable:
             fail("no AMD GPU PolyStrata can use", f"the AMD backend runs on {AMD_CARDS}")
         if a.gpus:                                     # a layer split across these cards, the first one the main
@@ -7977,10 +7852,7 @@ def main() -> int:
         if multi:
             ok("GPUs: " + " + ".join(gpu_name(x) for x in chosen) + " together (the model's layers are split across them)")
         ok(f"GPU: {gpu['name']}, {amd_mem_text(gpu) if gpu.get('uma') else format(gpu['vram_gb'], '.1f') + ' GB VRAM'}, "
-           f"{gpu['arch']} (AMD: docs/{'STRIX_HALO' if is_strix_halo(gpu) else 'AMD_HIP'}.md)")
-        if WIN and str(gpu.get("arch") or "").startswith("gfx12"):   # only a pointer; no default changes
-            say("  If Windows resets the AMD driver (VIDEO_ENGINE_TIMEOUT_DETECTED, flicker, the engine dies mid-answer): "
-                "docs/TROUBLESHOOTING.md, \"Windows AMD: the driver resets\"")
+           f"{gpu['arch']} (AMD: docs/AMD_HIP.md)")
         if gpu.get("uma"):
             for line in igpu_notes(gpu, ram_gb()):
                 (warn if line.startswith("!") else say)(line.lstrip("!"))
@@ -8107,12 +7979,11 @@ def main() -> int:
     if a.family:
         family = a.family
     else:
-        rec_fam = STRIX_HALO_FAMILY if strix_halo_recommends(gpu, ram) and STRIX_HALO_FAMILY in fams else fams[0]
+        rec_fam = fams[0]
         for i, f in enumerate(fams, 1):
             d = FAMILIES[f]
             say(f"  {i}) {d['title']:20s} {d['by']} - {d['about']}" + ("   [experimental]" if d.get("experimental") else "")
-                + family_menu_note(f, hip, gpu, avx2, avx512)
-                + (f"   (recommended for Strix Halo: {STRIX_HALO_MODEL})" if f == rec_fam and rec_fam != fams[0] else ""))
+                + family_menu_note(f, hip, gpu, avx2, avx512))
         for j, f in enumerate(OWN_PATH_FAMILIES, len(fams) + 1):   # families with an engine path of their own
             d = OWN_PATH_FAMILIES[f]
             say(f"  {j}) {d['title']:20s} {d['by']} - {d['about']}   [new]")
@@ -8741,15 +8612,10 @@ def main() -> int:
         if GFX1103_OPT_IN and gfx_arch_is(gpu["arch"], "gfx1103") and not WIN:
             # the 780M's KFD queues are evicted (a GPU reset) while transparent huge pages move the pinned expert arena
             cfg.setdefault("env", {})["STRATA_NO_ARENA_THP"] = "1"
-            # the exact gfx1151 speed switches measured on this chip (GFX1103_SWITCHES): the engine has no arch defaults
+            # the exact speed switches measured on this chip (GFX1103_SWITCHES): the engine has no arch defaults
             # for gfx1103, so setup writes them into the config.  They are setup's own (SETUP_ENV), so a re-run refreshes
             # them and turning the opt-in off takes them out again.
             cfg.setdefault("env", {}).update(GFX1103_SWITCHES)
-        if GFX1150_OPT_IN and gfx_arch_is(gpu["arch"], "gfx1150"):
-            # the exact gfx1151 speed switches measured on this chip (GFX1150_SWITCHES): the engine has no arch defaults
-            # for gfx1150, so setup writes them into the config.  They are setup's own (SETUP_ENV), so a re-run refreshes
-            # them and turning the opt-in off takes them out again.
-            cfg.setdefault("env", {}).update(GFX1150_SWITCHES)
         # RDNA2 (gfx103x): the prompt's FP16 GEMMs through rocBLAS's best kernel per shape (tools/hip/tune_rocblas;
         # the GDN input projection 6x faster below 1,152 tokens on a 6900 XT).  The ids are valid for one rocBLAS
         # build, which only the engine can read, so setup points it at the directory and the engine picks the file

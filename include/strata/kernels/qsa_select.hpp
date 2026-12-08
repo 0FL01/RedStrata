@@ -56,7 +56,7 @@ bool qsa_block_scores_rows(const float* pooled, const float* dead, const float* 
 /// If supplied, device_known is false only when a qualified build could not identify the device.
 bool qsa_prefill_phoenix_exact_policy(int device, bool* device_known = nullptr);
 
-/// Minimum live extent and batch for the gfx11/gfx12 thread scorer. At startup callers can pass the configured maxima.
+/// Minimum live extent and batch for the RDNA2/RDNA3 thread scorer. At startup callers can pass the configured maxima.
 constexpr bool qsa_long_thread_score_shape(int64_t nq, int64_t active_blocks) {
     return nq >= 64 && active_blocks >= 16385;
 }

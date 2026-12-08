@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import setup  # noqa: E402
 
 
-def amd(index, arch="gfx1201"):
+def amd(index, arch="gfx1101"):
     return {"index": index, "name": f"Radeon {index}", "arch": arch, "vram_gb": 32.0}
 
 

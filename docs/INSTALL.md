@@ -71,16 +71,18 @@ nix develop -c ./setup.sh
 
 The steps are the same as with NVIDIA: `START-HERE.bat` on Windows, `./setup.sh` on Linux. Setup finds the Radeon
 card and chooses the AMD (HIP) engine by itself on a PC with no NVIDIA card PolyStrata can use; `--backend hip` chooses
-it on a PC that has both. Supported cards: RX 7900 XT / XTX (gfx1100), RX 7800 XT / 7700 XT (gfx1101), RX 9060 XT
-(gfx1200), RX 9070 / 9070 XT and Radeon AI PRO R9700 (gfx1201), and the RX 6800 / 6900 series (gfx1030). Integrated
-Radeon GPUs are listed as not supported.
+it on a PC that has both. The retained AMD architectures are RDNA2 `gfx1030`–`gfx1036` and
+RDNA3 `gfx1100`–`gfx1103`. Phoenix/Hawk Point (`gfx1103`) keeps the explicit installer profile
+`STRATA_EXPERIMENTAL_GFX1103=1`; manual builds do not need that installer opt-in. Retired
+architectures remain identifiable but are refused. Architecture support is broader than
+hardware/profile qualification; see [AMD_HIP.md](AMD_HIP.md).
 
 On Linux setup uses a system ROCm 7 when there is one, or installs ROCm into `.venv` from AMD's wheels (~10 GB, no
 sudo), and compiles the engine on your PC for the card (10-20 minutes, once; it needs a C++ compiler and git:
 `sudo apt install build-essential git`). Several AMD cards share the model with `--gpus`, as on NVIDIA.
 
 What differs from NVIDIA for now: pictures are read by the image encoder on the CPU (`--vision cpu`, about 3 s per
-picture at the default 300 image tokens on 8 cores), `--calibrate` is NVIDIA-only, and Unsloth's 4-bit model needs an NVIDIA card. Measurements per card, the
+picture at the default 300 image tokens on 8 cores), `--calibrate` is NVIDIA-only, and NVFP4 packs use NVIDIA; UD-IQ4_XS remains available on AMD. Measurements per card, the
 build by hand and the tuning tables: [AMD_HIP.md](AMD_HIP.md).
 
 ## Two or three cards
@@ -94,7 +96,7 @@ Every card must be an RTX 20 series or newer with 8 GB or more. See [MULTI_GPU.m
 
 **Several AMD cards:** setup takes one card (the one with the most VRAM, or `--gpu N`) unless you name more:
 `--gpus 1,0` splits the model's layers across them, the first one the main card (numbers as setup lists them). A
-split pays only when no single card holds the model's experts ([AMD_HIP.md](AMD_HIP.md#rdna4-gfx1201)).
+split increases capacity; compare performance with a matched model, placement and cache profile ([AMD_HIP.md](AMD_HIP.md)).
 
 ## Docker (Linux)
 

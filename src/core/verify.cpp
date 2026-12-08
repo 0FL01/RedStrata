@@ -159,16 +159,13 @@ inline bool g_qdedup() { static const bool on = [] { const char* v = std::getenv
 // fork F4 (Eddoursul): 2-4 token dense projections read an interleaved copy of the q8_1 activations (bitwise the same
 // outputs); STRATA_MMVQ_IL=0 keeps native_mmvq's multi-column kernels
 inline bool g_mmvq_il() { static const bool on = [] { const char* v = std::getenv("STRATA_MMVQ_IL"); return v == nullptr || v[0] != '0'; }(); return on; }
-// 143-amdk: STRATA_QFUSE_HC - only the hyper-connection read writes its consumer's q8_1 image (not the GDN recurrence): gfx12 default (=0 / 1 forces off / on)
+// 143-amdk: STRATA_QFUSE_HC - only the hyper-connection read writes its consumer's q8_1 image (not the GDN recurrence): opt-in (=1)
 inline bool g_qfuse_hc() {
 #if defined(STRATA_USE_HIP)
     static const bool on = [] {
         const char* v = std::getenv("STRATA_QFUSE_HC");
         if (v != nullptr) return std::atoi(v) != 0;
-        int dev = 0;
-        cudaDeviceProp p;
-        return cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
-               strata::kernels::gfx_arch_is_gfx12(p.gcnArchName);
+        return false;
     }();
     return on;
 #else
@@ -236,8 +233,7 @@ bool batch_self_commits(const int* rows, int S) { return g_batch_self_commit && 
 // Radeon AI PRO R9700 (gfx1201, ROCm 6.4.3), the fork off decodes at 62.9 t/s against 43.4 t/s with it on.  The
 // profiler turns the fork off to time the stages, so a profiled run never showed that.  #816 reports the same fall on a
 // gfx1030 (RX 6800, Windows, 42.5 -> 56.4 t/s).  STRATA_SH_STREAM overrides either default: `=1` forks, `=0` does not.
-// Strix Halo (gfx1151, unified memory) is the exception: the fork pays there (+1.8% UD-IQ4_XS, +6.7% UD-Q4_K_XL decode
-// at 8K, ids identical), so the gfx1151 arch table sets STRATA_SH_STREAM=1.  Read on first use, after that table ran.
+// Retained HIP profiles opt in with STRATA_SH_STREAM=1; read on first use, after profile defaults.
 // RDNA2 on Linux forks too: RX 6700 XT (gfx1031), Qwen4 UD-IQ3_S 32K W2, three ABAB pairs: window p50 21.90/21.94/22.72
 // -> 20.61/20.62/20.52 ms, window hashes unchanged. Windows keeps it off (#816: RX 6800 lost with the fork there).
 bool sh_stream_on() {
@@ -300,7 +296,7 @@ bool head_mix_multi_enabled() {
 
 // 143-amdk: the wait for a host flag folded into the copy that follows it (wait_copy_i32_from_mapped,
 // copy_rows_from_mapped_after): same reads, same values, one kernel node fewer each.  A dependent kernel costs ~2.4 us in a
-// gfx1201 graph whatever it does; measured on gfx12 only, so it is on there by default.  STRATA_FUSE_WAIT=0 / 1 forces it
+// gfx1201 graph whatever it does; the RDNA2 measurements below qualify its retained default.  STRATA_FUSE_WAIT=0 / 1 forces it
 // off / on (HIP builds; a CUDA build never fuses).
 // the Turing series (STRATA_SM75_PERF=1, sm75_series.hpp) defaults of the CUDA build's switches below, read per device
 bool device_is_sm75() {
@@ -335,8 +331,7 @@ bool fuse_wait_on() {
         cudaDeviceProp p;
         // gfx12: measured there first. RDNA2: RX 6700 XT (gfx1031), Qwen4 32K W2, with STRATA_LFUSE: window p50 ~23.3 ->
         // ~22.9 ms, mean ~24.5 -> ~23.7 ms, window hashes identical (H-qwen4-decode-roofline).
-        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
-                                                                           strata::kernels::gfx_arch_is_rdna2(p.gcnArchName)) ? 2 : 1;
+        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_rdna2(p.gcnArchName) ? 2 : 1;
     }
     return per_dev[dev] == 2;
 #else
@@ -379,7 +374,7 @@ bool route_doorbell_on() {
     return on;
 }
 
-// 143-amdk: STRATA_FUSE_HITS - moe_hit_add folded into the combine (gfx12 default; =0 / 1 forces off / on)
+// 143-amdk: STRATA_FUSE_HITS - moe_hit_add folded into the combine (RDNA2 default; =0 / 1 forces off / on)
 bool device_is_rdna2() {
 #if defined(STRATA_USE_HIP)
     static int per_dev[64];   // 0 unknown, 1 no, 2 yes
@@ -406,8 +401,7 @@ bool fuse_hits_on() {
         cudaDeviceProp p;
         // gfx12: measured there first. RDNA2: RX 6700 XT (gfx1031), Qwen4 32K W2, with STRATA_LFUSE: window p50 ~23.3 ->
         // ~22.9 ms, mean ~24.5 -> ~23.7 ms, window hashes identical (H-qwen4-decode-roofline).
-        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
-                                                                           strata::kernels::gfx_arch_is_rdna2(p.gcnArchName)) ? 2 : 1;
+        per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_rdna2(p.gcnArchName) ? 2 : 1;
     }
     return per_dev[dev] == 2;
 #else

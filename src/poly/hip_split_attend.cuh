@@ -26,23 +26,6 @@ constexpr int kMaxRows = 4;     // tokens a launch: 8 x 4 = 32 queries
 inline int mode(const char* v) { return v == nullptr ? 0 : std::atoi(v); }
 inline bool requested(const char* v) { return mode(v) != 0; }
 
-// CUDA's signed __dp4a.  RDNA1 (wave32, no dot instructions) selects and sign-extends the bytes with SDWA; elsewhere the shared one.
-__device__ __forceinline__ int dp4a_i8(int a, int b, int c) {
-#if defined(__gfx1010__) || defined(__gfx1012__)
-    int lo, hi;
-    asm("v_mul_i32_i24 %1, sext(%3), sext(%4) dst_sel:DWORD dst_unused:UNUSED_PAD src0_sel:BYTE_0 src1_sel:BYTE_0\n"
-        "v_mul_i32_i24 %2, sext(%3), sext(%4) dst_sel:DWORD dst_unused:UNUSED_PAD src0_sel:BYTE_1 src1_sel:BYTE_1\n"
-        "v_add3_u32 %0, %1, %2, %0\n"
-        "v_mul_i32_i24 %1, sext(%3), sext(%4) dst_sel:DWORD dst_unused:UNUSED_PAD src0_sel:BYTE_2 src1_sel:BYTE_2\n"
-        "v_mul_i32_i24 %2, sext(%3), sext(%4) dst_sel:DWORD dst_unused:UNUSED_PAD src0_sel:BYTE_3 src1_sel:BYTE_3\n"
-        "v_add3_u32 %0, %1, %2, %0\n"
-        : "+&v"(c), "=&v"(lo), "=&v"(hi) : "v"(a), "v"(b));
-    return c;
-#else
-    return strata::hip_compat::dp4a(a, b, c);
-#endif
-}
-
 /// Whether the call's shapes fit: the partial sums (a token's, a head's, a block's: kDim + 2 floats) must fit in `part_floats`.
 inline bool fits(int dim, int n_head, int kv_heads, int keys, int rows, int window, int ring, bool whole, bool sinks, size_t part_floats) {
     if (dim != kDim || kv_heads <= 0 || n_head != kv_heads * kG || window != 0 || ring != 0 || whole || sinks) return false;
@@ -168,8 +151,8 @@ split_q8(const float* __restrict__ q, const int8_t* __restrict__ kc, const uint1
                         for (int i4 = 0; i4 < 8; ++i4) {
                             const int pk = krow[blk * 8 + i4];
                             const int4 qv = *reinterpret_cast<const int4*>(&Qi[(blk * 8 + i4) * Q + qg * 4]);
-                            ai[0] = dp4a_i8(pk, qv.x, ai[0]); ai[1] = dp4a_i8(pk, qv.y, ai[1]);
-                            ai[2] = dp4a_i8(pk, qv.z, ai[2]); ai[3] = dp4a_i8(pk, qv.w, ai[3]);
+                            ai[0] = strata::hip_compat::dp4a(pk, qv.x, ai[0]); ai[1] = strata::hip_compat::dp4a(pk, qv.y, ai[1]);
+                            ai[2] = strata::hip_compat::dp4a(pk, qv.z, ai[2]); ai[3] = strata::hip_compat::dp4a(pk, qv.w, ai[3]);
                         }
                         const float sc = Kscale[j * 8 + blk];
                         const float4 qs = *reinterpret_cast<const float4*>(&Qsc[blk * Q + qg * 4]);

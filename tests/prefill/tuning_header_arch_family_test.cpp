@@ -1,11 +1,6 @@
-// TuningTable::load header gate, synthetic tables: no model, no GPU.  gfx1200 and gfx1201 are the same RDNA4
-// (gfx12) family and share hipBLASLt solution IDs, so a table calibrated on one must load on the other: a card
-// reporting the sibling architecture - an R9700 under HSA_OVERRIDE_GFX_VERSION=12.0.0 reports gfx1200 - otherwise
-// rejects its own calibration and loses the tuned prefill route entirely.  The per-solution runtime gate
-// (getAlgosFromIndex + matmulIsAlgoSupported, hipBLASEx fallback) is what keeps a wrong solution ID from running,
-// so the header gate can be family-wide over the SIBLING SETS the gate names: RDNA4 (gfx1200/gfx1201) and RDNA3
-// (gfx1100/gfx1101/gfx1102).  Every other pair stays rejected, including architectures that merely share a
-// prefix - gfx1010 (RDNA1) and gfx1030 (RDNA2) are not siblings and must not pass a table to each other.
+// Synthetic hipBLASLt headers: retained RDNA3 dGPU siblings may share solution IDs.
+// Phoenix and RDNA2 require their own table; retired targets and version mismatches
+// must reject even when the file and runtime architecture names are identical.
 #include "hipblaslt_tuning.hpp"
 
 #include <chrono>
@@ -75,20 +70,22 @@ struct Expect {
 int main() {
     TempDir dir;
     const Expect cases[] = {
-        {"gfx1201", 100500, "gfx1201", 100500, true, "exact match"},
-        {"gfx1200", 100500, "gfx1200", 100500, true, "exact match"},
-        {"gfx1201", 100500, "gfx1200", 100500, true, "RDNA4 sibling: gfx1201 table on a card reporting gfx1200"},
-        {"gfx1200", 100500, "gfx1201", 100500, true, "RDNA4 sibling, symmetric direction"},
-        {"gfx1201", 100202, "gfx1201", 100500, false, "the version gate rejects on its own"},
-        {"gfx1200", 100202, "gfx1201", 100500, false, "cross-family and wrong version"},
-        {"gfx1100", 100202, "gfx1201", 100202, false, "RDNA3 table on RDNA4"},
-        {"gfx1201", 100202, "gfx1100", 100202, false, "RDNA4 table on RDNA3"},
-        {"gfx1100", 100202, "gfx1101", 100202, true, "RDNA3 siblings share the family rule"},
-        {"gfx1102", 100202, "gfx1101", 100202, true, "RDNA3 siblings, the third member of the set"},
-        {"gfx1030", 100202, "gfx1201", 100202, false, "RDNA2 table on RDNA4"},
-        // The pair a five-character prefix match would wrongly group: both are "gfx10", neither is a sibling.
-        {"gfx1010", 100202, "gfx1030", 100202, false, "RDNA1 table on RDNA2: a shared prefix is not a family"},
-        {"gfx1030", 100202, "gfx1010", 100202, false, "RDNA2 table on RDNA1, symmetric direction"},
+        {"gfx1100", 100500, "gfx1100", 100500, true, "retained dGPU exact match"},
+        {"gfx1031", 100500, "gfx1031", 100500, true, "RDNA2 exact match"},
+        {"gfx1103", 100500, "gfx1103", 100500, true, "Phoenix exact match"},
+        {"gfx1100", 100202, "gfx1101", 100202, true, "RDNA3 dGPU siblings"},
+        {"gfx1102", 100202, "gfx1101", 100202, true, "RDNA3 third sibling"},
+        {"gfx1101", 100202, "gfx1100", 100202, true, "symmetric siblings"},
+        {"gfx1100", 100202, "gfx1100", 100500, false, "version mismatch"},
+        {"gfx1100", 100202, "gfx1103", 100202, false, "Phoenix is not a dGPU sibling"},
+        {"gfx1103", 100202, "gfx1100", 100202, false, "symmetric Phoenix isolation"},
+        {"gfx1030", 100202, "gfx1031", 100202, false, "RDNA2 table is architecture exact"},
+        {"gfx1201", 100500, "gfx1201", 100500, false, "retired exact match"},
+        {"gfx1200", 100500, "gfx1201", 100500, false, "retired siblings"},
+        {"gfx1151", 100500, "gfx1151", 100500, false, "retired Strix exact match"},
+        {"gfx1010", 100202, "gfx1010", 100202, false, "retired RDNA1 exact match"},
+        {"gfx1010", 100202, "gfx1030", 100202, false, "shared prefix is not a family"},
+        {"gfx1030", 100202, "gfx1010", 100202, false, "symmetric prefix rejection"},
     };
     int failures = 0;
     for (const auto& c : cases) {
