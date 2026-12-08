@@ -217,6 +217,12 @@ if(STRATA_BUILD_TESTS)
   add_executable(host_limits_test tests/platform/host_limits_test.cpp)
   target_include_directories(host_limits_test PRIVATE include)
   add_test(NAME host_limits_test COMMAND host_limits_test)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Actual GGUF registration page plan and failure teardown with a test-only HIP call recorder; no GPU.
+    add_executable(gguf_gpu_registration_test tests/core/gguf_gpu_registration_test.cpp)
+    target_include_directories(gguf_gpu_registration_test BEFORE PRIVATE tests/core/fake_hip include)
+    add_test(NAME gguf_gpu_registration_test COMMAND gguf_gpu_registration_test)
+  endif()
   # the KFD queue-eviction tracker that keeps a driver suspension from counting as a hung window: no GPU
   add_executable(kfd_events_test tests/platform/kfd_events_test.cpp src/platform/kfd_events.cpp)
   target_include_directories(kfd_events_test PRIVATE include)

@@ -90,6 +90,30 @@ calibration as `tools/hip/<arch>-hipblaslt-<version>.txt` or select it with
 before treating a calibration as a qualified optimization. Retired-family tables remain
 byte-for-byte in [archive/hip-tuning](archive/hip-tuning/README.md), outside setup discovery.
 
+## GGUF role admission
+
+On the qualified Phoenix mapped-role path, startup emits one JSON record prefixed with
+`strata: gguf_gpu_admission `. It replaces the former registered-MiB message. The record's
+`scope` is `registration`: subsequent verifier selection and prompt-MMQ eligibility logs
+still determine which execution paths actually use those roles. `STRATA_MMQ_DIRECT_LOG`
+continues to explain prompt-MMQ eligibility declines.
+
+The record includes `requested_bytes`, `available_bytes`, the fixed 3 GiB `reserve_bytes`,
+`effective_bytes`, and `required_page_bytes`. Available memory is sampled at registration
+admission using the existing host and cgroup-ancestor limit calculation; an unreadable
+sample is JSON `null`. The effective budget remains `min(requested, available - reserve)`,
+or zero when the reserve cannot be kept. Required bytes come from the same merged,
+page-rounded registration plan used by HIP, including on a budget refusal.
+
+`limiting_reason` names `requested`, `host_available`, `host_headroom` or `available_unknown`.
+`outcome` distinguishes `admitted`, `budget_refused` and `registration_failed`; `reason`
+adds the failing stage. `route` is `mapped` for a successful registration or `cpu_vram`
+for normal fallback. `admitted_layers`, `admitted_role_triples` and `admitted_rows` count
+registered model roles, with zero counts on refusal. Rows include all gate, up and down
+rows across the admitted experts. `registration_us` measures the successful HIP registration,
+alias resolution and role-table upload; it is not request latency or kernel performance.
+This diagnostic adds no runtime switch, changes no budget and prints no model contents.
+
 ## Verification
 
 Configure `STRATA_BUILD_TESTS=ON` to build and register the test suite. Standalone lab

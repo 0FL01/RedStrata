@@ -1232,6 +1232,7 @@ const strata::kernels::NativeExpertRoles* FileExpertSource::register_gpu_roles(c
     }
     const auto& layout = cpu::expert_layout();
     std::vector<GgufGpuRegistration::Span> spans;
+    uint64_t role_rows = 0;
     const int backing = role_file_.front();
     const auto& path = paths_[(size_t) backing];
     const bool original = std::any_of(native_shards.begin(), native_shards.end(), [&](const std::string& shard) {
@@ -1259,17 +1260,27 @@ const strata::kernels::NativeExpertRoles* FileExpertSource::register_gpu_roles(c
             }
             spans.push_back({role_ptr_[r], role_bytes_[r] * (size_t) n_expert_});
         }
+        role_rows += (uint64_t) n_expert_ * (2ull * f.n_ff + f.n_embd);
     }
+    auto registration = std::make_unique<GgufGpuRegistration>();
+    if (!registration->prepare(spans, err)) return nullptr;
     uint64_t available = 0;
-    constexpr uint64_t headroom = 3ull << 30;
-    if (!available_memory_bytes(available) || available <= headroom) {
+    const bool available_known = available_memory_bytes(available);
+    const GgufGpuAdmission admission{max_bytes, available_known ? std::optional<uint64_t>(available) : std::nullopt,
+                                     registration->bytes()};
+    if (!available_known || available <= GgufGpuAdmission::reserve_bytes) {
         err = "cannot reserve host headroom for GPU-visible GGUF pages";
+        admission.write("budget_refused", available_known ? "host_headroom" : "available_unknown");
         return nullptr;
     }
     std::vector<NativeExpertRoles> roles((size_t) n_layers_ * (size_t) n_expert_);
-    auto registration = std::make_unique<GgufGpuRegistration>();
     const auto start = std::chrono::steady_clock::now();
-    if (!registration->open(spans, std::min<uint64_t>(max_bytes, available - headroom), err)) return nullptr;
+    if (!registration->open(admission.effective_bytes(), err)) {
+        const bool budget_refused = registration->bytes() > admission.effective_bytes();
+        admission.write(budget_refused ? "budget_refused" : "registration_failed",
+                        budget_refused ? "page_budget" : "hip_registration");
+        return nullptr;
+    }
     for (int64_t l = 0; l < n_layers_; ++l) {
         const size_t i = (size_t) l * 3;
         for (int64_t e = 0; e < n_expert_; ++e) {
@@ -1281,6 +1292,7 @@ const strata::kernels::NativeExpertRoles* FileExpertSource::register_gpu_roles(c
             out = {alias(i), alias(i + 1), alias(i + 2)};
             if (!out.gate || !out.up || !out.down) {
                 err = "GGUF expert role has a missing, disjoint or unaligned GPU alias";
+                admission.write("registration_failed", "role_alias");
                 return nullptr;
             }
         }
@@ -1292,12 +1304,11 @@ const strata::kernels::NativeExpertRoles* FileExpertSource::register_gpu_roles(c
         if (device) (void) cudaFree(device);
         (void) cudaGetLastError();
         err = "could not upload the GGUF GPU role table";
+        admission.write("registration_failed", "role_table_upload");
         return nullptr;
     }
-    std::fprintf(stderr, "strata: registered %zu MiB of GGUF expert pages in %.1f ms (layers=%lld, role_triples=%zu, backing=%s)\n",
-                 registration->bytes() >> 20,
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-                 (long long) n_layers_, roles.size(), path.c_str());
+    admission.write("admitted", "none", (size_t) n_layers_, roles.size(), role_rows,
+                    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
     role_registration_ = std::move(registration);
     return d_roles_ = device;
 }
