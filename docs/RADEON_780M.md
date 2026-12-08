@@ -400,3 +400,8 @@ That exact profile also rejects `STRATA_ATTN_Q4_WMMA=1` and uses the existing pa
 The ordered `phoenix_q4_attention_wmma=0` SAVE identity entry remains; removing a zero entry would change
 the fingerprint. Older approximate sessions remain incompatible. Other qualified-shape consumers of generic
 WMMA attention retain their dispatch outside the exact Phoenix policy.
+
+Nonzero `STRATA_GDN_CHUNKED` is rejected in the same exact profile. Normal quad2c variant5 and its FP32-writing
+norm remain the qualified default; the ordered `phoenix_gdn_chunked=0` identity slot is unchanged. Generic WY
+recurrence for other retained profiles remains available. Explicit HEAD/PP/NOY/REC_HEADS settings retain their
+existing meaning: an explicit zero is not normalized into an absent variable.

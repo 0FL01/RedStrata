@@ -1925,7 +1925,8 @@ bool gdn_rec_wmma(float* state, const float* h, const float* gate, const float* 
     if (dev != last_device) {
         cudaDeviceProp p{};
         if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
-        gfx11 = strata::kernels::gfx_arch_is_gfx11_wmma(p.gcnArchName);
+        gfx11 = strata::kernels::gfx_arch_is_gfx11_wmma(p.gcnArchName) &&
+                !strata::kernels::qsa_prefill_phoenix_exact_policy(dev);
         last_device = dev;
     }
     if (!gfx11) return false;
@@ -2631,7 +2632,7 @@ void gdn_recurrence_variant(int variant, float* state, const float* h, const flo
         }
         return;
     }
-    if (variant == 4 || variant == 5) {   // diagnostics: the quad recurrence's PP / two-column kernels + the norm
+    if (variant == 4 || variant == 5) {   // variant5 is the qualified Phoenix default; variant4 remains a diagnostic
         if (T > 0) {
             if (variant == 5)
                 gdn_rec_quad2c_kernel<<<HV * (S / C2CB), QTH, 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
@@ -2690,11 +2691,10 @@ void gdn_recurrence_variant(int variant, float* state, const float* h, const flo
 #if defined(STRATA_PHOENIX_GDN_QUAD2C)
 bool gdn_prefill_phoenix_quad2c_requested() {
     static const bool normal = [] {
-        const char* chunked = std::getenv("STRATA_GDN_CHUNKED");
         const char* pipe = std::getenv("STRATA_GDN_PIPELINE");
         // Explicit HEAD, PP or NOY keeps the legacy dispatch, including switches that only act with HEAD on.
         return !std::getenv("STRATA_GDN_HEAD") && !std::getenv("STRATA_GDN_PP") && !std::getenv("STRATA_GDN_NOY") &&
-               !std::getenv("STRATA_GDN_REC_HEADS") && (!chunked || std::atoi(chunked) == 0) &&
+               !std::getenv("STRATA_GDN_REC_HEADS") &&
                (!pipe || std::atoi(pipe) != 0);
     }();
     return normal;
