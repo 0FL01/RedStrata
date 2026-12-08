@@ -14878,7 +14878,9 @@ int main(int argc, char** argv) {
                               native_nextn.seal(ver.final_R(0), err);
                     if (ok && a == 1)
                         ok = native_nextn.append(window[1], p + 1, nullptr, err) && native_nextn.seal(ver.final_R(1), err);
-                    if (!ok || !ver.wait_commit(err)) {   // both frontiers must be sealed before publishing tokens
+                    // (wait_commit_lazy: a folded GDN commit stays pending for the next W2 window; every other reader
+                    // of the session goes through wait_commit, which applies it)
+                    if (!ok || !ver.wait_commit_lazy(err)) {   // both frontiers must be sealed before publishing tokens
                         if (adapt_thr.joinable()) adapt_thr.join();
                         std::printf("ERR %s\n", err.c_str());
                         return 1;

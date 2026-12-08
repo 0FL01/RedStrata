@@ -287,7 +287,7 @@ __device__ __forceinline__ void gdn_q8_1_store(GdnQ81* __restrict__ xq, size_t i
     if (idx % 32 == 0) xq[idx / 32].ds = q8_1_ds(d, sum);   // #606: clamped (the QFUSE path bypassed the finite helper)
 }
 
-template <bool ALL_OUT, bool Q, bool SAVE>
+template <bool ALL_OUT, bool Q, bool SAVE, bool FOLD = false>
 __device__ __forceinline__ void gdn_step_norm_multi_body(float* __restrict__ state,
                                                                      const float* __restrict__ hbuf, int C,
                                                                      const float* __restrict__ gate,
@@ -298,7 +298,8 @@ __device__ __forceinline__ void gdn_step_norm_multi_body(float* __restrict__ sta
                                                                      const int32_t* __restrict__ n_keep, int t_out_begin,
                                                                       GdnQ81* __restrict__ xq, GdnGroups grp,
                                                                       float* __restrict__ saved_delta,
-                                                                      float* __restrict__ saved_decay) {
+                                                                      float* __restrict__ saved_decay,
+                                                                      GdnFold fold = {}) {
     if (grp.n > 0) {   // group blockIdx.y - its slot's state and its rows of the window's buffers
         const int gi = blockIdx.y, f = grp.first[gi];
         state = grp.state[gi];
@@ -329,8 +330,35 @@ __device__ __forceinline__ void gdn_step_norm_multi_body(float* __restrict__ sta
     float s[RPG];
     float* base = state + ((size_t) (rg * RPG) * h_v + head) * S + col;
     const size_t row_stride = (size_t) h_v * S;
+    int fold_ws = 0;
+    if constexpr (FOLD) {
+        // the pending windows' kept rows, oldest first, each with gdn_commit_saved_w2_kernel's update in its order
+        // (t = 0, 1); written back only when the ring is full, so the state is then the committed one again
+        const int npend = fold.pend[0], first = fold.pend[1];
+        fold_ws = (first + npend) % kGdnFoldRing;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) s[r] = __ldg(&base[r * row_stride]);   // only this thread writes these words
+        // rg is the same in all lanes of a wave (S = 128 threads per row group): readfirstlane lets the key rows
+        // come through scalar loads instead of 32 identical vector addresses
+        const int rgu = __builtin_amdgcn_readfirstlane(rg);
+        for (int i = 0; i < npend; ++i) {
+            const int sl = (first + i) % kGdnFoldRing, keep = fold.pend[3 + sl];
+            const float* kp = fold.k + sl * fold.k_slot + qh * S + rgu * RPG;
+            for (int t = 0; t < keep; ++t) {
+                const float g = fold.g[sl * fold.g_slot + (size_t) t * h_v + head];
+                const float d = fold.d[sl * fold.d_slot + (size_t) t * value_dim + head * S + col];
+#pragma unroll
+                for (int r = 0; r < RPG; ++r) s[r] = fmaf(g, s[r], kp[(size_t) t * qk + r] * d);
+            }
+        }
+        if (npend == kGdnFoldRing - 1) {
+#pragma unroll
+            for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
+        }
+    } else {
 #pragma unroll
     for (int r = 0; r < RPG; ++r) s[r] = ALL_OUT ? __ldg(&base[r * row_stride]) : base[r * row_stride];
+    }
     for (int t = 0; t < n; ++t) {
         const int cur = t & 1, nxt = (t + 1) & 1;
         const float* ht = hbuf + (size_t) t * C;
@@ -380,7 +408,11 @@ __device__ __forceinline__ void gdn_step_norm_multi_body(float* __restrict__ sta
             const float yv = oc * scale * gam * (1.0f / (1.0f + __expf(-zz)));
             y[(size_t) t * value_dim + head * S + col] = yv;
             if constexpr (Q) gdn_q8_1_store(xq, (size_t) (t - t_out_begin) * value_dim + head * S + col, yv);
-            if constexpr (SAVE) {
+            if constexpr (FOLD) {
+                fold.d[fold_ws * fold.d_slot + (size_t) t * value_dim + head * S + col] = delta;
+                if (col == 0) fold.g[fold_ws * fold.g_slot + (size_t) t * h_v + head] = g;
+                if (head < h_k) fold.k[fold_ws * fold.k_slot + (size_t) t * qk + head * S + col] = sk[cur][col];   // head == qh
+            } else if constexpr (SAVE) {
                 saved_delta[(size_t) t * value_dim + head * S + col] = delta;
                 if (col == 0) saved_decay[(size_t) t * h_v + head] = g;
             }
@@ -463,6 +495,59 @@ __global__ void __launch_bounds__(32 * SavedHeadsPerBlock) gdn_commit_saved_w2_k
             out[r * stride] = gdn_apply_saved(g1, s, k[kGdnSavedChannels + r], d1);
         }
     }
+}
+
+__global__ void __launch_bounds__(S * RG) gdn_step_norm_fold_w2_kernel(float* __restrict__ state,
+    const float* __restrict__ h, int C, const float* __restrict__ gate, const float* __restrict__ beta,
+    const float* __restrict__ z, const float* __restrict__ gamma, float eps, float* __restrict__ y,
+    int h_k, int h_v, int T, GdnFold fold) {
+    gdn_step_norm_multi_body<true, false, true, true>(state, h, C, gate, beta, z, gamma, eps, y, h_k, h_v, T,
+                                                      nullptr, 0, nullptr, {}, nullptr, nullptr, fold);
+}
+
+// pend: [0] n pending, [1] first slot, [2] this window's slot, [3..] keep per slot
+__global__ void gdn_fold_consume_kernel(int32_t* pend) {
+    const int n = pend[0], w = (pend[1] + n) % kGdnFoldRing;
+    pend[2] = w;
+    if (n == kGdnFoldRing - 1) { pend[0] = 0; pend[1] = w; }   // the window wrote the state back
+}
+__global__ void gdn_fold_publish_kernel(int32_t* pend, const int32_t* __restrict__ commit) {
+    pend[3 + pend[2]] = commit[0];
+    if (pend[0] == 0) pend[1] = pend[2];
+    pend[0] += 1;
+}
+__global__ void gdn_fold_clear_kernel(int32_t* pend) { pend[0] = 0; }
+
+constexpr int FoldKeys = kGdnSavedKH * S;   // a token's keys in a slot
+
+// every pending window, oldest first, each with gdn_commit_saved_w2_kernel's update (the same rows, columns and order)
+__global__ void __launch_bounds__(32 * SavedHeadsPerBlock) gdn_fold_flush_kernel(float* __restrict__ state, GdnFold f) {
+    const int npend = f.pend[0], first = f.pend[1];
+    if (npend < 1) return;
+    const int layer = blockIdx.z;
+    const int head = blockIdx.x * SavedHeadsPerBlock + threadIdx.x / 32;
+    const int c = (threadIdx.x % 32) * 4;
+    const int row = blockIdx.y * SavedRowsPerTile;
+    auto* out = reinterpret_cast<GdnSavedVec*>(state + layer * SavedStateStride + row * kGdnSavedValue + head * S + c);
+    constexpr int stride = kGdnSavedValue / 4;
+    GdnSavedVec sv[SavedRowsPerTile];
+#pragma unroll
+    for (int r = 0; r < SavedRowsPerTile; ++r) sv[r] = out[r * stride];
+    for (int i = 0; i < npend; ++i) {
+        const int sl = (first + i) % kGdnFoldRing, keep = f.pend[3 + sl];
+        const float* k = f.k + sl * f.k_slot + (size_t) layer * kGdnSavedWidth * FoldKeys + (head % kGdnSavedKH) * S + row;
+        const auto* d = reinterpret_cast<const GdnSavedVec*>(f.d + sl * f.d_slot + (size_t) layer * kGdnSavedWidth * kGdnSavedValue +
+                                                             head * S + c);
+        const float* g = f.g + sl * f.g_slot + (size_t) layer * kGdnSavedWidth * kGdnSavedVH + head;
+        for (int t = 0; t < keep; ++t) {
+            const auto dd = d[t * stride];
+            const float gg = g[t * kGdnSavedVH];
+#pragma unroll
+            for (int r = 0; r < SavedRowsPerTile; ++r) sv[r] = gdn_apply_saved(gg, sv[r], k[t * FoldKeys + r], dd);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < SavedRowsPerTile; ++r) out[r * stride] = sv[r];
 }
 #endif
 
@@ -1181,6 +1266,39 @@ void gdn_commit_layers_saved_w2(float* state, const float* qkv, const float* h, 
     const dim3 grid(kGdnSavedVH / SavedHeadsPerBlock, S / SavedRowsPerTile, kGdnSavedLayers);
     gdn_commit_saved_w2_kernel<<<grid, 32 * SavedHeadsPerBlock, 0, st>>>(state, h, delta, decay, n_keep);
     check("gdn_commit_layers_saved_w2");
+}
+
+void gdn_step_norm_fold_w2(float* state, const float* h, const float* gate, const float* beta, const float* z,
+                           const float* gamma, float eps, float* y, const GdnFold& fold, void* stream) {
+    gdn_step_norm_fold_w2_kernel<<<kGdnSavedVH, dim3(S, RG), 0, (cudaStream_t) stream>>>(
+        state, h, kGdnSavedChannels, gate, beta, z, gamma, eps, y, kGdnSavedKH, kGdnSavedVH, kGdnSavedWidth, fold);
+    check("gdn_step_norm_fold_w2");
+}
+
+void gdn_fold_consume(int32_t* pend, void* stream) {
+    gdn_fold_consume_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(pend);
+    check("gdn_fold_consume");
+}
+
+void gdn_fold_publish(int32_t* pend, const int32_t* commit, void* stream) {
+    gdn_fold_publish_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(pend, commit);
+    check("gdn_fold_publish");
+}
+
+void gdn_commit_layers_fold_w2(float* state, const float* qkv, const int32_t* n_keep, int32_t* pend, void* stream) {
+    const auto st = (cudaStream_t) stream;
+    gdn_conv_commit_layers_kernel<<<dim3(kGdnSavedChannels / 256, kGdnSavedLayers), 256, 0, st>>>(
+        state + SavedRecurrent, SavedStateStride, qkv, SavedInputStride, kGdnSavedChannels, n_keep);
+    gdn_fold_publish_kernel<<<1, 1, 0, st>>>(pend, n_keep);
+    check("gdn_commit_layers_fold_w2");
+}
+
+void gdn_fold_flush(float* state, const GdnFold& layer0, void* stream) {
+    const auto st = (cudaStream_t) stream;
+    const dim3 grid(kGdnSavedVH / SavedHeadsPerBlock, S / SavedRowsPerTile, kGdnSavedLayers);
+    gdn_fold_flush_kernel<<<grid, 32 * SavedHeadsPerBlock, 0, st>>>(state, layer0);
+    gdn_fold_clear_kernel<<<1, 1, 0, st>>>(layer0.pend);
+    check("gdn_fold_flush");
 }
 #endif
 

@@ -705,6 +705,7 @@ Verifier::~Verifier() {
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
     if (commit_saved_gdn_exec_) cudaGraphExecDestroy(commit_saved_gdn_exec_);
     if (saved_gdn_delta_) cudaFree(saved_gdn_delta_);
+    if (fold_pend_) cudaFree(fold_pend_);
     for (auto& kv : exec_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
@@ -1631,7 +1632,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                     }
                 } else {
 #if defined(STRATA_USE_HIP)
-                    if (save_gdn) {
+                    if (save_gdn && fold_) {
+                        strata::kernels::GdnFold f;
+                        f.pend = fold_pend_;
+                        f.k = fold_k_ + (size_t) gi * MT * HK * kGdnSavedRows;
+                        f.d = fold_d_ + (size_t) gi * MT * ZV;
+                        f.g = fold_g_ + (size_t) gi * MT * HV;
+                        f.k_slot = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedKH * kGdnSavedRows;
+                        f.d_slot = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedValue;
+                        f.g_slot = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedVH;
+                        strata::kernels::gdn_step_norm_fold_w2(state, hb, gate, beta, z_, (const float*) wnm->data, EPS, y_,
+                                                               f, cs);
+                    } else if (save_gdn) {
                         gdn_step_norm_saved_w2(state, hb, gate, beta, z_, (const float*) wnm->data, EPS, y_,
                                                saved_gdn_delta_ + (size_t) gi * MT * ZV,
                                                saved_gdn_decay_ + (size_t) gi * MT * HV, cs);
@@ -2588,10 +2600,50 @@ bool Verifier::prepare_gdn_saved_w2() {
         return false;
     }
     saved_gdn_decay_ = saved_gdn_delta_ + deltas;
+    // STRATA_GDN_FOLD_COMMIT=1: two slots of keys, deltas and decays plus the pending word pair, one allocation
+    static const bool fold_on = [] { const char* v = std::getenv("STRATA_GDN_FOLD_COMMIT"); return v && std::strcmp(v, "1") == 0; }();
+    if (fold_on) {
+        constexpr size_t keys = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedKH * kGdnSavedRows;
+        constexpr int ring = strata::kernels::kGdnFoldRing;
+        const size_t bytes = 64 + ring * (keys + deltas + decays) * sizeof(float);
+        void* p = nullptr;
+        // zeroed on the verifier's own (non-blocking) stream and waited for: a default-stream fill may still be
+        // running when the first W2 window reads the pending words
+        if (cudaMalloc(&p, bytes) == cudaSuccess && cudaMemsetAsync(p, 0, bytes, cs_) == cudaSuccess &&
+            cudaStreamSynchronize(cs_) == cudaSuccess) {
+            fold_pend_ = static_cast<int32_t*>(p);
+            fold_k_ = reinterpret_cast<float*>(static_cast<uint8_t*>(p) + 64);
+            fold_d_ = fold_k_ + ring * keys;
+            fold_g_ = fold_d_ + ring * deltas;
+            fold_ = true;
+            std::fprintf(stderr, "strata verify: folded GDN commit enabled (the next W2 window applies the kept rows)\n");
+        } else {
+            (void) cudaGetLastError();
+            if (p) cudaFree(p);
+        }
+    }
     return true;
 #else
     return false;
 #endif
+}
+
+bool Verifier::flush_fold(std::string& err) {
+#if defined(STRATA_USE_HIP)
+    if (!fold_) return true;
+    const OnDevice on_device(device_);
+    try {
+        strata::kernels::GdnFold f;
+        f.pend = fold_pend_; f.k = fold_k_; f.d = fold_d_; f.g = fold_g_;
+        f.k_slot = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedKH * kGdnSavedRows;
+        f.d_slot = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedValue;
+        f.g_slot = (size_t) kGdnSavedLayers * kGdnSavedWidth * kGdnSavedVH;
+        strata::kernels::gdn_fold_flush(ss_->gdn_state, f, cs_);
+    } catch (const std::exception& e) { err = std::string("verify: folded GDN flush: ") + e.what(); return false; }
+#else
+    (void) err;
+#endif
+    return true;
 }
 
 bool Verifier::capture(int T, std::string& err, bool regular) {
@@ -2611,7 +2663,14 @@ bool Verifier::capture(int T, std::string& err, bool regular) {
         return false;
     }
     std::string rerr;
-    const bool ok = record_window(T, cs_, rerr, save_gdn);
+    bool ok = record_window(T, cs_, rerr, save_gdn);
+#if defined(STRATA_USE_HIP)
+    // the folded rows were applied by every GDN layer of this window: clear them, this window's slot is next
+    if (ok && save_gdn && fold_) {
+        try { strata::kernels::gdn_fold_consume(fold_pend_, cs_); }
+        catch (const std::exception& e) { rerr = e.what(); ok = false; }
+    }
+#endif
     cudaGraph_t graph = nullptr;
     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
     if (!ok) {
@@ -2768,7 +2827,10 @@ bool Verifier::capture_commit(std::string& err, bool save_gdn) {
             if (!norms_ok) ok = false;
             else if (n_gdn > 0) {
 #if defined(STRATA_USE_HIP)
-                if (save_gdn) {
+                if (save_gdn && fold_) {
+                    gdn_commit_layers_fold_w2(ss.gdn_state, qkv_L_, commit_, fold_pend_, cs_);
+                    gdn_batched = true;
+                } else if (save_gdn) {
                     gdn_commit_layers_saved_w2(ss.gdn_state, qkv_L_, h_L_, saved_gdn_delta_, saved_gdn_decay_, commit_, cs_);
                     gdn_batched = true;
                 } else
@@ -3025,6 +3087,8 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (!capture(T, err, !pre) || !capture_commit(err)) return false;
     const bool saved_gdn = !pre && T == kGdnSavedWidth && saved_gdn_graph_[ar_off_];
     if (saved_gdn && !capture_commit(err, true)) return false;
+    // STRATA_GDN_FOLD_COMMIT: only a folded W2 window applies pending rows itself; any other window reads the state
+    if (!saved_gdn && !flush_fold(err)) return false;
     const bool chain = chain_overlap();
     if (chain) {   // capture the next stage's window here, on this thread, so the helper only stages and launches
         const OnDevice on_next(next_->device_);
@@ -3503,6 +3567,8 @@ bool Verifier::commit(int n_keep, std::string& err) {
                              (long long) ct.n);
         }
         if (ct.on) cudaEventRecord(ct.b, cs_);
+        // STRATA_GDN_FOLD_COMMIT: the recomputing commit graph reads the state, which may still lack folded windows
+        if (!saved_gdn && !flush_fold(err)) return false;
         const cudaError_t le = cudaGraphLaunch(saved_gdn ? commit_saved_gdn_exec_ : commit_exec_, cs_);
         if (le != cudaSuccess) { err = std::string("verify: commit launch: ") + cudaGetErrorString(le); return false; }
 #if defined(STRATA_NATIVE_NEXTN)
@@ -3553,6 +3619,16 @@ bool Verifier::commit(int n_keep, std::string& err) {
 
 bool Verifier::wait_commit(std::string& err) {
     // This is the caller's fence before touching the committed state from another stream or restoring it.
+    if (fold_) {   // STRATA_GDN_FOLD_COMMIT: the session's state must hold the last commit's rows for such a reader
+        if (!flush_fold(err)) return false;
+        const OnDevice on_device(device_);
+        const cudaError_t fe = cudaStreamSynchronize(cs_);
+        if (fe != cudaSuccess) { err = std::string("verify: folded GDN flush: ") + cudaGetErrorString(fe); return false; }
+    }
+    return wait_commit_lazy(err);
+}
+
+bool Verifier::wait_commit_lazy(std::string& err) {
     saved_gdn_window_.invalidate();
     if (commit_pending_) {
         const OnDevice on_device(device_);
@@ -3560,7 +3636,7 @@ bool Verifier::wait_commit(std::string& err) {
         const cudaError_t se = cudaEventSynchronize(commit_done_);
         if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
     }
-    return next_ == nullptr || next_->wait_commit(err);
+    return next_ == nullptr || next_->wait_commit_lazy(err);
 }
 
 

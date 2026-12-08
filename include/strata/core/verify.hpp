@@ -269,6 +269,9 @@ public:
     /// Waits for the last commit graph when commit() did not (an event recorded after it, not the whole device);
     /// false with `err` when it failed.  Free when nothing is pending.
     bool wait_commit(std::string& err);
+    /// The decode loop's per-window fence: wait_commit without applying folded rows (STRATA_GDN_FOLD_COMMIT), which
+    /// the next W2 window applies itself. Every other reader of the session calls wait_commit().
+    bool wait_commit_lazy(std::string& err);
 
     // ---- PIPELINED WINDOWS (--pipeline-windows, a layer split on two GPUs).  One conversation's windows with the
     // stages overlapped: stage 0 runs window K+1 while stage 1 still runs window K.  The same window as `run`, driven
@@ -575,6 +578,14 @@ private:
     GdnSavedWindow saved_gdn_window_;
     float* saved_gdn_delta_ = nullptr;
     float* saved_gdn_decay_ = nullptr;
+    // STRATA_GDN_FOLD_COMMIT (gfx1103 W2, with STRATA_GDN_SAVE_DELTA): the commit's recurrent-state update moves into
+    // the next W2 window (strata::kernels::GdnFold); fold_pend_ = {rows kept, slot}, slots [2][layers][width][...]
+    bool fold_ = false;
+    int32_t* fold_pend_ = nullptr;
+    float* fold_k_ = nullptr;   // [ring][layers][width][KH * S], then deltas and decays the same way
+    float* fold_d_ = nullptr;
+    float* fold_g_ = nullptr;
+    bool flush_fold(std::string& err);   ///< any pending rows into the state now, on cs_ (no-op without fold)
 
     // mapped staging (host pointer, device alias)
     int32_t* h_tok_ = nullptr;   int32_t* m_tok_ = nullptr;     // T

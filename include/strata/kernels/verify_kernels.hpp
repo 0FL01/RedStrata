@@ -40,6 +40,19 @@ void gdn_ab_multi(const float* x, const uint16_t* w_alpha, const uint16_t* w_bet
 /// *n_keep tokens are run and the state is written (commit; `y` may be scratch).  Bitwise `fused_gdn_step_norm`.
 /// Batch windows: up to 8 slot groups in one launch - group i is rows [first[i], first[i] + ntok[i]) of the
 /// window's buffers, recurring over its own slot's state[i] (and committing keep[i] tokens when keep is given).
+/// gfx1103 W2 folded commit (STRATA_GDN_FOLD_COMMIT): committed windows' kept rows wait in a ring of kGdnFoldRing
+/// slots and every W2 window applies them in order before its recurrence; it writes the state back only when the ring
+/// is full (every kGdnFoldRing windows). pend = {n pending windows, first slot, this window's slot, keep[ring]}.
+/// k/d/g: slot 0 of this layer; slot i is at + i * the slot strides.
+inline constexpr int kGdnFoldRing = 4, kGdnFoldWidth = 2;
+struct GdnFold {
+    int32_t* pend = nullptr;
+    float* k = nullptr;   // [slot][layer][t][h_k * S]
+    float* d = nullptr;   // [slot][layer][t][h_v * S]
+    float* g = nullptr;   // [slot][layer][t][h_v]
+    size_t k_slot = 0, d_slot = 0, g_slot = 0;
+};
+
 struct GdnGroups {
     float* state[8] = {};
     const int32_t* keep[8] = {};
@@ -60,6 +73,20 @@ bool gdn_saved_w2_device(int device);
 void gdn_step_norm_saved_w2(float* state, const float* h, const float* gate, const float* beta,
                             const float* z, const float* gamma, float eps, float* y,
                             float* delta, float* decay, void* stream);
+/// STRATA_GDN_FOLD_COMMIT: the saved W2 recurrence that first applies and writes back the previous window's kept
+/// rows (bitwise gdn_commit_layers_saved_w2's update), then saves this window's keys, deltas and decays.
+void gdn_step_norm_fold_w2(float* state, const float* h, const float* gate, const float* beta, const float* z,
+                           const float* gamma, float eps, float* y, const GdnFold& fold, void* stream);
+/// After the window's last GDN layer: nothing is pending any more, and this window's slot is the pending one.
+void gdn_fold_consume(int32_t* pend, void* stream);
+/// The commit of a folded window: its kept row count becomes pending (commit[0]).
+void gdn_fold_publish(int32_t* pend, const int32_t* commit, void* stream);
+/// The folded window's commit graph part: the conv histories as gdn_commit_layers_saved_w2 commits them, then the
+/// kept row count published (the recurrent state is updated by the next window or gdn_fold_flush).
+void gdn_commit_layers_fold_w2(float* state, const float* qkv, const int32_t* n_keep, int32_t* pend, void* stream);
+/// Apply every pending window to every saved-shape layer's state now (no-op when none), then clear them; `layer0`
+/// is GdnFold for layer 0.
+void gdn_fold_flush(float* state, const GdnFold& layer0, void* stream);
 void gdn_commit_layers_saved_w2(float* state, const float* qkv, const float* h, const float* delta,
                                 const float* decay, const int32_t* n_keep, void* stream);
 #endif
