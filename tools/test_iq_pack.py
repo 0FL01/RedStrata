@@ -322,13 +322,31 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(r["exact"], bool(np.array_equal(h, conv1d)))
             self.assertAlmostEqual(r["max_abs_err"], float(np.max(np.abs(h - conv1d))))
             self.assertIn("narrowed to F16 by the loader", log)
-            # an F16 conv (the GSQ-RCO files) stays as it is: index kind 5, nothing recorded
+            # An F16 conv stays as it is: index kind 5, nothing recorded
             rc, log, rows, dense, conv = pack_one(Path(tmp), [("blk.1.ple_conv1d.weight", conv1d, Q.F16)])
             self.assertEqual((rows["blk.1.ple_conv1d.weight"][2], conv["tensors"]), ("5", []))
             # beyond F16's range: refused, not saturated
             rc, log, *_ = pack_one(Path(tmp), [("blk.1.ple_conv1d.weight", conv1d * 1e7, Q.F32)])
             self.assertEqual(rc, 1)
             self.assertIn("beyond F16", log)
+
+    def test_ple_conv1d_bf16_is_packed_as_f16(self):
+        name = "blk.1.ple_conv1d.weight"
+        # BF16 normal near half of the smallest F16 subnormal; conversion rounds it to zero.
+        values = bits([[0x3F800000, 0x33000000, 0xBF800000, 0x33800000]] * 32)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rc, log, *_ = pack_one(Path(tmp), [(name, values, Q.BF16)])
+            self.assertEqual(rc, 1, log)
+            self.assertIn("--compat-bf16", log)
+            rc, log, rows, dense, conv = pack_one(Path(tmp), [(name, values, Q.BF16)], True)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual((rows[name][2], rows[name][4], rows[name][6]), ("5", "256", "256"))
+            np.testing.assert_array_equal(stored(rows, dense, name, "<f2"), values.astype(np.float16).ravel())
+            rec, = conv["tensors"]
+            self.assertEqual((rec["src_type"], rec["dst_type"], rec["exact"]), ("BF16", "F16", False))
+            self.assertEqual(rec["max_abs_err"], 2.0 ** -25)
+            self.assertIn("index kind 5", log)
+            self.assertNotIn("by the loader", log)
 
     def test_q8_0_projections_need_compat_and_are_recorded(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

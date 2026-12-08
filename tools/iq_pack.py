@@ -62,13 +62,13 @@ NOT_IN_PACK = {"per_layer_token_embd.weight"}      # the 28.8 GB PLE table: read
 
 # The float form the engine reads each pack tensor in (name without `blk.N.`; from eddoursul/Strata's FORM table).
 # The residual, router, GDN, QSA and PLE kernels read these small projections as BF16, the norms as F32 and the PLE
-# conv as F16.  GSQ-RCO files already store them that way; other files do not (Unsloth's UD-Q4_K_XL: the routers,
-# SSM gates and injections F32, the hyper-connection projections and the PLE value Q8_0, the PLE conv F32), so a
-# tensor stored otherwise is converted, and every conversion is recorded in conversions.json:
+# conv as F16. Some GGUFs store these tensors differently (e.g. a BF16 GSQ-RCO PLE conv or an F32
+# UD-Q4_K_XL PLE conv). Every conversion is recorded in conversions.json:
 #   F32 -> BF16 whose values are exactly BF16 (low 16 bits zero)    exact, by default
 #   F32 with other values, F16 or a quantized type -> BF16          rounds (nearest-even): only with --compat-bf16
 #   F32 -> F16 (ple_conv1d)                                         index kind 3, narrowed by the loader (#255),
 #                                                                   by default - the kernel reads nothing else
+#   BF16 -> F16 (ple_conv1d)                                        index kind 5, narrowed by the packer with --compat-bf16
 #   F16 / BF16 -> F32                                               exact widening, by default
 # Tensors not named here are written as stored (floats) or served from the GGUF (quantized), as before.
 FORM = {
@@ -402,7 +402,10 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
               % (len(records), exact, len(records) - exact, max(r["max_abs_err"] for r in records)))
         for r in records:
             if r["dst_type"] == "F16":
-                print("narrowed to F16 by the loader: %s (%s, index kind 3)" % (r["name"], r["method"]))
+                if r["src_type"] == "F32":
+                    print("narrowed to F16 by the loader: %s (%s)" % (r["name"], r["method"]))
+                else:
+                    print("packed as F16: %s (%s, index kind 5)" % (r["name"], r["method"]))
     if compat_bf16:
         (out / "compat-bf16.json").write_text(json.dumps({
             "source": str(src), "rounding": "nearest-even", "tensors": converted,
