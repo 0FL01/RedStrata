@@ -205,7 +205,7 @@ __device__ __forceinline__ float q4_exact_dot(const float (&k)[8], float4 qa, fl
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
 // the default kernel's signature, or the function-pointer types the pre-sm_75 / HIP selections build, changing)
-template <int KV_MODE, bool LANE_CELL, bool Q4_EXACT = false>
+template <int KV_MODE, bool LANE_CELL, bool Q4_EXACT = false, bool NOMASK = false>
 __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, QsaAttnPools p,
                                                 const int32_t* __restrict__ ids, const int32_t* __restrict__ step,
                                                 int n_kv_heads, int page_size, float scale,
@@ -329,25 +329,32 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     float acc[G];
 #pragma unroll
     for (int h = 0; h < G; ++h) acc[h] = 0.0f;
+    // NOMASK (gfx1103, STRATA_PHOENIX_ATTN_NOMASK): no branch in the loop, so the cells' V loads can overlap. A
+    // masked cell (page -1) has weight +0 from the exp-sum pass, reads row 0 and then uses v = 0 (whatever row 0 holds):
+    // fmaf(+0, 0, acc) == acc, since acc never holds -0 (it starts at +0, and an exact zero sum rounds to +0).
     for (int c = 0; c < n_here; ++c) {
-        if (srow[c] < 0) continue;   // masked above, weight 0
+        if constexpr (!NOMASK) {
+            if (srow[c] < 0) continue;   // masked above, weight 0
+        }
+        const long long vrow = NOMASK ? (srow[c] < 0 ? 0 : srow[c]) : srow[c];
         float v;
         if constexpr (KV_MODE == 0) {
-            v = __half2float(__ushort_as_half(p.v_pool[srow[c] * HD + t]));
+            v = __half2float(__ushort_as_half(p.v_pool[vrow * HD + t]));
         } else if constexpr (KV_MODE == 1) {
-            const float sc = __half2float(__ushort_as_half(p.v_scale[srow[c] * (HD / KV_Q8_GROUP) + t / KV_Q8_GROUP]));
-            v = (float) p.v_q[srow[c] * HD + t] * sc;
+            const float sc = __half2float(__ushort_as_half(p.v_scale[vrow * (HD / KV_Q8_GROUP) + t / KV_Q8_GROUP]));
+            v = (float) p.v_q[vrow * HD + t] * sc;
         } else {   // modes 2 and 3: V is rotated Q4_0 (kv_q4.hpp); the caller rotates the output back
             constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
             const int b = t / QK4_0;
             const int rem = t % QK4_0;
-            const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + srow[c] * bytes_per_head) + b;
+            const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + vrow * bytes_per_head) + b;
             const float d = __half2float(__ushort_as_half(blk->d));
             const int j = rem < 16 ? rem : (rem - 16);
             const uint8_t byte = blk->qs[j];
             const int nibble = (rem < 16) ? ((byte & 0x0F) - 8) : ((byte >> 4) - 8);
             v = (float) nibble * d;
         }
+        if constexpr (NOMASK) v = srow[c] < 0 ? 0.0f : v;
 #pragma unroll
         for (int h = 0; h < G; ++h) acc[h] = fmaf(sp[h][c], v, acc[h]);
     }
@@ -355,14 +362,14 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     for (int h = 0; h < G; ++h) part_acc[((size_t) slot * G + h) * HD + t] = acc[h];
 }
 
-template <int KV_MODE, bool LANE_CELL = false>
+template <int KV_MODE, bool LANE_CELL = false, bool NOMASK = false>
 __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __restrict__ q, QsaAttnPools p,
                                                              const int32_t* __restrict__ ids,
                                                              const int32_t* __restrict__ step, int n_kv_heads,
                                                              int page_size, float scale, float* __restrict__ part_acc,
                                                              float* __restrict__ part_m, float* __restrict__ part_l,
                                                              int n_chunks, int cap = 0, long long scratch_stride = 0) {
-    attn_chunk_body<KV_MODE, LANE_CELL>(q, p, ids, step, n_kv_heads, page_size, scale,
+    attn_chunk_body<KV_MODE, LANE_CELL, false, NOMASK>(q, p, ids, step, n_kv_heads, page_size, scale,
                                                                  part_acc, part_m, part_l, n_chunks, cap,
                                                                  scratch_stride);
 }
@@ -979,6 +986,19 @@ bool pre75_attn() {
 #define STRATA_ATTN_CHUNK(M) attn_chunk_kernel<M>
 #endif
 
+// gfx1103: STRATA_PHOENIX_ATTN_NOMASK=1 - the value loop of the Q4_0 chunk kernel without its per-cell branch
+bool attn_nomask_on() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_PHOENIX_ATTN_NOMASK"); return v && v[0] == '1'; }();
+    return on;
+}
+// a forced PR #540 chunk kernel (STRATA_ATTN_PRE75) keeps priority over NOMASK, as in the batch launcher
+bool nomask_blocked_by_pre75() {
+#if defined(STRATA_ATTN_PRE75_BUILT)
+    return pre75_attn();
+#else
+    return false;
+#endif
+}
 // S25: STRATA_ATTN_LANECELL=1 - the score phase one cell per thread (bit-identical scores, no shuffle reductions)
 bool lane_cell_attn() {
     static const bool on = [] { const char* v = std::getenv("STRATA_ATTN_LANECELL"); return v && v[0] == '1'; }();
@@ -1093,7 +1113,10 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
     (void) prefill;
 #endif
 #define STRATA_ATTN_LC(M) attn_chunk_kernel<M, true><<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride)
-    if (lane_cell) {
+    if (lane_cell && kv_mode == 2 && attn_nomask_on())
+        attn_chunk_kernel<2, true, true><<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size,
+                                                                  scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+    else if (lane_cell) {
         if (kv_mode == 3) STRATA_ATTN_LC(3);
         else if (kv_mode == 2) STRATA_ATTN_LC(2);
         else if (kv_mode == 1) STRATA_ATTN_LC(1);
@@ -1106,6 +1129,10 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
                                                           scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
     else
 #endif
+    if (kernel < 0 && kv_mode == 2 && !pre && attn_nomask_on())   // (never the parity harness's named kernels)
+        attn_chunk_kernel<2, false, true><<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size,
+                                                                   scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+    else
     if (kv_mode == 3)
         STRATA_ATTN_CHUNK_SEL(3, pre)<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
                                                                 (int) s.page_size, scale, part_acc, part_m, part_l,
@@ -1636,6 +1663,9 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
     if (kv_mode == 3)
         STRATA_ATTN_CHUNK(3)<<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
                                                         scale, part_acc, part_m, part_l, n_chunks, 0, 0);
+    else if (kv_mode == 2 && attn_nomask_on() && !nomask_blocked_by_pre75())
+        attn_chunk_kernel<2, false, true><<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
+                                                                   scale, part_acc, part_m, part_l, n_chunks, 0, 0);
     else if (kv_mode == 2)
         STRATA_ATTN_CHUNK(2)<<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
                                                         scale, part_acc, part_m, part_l, n_chunks, 0, 0);
