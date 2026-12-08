@@ -1260,10 +1260,10 @@ The enabled reduction changes FP32 addition order, so its output need not be
 bitwise identical to the default. The option targets long-context decode;
 it leaves prefill unchanged.
 
-The project's existing `STRATA_FDEC` path (PR #51) also splits decode
+The former CUDA-only `STRATA_FDEC` path (PR #51, retired on 2026-12-08) also split decode
 attention into 1,024-key parts and merges them, but uses CUDA tensor cores and
 keeps the old path on HIP. This new option is a HIP value-reduction kernel; it
-does not replace `STRATA_FDEC` and makes no claim to the general split-key
+preserves the HIP attention policy and makes no claim to the general split-key
 algorithm itself.
 
 ## Opt-in split-key decode attention in strata-poly (wave32 HIP)
@@ -1342,7 +1342,7 @@ against an FP64 reference, on outputs of 0.009 to 0.04, the default path's large
 Both apply to a q8_0 cache for K and V and a score scratch four times the grouped queries' room (`=2` also to
 heads of a multiple of 32 values); anything else runs the default path unchanged. Unset, `0` and other values
 keep the default path, byte-identical to before. No extra VRAM: the scores, the weights and the grouped
-queries share the score scratch. Decode, `STRATA_FDEC` and the CUDA and SYCL builds are unaffected (the code
+queries share the score scratch. Decode is unaffected (the code
 is compiled only under HIP). Set it before starting the engine.
 
 Measured on an RX 5700 XT 8 GB, Windows, with the engine's buffers (512 tokens a chunk, 16 query heads, two KV
