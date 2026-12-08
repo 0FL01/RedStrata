@@ -2704,6 +2704,57 @@ __global__ void q6k_kernel(const uint8_t* __restrict__ w, const Q81Block* __rest
     }
 }
 
+// gfx1103 (STRATA_PHOENIX_Q6_PAIR): q6k_kernel's body for two matrices of one shape on one input in one launch -
+// blocks [0, blocks1) run w1's rows, the rest w2's; every row is the single-matrix kernel's row.
+template<int NC, int UNR, int Waves>
+__launch_bounds__(32 * Waves)
+__global__ void q6k_pair_kernel(const uint8_t* __restrict__ w1, const uint8_t* __restrict__ w2, const Q81Block* __restrict__ x,
+                                float* __restrict__ y1, float* __restrict__ y2, int n_in, int n_out, int blocks1) {
+    const bool second = int(blockIdx.x) >= blocks1;
+    const uint8_t* __restrict__ w = second ? w2 : w1;
+    float* __restrict__ y = second ? y2 : y1;
+    const int lane = int(threadIdx.x) & 31;
+    const int row = (int(blockIdx.x) - (second ? blocks1 : 0)) * Waves + (int(threadIdx.x) >> 5);
+    if (row >= n_out) return;
+    const int nsb = n_in / 256, xs = n_in / 32;
+    const int n = lane >> 4, qd = (lane >> 2) & 3, l = (lane & 3) * 8;
+    const int ql_off = n * 64 + (qd & 1) * 32 + l;
+    const int qh_off = 128 + n * 32 + l;
+    const int sc_off = 192 + n * 8 + (l >> 4) + 2 * qd;
+    const int xb = n * 4 + qd, xi = l >> 2;
+    const int hs = 2 * qd, ns = (qd >= 2) ? 4 : 0;
+    float acc[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
+    const uint8_t* wr = w + std::size_t(row) * nsb * 210;
+#pragma unroll UNR
+    for (int sb = 0; sb < nsb; ++sb) {
+        const uint8_t* b = wr + std::size_t(sb) * 210;
+        const uint32_t l0 = ld32u(b + ql_off), l1 = ld32u(b + ql_off + 4);
+        const uint32_t h0 = ld32u(b + qh_off), h1 = ld32u(b + qh_off + 4);
+        const int sc = int(static_cast<int8_t>(b[sc_off]));
+        const float d = __half2float(*reinterpret_cast<const __half*>(b + 208));
+        const uint32_t lo0 = (l0 >> ns) & 0x0f0f0f0fu, lo1 = (l1 >> ns) & 0x0f0f0f0fu;
+        const uint32_t hi0 = ((h0 >> hs) & 0x03030303u) << 4, hi1 = ((h1 >> hs) & 0x03030303u) << 4;
+        const int w0 = int((((lo0 | hi0) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const int w1 = int((((lo1 | hi1) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const float ds = d * float(sc);
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const Q81Block* xb8 = x + std::size_t(c) * xs + sb * 8 + xb;
+            const int* q = reinterpret_cast<const int*>(xb8->qs) + xi;
+            int s = STRATA_DP4A(w0, q[0], 0);
+            s = STRATA_DP4A(w1, q[1], s);
+            acc[c] = fmaf(ds * __low2float(xb8->ds), float(s), acc[c]);
+        }
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        const float v = wsum32(acc[c]);
+        if (lane == 0) y[std::size_t(c) * n_out + row] = v;
+    }
+}
+
 // Q6_K with one super-block per row (K = 256, the original Qwen4 HC up projections, 80 per W2 round): q6k_kernel's
 // lane map, sudot4, FMA and wsum32 order, but R rows per Wave32. With nsb == 1 every lane does one FMA per row, so a
 // one-row wave is all launch and reduction; R rows keep R rows of loads in flight before the R reductions. All loads,
@@ -3924,6 +3975,20 @@ void q8_0_pair_launch(const Q80Block* w1, const Q80Block* w2, const Q81Block* x,
 
 bool native_mmvq_pair(int ggml_type, const void* w1, const void* w2, const void* x_q8_1, float* y1, float* y2,
                       int n_in, int n_out, int ncols, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    // STRATA_PHOENIX_Q6_PAIR=1 (gfx1103): the W2 Q6_K pair (shared-expert gate and up) as the wave4 kernel's rows
+    static const bool q6pair = [] { const char* v = std::getenv("STRATA_PHOENIX_Q6_PAIR"); return v && std::strcmp(v, "1") == 0; }();
+    static const bool wave4_w2 = [] { const char* v = std::getenv("STRATA_RDNA3_Q6_W2"); return v && std::strcmp(v, "1") == 0; }();
+    if (q6pair && wave4_w2 && ggml_type == 14 && ncols == 2 && n_in % 256 == 0 && n_out > 0 && n_out % 4 == 0 && w1 && w2 &&
+        x_q8_1 && y1 && y2 && stream && rdna3_mmvq::enabled()) {
+        const unsigned blocks1 = unsigned(n_out / 4);
+        rdna3_mmvq::q6k_pair_kernel<2, 2, 4><<<2 * blocks1, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+            static_cast<const uint8_t*>(w1), static_cast<const uint8_t*>(w2), static_cast<const Q81Block*>(x_q8_1), y1, y2,
+            n_in, n_out, int(blocks1));
+        launch_check();
+        return true;
+    }
+#endif
     using F = SmallTraits<Q80Block, 8>;
     // only where both calls would run native_mmvq_multi_kernel<F, ncols, WARPS, 1> (exact layout, not packed)
     if (ggml_type != 8 || !g_multi_exact || ncols < 2 || ncols > 8 || n_out <= 0 || n_in <= 0 || n_in % 32 != 0 ||
