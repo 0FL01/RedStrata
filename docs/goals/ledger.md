@@ -467,6 +467,11 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, direc
 - **Short-row routed downs (accepted, E2E):** K = 512 downs with one row per wave/half-warp ran at 48–62 GB/s; four
   Q4_K rows a wave and two IQ rows a half-warp: verify −0.96 ms, exact. Package 2 (fold + downs): 32K 34.3 → 35.5 TG,
   holdouts 35.1 → 36.6; live counting request 38.6 → 40.0 TG.
+- **Occupancy of the folded GDN step (accepted):** gfx1103 has 1024 VGPRs a SIMD; the fold raised the step kernel to
+  138 VGPRs (one 512-thread block per WGP). A launch bound of 8 waves per SIMD (107 VGPRs) took 0.6 ms off verify.
+  Check `.vgpr_count` in the code object whenever a kernel gains a phase.
+- **Package 3 (accepted, E2E):** lane-cell attention scores, branch-free attention values, forked shared expert, Q6_K
+  gate+up pair and the fold bound: 32K 35.6 → 36.9 TG and 376 → 397 PP; live counting request 40.1 → 41.6 TG.
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 

@@ -146,6 +146,27 @@ replays equal across arms; RSS and VRAM unchanged, GTT +6 MiB. No guard stop.
 package 2 **39.7 / 40.0 TG** (first / second request), PP 376–383; smoke (text, vision, text after vision, tool call
 and result) passed.
 
+### Package 3 (`q3`) and production cutover 3
+
+Screening on one ELF (ABC-CBA, steady 4,352-ID requests, IDs equal throughout): `STRATA_ATTN_LANECELL=1` (existing
+bit-identical score path, previously off here) 45.40 → 44.93 ms verify; branch-free attention value loop
+(`STRATA_PHOENIX_ATTN_NOMASK`, `f06a6139`) −0.20 alone, 44.55 with lane cells; forked shared expert
+(`STRATA_SH_STREAM=1`, QDEDUP then inert) 44.42 → 44.09; Q6_K shared-expert gate+up pair (`STRATA_PHOENIX_Q6_PAIR`,
+`5f2d5746`) 44.08 → 43.94; the folded GDN step bounded to 8 waves per SIMD (`c07cb20c`: 138 → 107 VGPRs, two blocks
+per WGP instead of one) 44.25 → 43.66. Rejected: two-row Q6_K kernel for the K = 512 shared-expert down (no gain),
+NextN expert plan on the device (no gain), 12-wave bound (45 spilled VGPRs, slower).
+
+Qualification, production ELF `a943770d` + env vs `strata-cand3` + the four switches, ABBA: 32,680 fresh
+**35.68 / 35.54 → 36.89 / 36.86 TG** and **378 / 374 → 398 / 396 PP**; restored holdouts 36.48 / 36.12 → 37.77 /
+37.24. All IDs, drafts, STOP/retry and SAVE/RESTORE replays equal; session SAVE files byte-identical to the unfolded
+main engine; GTT/VRAM unchanged, RSS +17 MB. Review findings on NOMASK (row 0 contents, PRE75 priority, parity
+kernels) fixed before the release build; the release ELF reproduced the state hashes.
+
+`strata.service` now loads `qwen4-780m-decode-accel-f06a6139/` (ELF SHA-256
+`d6634dbbe874ddbe221369c4d40d0f942b83315d118623cd643a445e612c3d01`) through drop-in 95; rollback = point it at
+`qwen4-780m-decode-accel-8543e094`. Live (`livepair3`, 32K counting request, 512 outputs): package 2 39.8 / 40.1,
+package 3 **41.2 / 41.6 TG**, PP 376–382 → 397; request wall 99 → 95 s; smoke passed.
+
 ## Live plan
 
 1. Count dispatches in the bundle trace; drop what does not fire on the direct-role path.
