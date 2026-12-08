@@ -546,6 +546,7 @@ private:
     bool w2_role_owner8_ = false;
 #endif
 #endif
+    bool w2_mapped_combine_ = false;   // W2 combine reads the CPU rows from the mapped buffer (RDNA2, see verify.cpp)
     SessionState* ss_ = nullptr;
     VerifyHits hits_;
     const NativeHead* head_ = nullptr;

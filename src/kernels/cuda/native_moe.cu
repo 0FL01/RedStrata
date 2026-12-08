@@ -22,6 +22,7 @@
 // SOFTWARE.
 #include "strata/kernels/native_moe.hpp"
 #include "strata/core/geometry.hpp"
+#include "strata/kernels/dp4a.hpp"
 #include <cuda_runtime.h>
 #include <atomic>
 #include <cstddef>
@@ -141,6 +142,62 @@ __global__ void combine_k10_vec4_hits(const float4* __restrict__ parts4, const f
     sum.w += sh.w;
     output4[c4] = sum;
 }
+// combine_k10_vec4_hits whose non-hit parts are read straight from the host-mapped CPU rows once the pool's flag reaches
+// `want`: copy_rows_from_mapped_after (wait, then copy each CPU row and zero each hit row) and the combine in one launch.
+// A hit part is `0.0f + hit` (the zeroed row plus the hit), a CPU part the mapped row as copied; then the same first
+// rounded product, in-order FMAs and shared add, so the output is bitwise the two launches'.
+__global__ void combine_k10_vec4_hits_mapped(const float4* __restrict__ host4, const float4* __restrict__ hits4,
+                                             const int32_t* __restrict__ dst, const int32_t* __restrict__ count,
+                                             const float* __restrict__ weights, const float4* __restrict__ shared4,
+                                             float4* __restrict__ output4, int64_t n4, const volatile uint32_t* flag,
+                                             uint32_t want) {
+    const int64_t tk = blockIdx.y;
+    __shared__ int hit_mask;
+    if (threadIdx.x == 0) {
+        while (*flag < want) strata_spin_pause();
+        __threadfence_system();
+        int m = 0;
+        const int nh = *count;
+        for (int h = 0; h < nh; ++h) {
+            const int r = dst[h];
+            if (r / KU == (int) tk) m |= 1 << (r % KU);
+        }
+        hit_mask = m;
+    }
+    __syncthreads();
+    const int mask = hit_mask;
+    host4 += tk * KU * n4;
+    hits4 += tk * KU * n4;
+    weights += tk * KU;
+    shared4 += tk * n4;
+    output4 += tk * n4;
+    const int64_t c4 = int64_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (c4 >= n4) return;
+    auto part = [&](int expert) {
+        const int64_t i = int64_t(expert) * n4 + c4;
+        if (!((mask >> expert) & 1)) return host4[i];
+        const float4 h = hits4[i];
+        return make_float4(0.0f + h.x, 0.0f + h.y, 0.0f + h.z, 0.0f + h.w);
+    };
+    const float w0 = __ldg(weights + 0);
+    const float4 p0 = part(0);
+    float4 sum = make_float4(p0.x * w0, p0.y * w0, p0.z * w0, p0.w * w0);
+#pragma unroll
+    for (int expert = 1; expert < KU; ++expert) {
+        const float w = __ldg(weights + expert);
+        const float4 p = part(expert);
+        sum.x = fmaf(p.x, w, sum.x);
+        sum.y = fmaf(p.y, w, sum.y);
+        sum.z = fmaf(p.z, w, sum.z);
+        sum.w = fmaf(p.w, w, sum.w);
+    }
+    const float4 sh = shared4[c4];
+    sum.x += sh.x;
+    sum.y += sh.y;
+    sum.z += sh.z;
+    sum.w += sh.w;
+    output4[c4] = sum;
+}
 bool valid_span(const void* p, size_t bytes) {
     const auto address = reinterpret_cast<uintptr_t>(p);
     return p && address % alignof(float) == 0 && bytes <= UINTPTR_MAX - address;
@@ -190,6 +247,21 @@ void native_moe_combine_multi_hits_added(const float* parts, const float* hits, 
     combine_k10_vec4_hits<<<dim3(unsigned((n4 + 127) / 128), (unsigned) n_tok), 128, 0, static_cast<cudaStream_t>(stream)>>>(
         reinterpret_cast<const float4*>(parts), reinterpret_cast<const float4*>(hits), dst, count, weights,
         reinterpret_cast<const float4*>(shared), reinterpret_cast<float4*>(output), n4);
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+}
+void native_moe_combine_multi_hits_mapped(const uint32_t* flag, uint32_t want, const float* host_parts, const float* hits,
+                                          const int32_t* dst, const int32_t* count, const float* weights,
+                                          const float* shared, float* output, int64_t n_embd, int64_t k, int n_tok,
+                                          void* stream) {
+    if (!stream || !flag || !native_moe_combine_hits_supported(host_parts, shared, output, n_embd, k, n_tok) ||
+        ((uintptr_t) hits & 15u) != 0)
+        throw std::invalid_argument("native MoE combine (mapped rows) requires the compiled routing width, aligned spans, 1..8 tokens");
+    const int64_t n4 = n_embd >> 2;
+    combine_k10_vec4_hits_mapped<<<dim3(unsigned((n4 + 127) / 128), (unsigned) n_tok), 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        reinterpret_cast<const float4*>(host_parts), reinterpret_cast<const float4*>(hits), dst, count, weights,
+        reinterpret_cast<const float4*>(shared), reinterpret_cast<float4*>(output), n4,
+        reinterpret_cast<const volatile uint32_t*>(flag), want);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }

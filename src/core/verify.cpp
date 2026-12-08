@@ -846,6 +846,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     w2_owner8_ = g.family == ModelFamily::Qwen4Exp && g.n_layers == 40 && g.n_expert == 256 && ss.k == 8 &&
                  g.n_embd == 2048 && g.n_ff == 512 && strata::kernels::native_expert_w2_owner8_enabled();
     if (w2_owner8_) std::fprintf(stderr, "strata verify: resident W2 owner8 gate/up enabled on gfx1103\n");
+    // RDNA2 (RX 6700 XT, Qwen4 renamed MTP split, physical 200K Q4_0 / c3200 / T4096 native W2 AgentOps chain, paired
+    // ABBA + BAAB on one ELF): 349 raw IDs, SSE, reuse and hits identical; decode 0.22-1.05 ms less per W2 round in all
+    // four pairs (H-qwen4-decode-roofline, W2 mapped CPU row copy and combine)
+    w2_mapped_combine_ = w2_owner8_ && device_is_rdna2();
+    if (w2_mapped_combine_) std::fprintf(stderr, "strata verify: W2 combine reads the CPU rows from mapped memory (RDNA2)\n");
 #endif
     if (le_ < 0) le_ = g.n_layers;
     if (lb_ < 0 || lb_ >= le_ || le_ > g.n_layers || (lb_ > 0 && hand_in_ == nullptr) ||
@@ -2267,6 +2272,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             }
         };
         bool hits_in_combine = false;
+        bool mapped_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
 #if defined(STRATA_USE_HIP) && defined(__linux__)
@@ -2324,12 +2330,23 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 grouped(p_ptr2, p_start2, p_counts + 2, kPcieGroupRows, hit_out);
                 stamp(l, 22, grp);
             }
-            if (device_plan_) {   // no CPU share when the device planned the group: its rows are zeros
+            const bool fuse_rows = fuse_rows_on() && !prof_on_ && !remote_opt_ && dec_batch && m_bal_ == nullptr;   // 143-amdk
+            // 143-amdk: the add of the GPU's hit rows is done by the combine that follows (one launch fewer)
+            hits_in_combine = fuse_hits_on() && !prof_on_ && !remote_opt_ && !sg_gated_[grp] && dec_batch && n > 1 &&
+                              native_moe_combine_enabled() && n <= 8 &&
+                              native_moe_combine_hits_supported(parts_out, shared_ + tb * N, bo_ + tb * N, N, K, n);
+            // RDNA2 native W2: the combine waits for the CPU rows and reads them from the mapped buffer itself, so the
+            // folded-wait row copy below is not launched (see w2_mapped_combine_)
+            mapped_combine = w2_mapped_combine_ && lay.native && !batch_rec_ && !device_plan_ && no_pcie_ && !direct_roles &&
+                             G == 1 && T == 2 && n == 2 && fuse_rows && hits_in_combine &&
+                             ((reinterpret_cast<uintptr_t>(m_ymiss_) | reinterpret_cast<uintptr_t>(hit_out)) & 15u) == 0;
+            if (mapped_combine) {
+                stamp(l, 23, grp);
+            } else if (device_plan_) {   // no CPU share when the device planned the group: its rows are zeros
                 wait_flag_ge_or(m_flag_, ring, skip_ + grp, cs);
                 copy_or_zero_from_mapped(parts_out, m_ymiss_ + (size_t) tb * K * N, (long long) n * K * N,
                                          skip_ + grp, ring, cs);
             } else {
-                const bool fuse_rows = fuse_rows_on() && !prof_on_ && !remote_opt_ && dec_batch && m_bal_ == nullptr;   // 143-amdk
                 if (!fuse_rows) {
                     if (m_bal_ != nullptr)   // set_pcie_balance: ... and ends as it waits for the CPU's rows
                         wait_flag_ge_stamped(m_flag_, ring, m_bal_ + ((l - lb_) * 2 + grp) * 4 + 2, nullptr, cs);
@@ -2348,10 +2365,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 else
                     copy_from_mapped(parts_out, m_ymiss_ + (size_t) tb * K * N, (int64_t) n * K * N, cs);
             }
-            // 143-amdk: the add of the GPU's hit rows is done by the combine that follows (one launch fewer)
-            hits_in_combine = fuse_hits_on() && !prof_on_ && !remote_opt_ && !sg_gated_[grp] && dec_batch && n > 1 &&
-                              native_moe_combine_enabled() && n <= 8 &&
-                              native_moe_combine_hits_supported(parts_ + (size_t) tb * K * N, shared_ + tb * N, bo_ + tb * N, N, K, n);
             if (!hits_in_combine) moe_hit_add(parts_out, hit_out, p_dst, p_counts + 1, cap, N, cs);
         }
         // Same condition as `sh_fork` above, which is per group and out of scope here: wait only when the fork
@@ -2362,6 +2375,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
+            } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
+        } else
+        if (mapped_combine) {
+            try {
+                native_moe_combine_multi_hits_mapped(m_flag_, ring, m_ymiss_ + (size_t) tb * K * N, hit_out, p_dst, p_counts + 1,
+                                                     w_ + tb * K, shared_ + tb * N, bo_ + tb * N, N, K, n, cs);
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
         } else
         if (hits_in_combine) {
