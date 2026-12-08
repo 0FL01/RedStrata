@@ -389,3 +389,9 @@ context cost, not the drafter). Memory stays flat: 38.1 of 50 GiB GTT at 131K. R
   reset-prone combination from 7.10 (partial expert cache + `STRATA_IO_PREFETCH=1` + the adaptive tier) both ran
   with zero `amdgpu` resets in the kernel log. The known 780M issue ([DETAILS.md](DETAILS.md)) was seen on ROCm
   7.10; with `cwsr_enable=0` and this stack it did not reproduce.
+
+## Exact profile configuration
+
+The qualified Linux gfx1103 / q4_lite / ROCm 10.2 build rejects `STRATA_UMA_MOE_WMMA=1`.
+Remove that old FP16 UMA override. Exact mapped role MMQ and ordinary CPU/VRAM fallback keep their
+separate arithmetic and session identities; generic WMMA consumers outside this qualified profile remain.

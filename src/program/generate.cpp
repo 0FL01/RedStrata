@@ -17,6 +17,7 @@
 
 #include "strata/platform/memory.hpp"
 #include "strata/core/arch_defaults.hpp"
+#include "strata/core/phoenix_exact.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/dma_batch.hpp"
 #include "strata/core/device.hpp"
@@ -5538,6 +5539,12 @@ int main(int argc, char** argv) {
                              CUDART_VERSION / 1000, CUDART_VERSION % 1000 / 10, rt / 1000, rt % 1000 / 10);
         }
 #endif
+        if (const char* retired = strata::core::phoenix_exact_override(
+                strata::kernels::qsa_prefill_phoenix_exact_policy(dev))) {
+            std::fprintf(stderr, "strata: %s is retired in the qualified exact Phoenix profile; remove the override "
+                                 "and prefill old approximate sessions again\n", retired);
+            return 2;
+        }
         const std::string e = strata::core::device_code_error();
         if (!e.empty()) {
             std::fprintf(stderr, "strata generate: this engine has no code for %s (sm_%d%d): %s - rebuild it for this "

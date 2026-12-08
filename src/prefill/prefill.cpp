@@ -8,6 +8,7 @@
 #include "mmq_resident_sort.hpp"
 #include "wmma_gemm.h"
 #include "strata/core/mtp.hpp"
+#include "strata/core/phoenix_exact.hpp"
 #include "strata/core/pinned_ring.hpp"
 #include "strata/core/progress.hpp"
 #include "strata/core/on_device.hpp"
@@ -1266,6 +1267,11 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         err = "prefill: geometry differs from the artifact's"; return false;
     }
     cudaGetDevice(&m.device);
+    if (const char* retired = core::phoenix_exact_override(
+            strata::kernels::qsa_prefill_phoenix_exact_policy(m.device))) {
+        err = std::string(retired) + " is retired in the qualified exact Phoenix profile; remove the override";
+        return false;
+    }
     if (stage_le_ < 0) stage_le_ = g.n_layers;
     if (stage_lb_ < 0 || stage_lb_ >= stage_le_ || stage_le_ > g.n_layers || (stage_le_ < g.n_layers) != (next_ != nullptr)) {
         err = "prefill: the stage's layer range is wrong";
@@ -2926,7 +2932,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             return v != nullptr && v[0] == '1';
         }();
         bool uma_all = false;
-        if (uma_moe_env && gguf_gpu_roles_ != nullptr && lay0.native && !core::peer_portable() &&
+        if (uma_moe_env && !strata::kernels::qsa_prefill_phoenix_exact_policy(m.device) &&
+            gguf_gpu_roles_ != nullptr && lay0.native && !core::peer_portable() &&
             m.H != nullptr && m.mixed_h != nullptr && !m.fused_bufs) {
             uma_all = true;
             for (int64_t l = LB; l < LE; ++l) {
