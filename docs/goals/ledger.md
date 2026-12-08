@@ -429,6 +429,18 @@ update an entry when comparable evidence changes it, retaining the old condition
   passing 198K runtime check with a passing quality gate.
 - Evidence: [paired task receipts and times](2026-12-08-qwen4-gsq-rco-780m.md#paired-task-outcomes-on-the-native-prefill-profile).
 
+### H-qwen4-gsq-uma-budget — the table file size is not the RAM cost
+
+- Verdict: accepted for the measured single-worker direct-GGUF 780M profile; peak and memory pressure
+  limits remain unmeasured.
+- Conditions: matched 200K Q4_0, T4096, W2, 4,352 fresh IDs and 64 greedy outputs, `O_DIRECT`, 32,768 PLE rows.
+- Result: GSQ registers 12.22 vs 14.45 GiB of expert pages. Its BF16 embedding offsets 637 MiB of the
+  saving. Endpoint worker RSS is 15.81/14.29/14.17 GiB (A/B/C), GTT is 6.28/6.43/6.43 GiB; separate
+  views, not an exact sum. The two PLE cache payloads plus metadata differ by 2 MiB, not the table files'
+  9.54 GiB difference. `MemAvailable` is not a safe budget for additional workloads with HIP-registered
+  file-backed pages. Do not count file pins twice by adding them to RSS.
+- Evidence: [budget formulas and guard receipt](2026-12-08-qwen4-gsq-rco-780m.md#unified-memory-budget-on-the-laptop).
+
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
 ### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8

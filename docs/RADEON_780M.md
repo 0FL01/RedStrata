@@ -254,6 +254,8 @@ W2 settings. The tested split uses the GSQ trunk and the original UD-IQ3_S IQ4_N
 The decode flags leave the tested greedy IDs and MTP counts unchanged. Native IQ1_M can change later IDs
 versus the FP16 fallback; don't reuse saved state across those arithmetic modes. The installer does not set
 these GSQ flags. See the [780M qualification](goals/2026-12-08-qwen4-gsq-rco-780m.md) for rate and task results.
+The [unified memory budget](goals/2026-12-08-qwen4-gsq-rco-780m.md#unified-memory-budget-on-the-laptop)
+separates registered expert pages, CPU/GPU views, physical context and the SSD-backed PLE cache.
 
 ---
 
