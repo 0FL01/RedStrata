@@ -946,8 +946,8 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
                    "were probed) - the iq_parity fixtures and its test are not registered; the fixtures "
                    "need python3 with numpy and the repository's vendored gguf-py")
   endif()
-  if(STRATA_ENABLE_CUDA OR (STRATA_ENABLE_HIP AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-                              AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103"))
+  if(STRATA_ENABLE_CUDA OR (STRATA_BUILD_TESTS AND STRATA_ENABLE_HIP AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+                           AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103"))
     # native_mmvq's multi_exact contract, bitwise: a T-column call against T single-column calls on the same Q8_1
     # bytes, with the flag off as the negative control (synthetic, GPU, no model; the control assumes 32-lane warps)
     add_executable(mmvq_multi_parity src/kernels/mmvq_multi_parity.cpp)
@@ -957,7 +957,8 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
       add_test(NAME mmvq_multi_parity COMMAND mmvq_multi_parity)
     else()
       add_test(NAME mmvq_phoenix_q8_hc_parity COMMAND mmvq_multi_parity --q8-hc)
-      set_tests_properties(mmvq_phoenix_q8_hc_parity PROPERTIES ENVIRONMENT "STRATA_PHOENIX_GSQ_Q8_HC=1;STRATA_TSUM=0")
+      set_tests_properties(mmvq_phoenix_q8_hc_parity PROPERTIES
+                           ENVIRONMENT "STRATA_PHOENIX_GSQ_Q8_HC=1;STRATA_TSUM=0;STRATA_B6_MMVQ_ROWS=0")
     endif()
     if(STRATA_HIP_GFX906)   # the CUDA layout, where the negative control has power (the wave64 one is exact at every T)
       add_test(NAME mmvq_multi_parity_cuda_layout COMMAND mmvq_multi_parity)
