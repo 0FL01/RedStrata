@@ -395,3 +395,8 @@ context cost, not the drafter). Memory stays flat: 38.1 of 50 GiB GTT at 131K. R
 The qualified Linux gfx1103 / q4_lite / ROCm 10.2 build rejects `STRATA_UMA_MOE_WMMA=1`.
 Remove that old FP16 UMA override. Exact mapped role MMQ and ordinary CPU/VRAM fallback keep their
 separate arithmetic and session identities; generic WMMA consumers outside this qualified profile remain.
+
+That exact profile also rejects `STRATA_ATTN_Q4_WMMA=1` and uses the existing packed-Q4 exact attention.
+The ordered `phoenix_q4_attention_wmma=0` SAVE identity entry remains; removing a zero entry would change
+the fingerprint. Older approximate sessions remain incompatible. Other qualified-shape consumers of generic
+WMMA attention retain their dispatch outside the exact Phoenix policy.

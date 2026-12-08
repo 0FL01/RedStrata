@@ -1017,7 +1017,10 @@ void launch_merge(int v2, const float* part_acc, const float* part_m, const floa
 #if defined(STRATA_WMMA_GFX11) && defined(__HIPCC__)
 bool q4_wmma_requested() {
     static const bool on = [] { const char* v = std::getenv("STRATA_ATTN_Q4_WMMA"); return v && v[0] == '1'; }();
-    return on;
+    if (!on) return false;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    return !qsa_prefill_phoenix_exact_policy(device);
 }
 #endif
 
@@ -1077,7 +1080,7 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
     // The Phoenix leaf and prompt checks covered the integrated wave32 GPU, both packed Q4_0 pools,
     // and q4_lite's 32-query batches (including tails) and standard 2051-cell selection.
     const auto shape = qsa_real_shapes();
-    if (prefill && kernel < 0 && !pre && !lane_cell && !q4_wmma_requested() && kv_mode == 2 && pools.v_q4 &&
+    if (prefill && kernel < 0 && !pre && !lane_cell && kv_mode == 2 && pools.v_q4 &&
         n_q <= 32 && s.n_head_kv == shape.n_head_kv && s.page_size == shape.page_size &&
         cap == qsa_selection_width(kTopkMaxCells, shape)) {
         int device = -1;

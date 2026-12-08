@@ -12,7 +12,7 @@ static void env(const char* key, const char* value) {
 }
 static void require(bool ok) { if (!ok) std::abort(); }
 int main() {
-    const char* key = "STRATA_UMA_MOE_WMMA";
+    for (const char* key : {"STRATA_UMA_MOE_WMMA", "STRATA_ATTN_Q4_WMMA"}) {
     for (const char* off : std::initializer_list<const char*>{nullptr, "", "0"}) {
         env(key, off);
         require(!strata::core::phoenix_exact_override(true));
@@ -21,5 +21,6 @@ int main() {
     require(!strata::core::phoenix_exact_override(false));
     require(std::strcmp(strata::core::phoenix_exact_override(true), key) == 0);
     env(key, nullptr);
+    }
     std::puts("phoenix_exact_test: qualified override rejection and retained profiles OK");
 }

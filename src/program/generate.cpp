@@ -9297,7 +9297,7 @@ int main(int argc, char** argv) {
                         {"phoenix_prompt_f16_io", phoenix_prompt_f16},
                         {"phoenix_bf16x2", bf16x2 == 1 ? 1 : bf16x2 != 0 ? 2 : 0},
                         {"phoenix_qsa_select", qsa_select_mode},
-                        {"phoenix_q4_attention_wmma", ss.qsa_states[ss.qsa_primary()].kv_q4 && one("STRATA_ATTN_Q4_WMMA")},
+                        {"phoenix_q4_attention_wmma", phoenix_exact_qsa ? 0 : ss.qsa_states[ss.qsa_primary()].kv_q4 && one("STRATA_ATTN_Q4_WMMA")},
                         {"phoenix_gdn_chunked", !serial_gdn && mode("STRATA_GDN_CHUNKED") != 0},
                         {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
                         {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
