@@ -269,7 +269,7 @@ class ReportTests(unittest.TestCase):
             self.assertRegex(name, r"^\d{4}-\d\d-\d\d-community-rtx-9999")
             readme = (dirs[0] / "README.md").read_text(encoding="utf-8")
             for part in ("# Community benchmark on NVIDIA GeForce RTX 9999", "## Hardware and software", "## Model and configuration",
-                         "## Method", "## Results", "## Correctness and limitations", "### Agent session", "### Concurrency: 2 clients",
+                         "## Method", "## Results", "## Correctness and limitations", "### Scripted conversation", "### Concurrency: 2 clients",
                          "| Configuration | Actual prompt tokens | Reused tokens |"):
                 self.assertIn(part, readme)
             raw = json.loads((dirs[0] / "results.json").read_text(encoding="utf-8"))
@@ -296,7 +296,8 @@ class ReportTests(unittest.TestCase):
             new = max(Path(d).iterdir(), key=lambda p: p.name)
             table = B.compare_table(B.load_results(old), B.load_results(new))
             self.assertIn("chat decode tok/s", table)
-            self.assertIn("+100.0%", table)
+            self.assertNotIn("+100.0%", table)
+            self.assertIn("Comparison not admitted", table)
             self.assertIn("engine: 1.0 -> 9.9.9", table)
 
     def test_only_the_gpus_the_engine_uses_are_listed(self):

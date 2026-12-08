@@ -10,7 +10,7 @@ real HTTP API, three runs each, medians reported:
   1. chat       three short questions (about 100 tokens out): decode tok/s and time to first token
   2. 4K prompt  a prompt of about 4,096 tokens: prompt tok/s and time to first token (fresh every run: no cache help)
   3. 16K prompt the same at about 16,384 tokens (skipped when the context is smaller)
-  4. agent      a coding-agent style session: system prompt + four tools, then five turns, each adding about 1,500 words
+  4. scripted   a scripted conversation (not an autonomous AgentTask): system prompt + four tools, then five turns, each adding about 1,500 words
                 of a file to the conversation and continuing from the model's own earlier replies - how many prompt
                 tokens the conversation cache reused, how many had to be read again, time to first token per turn
   5. --clients N   N requests at once (the server needs --batch for them to run together): total tok/s, p50/p95 latency
@@ -18,18 +18,20 @@ real HTTP API, three runs each, medians reported:
 
 Speeds are the engine's own timings (the `timings` of the answer: prompt_per_second, predicted_per_second); time to first
 token and latency are measured by this client.  Thinking is off for the suite (--think turns it on), so the answers are
-short and the runs comparable.  The default run takes about 3-10 minutes after the model has loaded (the slower the card, the longer).
+short. The default run takes about 3-10 minutes after the model has loaded (the slower the card, the longer).
 
 The result goes to bench/results/<date>-community-<gpu>-<model>/ : README.md in the format of
 docs/COMMUNITY_BENCHMARKS.md, results.json (every request) and an engine log excerpt.  Home folders, user and host names,
 IP addresses and API keys are replaced by placeholders before anything is written; read it once before you share it.
-`--compare <older results folder>` prints the two side by side.  Standard library only.
+`--compare <older results folder>` prints descriptive values; percentage deltas require admitted matched receipts.
+`--compare-receipts FILE` partitions recorded arms against a frozen baseline/treatment contract. Standard library only.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
 import getpass
+import hashlib
 import json
 import os
 import platform
@@ -51,8 +53,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ab_engine import PROMPTS, long_prompt          # noqa: E402  the same three short questions and word list
 from agent_turns_bench import SYSTEM, TOOLS         # noqa: E402  the same agent system prompt and tool list
 import serve_load                                   # noqa: E402  the burst client for --clients
+import benchmark_profile as profiles                 # noqa: E402  resolved-path comparison admission
 
-SCHEMA = 1
+SCHEMA = 2
 CHAT_MAX_TOKENS = 100
 LONG_MAX_TOKENS = 24
 AGENT_MAX_TOKENS = 64
@@ -139,6 +142,7 @@ def chat(base: str, key: str, messages: list, max_tokens: int, think: bool = Fal
                                           **({"Authorization": "Bearer " + key} if key else {})})
     t0 = time.perf_counter()
     first, text, usage, timings, err, pieces = None, [], None, None, None, 0
+    raw_ids = None
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             for raw in r:
@@ -152,6 +156,8 @@ def chat(base: str, key: str, messages: list, max_tokens: int, think: bool = Fal
                     j = json.loads(d)
                 except ValueError:
                     continue
+                if isinstance(j.get("token_ids"), list):
+                    raw_ids = (raw_ids or []) + j["token_ids"]
                 if j.get("error"):
                     err = str(j["error"])[:300]
                 for ch in j.get("choices") or []:
@@ -173,7 +179,7 @@ def chat(base: str, key: str, messages: list, max_tokens: int, think: bool = Fal
         err = repr(e)[:300]
     total = time.perf_counter() - t0
     return {"first": first, "total": total, "text": "".join(text), "usage": usage, "timings": timings, "err": err,
-            "pieces": pieces}
+            "pieces": pieces, "input_sha256": profiles.digest(body), "raw_ids": raw_ids}
 
 
 def digest(r: dict) -> dict:
@@ -199,7 +205,8 @@ def digest(r: dict) -> dict:
             "read_tokens": read, "generated_tokens": gen, "prompt_tps": pp, "prompt_tps_source": psrc,
             "decode_tps": dec, "decode_tps_source": dsrc if dec is not None else None,
             "prompt_ms": t.get("prompt_ms"), "decode_ms": t.get("predicted_ms"),
-            "drafts_offered": t.get("draft_n"), "drafts_accepted": t.get("draft_n_accepted")}
+            "drafts_offered": t.get("draft_n"), "drafts_accepted": t.get("draft_n_accepted"),
+            "input_sha256": r.get("input_sha256"), "raw_ids": r.get("raw_ids")}
 
 
 # ----------------------------------------------------------------------------------------------------- statistics
@@ -229,7 +236,9 @@ class Suite:
         self.quick = quick
         self.nonce = str(int(time.time()))
         self.tokens_per_word, self.overhead = 1.1, 40
-        self.out: dict = {"chat": {}, "prompts": {}, "agent": {}, "clients": {}, "skipped": {}, "failures": []}
+        self.out: dict = {"chat": {}, "prompts": {}, "agent": {}, "clients": {}, "skipped": {}, "failures": [],
+                          "designs": {"chat": "fresh_prompts", "prompts": "calibrated_fresh_prompts",
+                                      "agent": "scripted_conversation", "clients": "concurrent_requests"}}
 
     def tag(self, *parts) -> str:
         return "-".join([*map(str, parts), self.nonce])
@@ -343,7 +352,7 @@ class Suite:
             self.out["skipped"]["agent"] = f"context {self.ctx} is below ~10K"
             self.log(f"agent: skipped: context {self.ctx} is below ~10K")
             return
-        self.log(f"agent: a session of {AGENT_TURNS + 1} turns with four tools, x {self.runs} runs")
+        self.log(f"scripted conversation: {AGENT_TURNS + 1} prescribed turns, x {self.runs} runs; no autonomous tool execution")
         sessions = []
         for run in range(self.runs):
             turns = self.agent_session(run)
@@ -743,6 +752,16 @@ def stop_server(proc):
         proc.kill()
 
 
+def observed_admission(path):
+    if path is None:
+        return {}
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            return profiles.admission_from_logs(lines)
+    except OSError:
+        return {}
+
+
 def log_excerpt(path: Path, limit: int = 80) -> list[str]:
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -813,7 +832,7 @@ def results_table(out: dict) -> list[str]:
     a = out["agent"]
     if a:
         n = len([s for s in a["sessions"] if len(s) > 1])
-        lines.append(row("agent session, follow-up turns", fmt(a.get("last_turn_prompt_tokens"), 0) + " at the last turn",
+        lines.append(row("scripted conversation, follow-up turns", fmt(a.get("last_turn_prompt_tokens"), 0) + " at the last turn",
                          "see below", f"up to {AGENT_MAX_TOKENS}", n, "see below", fmt(a.get("turn_decode_tps")),
                          fmt(a.get("turn_ttft_s"), 2)))
     return lines
@@ -849,12 +868,12 @@ def render_readme(res: dict) -> str:
     L += ["## Method", "",
           f"Run by `{p['command']}` against the HTTP API of a PolyStrata server "
           f"({'started by the benchmark from the install configuration' if p['started_server'] else 'already running'}); model loading is not "
-          f"timed. One warm-up chat and a 1K prompt are discarded first. Every prompt starts with a unique tag, so the conversation "
+          f"part of request timings (startup is recorded separately when the suite starts the server). One warm-up chat and a 1K prompt are discarded first. Every prompt starts with a unique tag, so the conversation "
           f"cache cannot help the fresh-prompt tests.", "",
           f"- short chat: the three questions of `tools/ab_engine.py`, up to {CHAT_MAX_TOKENS} new tokens, {p['runs']} runs",
           f"- 4K / 16K{' / 32K' if 'prompt' in res['results'] and '32K' in res['results']['prompts'] else ''} prompts: generated word lists sized by a calibration request, "
           f"{LONG_MAX_TOKENS} new tokens, {p['runs']} fresh prompts each",
-          f"- agent session: system prompt and four tools, then {AGENT_TURNS} turns that each add about {AGENT_WORDS} words of a project file "
+          f"- scripted conversation: a fixed file schedule and advertised tool schemas, with no tool execution; {AGENT_TURNS} turns each add about {AGENT_WORDS} words of a project file "
           f"and continue from the model's own earlier answers (the way agent clients resend a conversation), {AGENT_MAX_TOKENS} new tokens per turn, "
           f"{p['runs']} sessions; the cache numbers come from the answer's usage (`cached_tokens`) and timings (`prompt_n`)",
           "- concurrency (when run): N requests sent at the same moment, total tokens over the wall time of the burst, "
@@ -864,7 +883,7 @@ def render_readme(res: dict) -> str:
     L += ["", "Ranges are the lowest and highest of the runs; `Runs` counts requests that returned a token."]
     ag = out["agent"]
     if ag and ag.get("sessions"):
-        L += ["", "### Agent session (conversation cache)", "",
+        L += ["", "### Scripted conversation (conversation cache)", "",
               f"Cache hit over the follow-up turns: {fmt(ag.get('hit_pct'), 1, ' %')}; earlier-turn tokens read again per session: "
               f"{fmt(ag.get('reread_tokens'), 0)} (earlier turns that the cache did not hold; the {fmt(ag.get('new_tokens'), 0)} new tokens of the files are read once); first turn (nothing cached) first token: {fmt(ag.get('first_turn_ttft_s'), 2, ' s')}.", "",
               "| Turn (run 1) | Prompt tokens | Reused | Read | Prompt tok/s | First token (s) | Decode tok/s |", "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
@@ -883,21 +902,37 @@ def render_readme(res: dict) -> str:
         L += [f"- failed {f['where']}: {f['error']}" for f in out["failures"]]
     L += ["", "Per-request data: `results.json`. Engine log lines from the start: `engine-log-excerpt.txt` (when this run started the server).", "",
           "## Correctness and limitations", "",
-          "Not measured: this is a speed suite. The conversation uses the model's own replies, so token counts differ a little between runs. "
+          "This is a descriptive speed suite, not fixed input replay or an autonomous task with a graded outcome. "
+          "The conversation uses the model's own replies, so later inputs and token counts may differ. Equal text is not numerical parity. "
           "Machine details come from the server, `nvidia-smi`/`rocm-smi` and the OS; background load and power limits are not recorded. "
           f"Total time of the suite: {res['elapsed_s']:.0f} s.", ""]
     return "\n".join(L)
 
 
+def comparison_admission(old: dict, new: dict) -> dict:
+    contract = new.get("comparison_contract")
+    arms = [old.get("comparison_receipt"), new.get("comparison_receipt")]
+    if not contract or not all(isinstance(a, dict) for a in arms):
+        return {"pooled_allowed": False, "reasons": ["resolved profiles and raw matched receipts unavailable; descriptive values only"]}
+    if any(arm.get("results_sha256") != profiles.digest(result.get("results")) for arm, result in zip(arms, (old, new))):
+        return {"pooled_allowed": False, "reasons": ["matched receipts are not bound to these result metrics"]}
+    return profiles.compare_receipts(contract, arms)
+
+
 def compare_table(old: dict, new: dict) -> str:
+    admission = comparison_admission(old, new)
+    matched = admission["pooled_allowed"]
     a, b = summary_metrics(old["results"]), summary_metrics(new["results"])
-    rows = [f"{'':32s} {'old':>12s} {'new':>12s} {'change':>9s}"]
+    rows = ["Matched descriptive comparison; no causal claim." if matched else
+            "Comparison not admitted: " + "; ".join(admission["reasons"]),
+            f"{'':32s} {'old':>12s} {'new':>12s}" + (f" {'observed change':>15s}" if matched else "")]
     for k in dict.fromkeys([*a, *b]):
         x, y = (a.get(k) or {}).get("median"), (b.get(k) or {}).get("median")
         if x is None and y is None:
             continue
-        ch = f"{(y - x) / x * 100:+.1f}%" if x and y is not None else ""
-        rows.append(f"{k:32s} {('-' if x is None else format(x, '.2f')):>12s} {('-' if y is None else format(y, '.2f')):>12s} {ch:>9s}")
+        ch = f"{(y - x) / x * 100:+.1f}%" if matched and x and y is not None else ""
+        rows.append(f"{k:32s} {('-' if x is None else format(x, '.2f')):>12s} {('-' if y is None else format(y, '.2f')):>12s}" +
+                    (f" {ch:>15s}" if matched else ""))
     ho, hn = old["machine"], new["machine"]
     notes = [f"  {n}: {ho.get(f)} -> {hn.get(f)}" for n, f in (("GPU", "gpu"), ("engine", "engine_version"), ("model", "model"), ("quant", "quant"),
                                                               ("context", "context")) if ho.get(f) != hn.get(f)]
@@ -942,6 +977,43 @@ def server_base(host, port) -> str:
     return f"http://{authority}:{port}"
 
 
+def local_identity(config_path):
+    """Observed config/ELF, without interpreting a planned profile as a runtime receipt."""
+    if config_path is None:
+        return {"config_sha256": None, "elf_sha256": None}
+    try:
+        cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        effective, _ = without_profile_save(cfg)
+        exe = Path(effective["exe"])
+        if not exe.is_absolute():
+            exe = ROOT / exe
+        with exe.open("rb") as f:
+            h = hashlib.sha256()
+            for block in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(block)
+        return {"config_sha256": profiles.digest(effective), "elf_sha256": h.hexdigest()}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"config_sha256": None, "elf_sha256": None}
+
+
+def guarded_comparison(args, argv):
+    """Use the campaign's shared lock and existing guard; never stop an existing service."""
+    if not args.gpu_lock or not args.guard_output:
+        print("Live comparison requires --gpu-lock (the existing shared lock) and --guard-output", file=sys.stderr)
+        return 2
+    try:
+        import fcntl
+        # Open an existing lock only: a typo must not create an independent GPU window.
+        with Path(args.gpu_lock).open("r+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            cmd = [sys.executable, str(ROOT / "rdna2-rnd/scripts/run_guarded.py"), "--output", args.guard_output,
+                   "--", sys.executable, str(Path(__file__).resolve()), *argv, "--_under-gpu-guard"]
+            return subprocess.call(cmd)
+    except (ImportError, OSError) as exc:
+        print(f"Live comparison did not acquire the existing shared GPU window: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Measure this PolyStrata install and write a shareable report (see the top of this file).")
     ap.add_argument("--config", help="the model config to run (default: the newest strata-*.json of this folder)")
@@ -956,10 +1028,22 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="where to write the results folder (default: bench/results)")
     ap.add_argument("--compare", metavar="DIR", help="a results folder (or its results.json) to put beside this run")
     ap.add_argument("--compare-only", metavar="NEW", help="print --compare of two existing results folders and stop")
+    ap.add_argument("--compare-receipts", metavar="FILE", help="admit/partition recorded arms with their baseline/design/treatment contract; no GPU work")
+    ap.add_argument("--comparison-contract", metavar="FILE", help="frozen baseline profile, design and declared treatment, captured before candidate startup")
+    ap.add_argument("--execution-profile", metavar="FILE", help="resolved candidate profile receipt for comparison preflight")
+    ap.add_argument("--gpu-lock", help="existing shared GPU lock path for a live comparison; never invent a second lock")
+    ap.add_argument("--guard-output", help="new output directory for the existing recovery-aware AMD GPU guard")
+    ap.add_argument("--_under-gpu-guard", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--ready-timeout", type=float, default=1800, help="seconds to wait for the model to load")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     say = (lambda *x, **k: None) if a.quiet else (lambda *x, **k: print(*x, **k, flush=True))
+
+    if a.compare_receipts:
+        recorded = json.loads(Path(a.compare_receipts).read_text(encoding="utf-8"))
+        admission = profiles.compare_receipts(recorded["contract"], recorded["arms"])
+        print(json.dumps(admission, indent=2, ensure_ascii=False))
+        return 0 if admission["pooled_allowed"] else 2
 
     if a.compare_only:
         if not a.compare:
@@ -967,6 +1051,20 @@ def main(argv=None) -> int:
         print(compare_table(load_results(Path(a.compare)), load_results(Path(a.compare_only))))
         return 0
 
+    older = load_results(Path(a.compare)) if a.compare else None
+    contract = json.loads(Path(a.comparison_contract).read_text(encoding="utf-8")) if a.comparison_contract else None
+    execution_profile = json.loads(Path(a.execution_profile).read_text(encoding="utf-8")) if a.execution_profile else None
+    if contract:
+        admission = profiles.admit_candidate(contract, execution_profile or {})
+        if not admission["allowed"]:
+            print("Candidate not admitted before startup: " + "; ".join(admission["reasons"]), file=sys.stderr)
+            return 2
+        if older and older.get("execution_profile") != contract.get("baseline_profile"):
+            print("Candidate not admitted: the older result differs from the frozen baseline profile", file=sys.stderr)
+            return 2
+        if not a._under_gpu_guard:
+            return guarded_comparison(a, list(sys.argv[1:] if argv is None else argv))
+    baseline_receipt = {"result_sha256": profiles.digest(older), "execution_profile": older.get("execution_profile")} if older else None
     cfg_path, cfg, proc, log_path = None, None, None, None
     if a.config or not a.url:
         if a.config:
@@ -997,6 +1095,8 @@ def main(argv=None) -> int:
         base = server_base(cfg.get("host"), port)
     red = redactor(key=key)
     started = False
+    startup_s = None
+    identity_before = local_identity(cfg_path)
     try:
         if is_strata(base, key):
             say(f"Using the PolyStrata server already running at {base}.")
@@ -1009,14 +1109,33 @@ def main(argv=None) -> int:
                 return 2
             log_path = Path(tempfile.gettempdir()) / f"strata-bench-{os.getpid()}.log"
             say(f"Starting {cfg_path.name} on port {port} (loading takes 1-3 minutes; the PC may be slow meanwhile) ...")
+            startup_at = time.perf_counter()
             proc = start_server(cfg_path, port, a.gpu, log_path)
             started = True
             if not wait_ready(base, key, proc, a.ready_timeout, say):
                 tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-15:] if log_path.exists() else []
                 print("The server did not become ready. Last log lines:\n" + red("\n".join(tail)), file=sys.stderr)
                 return 1
+            startup_s = time.perf_counter() - startup_at
         t0 = time.time()
         pre = collect_machine(base, key, cfg, a.gpu)
+        admission_before = observed_admission(log_path)
+        if contract:
+            if admission_before.get("final_route") in (None, "unknown"):
+                print("Candidate not admitted: no observed final admission; registration alone is insufficient", file=sys.stderr)
+                return 2
+            if (execution_profile.get("admission") or {}).get("route") != admission_before["final_route"]:
+                print("Candidate not admitted: actual final admission differs from the declared resolved profile", file=sys.stderr)
+                return 2
+            actual_fields = set(profiles.ADMISSION_FIELDS) | {"requested_bytes", "effective_bytes", "reserve_bytes",
+                "required_page_bytes", "limiting_reason", "fallback_reason"}
+            expected = execution_profile.get("admission") or {}
+            if any(expected[k] != admission_before.get(k) for k in actual_fields if k in expected):
+                print("Candidate not admitted: observed admission counts/budget/reason differ from the profile", file=sys.stderr)
+                return 2
+            if identity_before.get("elf_sha256") != execution_profile.get("elf_sha256"):
+                print("Candidate not admitted: observed local ELF differs from the declared profile", file=sys.stderr)
+                return 2
         suite = Suite(base, key, pre.get("context"), max(1, a.runs), a.think, log=say, want_clients=a.clients, want_long=a.long)
         slots = pre.get("parallel_slots") or 1
         if a.clients and a.clients > slots:
@@ -1026,12 +1145,27 @@ def main(argv=None) -> int:
         machine = collect_machine(base, key, cfg, a.gpu)      # again: VRAM and the cache after the work
         if not machine.get("gpu"):
             machine["gpu"] = pre.get("gpu")
+        identity_after = local_identity(cfg_path)
+        identity_unchanged = (identity_before == identity_after) if identity_before.get("elf_sha256") else None
+        admission_after = observed_admission(log_path)
+        observed_unchanged = (admission_before == admission_after) if admission_before else None
         res = {"schema": SCHEMA, "tool": "tools/strata_bench.py", "date": datetime.date.today().isoformat(),
                "params": {"runs": suite.runs, "think": a.think, "clients": a.clients, "long": a.long, "started_server": started,
                           "command": "python tools/strata_bench.py" + "".join(
                               f" {x}" for x in (f"--clients {a.clients}" if a.clients else "", "--long" if a.long else "",
                                                 "--think" if a.think else "", f"--runs {a.runs}" if a.runs != 3 else "") if x)},
-               "elapsed_s": time.time() - t0, "machine": machine, "results": out}
+               "elapsed_s": time.time() - t0, "startup_s": startup_s, "machine": machine, "results": out,
+               "execution_profile": execution_profile, "comparison_contract": contract,
+               "comparison_baseline": baseline_receipt,
+               "design": {"kind": "scripted_conversation_suite", "parts": out.get("designs", {})},
+               "lifecycle": {"started_server": started, "existing_service_changed": False,
+                             "admission_before": admission_before,
+                             "admission_after": admission_after, "admission_unchanged": observed_unchanged,
+                             "identity_before": identity_before, "identity_after": identity_after,
+                             "identity_unchanged": identity_unchanged,
+                             "shared_gpu_lock": a.gpu_lock if contract else None,
+                             "recovery_guard": bool(a._under_gpu_guard),
+                             "restoration": "not applicable: existing services are never paused or reconfigured"}}
         parent = Path(a.out) if a.out else ROOT / "bench" / "results"
         d = write_results(res, parent, red, log_excerpt(log_path) if log_path else [])
         say("\nResults (median, range over the runs):")
@@ -1040,7 +1174,7 @@ def main(argv=None) -> int:
             say(f"  ({len(out['failures'])} failed request(s), {len(out['skipped'])} skipped test(s): see the report)")
         if a.compare:
             say("\nCompared with " + a.compare + ":")
-            say(red(compare_table(load_results(Path(a.compare)), redact_obj(res, lambda s: s))))
+            say(red(compare_table(older, res)))
         try:
             shown = d.relative_to(ROOT)
         except ValueError:
@@ -1048,6 +1182,9 @@ def main(argv=None) -> int:
         say(f"\nReport: {shown / 'README.md'}\nShare it: open a pull request that adds the folder {shown} (see docs/COMMUNITY_BENCHMARKS.md), "
             f"or paste README.md into a GitHub issue. Home folders, user and host names and IP addresses are already replaced; "
             f"read it once before you share it.")
+        if contract and (identity_unchanged is not True or observed_unchanged is not True):
+            print("Comparison invalidated: the final observed config/ELF/admission changed; receipts retained", file=sys.stderr)
+            return 2
         return 1 if out["failures"] and not any(out[k] for k in ("chat", "prompts", "agent")) else 0
     finally:
         if started:

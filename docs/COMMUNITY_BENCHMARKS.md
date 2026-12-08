@@ -255,6 +255,59 @@ python tools/strata_bench.py --compare OLD_FOLDER --compare-only NEW_FOLDER   # 
 The tool is a speed check, not a quality test. For recall and other checks, see [Optional correctness
 checks](#optional-correctness-checks); for A/B tests of two builds use `tools/ab_engine.py`.
 
+### Admit a comparison before combining arms
+
+`--compare` and `--compare-only` show descriptive values by default. They print an observed
+percentage change only when both results carry matched raw receipts, those receipts are bound
+to the displayed results by SHA256, and the resolved profiles satisfy a frozen comparison
+contract. A hardware/model label or equal answer text is insufficient.
+
+For native replay or task harnesses, use `tools/benchmark_profile.py`'s `admit_candidate`
+before measuring the candidate, then `compare_receipts` before aggregating. The JSON contract
+captures `baseline_profile`, `design` and a declared `treatment`. A same-ELF flag treatment
+excludes only its named scalar flag; a source-patch treatment records both ELF hashes, both
+source identities, the compiler/build profile and an explained source delta. Model/NextN
+identity, effective settings, capacity, expert cache, prefill chunk, power policy and actual
+expert admission remain comparison conditions. Placement/fallback changes form separate
+observational strata. Two matching CPU/VRAM fallback arms are a valid workload.
+
+The offline entry point executes no GPU work:
+
+```sh
+python tools/strata_bench.py --compare-receipts tools/fixtures/matched_profile_archive.json
+python tools/strata_bench.py --compare-receipts tools/fixtures/matched_profile_synthetic.json
+python -m unittest discover -s tools -p test_benchmark_profile.py
+```
+
+The archived four arms give mapped A1/B1 with 206 output IDs and CPU/VRAM A2/B2 with
+169 IDs; the command returns 2 because pooled ABBA is refused. Original receipt hashes
+and raw IDs are retained; missing model/cache identities and admitted-row counts remain
+unknown. Each stratum has only one pair, so this is historical descriptive evidence.
+The separate synthetic CPU fixture returns 0; its numbers are not GPU measurements.
+PP, TG, request wall time and startup remain four separate metric domains.
+
+Fixed replay requires the same recorded inputs, raw IDs and reuse/draft/streaming counters;
+optional state receipts are compared when present. Raw ID agreement does not establish
+numerical parity. Autonomous tasks instead freeze the initial task, tools/data and outcome
+rubric, retain raw trajectories and compare graded outcomes; later prompts may differ.
+The standard community suite is a scripted conversation with no tool execution, fresh
+prompt tags and calibration. It does not become an autonomous task or fixed replay by
+attaching a comparison contract, and it does not manufacture missing token IDs.
+
+For an optional live profile preflight, pass `--comparison-contract FILE` and
+`--execution-profile FILE` together with `--gpu-lock EXISTING_SHARED_LOCK` and
+`--guard-output NEW_DIRECTORY`. The existing shared lock is opened without creating a
+second lock, then `rdna2-rnd/scripts/run_guarded.py` monitors the run. A busy window refuses
+the run. No existing service is stopped, paused or reconfigured; only a server started by
+the benchmark is stopped on exit. The local config/ELF and final dispatch must be observed
+before requests, and config/ELF/admission are checked again at completion. Unknown or changed
+facts refuse comparison. B01's `gguf_gpu_admission` JSON supplies numeric registration
+facts; final verifier/MMQ logs decide the selected route. Registration alone is insufficient.
+An attached service without its startup log cannot pass this live gate; use its owner's
+recorded native receipts through the offline entry point. The final receipt describes the
+state observed while this process held the shared window; it does not claim that a later
+external campaign preserved that state.
+
 ## What to record
 
 Include enough information for someone else to repeat your run:

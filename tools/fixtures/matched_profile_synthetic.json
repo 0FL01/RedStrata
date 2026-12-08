@@ -1,0 +1,251 @@
+{
+  "provenance": {
+    "kind": "synthetic host-only gate fixture; not a GPU measurement"
+  },
+  "contract": {
+    "schema_version": 1,
+    "baseline_profile": {
+      "elf_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source_sha": "1111111111111111111111111111111111111111",
+      "compiler": "synthetic-clang-test",
+      "model_identity": {
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "quant": "fixture"
+      },
+      "nextn_identity": {
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "enabled": true
+      },
+      "hardware": {
+        "architecture": "synthetic",
+        "device": "fixture-only"
+      },
+      "build_profile": {
+        "backend": "test",
+        "flags": [
+          "exact"
+        ]
+      },
+      "effective_config": {
+        "env": {
+          "TEST_KERNEL": "0"
+        },
+        "max_context": 8192
+      },
+      "capacity": {
+        "ram_limit_bytes": 16384,
+        "vram_limit_bytes": 4096
+      },
+      "expert_cache": {
+        "slots": 32,
+        "seed_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "residency": "frozen"
+      },
+      "prefill_chunk": 256,
+      "power_policy": {
+        "profile": "fixture"
+      },
+      "admission": {
+        "route": "mapped",
+        "outcome": "admitted",
+        "reason": "none",
+        "admitted_layers": 2,
+        "admitted_role_triples": 16,
+        "admitted_rows": 512
+      }
+    },
+    "design": {
+      "kind": "fixed_replay",
+      "input_tape_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    "treatment": {
+      "kind": "same_elf_flag",
+      "description": "Synthetic CPU validator fixture; no engine timing measurement",
+      "changes": [
+        {
+          "path": [
+            "effective_config",
+            "env",
+            "TEST_KERNEL"
+          ],
+          "control": "0",
+          "candidate": "1"
+        }
+      ]
+    }
+  },
+  "arms": [
+    {
+      "name": "control",
+      "variant": "control",
+      "profile": {
+        "elf_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_sha": "1111111111111111111111111111111111111111",
+        "compiler": "synthetic-clang-test",
+        "model_identity": {
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "quant": "fixture"
+        },
+        "nextn_identity": {
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "enabled": true
+        },
+        "hardware": {
+          "architecture": "synthetic",
+          "device": "fixture-only"
+        },
+        "build_profile": {
+          "backend": "test",
+          "flags": [
+            "exact"
+          ]
+        },
+        "effective_config": {
+          "env": {
+            "TEST_KERNEL": "0"
+          },
+          "max_context": 8192
+        },
+        "capacity": {
+          "ram_limit_bytes": 16384,
+          "vram_limit_bytes": 4096
+        },
+        "expert_cache": {
+          "slots": 32,
+          "seed_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "residency": "frozen"
+        },
+        "prefill_chunk": 256,
+        "power_policy": {
+          "profile": "fixture"
+        },
+        "admission": {
+          "route": "mapped",
+          "outcome": "admitted",
+          "reason": "none",
+          "admitted_layers": 2,
+          "admitted_role_triples": 16,
+          "admitted_rows": 512
+        }
+      },
+      "design": {
+        "kind": "fixed_replay",
+        "input_tape_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "status": "ok",
+      "requests": [
+        {
+          "input_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "ids": [
+            11,
+            22,
+            33
+          ],
+          "counters": {
+            "reused": 0,
+            "read": 16,
+            "accepted": 1,
+            "offered": 1,
+            "chunk": 256,
+            "experts_streamed": 0
+          },
+          "state": {
+            "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+          }
+        }
+      ],
+      "metrics": {
+        "pp_ms": 10,
+        "tg_ms": 20,
+        "request_wall_ms": 35,
+        "startup_ms": 1000
+      }
+    },
+    {
+      "name": "candidate",
+      "variant": "candidate",
+      "profile": {
+        "elf_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_sha": "1111111111111111111111111111111111111111",
+        "compiler": "synthetic-clang-test",
+        "model_identity": {
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "quant": "fixture"
+        },
+        "nextn_identity": {
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "enabled": true
+        },
+        "hardware": {
+          "architecture": "synthetic",
+          "device": "fixture-only"
+        },
+        "build_profile": {
+          "backend": "test",
+          "flags": [
+            "exact"
+          ]
+        },
+        "effective_config": {
+          "env": {
+            "TEST_KERNEL": "1"
+          },
+          "max_context": 8192
+        },
+        "capacity": {
+          "ram_limit_bytes": 16384,
+          "vram_limit_bytes": 4096
+        },
+        "expert_cache": {
+          "slots": 32,
+          "seed_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "residency": "frozen"
+        },
+        "prefill_chunk": 256,
+        "power_policy": {
+          "profile": "fixture"
+        },
+        "admission": {
+          "route": "mapped",
+          "outcome": "admitted",
+          "reason": "none",
+          "admitted_layers": 2,
+          "admitted_role_triples": 16,
+          "admitted_rows": 512
+        }
+      },
+      "design": {
+        "kind": "fixed_replay",
+        "input_tape_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "status": "ok",
+      "requests": [
+        {
+          "input_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "ids": [
+            11,
+            22,
+            33
+          ],
+          "counters": {
+            "reused": 0,
+            "read": 16,
+            "accepted": 1,
+            "offered": 1,
+            "chunk": 256,
+            "experts_streamed": 0
+          },
+          "state": {
+            "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+          }
+        }
+      ],
+      "metrics": {
+        "pp_ms": 9,
+        "tg_ms": 19,
+        "request_wall_ms": 34,
+        "startup_ms": 1001
+      }
+    }
+  ]
+}
