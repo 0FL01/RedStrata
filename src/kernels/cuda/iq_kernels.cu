@@ -1801,6 +1801,38 @@ __global__ void __launch_bounds__(256) native_down_kernel(const WeightPtr* __res
     }
 }
 
+// native_down_kernel with R rows a wave (gfx1103, STRATA_PHOENIX_DOWN_ROWS): each row is row_dot exactly as there
+// (the same calls, lane stride and reduction); a wave owns R adjacent rows and stores after all R sums, so R rows of
+// loads are in flight. The Qwen4 Q4_K down (K = 512) has one call per lane and row, so a one-row wave is mostly
+// dispatch and reduction. Rows: n_embd is a multiple of 8 * R (checked by the caller).
+template<int TD, int R, typename WeightPtr = unsigned long long>
+__global__ void __launch_bounds__(256) native_down_rows_kernel(const WeightPtr* __restrict__ grp_ptr,
+                                                               const int32_t* __restrict__ grp_start,
+                                                               const int32_t* __restrict__ n_groups,
+                                                               const int32_t* __restrict__ ent_dst,
+                                                               const block_q8_1* __restrict__ hq, NativeExpertLayout L,
+                                                               float* __restrict__ out) {
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int r0 = (blockIdx.x * 8 + warp) * R;
+    const int nb = (int) (L.n_ff / Fmt<TD>::qk), hb = (int) (L.n_ff / 32);
+    const int ng = *n_groups;
+    for (int g = blockIdx.y; g < ng; g += gridDim.y) {
+        const uint8_t* wr = expert_down(grp_ptr, g, L.down_off) + (size_t) r0 * L.d_row;
+        const float sd = expert_scale(grp_ptr, g, L.tail_off, 2);
+        const int e0 = grp_start[g], e1 = grp_start[g + 1];
+        for (int e = e0; e < e1; ++e) {
+            float sv[R];
+#pragma unroll
+            for (int q = 0; q < R; ++q) sv[q] = row_dot<TD>(wr + (size_t) q * L.d_row, hq + (size_t) e * hb, nb, lane);
+            if (lane == 0) {
+                float* o = out + (size_t) ent_dst[e] * L.n_embd + r0;
+#pragma unroll
+                for (int q = 0; q < R; ++q) o[q] = sv[q] * sd;
+            }
+        }
+    }
+}
+
 // the 8-lane down rows: IQ4_NL's K = 40, NVFP4's K = 20
 template<int TD, int NC, bool EXACT_N = false>
 __device__ __forceinline__ void row_dot_sub8(const uint8_t* row, const block_q8_1* x, const int (&off)[NC], int n, int t,
@@ -2015,6 +2047,60 @@ __global__ void __launch_bounds__(256) native_down_half_kernel(const WeightPtr* 
 #pragma unroll
             for (int c = 0; c < GRP_NC; ++c)
                 if (valid_r && c < n && t == c) out[(size_t) ent_dst[e + c] * L.n_embd + r] = sv[c] * sd;
+        }
+    }
+}
+
+// native_down_half_kernel with R rows a half-warp (gfx1103, STRATA_PHOENIX_DOWN_HALF_ROWS): per row and entry the
+// same load, apply into a zero sum, `+ 0.0f` and 8/4/2/1 XOR steps; a half-warp owns R adjacent rows, loads all R
+// rows' parts first and stores after all sums. Rows: n_embd is a multiple of 16 * R (checked by the caller).
+template<int TD, int R, typename WeightPtr = unsigned long long>
+__global__ void __launch_bounds__(256) native_down_half_rows_kernel(const WeightPtr* __restrict__ grp_ptr,
+                                                                    const int32_t* __restrict__ grp_start,
+                                                                    const int32_t* __restrict__ n_groups,
+                                                                    const int32_t* __restrict__ ent_dst,
+                                                                    const block_q8_1* __restrict__ hq, NativeExpertLayout L,
+                                                                    float* __restrict__ out) {
+    using F = Fmt<TD>;
+    using S = Split<TD>;
+    const int ng = *n_groups;
+    if (blockIdx.y >= ng) return;
+    const int lane = threadIdx.x & 31, t = lane & 15;
+    const int r0 = (blockIdx.x * 16 + (threadIdx.x >> 5) * 2 + (lane >> 4)) * R;
+    const int hb = (int) (L.n_ff / 32);
+    const int kbx = t / F::ipb, iqs = F::step * (t % F::ipb);
+    for (int g = blockIdx.y; g < ng; g += gridDim.y) {
+        const uint8_t* wr = expert_down(grp_ptr, g, L.down_off) + (size_t) r0 * L.d_row;
+        const float sd = expert_scale(grp_ptr, g, L.tail_off, 2);
+        const int e0 = grp_start[g], e1 = grp_start[g + 1];
+        typename S::W w[R];
+#pragma unroll
+        for (int q = 0; q < R; ++q) w[q] = S::load(wr + (size_t) q * L.d_row, kbx, iqs);
+        for (int e = e0; e < e1; e += GRP_NC) {
+            const int n = min(GRP_NC, e1 - e);
+            float sv[R][GRP_NC];
+#pragma unroll
+            for (int q = 0; q < R; ++q)
+#pragma unroll
+                for (int c = 0; c < GRP_NC; ++c) {
+                    sv[q][c] = 0.0f;
+                    if (c < n) sv[q][c] += S::apply(w[q], hq + (size_t) (e + c) * hb + kbx * (F::qk / 32), iqs);
+                }
+#pragma unroll
+            for (int q = 0; q < R; ++q)
+#pragma unroll
+                for (int c = 0; c < GRP_NC; ++c)
+                    if (c < n) {
+                        float v = sv[q][c] + 0.0f;
+#pragma unroll
+                        for (int o = 8; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+                        sv[q][c] = v;
+                    }
+#pragma unroll
+            for (int q = 0; q < R; ++q)
+#pragma unroll
+                for (int c = 0; c < GRP_NC; ++c)
+                    if (c < n && t == c) out[(size_t) ent_dst[e + c] * L.n_embd + r0 + q] = sv[q][c] * sd;
         }
     }
 }
@@ -5150,13 +5236,32 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
     if (!hq_ready)
         swiglu_q8_1_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, grp_start, n_groups, (int) L.n_ff, hq);
     switch (L.d_type) {
-        case 21: native_down_half_kernel<21><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
-        case 23: native_down_half_kernel<23><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+        case 21: case 23: {
+            // STRATA_PHOENIX_DOWN_HALF_ROWS=1 (gfx1103): two IQ3_S / IQ4_XS down rows a half-warp. 780M, with the Q4_K
+            // rows: steady W2 verify 45.80 -> 45.38 ms, every ID equal (four rows: 45.52)
+            static const bool hrows = [] { const char* v = std::getenv("STRATA_PHOENIX_DOWN_HALF_ROWS"); return v && std::strcmp(v, "1") == 0; }();
+            if (hrows && L.n_embd % 32 == 0) {
+                const dim3 g2((unsigned) (L.n_embd / 32), half_down.y);
+                if (L.d_type == 21) native_down_half_rows_kernel<21, 2><<<g2, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out);
+                else native_down_half_rows_kernel<23, 2><<<g2, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out);
+            } else if (L.d_type == 21) native_down_half_kernel<21><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out);
+            else native_down_half_kernel<23><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out);
+            break;
+        }
 #if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
         case 18: native_down_half_kernel<18><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
         case 22: native_down_half_kernel<22><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
 #endif
-        case 12: native_down_kernel<12><<<dim3((unsigned) (L.n_embd / 8), (unsigned) cap), 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+        case 12: {
+            // STRATA_PHOENIX_DOWN_ROWS=1 (gfx1103): four Q4_K down rows a wave. 780M, 16 Q4_K-down layers of the original
+            // UD-IQ3_S: steady W2 verify 46.34 -> 45.80 ms, every ID equal (2 rows: 46.00, 8 rows: no better than 4)
+            static const bool rows4 = [] { const char* v = std::getenv("STRATA_PHOENIX_DOWN_ROWS"); return v && std::strcmp(v, "1") == 0; }();
+            if (rows4 && L.n_embd % 32 == 0)
+                native_down_rows_kernel<12, 4><<<dim3((unsigned) (L.n_embd / 32), (unsigned) cap), 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out);
+            else
+                native_down_kernel<12><<<dim3((unsigned) (L.n_embd / 8), (unsigned) cap), 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out);
+            break;
+        }
         default: std::abort();
     }
     check("qwen4_expert_grouped_roles");
