@@ -2403,7 +2403,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
     }
 
     // ---- the head, T columns, and the argmax of each
-    stamp(g.n_layers, 0, 0);
+    stamp(g.n_layers, 0);
     {
         const WeightRef *hn = wt.find("output_hc_norm.weight"), *hd = wt.find("output_hc_down.weight"),
                         *hu = wt.find("output_hc_up.weight");
@@ -2503,7 +2503,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
         // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)
         if (nan_guard_on()) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
     }
-    stamp(g.n_layers, 1, 0);
+    stamp(g.n_layers, 1);
     return true;
 }
 
