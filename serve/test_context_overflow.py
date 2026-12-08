@@ -112,6 +112,18 @@ class ContextOverflow(unittest.TestCase):
                         self.assertEqual(prepared, ids)
                         self.assertEqual(maximum, 1 if budget == 1 else room)
 
+    def test_350k_profile_preserves_the_full_open_code_budget(self):
+        # 256,000 tokens before compaction plus 28,000 tokens of buffer.
+        ids = [ord("x")] * 284_000
+        with mock.patch.object(self.engine, "max_context", 350_000), \
+                mock.patch.object(self.svc, "encode_prompt", return_value=ids):
+            for fit in (False, True):
+                with self.subTest(fit=fit):
+                    self.svc.fit_max_tokens = fit
+                    prepared, _, maximum = self.svc.prepare([], None, {}, 64_000)
+                    self.assertEqual(prepared, ids)
+                    self.assertEqual(maximum, 64_000)
+
     def test_truncate_middle_keeps_prompt_edges_and_requested_answer_room(self):
         self.svc.truncate_middle = True
         text = "BEGIN" + ("a" * 65500) + "MID_MARKER" + ("b" * 65500) + "LATEST"

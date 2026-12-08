@@ -36,6 +36,11 @@ execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
    [resident census](#w2-resident-gudown-payload-census) leaves room for
    a GU/down layout trial (719.6 MB per window, below the 833 MB screen).
 
+The operator later chose a [256,000-token OpenCode compaction threshold](context-350k.md)
+with 64,000 tokens of output room. The 200K/c3200 profile above is the
+throughput reference and rollback for that capacity change, not the new
+client target. Keep the 120+ TG goal separate from capacity qualification.
+
 The previous W3/W4 route below is historical; where it calls for a
 follow-up, that follow-up is closed by scope, not by a throughput win.
 
