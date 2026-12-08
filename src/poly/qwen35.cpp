@@ -210,9 +210,6 @@ void Qwen35::assign_scratch() {
     k_ = fbuf(kv);
     v_ = fbuf(kv);
     att_ = fbuf(heads);
-#if defined(STRATA_GPU_METAL)
-    if (!opt_.metal_balanced)
-#endif
     {
         score_ = fbuf((size_t) chunk_ * n_head_ * opt_.max_context);
         if (rows_ >= kStageRows) awork_ = fbuf(heads + heads / 2 + 1 + 3 * n * n_head_);   // a prompt batch's attention

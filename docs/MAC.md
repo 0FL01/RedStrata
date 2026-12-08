@@ -1,5 +1,8 @@
 # PolyStrata on a Mac (Apple Silicon, Metal)
 
+> Archived on 2026-12-08. RedStrata retired the Metal backend and its installer.
+> The measurements and commands below describe the historical implementation; they are not current installation instructions.
+
 PolyStrata runs on Apple Silicon Macs through its own engine on Metal. This is the same engine as on a PC. The NVIDIA
 kernels are replaced by Metal ones (`metal/`), and the host code and the server are the PC's. `./setup.sh` sets it up the way
 `START-HERE.bat` does on Windows. There is no ready-made Mac engine: setup builds it from source on your Mac
