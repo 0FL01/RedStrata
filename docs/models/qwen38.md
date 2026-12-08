@@ -40,7 +40,7 @@ about 100-140 tokens per second. Long chats and other cards: [speed of each size
 
 | | |
 | --- | --- |
-| **Graphics card** | **NVIDIA** GeForce RTX 20, 30, 40 or 50 series, or **AMD** Radeon RX 7900 XT / XTX, RX 7800 XT / 7700 XT, RX 9060 XT, RX 9070 / 9070 XT, Radeon AI PRO R9700 or RX 6800 / 6900 series. It needs **12 GB of VRAM or more**. |
+| **Graphics card** | **NVIDIA** GeForce RTX 20, 30, 40 or 50 series, or **AMD** Radeon RX 7900 XT / XTX, RX 7800 XT / 7700 XT, or RX 6800 / 6900 series. It needs **12 GB of VRAM or more**. |
 | **RAM** | 32 GB or more. Your RAM decides [which size](#which-model-should-i-pick) fits. 64 GB runs every size. |
 | **Disk** | About 80 GB free. Use an SSD if you can: the first start is much faster. |
 | **System** | Windows 10 / 11 or Linux, and a current graphics driver from NVIDIA or AMD. |
@@ -49,8 +49,8 @@ The installer sets up everything else. Two or three cards can share the model ([
 
 Experimental, written and tested by community members on their own machines:
 
-- **Older graphics cards** (Tesla P40 / V100, GTX 10, Radeon VII / MI50, RX 6700 XT, RX 5500 XT): [Older GPUs](../OLDER_GPUS.md).
-- **AMD Ryzen AI Max (Strix Halo)**, built from source on Linux: [Strix Halo](../STRIX_HALO.md).
+- **Older graphics cards** (Tesla P40 / V100, GTX 10, RX 6700 XT): [Older GPUs](../OLDER_GPUS.md).
+- **Historical AMD reports (retired architectures)**: [RDNA1/gfx906/RDNA4](../AMD_HIP_HISTORY.md) and [Strix Halo](../STRIX_HALO.md). These are not current build routes.
 - **Older processors without AVX2**: they work, but slowly. [Older CPUs](../INSTALL.md#older-cpus-experimental).
 
 The full list: [docs/INSTALL.md](../INSTALL.md#what-you-need).

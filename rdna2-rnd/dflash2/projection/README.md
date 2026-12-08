@@ -25,8 +25,11 @@ explicit rounded `v_mul_f32` for the other virtual waves before adding. In the s
 | FFN gate | 107.44 → 83.40 | 129.16 → 112.48 | 0/55,296 |
 | attention Q | 70.68 → 57.12 | 85.28 → 77.36 | 0/32,768 |
 
-`DF2_WAVE8=1` selects this last kernel in a newly built **draft DSO only** (8 columns, Q4_0,
-width 2304). No target arithmetic changes. Compare full proposals, not just these two matrices;
+`DF2_WAVE8=1` is read by the retained production DFlash2 proposer runtime in
+[`src/poly/dflash2/runtime.hip`](../../../src/poly/dflash2/runtime.hip), as well as being usable
+in the standalone draft experiment. It selects this kernel only for eight Q4_0 columns of
+width 2304. It does not change target arithmetic or native Qwen4 W2. DFlash2 remains a
+separate opt-in capability; these projection timings do not qualify it for interactive service. Compare full proposals, not just these two matrices;
 microseconds here must not be interpreted as a speedup on generated tokens. For Q8_0 the
 stock `warps_cols` arm improved warm gate time but lost on small conv and on FFN down.
 See `$R/projection-{v2,round-v1,residual-v1}` and `$R/wave-full-v1`.

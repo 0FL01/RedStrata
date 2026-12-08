@@ -60,7 +60,7 @@ Ornith APEX-I-Mini on an RX 7600 with 8 GB: 74 and 40 tokens/s in a short chat, 
 read at 481 and 444. One Windows run, Tiel Coder UD-Q3_K_XL on an RX 9070 XT, wrote at 55 to 75 tokens/s and
 read a 7,376-token prompt at 2,750. GLM 5.3 Flash, DeepSeek V4, Flint and Kolibri 1 have not been tried on an AMD
 card, and setup says so when you pick them. I don't have an AMD card myself, so reports from one help; see
-[AMD_HIP.md](AMD_HIP.md#strata-poly-on-amd-beta).
+[AMD_HIP.md](AMD_HIP.md#setup).
 
 ### Will it run on a 6 GB card, or 4 GB?
 

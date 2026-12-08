@@ -40,7 +40,7 @@ RTX 3090 (24 Go) devrait écrire environ 100-140 tokens par seconde. Longues dis
 
 | | |
 | --- | --- |
-| **Carte graphique** | **NVIDIA** GeForce RTX série 20, 30, 40 ou 50, ou **AMD** Radeon RX 7900 XT / XTX, RX 7800 XT / 7700 XT, RX 9060 XT, RX 9070 / 9070 XT, Radeon AI PRO R9700 ou série RX 6800 / 6900. Il faut **12 Go de VRAM ou plus**. |
+| **Carte graphique** | **NVIDIA** GeForce RTX série 20, 30, 40 ou 50, ou **AMD** Radeon RX 7900 XT / XTX, RX 7800 XT / 7700 XT, ou série RX 6800 / 6900. Il faut **12 Go de VRAM ou plus**. |
 | **RAM** | 32 Go ou plus. Votre RAM décide [quel modèle](#quel-modèle-choisir-) tient. Avec 64 Go, toutes les tailles tournent. |
 | **Disque** | Environ 80 Go libres. Prenez un SSD si possible : le premier démarrage est bien plus rapide. |
 | **Système** | Windows 10 / 11 ou Linux, avec un pilote graphique NVIDIA ou AMD à jour. |
@@ -49,8 +49,8 @@ L'installateur s'occupe de tout le reste. Deux ou trois cartes peuvent se partag
 
 Expérimental, écrit et testé par des membres de la communauté sur leurs propres machines :
 
-- **Cartes graphiques plus anciennes** (Tesla P40 / V100, GTX 10, Radeon VII / MI50, RX 6700 XT, RX 5500 XT) : [Older GPUs](../OLDER_GPUS.md).
-- **AMD Ryzen AI Max (Strix Halo)**, compilé depuis les sources sous Linux : [Strix Halo](../STRIX_HALO.md).
+- **Cartes graphiques plus anciennes** (Tesla P40 / V100, GTX 10, RX 6700 XT) : [Older GPUs](../OLDER_GPUS.md).
+- **Rapports historiques AMD (architectures retirées)** : [RDNA1/gfx906/RDNA4](../AMD_HIP_HISTORY.md) et [Strix Halo](../STRIX_HALO.md). Ce ne sont pas des instructions de compilation actuelles.
 - **Processeurs plus anciens sans AVX2** : ça marche, mais lentement. [Older CPUs](../INSTALL.md#older-cpus-experimental).
 
 La liste complète : [docs/INSTALL.md](../INSTALL.md#what-you-need).

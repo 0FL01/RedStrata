@@ -1,0 +1,265 @@
+{
+  "schema": "redstrata-cleanup-fallback-qualification-v1",
+  "captured_utc": "2026-12-08T13:30:22.439489+00:00",
+  "hardware": "AMD Radeon780M gfx1103",
+  "source": {
+    "baseline": "10d568558489135280f29a2080cc7e0382c5249b",
+    "candidate": "1948fd77c366b147d5ac1ab459c0f9965844769c"
+  },
+  "elf_sha256": {
+    "baseline": "7ad676c000cbab7113cd4550dc41558496164e5fa98cae00528ed5feb1c9c50d",
+    "candidate": "53665c36649ca9cc4ad0bb713ce591bac39293ba1329f3b5f5e97216284c3998"
+  },
+  "profile": {
+    "model": "Original Unsloth Qwen4-35B-A3B UD-IQ3_S split GGUF; embedded blk.40 native NextN; no GSQ model substitution",
+    "treatment": "Identical normalized argv and STRATA/DEBUG_HIP env in both arms. Baseline --no-spec-split removed only for candidate. Explicit matched fallback overrides apply equally to both.",
+    "overrides": {
+      "max_context": 4096,
+      "prefill": 128,
+      "expert_cache": 1,
+      "STRATA_QWEN4_GGUF_GPU_MIB": "1",
+      "STRATA_PREFILL_CPU_SHARE": "0",
+      "STRATA_STATE_HASH": "1",
+      "STRATA_TRACE": "1"
+    },
+    "resolved_expert_cache_slots": 1,
+    "route": "cpu_vram",
+    "mapped_role_registration": false,
+    "W2": 2,
+    "KV": "q4_0",
+    "normalized_argv_env_sha256": "5e287224db78eb1b2b2006d73c46273c2a261393aa7f0866b4e145ea2d594e42",
+    "placement_checks": "Both filled1 of1 slots from the same unchanged expert profile; all matched request cache-hit counts remain0. Role admission explicitly falls back in both arms.",
+    "profile_control_identity": "The B03 receipt preserves full control-file hashes and explicitly labeled64KiB GGUF header-sample fingerprints, size/mtime/inode identity. No full private configs are included here."
+  },
+  "candidate_B01_numeric_admission_receipt": {
+    "schema_version": 1,
+    "scope": "registration",
+    "requested_bytes": 1048576,
+    "available_bytes": 15372713984,
+    "reserve_bytes": 3221225472,
+    "effective_bytes": 1048576,
+    "required_page_bytes": 15518928896,
+    "limiting_reason": "requested",
+    "outcome": "budget_refused",
+    "reason": "page_budget",
+    "route": "cpu_vram",
+    "admitted_layers": 0,
+    "admitted_role_triples": 0,
+    "admitted_rows": 0,
+    "registration_us": 0
+  },
+  "scenarios": [
+    {
+      "name": "initial",
+      "input_tokens": 40,
+      "output_tokens": 32,
+      "raw_ids_equal": true,
+      "baseline_reused": 0,
+      "candidate_reused": 0,
+      "baseline_finish": "length",
+      "candidate_finish": "length"
+    },
+    {
+      "name": "live_continuation",
+      "input_tokens": 96,
+      "output_tokens": 6,
+      "raw_ids_equal": true,
+      "baseline_reused": 71,
+      "candidate_reused": 71,
+      "baseline_finish": "stop",
+      "candidate_finish": "stop"
+    },
+    {
+      "name": "unrelated",
+      "input_tokens": 20,
+      "output_tokens": 16,
+      "raw_ids_equal": true,
+      "baseline_reused": 0,
+      "candidate_reused": 0,
+      "baseline_finish": "length",
+      "candidate_finish": "length"
+    },
+    {
+      "name": "restored_continuation",
+      "input_tokens": 96,
+      "output_tokens": 6,
+      "raw_ids_equal": true,
+      "baseline_reused": 71,
+      "candidate_reused": 71,
+      "baseline_finish": "stop",
+      "candidate_finish": "stop"
+    },
+    {
+      "name": "stop_frontier",
+      "input_tokens": 24,
+      "output_tokens": 7,
+      "raw_ids_equal": true,
+      "baseline_reused": 0,
+      "candidate_reused": 0,
+      "baseline_finish": "cancel",
+      "candidate_finish": "cancel"
+    },
+    {
+      "name": "after_stop_restore",
+      "input_tokens": 55,
+      "output_tokens": 5,
+      "raw_ids_equal": true,
+      "baseline_reused": 0,
+      "candidate_reused": 0,
+      "baseline_finish": "stop",
+      "candidate_finish": "stop"
+    },
+    {
+      "name": "near_cap_stop",
+      "input_tokens": 4064,
+      "output_tokens": 5,
+      "raw_ids_equal": true,
+      "baseline_reused": 0,
+      "candidate_reused": 0,
+      "baseline_finish": "cancel",
+      "candidate_finish": "cancel"
+    },
+    {
+      "name": "near_cap_resume",
+      "input_tokens": 4064,
+      "output_tokens": 12,
+      "raw_ids_equal": true,
+      "baseline_reused": 0,
+      "candidate_reused": 0,
+      "baseline_finish": "length",
+      "candidate_finish": "length"
+    }
+  ],
+  "matched_raw_output_ids": 89,
+  "same_version_restore_continuation_equal_both_arms": true,
+  "state_hash_equality": {
+    "STATE_HASH_lines": 6,
+    "STATE_HASH_NEXTN_lines": 6,
+    "all_complete_lines_equal": true,
+    "baseline_STATE_HASH": [
+      "strata serve: STATE_HASH L=71 gdn=22b4fecca584147d ple=4fe362f0b601f69e tail=53111abaa56d4b0f pooled=e3f7f698882078e5 kv=8e990431ffc7f05c mtp=5b0a7a5c97b28abd stale=bf750a88753a9183 dead=7bb93e2a4995a622 pooled_full=64476778a0c2da74 ple_prev=220,19",
+      "strata serve: STATE_HASH L=101 gdn=8ae2cf3eb6a28b69 ple=05c762a40ad86143 tail=77e9946a0fca99df pooled=87aff4287e7b85fb kv=eae325013cc99539 mtp=476f0e1f462d4643 stale=a513c5a6b139ad83 dead=7bb93e2a4995a622 pooled_full=24bac1dd100cbe22 ple_prev=20,332",
+      "strata serve: STATE_HASH L=35 gdn=5e3590e172023b58 ple=208ef15acbf8dd9c tail=210c7827ca653687 pooled=8af78b008fbd5d31 kv=0e73e30d6653ae52 mtp=a00e524efbc4adac stale=bf750a88753a9183 dead=7bb93e2a4995a622 pooled_full=04d204a82d5b3718 ple_prev=198,18",
+      "strata serve: STATE_HASH L=101 gdn=8ae2cf3eb6a28b69 ple=05c762a40ad86143 tail=77e9946a0fca99df pooled=87aff4287e7b85fb kv=eae325013cc99539 mtp=476f0e1f462d4643 stale=a513c5a6b139ad83 dead=7bb93e2a4995a622 pooled_full=24bac1dd100cbe22 ple_prev=20,332",
+      "strata serve: STATE_HASH L=59 gdn=1a32ff20ae87ac47 ple=2e6053bcb220a3dd tail=1effbf8d807b360d pooled=9b59c87a3b22343d kv=d16f3df483623ca6 mtp=45d01311d2386774 stale=bf750a88753a9183 dead=7bb93e2a4995a622 pooled_full=1f539523d7825fa4 ple_prev=20,15",
+      "strata serve: STATE_HASH L=4075 gdn=bcb8681013a221dd ple=11ef5449870f0ce5 tail=11fcd2bea4b16724 pooled=64bd0a9a2d7fbb73 kv=2a264f42a8d83154 mtp=d9527b7305d83aa2 stale=bf750a88753a9183 dead=0739c9b64625f000 pooled_full=12c9054aaa24c7e4 ple_prev=4097,332"
+    ],
+    "baseline_STATE_HASH_NEXTN": [
+      "strata serve: STATE_HASH_NEXTN L=71 kv=5b0a7a5c97b28abd index=4eb93aa265349ee6 residual=4919da0bfa37962c",
+      "strata serve: STATE_HASH_NEXTN L=101 kv=476f0e1f462d4643 index=487ec7dd08ea04e4 residual=44f9a0ba533d2d0f",
+      "strata serve: STATE_HASH_NEXTN L=35 kv=a00e524efbc4adac index=bb35fc6be30f0561 residual=ce54593346754385",
+      "strata serve: STATE_HASH_NEXTN L=101 kv=476f0e1f462d4643 index=487ec7dd08ea04e4 residual=44f9a0ba533d2d0f",
+      "strata serve: STATE_HASH_NEXTN L=59 kv=45d01311d2386774 index=90bcadbd794b57d5 residual=6ac72bbbc7cab024",
+      "strata serve: STATE_HASH_NEXTN L=4075 kv=d9527b7305d83aa2 index=8ad4f3202c34d5e4 residual=91436150422ebec0"
+    ]
+  },
+  "snapshots": [
+    {
+      "name": "initial.session",
+      "baseline_sha256": "058bd26f57203aa38dc1ea7427357784f482c310c4080a4e716516819c91e2a8",
+      "candidate_sha256": "058bd26f57203aa38dc1ea7427357784f482c310c4080a4e716516819c91e2a8",
+      "bytes": 66773176,
+      "byte_identical": true
+    },
+    {
+      "name": "stop.session",
+      "baseline_sha256": "1c80d93164a00902e6cfe5ef72ddf5e411271c9abf278906bf3b5b10249b3fe4",
+      "candidate_sha256": "1c80d93164a00902e6cfe5ef72ddf5e411271c9abf278906bf3b5b10249b3fe4",
+      "bytes": 66468892,
+      "byte_identical": true
+    },
+    {
+      "name": "near-cap.session",
+      "baseline_sha256": "71e812fbb6f65ad8857ff172b003b7caee450ca22057a655436e0a2cec9f4f0f",
+      "candidate_sha256": "71e812fbb6f65ad8857ff172b003b7caee450ca22057a655436e0a2cec9f4f0f",
+      "bytes": 97765172,
+      "byte_identical": true
+    }
+  ],
+  "stop_assertions": {
+    "short_frontier": {
+      "client_received": 7,
+      "saved_tokens": 32,
+      "restored_tokens": 32,
+      "candidate_saved_tokens": 32,
+      "candidate_restored_tokens": 32,
+      "continuation_uses_stopped_prompt": true,
+      "continuation_raw_ids_equal": true
+    },
+    "near_cap": {
+      "prompt_tokens": 4064,
+      "client_received_before_cancel": 5,
+      "saved_tokens": 4070,
+      "restored_tokens": 4070,
+      "candidate_saved_tokens": 4070,
+      "candidate_restored_tokens": 4070,
+      "resume_tokens": 12,
+      "resume_first5_equal_cancelled_prefix": true,
+      "resume_reused_tokens": 0,
+      "limitation": "The near-cap resume submits the original prompt again and reports0 reused tokens, so this part also re-prefills; it does not prove a continuing4070-token in-place cache hit."
+    }
+  },
+  "cross_version_restore": {
+    "direction": "baseline10d56855 file restored by candidate1948fd77",
+    "restored_tokens": 71,
+    "bytes": 66773176,
+    "continuation_output_tokens": 6,
+    "continuation_matches_baseline": true,
+    "reused_tokens": 71
+  },
+  "resource_safety": {
+    "baseline": {
+      "guard_policy": "recovery-aware-v2",
+      "health_probe": "passed",
+      "unsafe": false,
+      "exit_code": 0,
+      "new_kernel_journal_entries": 0,
+      "stop_reasons": [],
+      "production_idle_at_all_status_samples": true,
+      "status_samples": 264,
+      "min_mem_available_bytes": 14937530368,
+      "min_free_physical_vram_mib": 2426.89453125
+    },
+    "candidate": {
+      "guard_policy": "recovery-aware-v2",
+      "health_probe": "passed",
+      "unsafe": false,
+      "exit_code": 0,
+      "new_kernel_journal_entries": 0,
+      "stop_reasons": [],
+      "production_idle_at_all_status_samples": true,
+      "status_samples": 270,
+      "min_mem_available_bytes": 15025188864,
+      "min_free_physical_vram_mib": 2424.125
+    }
+  },
+  "live_service_final": {
+    "engine_pid": 1477330,
+    "server_pid": 1477324,
+    "elf_sha256": "ced92be79e4ea68a5a9e2f286dd6ad4977ef142e51807a29d406504a15b38d4c",
+    "config_sha256": "204f407c8546ce74f4c34dfdc8fb0c661e5161628e8ffabd76b7c8eb3cdf5eef",
+    "matches_pre_test_identity": true,
+    "status": {
+      "busy": false,
+      "queued": 0
+    },
+    "health_http": 200
+  },
+  "harness_correction": {
+    "failed_run": "base1103-fallback-model",
+    "reason": "The first near-cap request incorrectly asked4072 input+20 output tokens, ignoring8 reserved context tokens. Engine correctly rejected it. Earlier6 scenarios completed; their logs are retained.",
+    "fix": "Use4064 input tokens plus20 output, and continue the stopped prompt after STOP/RESTORE. Full corrected baseline and candidate runs pass."
+  },
+  "memory_forecast": {
+    "counter": "Prefill::bytes_needed_owned with real native layout reports290MiB for context4096/T128;398MiB atT512. Counter source and output preserved.",
+    "limitation": "The counter covers its counted allocations. Runtime trace includes additional initialization overhead:674\u2192190MiB free across head/prefill init, then122MiB after verifier/bind and114MiB after full load.",
+    "admission": "One-slot cache frees the earlier287-slot/0.41GiB allocation; guard admitted the now-measured fitting fallback profile."
+  },
+  "limitations": [
+    "This is scoped CPU/VRAM fallback parity, not production all-mapped-expert parity.",
+    "Production context200000/prefill4096/cache287/all40-layer mapped placement remains unqualified by a paired full-model run because a second production model cannot fit beside the active service.",
+    "No performance claim; the low-memory runtime logs low GPU-addressable headroom.",
+    "No production deployment or service/config mutation.",
+    "Snapshot bytes are hashed but excluded from the archive; all generated data are synthetic."
+  ]
+}

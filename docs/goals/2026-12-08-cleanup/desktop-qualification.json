@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "observed_date": "2026-12-08",
+  "host": "RX 6700 XT / gfx1031",
+  "builds": {
+    "base": {
+      "source": "10d568558489135280f29a2080cc7e0382c5249b",
+      "elf_sha256": {
+        "strata": "69177e221e90784518326f0d659e921d52c2555cda5a4f6f93af8c569325929e",
+        "strata-poly": "38a126b0943f02b0699f21a55d58506f929991e3b45f41e3e87c824c3ff8b67b"
+      }
+    },
+    "candidate": {
+      "source": "1948fd77c366b147d5ac1ab459c0f9965844769c",
+      "elf_sha256": {
+        "strata": "d742ea96b74999371ac7d69d08014464eed5617ea5961dd09610404a791677fe",
+        "strata-poly": "2319fae11baafda0d6a919a7af7c0bfc68c92434335b7446fcb0afae356375c7"
+      }
+    }
+  },
+  "candidate_build_result": "default ALL compile/link passed; strata, strata-poly and strata-q36 linked",
+  "build_settings": [
+    "CMAKE_BUILD_TYPE:STRING=Release",
+    "CMAKE_HIP_ARCHITECTURES:UNINITIALIZED=gfx1031",
+    "CMAKE_HIP_COMPILER:STRING=ROCm10.2/llvm/bin/clang++",
+    "STRATA_BUILD_TESTS:BOOL=OFF",
+    "STRATA_ENABLE_HIP:BOOL=ON",
+    "STRATA_GEOMETRY:STRING=q4_lite",
+    "STRATA_MMQ_KQUANTS:BOOL=ON",
+    "STRATA_PREFILL_MMQ:BOOL=ON"
+  ],
+  "gpu_runtime_candidate": "not run: active user GameThread workload",
+  "baseline_runtime": {
+    "model_profile": "configured350K/Q4_0/c2560/T4096 with adaptation frozen in validation harness",
+    "result": "exact prefill completed; SAVE refused by host RAM floor",
+    "saved_frontier_attempted": 2051,
+    "save_bytes_mib": 80,
+    "floor_mib": 2560,
+    "available_mib": 2455,
+    "gpu_parity_established": false
+  },
+  "service_state": "inactive at intake and unchanged",
+  "performance_claim": null,
+  "graph": {
+    "source": "2c77c4f2 plus committed A10 stamp fix",
+    "target_arch": "gfx1031",
+    "tests_off_codemodel_targets": 29,
+    "tests_on_codemodel_targets": 176,
+    "default_all": "build all: phony strata-gguf strata-dequant strata-plan libstrata_core.a strata-device libstrata_kernels.a libstrata_engine.a libstrata_prefill.a strata libstrata_qwen35.a strata-q36 libstrata_spec.a libstrata_kernels_cpu.a libstrata_mmq.a libstrata_poly_mmq.a strata-poly"
+  }
+}

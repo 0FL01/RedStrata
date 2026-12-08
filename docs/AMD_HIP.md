@@ -4,7 +4,8 @@ RedStrata's HIP build accepts **gfx1030–gfx1036** (RDNA2) and **gfx1100–gfx1
 including Phoenix/Hawk Point). Architecture admission describes the supported source paths;
 it does not certify every device, model, compiler or operating system combination.
 The measured Phoenix profiles are documented in [RADEON_780M.md](RADEON_780M.md), with
-receipts under [goals](goals/README.md).
+receipts under [goals](goals/README.md). The [dated current profiles](CURRENT_PROFILES.md)
+separate installed source/ELF identities from new cleanup qualification builds.
 
 The 2026-12-08 cleanup retires gfx906/wave64, gfx101x, gfx115x and gfx120x execution policy.
 CMake rejects those targets and unknown architecture names before enabling HIP. The engine
@@ -71,6 +72,22 @@ Several supported cards can share a model with `--gpus`. Keep model, expert plac
 cache residency and resolved profile equal when comparing throughput. Pipeline windows
 and moving the MTP drafter to the first card remain explicit opt-ins. The retired RDNA4
 automatic pipeline and 16K-prefill policies are removed.
+
+## Memory and serving
+
+Point the server JSON at the matching engine, model pack and tokenizer. Context
+capacity, physical KV residency, expert-cache budget and prefill chunk size are
+separate facts; record the resolved values before comparing throughput.
+`--mmap-experts` avoids the full pinned host expert arena, but still depends on
+file-cache residency and storage reads. Shared UMA capacity must not be counted
+twice as separate CPU RAM and GPU memory.
+
+Keep headroom for the operating system and other workloads, and honor the host
+RAM and GPU admission guards. Linux reclaim of GPU-registered pages can suspend
+compute queues; earlier [reclaim investigations](AMD_HIP_HISTORY.md#linux-verify-timeouts-while-the-kernel-reclaims-host-memory-experimental-workarounds)
+retain their exact conditions. The [observed profiles](CURRENT_PROFILES.md)
+record current exact dense-MMQ/prefill settings and their distinct rollback
+profiles; historical bit-changing tuning sets are not an exact-Phoenix preset.
 
 ## Tuning table
 

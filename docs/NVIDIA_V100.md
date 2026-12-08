@@ -1,5 +1,11 @@
 # NVIDIA Volta community history (archived 2026-12-08)
 
+> Historical qualification, archived on 2026-12-08. The source retains its ordinary
+> CUDA/Volta path, but the BF16-to-FP16 tensor-core selector described below was
+> retired. These measurements do not describe the cleaned build. See
+> [the current older-GPU build routes](OLDER_GPUS.md) for installation.
+
+
 **Historical report.** This document preserves inherited Strata measurements and recipes at
 [`10d56855`](https://github.com/0FL01/RedStrata/tree/10d568558489135280f29a2080cc7e0382c5249b).
 It is not a current installation guide. RedStrata targets RDNA2/RDNA3; NVIDIA, gfx906 and gfx1012 are outside

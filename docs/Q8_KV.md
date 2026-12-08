@@ -309,6 +309,9 @@ plumbing, the window layers' rings and the state and conversation mirrors.
 
 ## Builds
 
+The following build results are historical qualification. The gfx1201 route was
+retired on 2026-12-08; current HIP admission is listed in [AMD_HIP.md](AMD_HIP.md).
+
 - **CUDA:** builds clean; the test-suite run is **116/117**. The one failure, `ple_parity`, is a missing model
   file (`.../Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf: cannot open`), unrelated to this change.
   `poly_kv_q8_test` passes (0.23 s), `poly_kv_int8_test` 35/35 (0.4 s).
@@ -317,12 +320,14 @@ plumbing, the window layers' rings and the state and conversation mirrors.
 - **LFM2.5:** built and exercised on CUDA (RTX 4070 Laptop) and HIP (RX 7900 XT, gfx1100, ROCm 10.1). No kernel
   changed here either. The agreement run gave 623/640 = 97.34% under CUDA and 627/640 = 97.97% under HIP; the
   30.9K and 130.9K needle prompts are below.
-- **HIP:** builds clean for gfx1201; `poly_kv_q8_test` passes (91,530 values checked) on an RX 9070 XT. The
-  int8 family builds there too: the MMA tier's PTX has an empty body and `attend_int8` never selects it
+- **HIP (historical gfx1201 build):** built clean; `poly_kv_q8_test` passed (91,530 values checked) on an RX 9070 XT. The
+  int8 family built there too: the MMA tier's PTX has an empty body and `attend_int8` never selects it
   (`tensor_cores()` is false under `__HIPCC__`), so the dp4a tier and the fp16 twin carry the prompt path;
   `poly_kv_int8_test` skips the mma probes with `STRATA_USE_HIP` set.
 
 ## On an AMD card
+
+This measurement predates the retirement of gfx1201; it is not a current build recommendation.
 
 RX 9070 XT (16 GB, gfx1201), Ryzen 7 9800X3D, 30 GB of RAM, Fedora, ROCm 7 from AMD's wheels;
 `Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL.gguf`, `--kv-whole`, a 2 GiB conversation cache. fp16 at 131072 against Q8_0

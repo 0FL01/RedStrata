@@ -100,7 +100,8 @@ Historical prompt experiment (the W4A4 variants below are retired): on the RTX 5
 1.52 ms, w4a4x2 (`STRATA_PREFILL_NVFP4=w4a4x2`) 1.13 ms, w4a4x2 with down too (`STRATA_PREFILL_X2_MIN_K=640`)
 0.995 ms, UD-IQ4_XS's experts 1.20 ms. First-token KL against the exact FP16 path (24 prompts, 1.5-8K tokens): w4a8
 0.0068, w4a4x2 0.0056, w4a4x2 with down 0.0044. On a 64 GB PC the prompt waits for the experts read from the SSD,
-so the modes give the same prompt speed there; w4a8 stays the default until a 96 GB+ RTX 50 PC measures the others.
+so the modes gave the same prompt speed there. W4A8 remained the default at that time; the W4A4 variants
+were subsequently retired, as described below.
 On RTX 20-40 the NVFP4 prompt products are 1.35-1.6x slower than IQ3_S / IQ4_NL ones at 32K: NVFP4's 16-value scales
 are applied in FP32 after every int8 step, which only Blackwell's FP4 tensor cores avoid.
 

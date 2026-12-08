@@ -144,7 +144,7 @@ paging were not measured. No out-of-memory event occurred.
   (an earlier snapshot of this server's log, 195 agent requests, showed 98.6% of prompt tokens reused and a median decode
   of 33.8 tok/s; the log in this folder holds those requests but they are not part of the table above).
 - Not tested: other contexts, other models or sizes, images, several cards, Windows, and gfx1031 without the gfx1030
-  override. The card is an unvalidated architecture here (`docs/AMD_HIP.md#rdna2-gfx1030`). The override follows the
+  override. The card is an unvalidated architecture here (`docs/AMD_HIP_HISTORY.md#rdna2-gfx1030`). The override follows the
   convention of a llama.cpp ROCm image for this card; I did not test the native gfx1031 path, so I do not know whether
   it is needed.
 - Each setting was run once. The three runs per length are the repeat count; there was no second session.

@@ -1,0 +1,1168 @@
+{
+  "schema": "redstrata-cleanup-hardware-qualification-v1",
+  "captured_utc": "2026-12-08T13:15:41.158002+00:00",
+  "device": {
+    "name": "AMD Radeon 780M",
+    "architecture": "gfx1103",
+    "bdf": "0000:64:00.0",
+    "boot_id": "d38b9f0a-7fb5-40fe-aef1-31778994b2e4",
+    "kernel": "7.3.6-300.fc45.x86_64"
+  },
+  "source": {
+    "baseline": "10d568558489135280f29a2080cc7e0382c5249b",
+    "candidate": "1948fd77c366b147d5ac1ab459c0f9965844769c",
+    "candidate_worktree_clean": true,
+    "first_12_kernel_tests_executed_at_source": "5f1dc2a3769428b0e246207c08baaa12953da257",
+    "first_12_and_cli_final_elf_equivalence": "All 14 rebuilt ELF files at final candidate are byte-identical to their tested 5f1dc2a3 versions; this is measured SHA256 equality, not assumed source equivalence.",
+    "iq1m_test_executed_at_source": "1948fd77c366b147d5ac1ab459c0f9965844769c",
+    "additional_state_tests_executed_at_source": "1948fd77c366b147d5ac1ab459c0f9965844769c"
+  },
+  "compiler": {
+    "sha256": "f80bad7383249331b12bd9bfdfdfe821a9d362393d08e9489d5976681e9e4616",
+    "version": "AMD clang version 24.0.0git (https://github.com/ROCm/llvm-project.git bdc35841c97ff51400273b91d7bc05c96e19c2d9)",
+    "sdk": "ROCm 10.2 Python SDK",
+    "donor": "llama-engine-3cf03257"
+  },
+  "build": {
+    "baseline": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_HIP_ARCHITECTURES": "gfx1103",
+      "CMAKE_HIP_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_HIP_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "STRATA_BUILD_TESTS": "ON",
+      "STRATA_ENABLE_HIP": "ON",
+      "STRATA_GEOMETRY": "q4_lite",
+      "STRATA_MMQ_KQUANTS": "ON",
+      "STRATA_NATIVE_EXPERTS": "ON",
+      "STRATA_PREFILL_MMQ": "ON"
+    },
+    "candidate": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_HIP_ARCHITECTURES": "gfx1103",
+      "CMAKE_HIP_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_HIP_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "STRATA_BUILD_TESTS": "ON",
+      "STRATA_ENABLE_HIP": "ON",
+      "STRATA_GEOMETRY": "q4_lite",
+      "STRATA_MMQ_KQUANTS": "ON",
+      "STRATA_NATIVE_EXPERTS": "ON",
+      "STRATA_PREFILL_MMQ": "ON"
+    },
+    "production_graph": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_HIP_ARCHITECTURES": "gfx1103",
+      "CMAKE_HIP_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_HIP_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "STRATA_BUILD_TESTS": "OFF",
+      "STRATA_ENABLE_HIP": "ON",
+      "STRATA_GEOMETRY": "q4_lite",
+      "STRATA_MMQ_KQUANTS": "ON",
+      "STRATA_NATIVE_EXPERTS": "ON",
+      "STRATA_PREFILL_MMQ": "ON"
+    },
+    "hip_compile_and_link": "strata and strata-poly succeeded on baseline and candidate",
+    "final_recheck_log": "[0/2] Re-checking globbed directories...\nninja: no work to do.",
+    "qualified_candidate_definitions": [
+      "STRATA_PHOENIX_GDN_QUAD2C=1",
+      "STRATA_PHOENIX_HC_ORDERED_RMS=1",
+      "STRATA_PHOENIX_ROLE_MMQ=1",
+      "STRATA_PHOENIX_QSA_EXACT=1"
+    ]
+  },
+  "baseline_elfs": {
+    "strata": {
+      "sha256": "7ad676c000cbab7113cd4550dc41558496164e5fa98cae00528ed5feb1c9c50d",
+      "bytes": 34825088
+    },
+    "strata-poly": {
+      "sha256": "0e22a7c1458fa336bdfcda7845c0d2f925cfb533111a7117e768ab7932ff7024",
+      "bytes": 37688944
+    },
+    "kv_q4_parity": {
+      "sha256": "c723a4076c44b4dc47e7dd785aa5c249fd3e8d27a732e61a6ab4df33044de883",
+      "bytes": 67920
+    },
+    "verify_batch_parity": {
+      "sha256": "9b5d3d87d58346a72473bf7e83c8376cf4782a6c72576a4237d6abde829a330a",
+      "bytes": 10274952
+    }
+  },
+  "candidate_elfs": {
+    "strata": {
+      "sha256": "53665c36649ca9cc4ad0bb713ce591bac39293ba1329f3b5f5e97216284c3998",
+      "bytes": 34677424
+    },
+    "strata-poly": {
+      "sha256": "688c911e41eae67f912be79fb939480a2edb5f573edfe58304243ba648f69d59",
+      "bytes": 37572800
+    },
+    "strata-device": {
+      "sha256": "d419c3e235822e719b26336d60369ba1f5071347586d55dfbf342b3fd4f5b97f",
+      "bytes": 68872
+    },
+    "hip_mapped_alias": {
+      "sha256": "f078f8c08cfa1e71f16720288457c6bf2329a5588b441c5a9a96d54f0f24c658",
+      "bytes": 87664
+    },
+    "hip_handoff": {
+      "sha256": "e4b9bc9cfbfe073c934d06d8a81aae2808a7a4a843c299209fda2382f896b719",
+      "bytes": 98248
+    },
+    "hip_gemm_f16_io_parity": {
+      "sha256": "ba611ea284e93011afaf0bfd04bac79060b3c08c92a5902209aee8809b9b0681",
+      "bytes": 17325080
+    },
+    "hip_native_qsa_score": {
+      "sha256": "e212654c0e6f79e561b035b9ce4ba425e731b44e16f22bc3cce69efde7f51740",
+      "bytes": 36968
+    },
+    "hip_gdn_rec_head": {
+      "sha256": "c923fdf8cb113c52ea547ab34ca38ba29db797161006af6a72b99c2741edc51a",
+      "bytes": 756328
+    },
+    "native_grouped_parity": {
+      "sha256": "1ee121fad6bb415c7a8841525cf348b152ac6e5b0e8994545a4dae28ce39aa09",
+      "bytes": 4024760
+    },
+    "native_multi_parity": {
+      "sha256": "3d1c6e8cd58a0e335dbe0650a8eb57ba9f71a15e5baa35ed6fc9e7445ca037e4",
+      "bytes": 185152
+    },
+    "gdn_parity": {
+      "sha256": "37401e948cbb9ba52124170279dc677a00b03374fe8aa0113ae78151857b1aeb",
+      "bytes": 9713584
+    },
+    "resident_plan_parity": {
+      "sha256": "282331b2a80131274b03e8a1b580e873a74453afd455336939a2c8833aa56bb6",
+      "bytes": 433616
+    },
+    "kv_steps_parity": {
+      "sha256": "a6fdf188ab79337202f7ef2c8557b89a1379771cbc5922528b1a774a6f1716fd",
+      "bytes": 828776
+    },
+    "gr_multi_parity": {
+      "sha256": "3ce3ffd0ce1aab475fd8f5dfec7886d30cd16e2a88b4c47664e7df09bd67700a",
+      "bytes": 10068400
+    },
+    "hip_prefill_iq1m_mmq": {
+      "sha256": "758243dac273fe6ec0a3d33a8f21f7adb3839948ca7af623a5f33a389eabc824",
+      "bytes": 12656160
+    },
+    "kv_q4_parity": {
+      "sha256": "cbde0943b70548c3007b57324130c0c526ddafa5d388739f8e13e7e585f21d86",
+      "bytes": 67920
+    },
+    "verify_batch_parity": {
+      "sha256": "e3dfb701b8ee2c8000ad49e70e8c193cf7d9aceaadbfa023fa5af8f4ac12d337",
+      "bytes": 10162576
+    }
+  },
+  "test_environment": {
+    "STRATA_RDNA3_IQ_W2_OWNER8": "1",
+    "STRATA_GDN_SAVE_DELTA": "1",
+    "STRATA_PHOENIX_ROLE_LDS_Q8": "1",
+    "STRATA_PHOENIX_Q5_GDN_PAIR": "1",
+    "DEBUG_HIP_DYNAMIC_QUEUES": "0",
+    "iq1m_only": {
+      "STRATA_MMQ_IQ1_M": "1",
+      "STRATA_QUANT_GATHER": "0"
+    }
+  },
+  "baseline_kernel_tests": [
+    {
+      "name": "hip_device_selftest",
+      "executable_sha256": "6d5d99d26777c03d33c7797fd4ee65de44329e799de6ace4a3caeab749057518",
+      "started_utc": "2026-12-08T12:54:48.352835+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "strata-device",
+        "--selftest"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.12109375
+      },
+      "evidence_directory": "base1103-kernel-tests/hip_device_selftest"
+    },
+    {
+      "name": "hip_mapped_alias",
+      "executable_sha256": "417e637223ca9b60f91c9fe4a6f2e53328ce9827d07beff900f4df5bb60d9e10",
+      "started_utc": "2026-12-08T12:54:49.069434+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_mapped_alias"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.1171875
+      },
+      "evidence_directory": "base1103-kernel-tests/hip_mapped_alias"
+    },
+    {
+      "name": "hip_handoff",
+      "executable_sha256": "7f7d7a958b84ac47e344327baecb851b97df12231f46478fb851b02a6a69c1bd",
+      "started_utc": "2026-12-08T12:54:49.498501+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_handoff"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.1171875
+      },
+      "evidence_directory": "base1103-kernel-tests/hip_handoff"
+    },
+    {
+      "name": "hip_gemm_f16_io_parity",
+      "executable_sha256": "db79ec45074a6a919f96d65e3ebc74c67d202f6bbfed0276971a3ce796e1c5df",
+      "started_utc": "2026-12-08T12:54:50.051907+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_gemm_f16_io_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.11328125
+      },
+      "evidence_directory": "base1103-kernel-tests/hip_gemm_f16_io_parity"
+    },
+    {
+      "name": "hip_native_qsa_score",
+      "executable_sha256": "9430abea486d86c86034124b1d07718827824bfb4becf58f208dd72e43c406aa",
+      "started_utc": "2026-12-08T12:54:51.478925+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_native_qsa_score"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.125
+      },
+      "evidence_directory": "base1103-kernel-tests/hip_native_qsa_score"
+    },
+    {
+      "name": "hip_gdn_rec_head",
+      "executable_sha256": "2dd97807ba1676927fa227a9d7d105c34081dc3a7896957bbda11c0b5a001757",
+      "started_utc": "2026-12-08T12:54:51.949195+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_gdn_rec_head"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.875
+      },
+      "evidence_directory": "base1103-kernel-tests/hip_gdn_rec_head"
+    },
+    {
+      "name": "native_grouped_roles_w2",
+      "executable_sha256": "7c0c30c93e96c2a88fba5b1f735933a37283db990d93dd68ef0f9ebd0e4a0ea8",
+      "started_utc": "2026-12-08T12:54:56.392512+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "native_grouped_parity",
+        "--roles-w2"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.08203125
+      },
+      "evidence_directory": "base1103-kernel-tests/native_grouped_roles_w2"
+    },
+    {
+      "name": "native_multi_parity",
+      "executable_sha256": "43ab214ddb2955f44c326db3c9b41e4fb04baffbc4339157e5b80476a6b3bc6f",
+      "started_utc": "2026-12-08T12:54:57.606979+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "native_multi_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.09765625
+      },
+      "evidence_directory": "base1103-kernel-tests/native_multi_parity"
+    },
+    {
+      "name": "gdn_parity",
+      "executable_sha256": "7a4c4ae442225ea8ac21ca2577cfad1e67af776012954e9981c033abf5496cc1",
+      "started_utc": "2026-12-08T12:54:58.028348+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "gdn_parity",
+        "--selftest"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.109375
+      },
+      "evidence_directory": "base1103-kernel-tests/gdn_parity"
+    },
+    {
+      "name": "resident_plan_parity",
+      "executable_sha256": "a74c9c14840e759fa222928d648a83bc666b31f2b41562850c5760e2a108a187",
+      "started_utc": "2026-12-08T13:06:18.043962+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "resident_plan_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.984375
+      },
+      "evidence_directory": "base1103-verifier-kernel-tests/resident_plan_parity"
+    },
+    {
+      "name": "kv_steps_parity",
+      "executable_sha256": "46bd04dda967e1297ef64136bd19a1ae8849abd991e7291f22e9772bd7c90910",
+      "started_utc": "2026-12-08T13:06:18.826826+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "kv_steps_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.99609375
+      },
+      "evidence_directory": "base1103-verifier-kernel-tests/kv_steps_parity"
+    },
+    {
+      "name": "gr_multi_parity",
+      "executable_sha256": "d044e4d72f57dd2389cb3a1551d9ef3a79d14f80d85a523389777339c43e6941",
+      "started_utc": "2026-12-08T13:06:19.568646+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "gr_multi_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2429.0
+      },
+      "evidence_directory": "base1103-verifier-kernel-tests/gr_multi_parity"
+    },
+    {
+      "name": "kv_q4_parity",
+      "executable_sha256": "c723a4076c44b4dc47e7dd785aa5c249fd3e8d27a732e61a6ab4df33044de883",
+      "started_utc": "2026-12-08T13:14:50.141719+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "kv_q4_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.9765625
+      },
+      "evidence_directory": "base1103-state-kernel-tests/kv_q4_parity"
+    },
+    {
+      "name": "verify_batch_parity",
+      "executable_sha256": "9b5d3d87d58346a72473bf7e83c8376cf4782a6c72576a4237d6abde829a330a",
+      "started_utc": "2026-12-08T13:14:50.513389+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "verify_batch_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.9921875
+      },
+      "evidence_directory": "base1103-state-kernel-tests/verify_batch_parity"
+    }
+  ],
+  "candidate_kernel_tests": [
+    {
+      "name": "hip_device_selftest",
+      "executable_sha256": "d419c3e235822e719b26336d60369ba1f5071347586d55dfbf342b3fd4f5b97f",
+      "started_utc": "2026-12-08T13:09:02.262905+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "strata-device",
+        "--selftest"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/hip_device_selftest"
+    },
+    {
+      "name": "hip_mapped_alias",
+      "executable_sha256": "f078f8c08cfa1e71f16720288457c6bf2329a5588b441c5a9a96d54f0f24c658",
+      "started_utc": "2026-12-08T13:09:02.729319+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_mapped_alias"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.9921875
+      },
+      "evidence_directory": "candidate1103-kernel-tests/hip_mapped_alias"
+    },
+    {
+      "name": "hip_handoff",
+      "executable_sha256": "e4b9bc9cfbfe073c934d06d8a81aae2808a7a4a843c299209fda2382f896b719",
+      "started_utc": "2026-12-08T13:09:03.111342+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_handoff"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.9921875
+      },
+      "evidence_directory": "candidate1103-kernel-tests/hip_handoff"
+    },
+    {
+      "name": "hip_gemm_f16_io_parity",
+      "executable_sha256": "ba611ea284e93011afaf0bfd04bac79060b3c08c92a5902209aee8809b9b0681",
+      "started_utc": "2026-12-08T13:09:03.621877+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_gemm_f16_io_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.984375
+      },
+      "evidence_directory": "candidate1103-kernel-tests/hip_gemm_f16_io_parity"
+    },
+    {
+      "name": "hip_native_qsa_score",
+      "executable_sha256": "e212654c0e6f79e561b035b9ce4ba425e731b44e16f22bc3cce69efde7f51740",
+      "started_utc": "2026-12-08T13:09:04.993025+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_native_qsa_score"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/hip_native_qsa_score"
+    },
+    {
+      "name": "hip_gdn_rec_head",
+      "executable_sha256": "c923fdf8cb113c52ea547ab34ca38ba29db797161006af6a72b99c2741edc51a",
+      "started_utc": "2026-12-08T13:09:05.445673+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_gdn_rec_head"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.86328125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/hip_gdn_rec_head"
+    },
+    {
+      "name": "native_grouped_roles_w2",
+      "executable_sha256": "1ee121fad6bb415c7a8841525cf348b152ac6e5b0e8994545a4dae28ce39aa09",
+      "started_utc": "2026-12-08T13:09:09.085844+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "native_grouped_parity",
+        "--roles-w2"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/native_grouped_roles_w2"
+    },
+    {
+      "name": "native_multi_parity",
+      "executable_sha256": "3d1c6e8cd58a0e335dbe0650a8eb57ba9f71a15e5baa35ed6fc9e7445ca037e4",
+      "started_utc": "2026-12-08T13:09:10.350768+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "native_multi_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/native_multi_parity"
+    },
+    {
+      "name": "gdn_parity",
+      "executable_sha256": "37401e948cbb9ba52124170279dc677a00b03374fe8aa0113ae78151857b1aeb",
+      "started_utc": "2026-12-08T13:09:10.934961+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "gdn_parity",
+        "--selftest"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98046875
+      },
+      "evidence_directory": "candidate1103-kernel-tests/gdn_parity"
+    },
+    {
+      "name": "resident_plan_parity",
+      "executable_sha256": "282331b2a80131274b03e8a1b580e873a74453afd455336939a2c8833aa56bb6",
+      "started_utc": "2026-12-08T13:09:12.300477+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "resident_plan_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/resident_plan_parity"
+    },
+    {
+      "name": "kv_steps_parity",
+      "executable_sha256": "a6fdf188ab79337202f7ef2c8557b89a1379771cbc5922528b1a774a6f1716fd",
+      "started_utc": "2026-12-08T13:09:12.815722+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "kv_steps_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.9765625
+      },
+      "evidence_directory": "candidate1103-kernel-tests/kv_steps_parity"
+    },
+    {
+      "name": "gr_multi_parity",
+      "executable_sha256": "3ce3ffd0ce1aab475fd8f5dfec7886d30cd16e2a88b4c47664e7df09bd67700a",
+      "started_utc": "2026-12-08T13:09:13.543691+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "gr_multi_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-kernel-tests/gr_multi_parity"
+    },
+    {
+      "name": "hip_prefill_iq1m_mmq",
+      "executable_sha256": "758243dac273fe6ec0a3d33a8f21f7adb3839948ca7af623a5f33a389eabc824",
+      "started_utc": "2026-12-08T13:12:19.349429+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "hip_prefill_iq1m_mmq"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.984375
+      },
+      "evidence_directory": "candidate1103-iq1m-tests/hip_prefill_iq1m_mmq"
+    },
+    {
+      "name": "kv_q4_parity",
+      "executable_sha256": "cbde0943b70548c3007b57324130c0c526ddafa5d388739f8e13e7e585f21d86",
+      "started_utc": "2026-12-08T13:14:51.163247+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "kv_q4_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-state-kernel-tests/kv_q4_parity"
+    },
+    {
+      "name": "verify_batch_parity",
+      "executable_sha256": "e3dfb701b8ee2c8000ad49e70e8c193cf7d9aceaadbfa023fa5af8f4ac12d337",
+      "started_utc": "2026-12-08T13:14:51.679407+00:00",
+      "exit_code": 0,
+      "status": "pass",
+      "args": [
+        "verify_batch_parity"
+      ],
+      "guard": {
+        "policy": "recovery-aware-v2",
+        "health_probe": "passed",
+        "unsafe": false,
+        "new_kernel_journal_entries": 0,
+        "stop_reasons": [],
+        "min_free_physical_vram_mib": 2428.98828125
+      },
+      "evidence_directory": "candidate1103-state-kernel-tests/verify_batch_parity"
+    }
+  ],
+  "test_interpretation": "Kernel numerical checks include both bitwise comparisons and tolerance-based checks. These are not whole-model raw-token-ID, SAVE/RESTORE, STOP, session compatibility, or performance proof.",
+  "iq1m_numeric_output": [
+    "iq1_m K=2048 N=512 joined/split bitwise; GGML/D4 FP64 oracle rel L2 2.06e-07, max abs 3.68e-06",
+    "iq2_s K=2048 N=512 joined/split bitwise; GGML/D4 FP64 oracle rel L2 2.05e-07, max abs 2.92e-05",
+    "iq2_s K=512 N=2048 joined/split bitwise; GGML/D4 FP64 oracle rel L2 1.06e-07, max abs 7.69e-06"
+  ],
+  "a13_graph": {
+    "tests_on": {
+      "iq1m_test_exposed": true,
+      "iq1m_private_generated": true,
+      "iq1m_private_compiles": 1,
+      "iq1m_consumers": [
+        {
+          "file": "prefill.cpp",
+          "iq1m_define": true
+        },
+        {
+          "file": "moe_mmq.cu",
+          "iq1m_define": true
+        }
+      ],
+      "ctest_total": 138,
+      "all_direct_dependencies": [
+        "strata-gguf",
+        "strata-dequant",
+        "logit_bias_test",
+        "gguf_reader_test",
+        "gguf_split_test",
+        "model_family_test",
+        "batch_read_test",
+        "gguf_geometry_test",
+        "tuning_header_arch_family_test",
+        "qsa_q8_pair_admission_test",
+        "split_rules_test",
+        "share_rules_test",
+        "host_limits_test",
+        "gguf_gpu_registration_test",
+        "kfd_events_test",
+        "strata-plan",
+        "libstrata_core.a",
+        "strata-device",
+        "strata-load",
+        "strata-concurrent",
+        "strata-overlap",
+        "libstrata_kernels.a",
+        "qsa_scores_gfx1100_parity",
+        "qsa_select_bench",
+        "libstrata_engine.a",
+        "exchange_storage_test",
+        "memory_guard_test",
+        "file_expert_source_test",
+        "vmm_test",
+        "expert_profile_save_test",
+        "expert_profile_version_test",
+        "expert_layout_test",
+        "native_dense_ple_key_test",
+        "expert_cache_per_layer_test",
+        "expert_cache_segmented_test",
+        "expert_cache_slot_layout_test",
+        "libstrata_prefill.a",
+        "tune_hipblaslt",
+        "tune_rocblas",
+        "strata",
+        "strata-q36ref",
+        "libstrata_qwen35.a",
+        "strata-q36",
+        "hip_prefill_gemm",
+        "hip_gemm_f16_io_parity",
+        "hip_q2_zero",
+        "hip_expert_cache_staging",
+        "hip_intrinsics",
+        "hip_handoff",
+        "hip_mapped_alias",
+        "hip_native_qsa_score",
+        "hip_prefill_native_batch",
+        "hip_gdn_rec_head",
+        "hip_gdn_chunked",
+        "hip_prefill_wmma_gemm_parity",
+        "hip_router_fast",
+        "hip_prompt_attn_wmma",
+        "hip_prefill_hipblaslt_gemm",
+        "hip_prefill_rocblas_gemm",
+        "dequant_s2_parity",
+        "s2_gemv_parity",
+        "iq_parity",
+        "mmvq_multi_parity",
+        "iq_multi_parity",
+        "native_grouped_parity",
+        "mmvf_rows_parity",
+        "shared_expert_parity",
+        "fused_gr_bench",
+        "router_chain_bench",
+        "gr_parity",
+        "gdn_parity",
+        "s2_gemv_q8_parity",
+        "sampler_parity",
+        "spec_verify_parity",
+        "rope_parity",
+        "quantize_act_parity",
+        "route_window_parity",
+        "route_resident_parity",
+        "router_top10_parity",
+        "native_multi_parity",
+        "kv_steps_parity",
+        "resident_plan_parity",
+        "gr_multi_parity",
+        "s_gemv_parity",
+        "elementwise_parity",
+        "bf16_gemv_parity",
+        "s_gemv_q8k_parity",
+        "qsa_parity",
+        "qsa_topk_parity",
+        "ple_parity",
+        "kv_q8_parity",
+        "kv_stream_parity",
+        "kv_window_parity",
+        "kv_hybrid_parity",
+        "kv_q4_parity",
+        "verify_batch_parity",
+        "batch_rows_parity",
+        "cvec_parity",
+        "s2_expert_grouped_parity",
+        "platform_memory_test",
+        "pinned_shared_test",
+        "ple_reader_test",
+        "libstrata_spec.a",
+        "phoenix_exact_test",
+        "arch_defaults_test",
+        "suffix_drafter_test",
+        "controller_test",
+        "draft_policy_test",
+        "message_boundary_test",
+        "split_ring_test",
+        "conv_cache_test",
+        "draft_kv_plan_test",
+        "coupled_draft_test",
+        "spec_prob_test",
+        "bf16_bits_test",
+        "batch_rows_test",
+        "batch_groups_test",
+        "libstrata_kernels_cpu.a",
+        "dequant_q5_1_test",
+        "router_dot_parity",
+        "pool_tasks_test",
+        "iq_avx2_parity",
+        "kq_cpu_bench",
+        "iq_avx1_parity",
+        "q8k_quant_parity",
+        "libstrata_mmq.a",
+        "hip_prefill_fused_moe",
+        "hip_prefill_fused_iq",
+        "hip_prefill_mmq_parity",
+        "hip_prefill_iq1m_mmq",
+        "hip_ple_iq4",
+        "nvfp4_avx512_parity",
+        "native_expert_parity",
+        "native_expert_bench",
+        "q8_gemv_bench",
+        "pool_affinity_test",
+        "dequant_bf16_test",
+        "expert_multi_test",
+        "q2_bitplane_parity",
+        "expert_parity",
+        "pool_test",
+        "pool_stress",
+        "direct_file_async_test",
+        "aux_cpus_test",
+        "poly_hip_value_split_policy_test",
+        "poly_stream_stage_test",
+        "poly_inkling_kv_policy_test",
+        "poly_inkling_v4_refit_test",
+        "libstrata_poly_mmq.a",
+        "strata_poly_mmq_iq_signs",
+        "strata-poly",
+        "poly_expert_parity",
+        "poly_draft_race_test",
+        "poly_inkling_swa_layout_test",
+        "poly_inkling_attend_test",
+        "poly_mmvq_segments_test",
+        "poly_route_test",
+        "poly_norm_q8_test",
+        "poly_tail_moe_test",
+        "poly_route_dual_test",
+        "poly_f32_halves_test",
+        "poly_segments_f32_test",
+        "poly_gemm_small_test",
+        "poly_attend_test",
+        "poly_hip_value_split_test",
+        "poly_hip_split_attend_test",
+        "poly_sink_attend_test",
+        "poly_hip_prefill_fp32_test",
+        "poly_mmq_tiles_test",
+        "poly_shortconv_test",
+        "poly_dsv4_test",
+        "poly_workers_test",
+        "poly_mxfp4_test",
+        "poly_kv_q8_test",
+        "poly_kv_int8_test"
+      ],
+      "iq1m_source_in_production_archive": true,
+      "all_direct_dependency_count": 175
+    },
+    "tests_off": {
+      "iq1m_test_exposed": false,
+      "iq1m_private_generated": true,
+      "iq1m_private_compiles": 1,
+      "iq1m_consumers": [
+        {
+          "file": "prefill.cpp",
+          "iq1m_define": true
+        },
+        {
+          "file": "moe_mmq.cu",
+          "iq1m_define": true
+        }
+      ],
+      "ctest_total": 0,
+      "all_direct_dependencies": [
+        "strata-gguf",
+        "strata-dequant",
+        "strata-plan",
+        "libstrata_core.a",
+        "strata-device",
+        "libstrata_kernels.a",
+        "libstrata_engine.a",
+        "libstrata_prefill.a",
+        "strata",
+        "libstrata_qwen35.a",
+        "strata-q36",
+        "libstrata_spec.a",
+        "libstrata_kernels_cpu.a",
+        "libstrata_mmq.a",
+        "libstrata_poly_mmq.a",
+        "strata_poly_mmq_iq_signs",
+        "strata-poly"
+      ],
+      "iq1m_source_in_production_archive": true,
+      "all_direct_dependency_count": 17
+    }
+  },
+  "cli": {
+    "tests": [
+      {
+        "name": "baseline_effective_argv",
+        "exit_code": 0,
+        "expected": 0,
+        "passed": true
+      },
+      {
+        "name": "candidate_effective_argv",
+        "exit_code": 0,
+        "expected": 0,
+        "passed": true
+      },
+      {
+        "name": "retired_positive",
+        "exit_code": 2,
+        "expected": 2,
+        "passed": true
+      },
+      {
+        "name": "retired_negative",
+        "exit_code": 2,
+        "expected": 2,
+        "passed": true
+      }
+    ],
+    "mode": "--help appended; parser verification only, no model load",
+    "migration": "Candidate preserves effective production argv except --no-spec-split, which is removed. Both --spec-split and --no-spec-split reject with exit 2. Live configuration unchanged."
+  },
+  "resource_safety": {
+    "shared_gpu_lock": "rdna3-prefill-next/gpu.lock",
+    "policy": "Nonblocking exclusive lock; require service busy=false and queued=0 before admission; poll status every 0.5 seconds and terminate own worker if user request appears; repository recovery-aware-v2 guard.",
+    "historical_gpu_faults": "Guard found an old boot incident and required fresh health probes; all executed kernel probes passed, with no new kernel journal events.",
+    "service_engine_pid": 1477330,
+    "service_server_pid": 1477324,
+    "service_executable_sha256": "ced92be79e4ea68a5a9e2f286dd6ad4977ef142e51807a29d406504a15b38d4c",
+    "service_config_sha256": "204f407c8546ce74f4c34dfdc8fb0c661e5161628e8ffabd76b7c8eb3cdf5eef",
+    "unchanged_live_elf_and_config": true,
+    "final_status": {
+      "busy": false,
+      "queued": 0
+    },
+    "final_health_http_status": 200
+  },
+  "model_qualification": {
+    "status": "blocked by co-resident model GPU allocation capacity",
+    "model": "Original Unsloth Qwen4-35B-A3B UD-IQ3_S split GGUF with embedded blk.40 native NextN; no GSQ model substitution",
+    "baseline_attempts": [
+      {
+        "source": "10d568558489135280f29a2080cc7e0382c5249b",
+        "context": 200000,
+        "prefill": 4096,
+        "result": "failed before READY",
+        "failure": [
+          "strata generate: native head upload: out of memory (281 MiB of 13901 MiB VRAM free on this GPU)"
+        ],
+        "guard_health_probe": "passed",
+        "guard_unsafe": true,
+        "guard_stop_reasons": [
+          "private worker exited 1",
+          "final check: private worker exited 1"
+        ],
+        "new_kernel_journal_entries": 0,
+        "evidence_directory": "base1103-model"
+      },
+      {
+        "source": "10d568558489135280f29a2080cc7e0382c5249b",
+        "context": 4096,
+        "prefill": 4096,
+        "result": "failed before READY",
+        "failure": [
+          "strata serve: prefill: GEMM scratch does not fit"
+        ],
+        "guard_health_probe": "passed",
+        "guard_unsafe": true,
+        "guard_stop_reasons": [
+          "private worker exited 1",
+          "final check: private worker exited 1"
+        ],
+        "new_kernel_journal_entries": 0,
+        "evidence_directory": "base1103-model4k"
+      },
+      {
+        "source": "10d568558489135280f29a2080cc7e0382c5249b",
+        "context": 4096,
+        "prefill": 512,
+        "result": "failed before READY",
+        "failure": [
+          "strata serve: prefill: GEMM scratch does not fit"
+        ],
+        "guard_health_probe": "passed",
+        "guard_unsafe": true,
+        "guard_stop_reasons": [
+          "private worker exited 1",
+          "final check: private worker exited 1"
+        ],
+        "new_kernel_journal_entries": 0,
+        "evidence_directory": "base1103-model4k-p512"
+      }
+    ],
+    "candidate_model_attempted": false,
+    "raw_id_parity_established": false,
+    "session_state_parity_established": false,
+    "reason_no_further_retries": "This placement still fails fixed allocations beside the live service. The service was preserved; an explicitly matched one-slot CPU/VRAM fallback subsequently passed and is recorded separately.",
+    "performance_claim": null,
+    "scope": "Production all-mapped-expert placement with the unchanged 287-slot cache; scoped fallback is reported separately."
+  },
+  "live_profile_receipt": "phoenix-live-profile-2026-12-08.json",
+  "deployment_receipt": "phoenix-deployment-2026-12-08.json",
+  "state_kernel_output": {
+    "baseline/kv_q4_parity": [
+      "=== Running kv_q4_parity test ===",
+      "[1/4] Verifying FWHT-256 CUDA kernel vs exact mathematical reference...",
+      "  -> FWHT-256 bitwise match with host reference (max diff = 0.000000e+00, OK)",
+      "  -> FWHT-256 self-inverse property verified H*H*x == x (max diff = 4.768372e-07, OK)",
+      "[2/4] Verifying Attention Score Invariance: <H*q, H*k> == <q, k>...",
+      "  -> Dot product invariant under rotation: |<Hq,Hk> - <q,k>| = 5.827417e-06 (OK)",
+      "[3/4] Verifying Q4_0 KV append and gather against host reference...",
+      "  -> All Q4_0 pool blocks bitwise equal to host quantizer (OK)",
+      "[4/4] Verifying Q4_0 gather unpacking and dequantization...",
+      "  -> Max reconstruction error after 4-bit quant + dequant: 0.7921 (OK)",
+      "=== kv_q4_parity: ALL TESTS PASSED SUCCESSFULLY! ==="
+    ],
+    "baseline/verify_batch_parity": [
+      "verify_batch_parity: AMD Radeon 780M Graphics (sm_110)",
+      "native_gr_post_multi, 2 tokens (in place)                        bitwise equal",
+      "native_gr_post_multi, 4 tokens (in place)                        bitwise equal",
+      "native_gr_post_multi, 8 tokens (in place)                        bitwise equal",
+      "native_ple_postops_batch_snap, 2 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 2 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 2 tokens: snapshots               bitwise equal",
+      "native_ple_postops_batch_snap, 3 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 3 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 3 tokens: snapshots               bitwise equal",
+      "native_ple_postops_batch_snap, 4 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 4 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 4 tokens: snapshots               bitwise equal",
+      "native_ple_postops_batch_snap, 8 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 8 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 8 tokens: snapshots               bitwise equal",
+      "verify_batch_parity: PASS"
+    ],
+    "candidate/kv_q4_parity": [
+      "=== Running kv_q4_parity test ===",
+      "[1/4] Verifying FWHT-256 CUDA kernel vs exact mathematical reference...",
+      "  -> FWHT-256 bitwise match with host reference (max diff = 0.000000e+00, OK)",
+      "  -> FWHT-256 self-inverse property verified H*H*x == x (max diff = 4.768372e-07, OK)",
+      "[2/4] Verifying Attention Score Invariance: <H*q, H*k> == <q, k>...",
+      "  -> Dot product invariant under rotation: |<Hq,Hk> - <q,k>| = 5.827417e-06 (OK)",
+      "[3/4] Verifying Q4_0 KV append and gather against host reference...",
+      "  -> All Q4_0 pool blocks bitwise equal to host quantizer (OK)",
+      "[4/4] Verifying Q4_0 gather unpacking and dequantization...",
+      "  -> Max reconstruction error after 4-bit quant + dequant: 0.7921 (OK)",
+      "=== kv_q4_parity: ALL TESTS PASSED SUCCESSFULLY! ==="
+    ],
+    "candidate/verify_batch_parity": [
+      "verify_batch_parity: AMD Radeon 780M Graphics (sm_110)",
+      "native_gr_post_multi, 2 tokens (in place)                        bitwise equal",
+      "native_gr_post_multi, 4 tokens (in place)                        bitwise equal",
+      "native_gr_post_multi, 8 tokens (in place)                        bitwise equal",
+      "native_ple_postops_batch_snap, 2 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 2 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 2 tokens: snapshots               bitwise equal",
+      "native_ple_postops_batch_snap, 3 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 3 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 3 tokens: snapshots               bitwise equal",
+      "native_ple_postops_batch_snap, 4 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 4 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 4 tokens: snapshots               bitwise equal",
+      "native_ple_postops_batch_snap, 8 tokens: results                 bitwise equal",
+      "native_ple_postops_batch_snap, 8 tokens: history                 bitwise equal",
+      "native_ple_postops_batch_snap, 8 tokens: snapshots               bitwise equal",
+      "verify_batch_parity: PASS"
+    ]
+  },
+  "state_kernel_interpretation": {
+    "kv_q4_parity": "FWHT and score-rotation tolerance checks; packed Q4_0 blocks compare by memcmp to host quantizer. Gather reconstruction maximum is printed but not asserted by this existing test. This test does not execute full attention.",
+    "verify_batch_parity": "HC writes for 2/4/8 tokens and PLE results/history/all snapshots for 2/3/4/8 tokens compare by per-element float-vector equality against per-token launches (the existing log calls this bitwise). This is synthetic kernel coverage, not model SAVE/RESTORE evidence."
+  },
+  "scoped_fallback_qualification": {
+    "status": "passed",
+    "receipt": "phoenix-fallback-qualification.json",
+    "evidence_archive": "phoenix-fallback-evidence.tar.gz",
+    "matched_raw_output_ids": 89,
+    "matched_state_hash_lines": 6,
+    "matched_nextn_hash_lines": 6,
+    "byte_identical_save_files": 3,
+    "cross_version_restore_reused_tokens": 71,
+    "cross_version_continuation_ids": 6,
+    "production_mapped_200k_qualified": false,
+    "performance_claim": null
+  }
+}

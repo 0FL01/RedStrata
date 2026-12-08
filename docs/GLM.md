@@ -263,7 +263,7 @@ goes on from where it stopped, and an edit goes back to the nearest checkpoint.
 | `--no-draft` | | do not run the block that guesses ahead |
 | `--draft-model FILE.gguf` | | a file of the same model to take that block from, when `--model` has none; setup passes the one it downloaded |
 | `--draft-vocab N` | 131072 for Qwen3.6, Ornith and Tiel Coder, all of it for the others | the block guesses among the vocabulary's first N tokens; 0 = all |
-| `--kv-whole` | on an AMD card | give the attention caches VRAM for the whole context at load, not as the conversation grows; setup writes it for an AMD card, where ROCm keeps the VRAM the expert cache gives back ([AMD_HIP.md](AMD_HIP.md#strata-poly-on-amd-beta)) |
+| `--kv-whole` | on an AMD card | give the attention caches VRAM for the whole context at load, not as the conversation grows; setup writes it for an AMD card, where ROCm keeps the VRAM the expert cache gives back ([AMD_HIP.md](AMD_HIP.md#setup)) |
 | `--kv fmt` | fp16 | the K and V attention caches' format: `fp16` (default, unchanged); `q8_0` (ggml Q8_0 blocks: one fp16 scale a 32-value block of int8 codes: half the KV VRAM, the same answers on the tested models; `qwen35moe`'s); `int8` / `int8k` (Gemma 4's: the same rule in two arrays, so a reader takes four codes to a load; `int8k` keeps only the keys' side quantized) ([Q8_KV.md](Q8_KV.md)) |
 | `--prompt-batch N` | 1024 | prompt tokens read at a time, 1 to 4096; about 1.4 MiB of VRAM each |
 | `--stage-mib N` | 128 on an NVIDIA card where a longer read can widen it (one card), else 2048 | VRAM the experts outside the cache pass through while a prompt is read |
@@ -316,7 +316,7 @@ three formats run within run-to-run scatter of each other (prompt 984.0 / 941.8 
   With 0.1.44.1-poly.5 a request of 1,002,452 tokens was read in 45.7 minutes (66.3 with poly.2), the three
   facts found, and from the second request after it the engine wrote at 25 to 30 tokens/s again.
 - Intel cards, and Gemma 4 and GLM on an AMD card. On Linux setup compiles the engine for an AMD card
-  ([AMD_HIP.md](AMD_HIP.md#strata-poly-on-amd-beta)), a beta tested with Qwen3.6 and Ornith on an RX 7600, and
+  ([AMD_HIP.md](AMD_HIP.md#setup)), a beta tested with Qwen3.6 and Ornith on an RX 7600, and
   setup compiles it under Windows too (AMD's TheRock wheels in `.rocm-win`), where one model, Tiel Coder,
   has run on an RX 9070 XT; GLM itself has not been tried on an AMD card, and setup says so. Two NVIDIA cards can
   share the model ([MULTI_GPU.md](MULTI_GPU.md#the-strata-poly-models)): REAP50 has run on two 10 GB cards under

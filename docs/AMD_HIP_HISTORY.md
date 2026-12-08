@@ -810,7 +810,7 @@ run it; the report below is from a community machine: an RX 6900 XT 16 GB (gfx10
   cache tier for the CPU pool, not as a compute peer. No report of it as a primary card.
 - **Not validated:** setup's own build path and the
   `gfx103X-all` wheels on gfx1030, images, answer-quality benchmarks. RDNA1 (gfx1012, RX 5500 XT) builds by hand:
-  [OLDER_GPUS.md](OLDER_GPUS.md#amd-building-gfx906-and-gfx1012).
+  [OLDER_GPUS.md](OLDER_GPUS_HISTORY.md#amd-building-gfx906-and-gfx1012).
 
 ### Full-vocabulary sampling on a Ryzen host
 

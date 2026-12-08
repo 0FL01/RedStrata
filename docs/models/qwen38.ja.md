@@ -40,7 +40,7 @@ NVIDIA：Q2_0 はエンジン 0.1.36、ほかの行は 0.1.26 で測定（回答
 
 | | |
 | --- | --- |
-| **グラフィックカード** | **NVIDIA** GeForce RTX 20、30、40、50 シリーズ、または **AMD** Radeon RX 7900 XT / XTX、RX 7800 XT / 7700 XT、RX 9060 XT、RX 9070 / 9070 XT、Radeon AI PRO R9700、RX 6800 / 6900 シリーズ。**VRAM 12 GB 以上**が必要です。 |
+| **グラフィックカード** | **NVIDIA** GeForce RTX 20、30、40、50 シリーズ、または **AMD** Radeon RX 7900 XT / XTX、RX 7800 XT / 7700 XT、RX 6800 / 6900 シリーズ。**VRAM 12 GB 以上**が必要です。 |
 | **RAM** | 32 GB 以上。RAM の量で[使えるモデル](#どのモデルを選べばいい)が決まります。64 GB あればすべてのサイズが動きます。 |
 | **ディスク** | 空き容量が約 80 GB。できれば SSD を使ってください。初回の起動がずっと速くなります。 |
 | **OS** | Windows 10 / 11 または Linux。NVIDIA または AMD の最新のグラフィックドライバー。 |
@@ -49,8 +49,8 @@ NVIDIA：Q2_0 はエンジン 0.1.36、ほかの行は 0.1.26 で測定（回答
 
 試験的なサポート。コミュニティのメンバーが自分のマシンで書き、テストしたものです：
 
-- **古いグラフィックカード**（Tesla P40 / V100、GTX 10、Radeon VII / MI50、RX 6700 XT、RX 5500 XT）：[Older GPUs](../OLDER_GPUS.md)。
-- **AMD Ryzen AI Max（Strix Halo）**（Linux でソースからビルド）：[Strix Halo](../STRIX_HALO.md)。
+- **古いグラフィックカード**（Tesla P40 / V100、GTX 10、RX 6700 XT）：[Older GPUs](../OLDER_GPUS.md)。
+- **AMD の過去の報告（サポート終了アーキテクチャ）**：[RDNA1/gfx906/RDNA4](../AMD_HIP_HISTORY.md)、[Strix Halo](../STRIX_HALO.md)。現在のビルド手順ではありません。
 - **AVX2 のない古いプロセッサー**：動きますが、遅いです。[Older CPUs](../INSTALL.md#older-cpus-experimental)。
 
 全リスト：[docs/INSTALL.md](../INSTALL.md#what-you-need)。

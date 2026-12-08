@@ -46,7 +46,7 @@ de la dernière version publiée. Sur un processeur sans AVX2, ou dans une copie
 version, il le compile à la place avec le compilateur 2022 de Visual Studio et le CUDA Toolkit, et propose de les
 installer. Pas encore : deux cartes sous Windows, trois cartes ou plus. Sur une carte AMD sous Windows, l'installeur
 compile `strata-poly` pour la carte comme sous Linux (les wheels TheRock d'AMD dans `.rocm-win`) et prévient que l'y
-faire tourner est nouveau ([AMD_HIP.md](../AMD_HIP.md#strata-poly-on-amd-beta)).
+faire tourner est nouveau ([AMD_HIP.md](../AMD_HIP.md#setup)).
 
 ## Quel modèle choisir ?
 

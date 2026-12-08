@@ -49,8 +49,9 @@ above setup's RAM estimate for 47 GB and was installed with `--model Q2_0 --yes`
 
 A card with more VRAM is faster, because more of the model fits on the GPU: an RTX 3090 (24 GB) should do roughly
 100-140 tokens per second. All measurements, long-context numbers and estimates for other cards are in the
-[details](DETAILS.md#speed-measured). The AMD measurements per card (RX 9070 XT, Radeon AI PRO R9700, RX 7800 XT,
-RX 9060 XT, RX 6900 XT) are in [AMD_HIP.md](AMD_HIP.md#rdna4-gfx1201).
+[details](DETAILS.md#speed-measured). Historical AMD measurements (including the now-retired RX 9070 XT, R9700 and RX 9060 XT targets)
+are in [AMD_HIP_HISTORY.md](AMD_HIP_HISTORY.md#rdna4-gfx1201). Current support is
+[RDNA2/RDNA3](AMD_HIP.md).
 
 Every PC is different: `START-HERE.bat --calibrate` measures a few engine settings on yours and keeps the fastest
 (about 15-30 minutes, longer on a slow card; on the PC above it made the Coder 7% faster; NVIDIA cards for now). Measured PolyStrata on your own

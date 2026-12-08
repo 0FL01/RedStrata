@@ -242,7 +242,7 @@ The reading stage's wait for the flag is bounded on the GPU: `STRATA_SPLIT_WAIT_
 If the flag does not arrive in time, the wait marks an error word and returns, the window's graph completes, and the
 host fails that window with an error naming the setting (the server then restarts the engine) instead of using a
 stale hand-off. Normally the host's own per-layer wait (20 s, #267) ends a stalled window first and releases every
-GPU wait, the hand-off's included. In an [integration fault-test build](AMD_HIP.md#integration-fault-tests),
+GPU wait, the hand-off's included. In an [integration fault-test build](AMD_HIP.md#verification),
 `STRATA_TEST_HANDOFF_DROP=N` withholds the flag in the writing stage's N-th window, as if the publish were lost.
 ## Prompt chunks sized for the pipeline (`--prefill-pipe`, opt-in; setup's `--calibrate` sets it)
 

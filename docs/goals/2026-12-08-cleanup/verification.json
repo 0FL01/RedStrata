@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "audit_cutoff": "58fc653f59809e87292741b59e1a230e5f5234f3",
+  "execution_base": "10d568558489135280f29a2080cc7e0382c5249b",
+  "compiled_runtime_source": "1948fd77c366b147d5ac1ab459c0f9965844769c",
+  "archive_input": {
+    "file": "RedStrata_Cleanup_2026-12-08_58fc653f.zip",
+    "sha256": "357e20046ffdf93ff311dd953b634947e6cc6b6c0a704efc252354145e3c835b"
+  },
+  "host": {
+    "os": "Debian13 nc-lab",
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+    "cmake": "cmake version 4.5.1",
+    "configure": {
+      "STRATA_NATIVE_EXPERTS": "OFF",
+      "STRATA_BUILD_TESTS": "ON",
+      "STRATA_BUILD_CONVERSATION_TESTS": "ON",
+      "CMAKE_BUILD_TYPE": "Release"
+    },
+    "ctest": {
+      "passed": 44,
+      "failed": 0,
+      "unregistered_missing_real_pack": [
+        "expert_parity",
+        "pool_test"
+      ]
+    },
+    "setup": {
+      "run": 679,
+      "skipped": 1,
+      "failed": 0
+    },
+    "benchmark_gate": {
+      "run": 33,
+      "failed": 0
+    }
+  },
+  "source_default_verifier_equivalence": {
+    "layer_schedules": 8256,
+    "mapped_admission_cases": 8192,
+    "plan_layouts": 512,
+    "capture_call_order_entries": 522,
+    "independent_review": "No remaining G=1 schedule, buffer, callback-lifetime or commit-frontier regression found versus10d56855; source/CPU evidence, not full-model GPU parity",
+    "reviewed_source": "1948fd77",
+    "unchanged_amd_state_functions": [
+      "capture_commit",
+      "capture_commit_batch",
+      "stage_inputs",
+      "commit_slots",
+      "commit_slot_prefixes",
+      "pl_commit_async",
+      "done",
+      "pl_finish",
+      "batch_poll"
+    ],
+    "callback_bounds": "every valid stage interval through128 layers; flags stable through copy drain"
+  },
+  "archives": {
+    "host-evidence.tar.gz": {
+      "sha256": "96cc90285b400a29f19112792b4b7775e5fbf365e0181725f49110285cee7386",
+      "files": 56
+    },
+    "phoenix-780m-evidence.tar.gz": {
+      "sha256": "819addcdb7cd0e35762a97725f12c84a94444d419a1f1eea8a7375bc6cb10988",
+      "files": 230
+    },
+    "phoenix-fallback-evidence.tar.gz": {
+      "sha256": "e8e7ece882cb664cdb010daba4d5e554f49ba7a8a86a7f43c80a08ea8c02daee",
+      "files": 44
+    },
+    "desktop-1031-evidence.tar.gz": {
+      "sha256": "29ef15055cf00f23696ce8c27d2a93a51dc16d6e8cd508a4446c068b76c1b5c1",
+      "files": 429,
+      "sanitization": "Home directory prefixes replaced with $HOME; unrelated historical user journals, model/session payloads and private configs excluded."
+    }
+  },
+  "performance_claim": null,
+  "closure": {
+    "active_retired_cli_env_references_in_source_tools_serve_build_setup": 0,
+    "dedicated_sycl_profile": "archived byte-identically outside active data by f7f37e68",
+    "documentation_links": {
+      "base": "10d56855",
+      "changed_markdown_files": 81,
+      "tracked_markdown_scanned": 701,
+      "relative_links_checked": 1124,
+      "changed_file_links": 874,
+      "incoming_from_unchanged_files": 250,
+      "new_link_errors": 0,
+      "pre_existing_link_error_occurrences": 9,
+      "pre_existing_missing_file_occurrences": 7,
+      "pre_existing_missing_file_unique_targets": 6,
+      "pre_existing_missing_anchor_occurrences": 2,
+      "additional_desktop_archive_link_checked": true
+    },
+    "active_document_policy": {
+      "active_entrypoints_reviewed": 141,
+      "explicit_archives_excluded": 9,
+      "remaining_retired_term_occurrences": 35,
+      "remaining_files": 16,
+      "interpretation": "All remaining matches are retirement notices or historical measurement/provenance; no current unsupported install/default claims for retired architectures or BF16_TC/DENSE_F32/XN_F16."
+    }
+  },
+  "runtime_tree_after_supporting_changes_unchanged": true,
+  "model_lifecycle": {
+    "receipt": "phoenix-fallback-qualification.json",
+    "scope": "Matched original-model CPU/VRAM fallback on gfx1103; context4096/prefill128/cache1/mapped1MiB/CPU-prefill-share0",
+    "scenarios": 8,
+    "raw_output_ids_equal": 89,
+    "state_hash_lines_equal": 6,
+    "nextn_hash_lines_equal": 6,
+    "serialized_save_files_byte_identical": 3,
+    "cross_version_restore_reused_tokens": 71,
+    "cross_version_continuation_ids_equal": 6,
+    "near_cap_saved_restored_tokens": 4070,
+    "near_cap_following_request_reused_tokens": 0,
+    "production_mapped_200k_qualified": false,
+    "desktop_350k_qualified": false
+  },
+  "complexity_reduction": {
+    "base": "10d568558489135280f29a2080cc7e0382c5249b",
+    "method": "git diff --find-renames; text counts exclude binary files; docs and fixtures classified separately",
+    "source_build_setup": {
+      "added_lines": 2274,
+      "deleted_lines": 181456,
+      "net_lines": -179182
+    },
+    "tests_and_fixtures": {
+      "added_lines": 2664,
+      "deleted_lines": 10177,
+      "net_lines": -7513
+    },
+    "files": {
+      "base": 4867,
+      "final": 4480,
+      "physically_deleted": 414,
+      "added": 27,
+      "renamed_or_archived": 9,
+      "net": -387
+    },
+    "classification": "docs/ or bench/results/ or *.md => documentation; tests/, test/, tools/fixtures/, /test_, _test., /tests/ => tests/fixtures; remaining paths => source/build/setup"
+  },
+  "archive_integrity": {
+    "manifested_files_verified": 759,
+    "all_sizes_and_sha256_match": true,
+    "unmanifested_payloads": 0,
+    "unsafe_paths_or_links": 0,
+    "model_or_session_payloads": 0,
+    "executable_payloads": 0,
+    "credential_pattern_matches": 0
+  },
+  "retained_source_checks": {
+    "donor_certificates_byte_identical_to_execution_base": [
+      "cmake/phoenix_role_mmq.cmake",
+      "cmake/rdna2_iq3s_perm.cmake",
+      "cmake/prefill_iq1m_mmq.cmake"
+    ],
+    "conversation_file_serialization_unchanged": true,
+    "conversation_state_metal_only_blocks_removed": 3,
+    "note": "AMD state code remains unchanged except the single-window verifier call/layout simplification documented above; source checks do not replace the scoped GPU qualification."
+  }
+}

@@ -161,7 +161,8 @@ folder such as `C:\Temp`.
 Windows gives a GPU about 2 seconds to answer; when a graphics card does not, it resets the driver (a TDR): the screen
 flickers, the engine dies, and the Event Viewer shows `VIDEO_ENGINE_TIMEOUT_DETECTED` (#613, with #579 and #541 on
 Linux). PolyStrata 0.1.39 and newer say "the GPU stopped responding" in the log. It was seen with KV streaming on
-(`--kv-resident 32768`, which setup turns on from 64K context) while reading a long prompt on a gfx1201 card. Try these
+(`--kv-resident 32768`, which setup turns on from 64K context) while reading a long prompt on a gfx1201 card
+(historical report; that architecture is retired from current HIP builds). For the same symptom on a supported card, try these
 in order, one at a time, and tell us what changed:
 1. **Send us the evidence.** The last ~80 lines of `strata-<model>.log` in the PolyStrata folder (the server window shows
    the same lines), your AMD driver version (AMD Software > System), your card and Windows version, the PolyStrata
@@ -187,13 +188,13 @@ in order, one at a time, and tell us what changed:
    test.
 
 **Large pinned host allocations fail on ROCm although RAM is free.**
-See [AMD_HIP.md](AMD_HIP.md#model-and-serving-configuration): the mapped expert mode avoids the full pinned arena.
+See [AMD_HIP.md](AMD_HIP.md#memory-and-serving): the mapped expert mode avoids the full pinned arena.
 
 **"verify: timed out at layer N" or "no progress for 60 s" on AMD (Linux), mostly with `--mmap-experts`.**
 Two reports fixed it with `"GPU_PINNED_MIN_XFER_SIZE": "1048576"` (RX 6800) or `"HSA_USERPTR_FOR_PAGED_MEM": "0"` (two
 R9700) in the `env` block of the server JSON, then a restart. Experimental, one machine each; on a systemd unit use
 `MemoryMax`, not `MemoryHigh`. If the startup log says the expert arena "can be swapped out", keep the engine out of
-swap (`MemorySwapMax=0` on its systemd unit): on an RX 6700 XT that removed the timeouts under memory pressure. Details: [AMD_HIP.md](AMD_HIP.md#linux-verify-timeouts-while-the-kernel-reclaims-host-memory-experimental-workarounds).
+swap (`MemorySwapMax=0` on its systemd unit): on an RX 6700 XT that removed the timeouts under memory pressure. Details: [AMD_HIP.md](AMD_HIP_HISTORY.md#linux-verify-timeouts-while-the-kernel-reclaims-host-memory-experimental-workarounds).
 
 ## Still stuck?
 

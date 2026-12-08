@@ -1,6 +1,6 @@
 # H-qwen4-prefill-strata-native-i8-gfx1031
 
-Status: active. [Operator request](request.md) · [Ledger](../ledger.md#h-qwen4-prefill-strata-native-i8-gfx1031--the-launch-layout-and-the-arithmetic-are-separate)
+Status: exact bundle qualified; earlier rollout records below are historical. [Operator request](request.md) · [Ledger](../ledger.md#h-qwen4-prefill-strata-native-i8-gfx1031--the-launch-layout-and-the-arithmetic-are-separate)
 
 ## Contract
 
@@ -30,7 +30,7 @@ c2560 throughput or TG result. Demand KV has separate hardware receipts for
 failed map/access rollback and post-RESTORE trim; a hard physical capacity
 guarantee and cache ownership handoff are different tests.
 
-The operator directed installing the measured exact bundle without another
+**Historical initial rollout.** The operator directed installing the measured exact bundle without another
 Prefill qualification run. Source `05331a86` and the ROCm 10.2 gfx1031 ELF
 `3334a743…ae21` are selected by `97-rdna2-exact-prefill.conf`. The preserved HC
 profile is the rollback. After the competing worker was removed, the actual
@@ -42,16 +42,19 @@ start. No prompt or throughput was measured. This startup does not qualify
 all-DEVICE PP/TG, nor does it change the benchmark guard. Receipt:
 `phoenix-kfd-backing-01/exact-live-rollout-L7GQ3t/`.
 
-The operator subsequently changed the [live Decode baseline to Q4_0/c3200](../H-qwen4-decode-roofline/README.md#deployed-baseline-200k-q4_0-and-c3200).
-Drop-in 98 selects it with the same ELF; 97 is now the Q8_0 exact-Prefill
-rollback and the HC profile remains below it. The Q8-only attention path
-is not used with Q4_0. No experimental KV backing or graft is enabled.
-To return to HC, remove both 98 and 97, reload the user unit and restart.
-This engine includes the checkpoint identity fix: pre-fix native NextN
-SAVE files are incompatible; they are not deleted or rewritten.
+**Current deployment, observed 2026-12-08.** The [dated profile receipt](../../CURRENT_PROFILES.md)
+records source `2585e5ad`, the distinct ELF hash, native W2 and the retained
+MTP-20261207 graft split. The configured desktop profile is now
+[350K physical Q4_0 with expert-cache c2560](../H-qwen4-decode-roofline/context-350k.md).
+200K/c3200 is the rollback and throughput reference. Neither is the older
+145K DEVICE / 55K HOST prefill measurement above. The desktop service was
+inactive at cleanup intake; that observation is not a new live throughput result.
 
-The refreshed [NextN draft weights and W4](../H-qwen4-decode-roofline/README.md#native-mtp3-and-refreshed-weights-2026-12-07)
-are the active, separate campaign. No new prefill candidate work in this round.
+The [decode scope](../H-qwen4-decode-roofline/README.md#active-scope-native-w2-only-2026-12-08)
+closed W3/W4 optimization and retains native W2. The old statement that no graft
+was installed is superseded by the MTP-20261207 split. Preserve its model/NextN
+identity and use the matching c2560 control when evaluating the capacity change.
+Pre-fix native NextN SAVE files remain incompatible; user files are not rewritten.
 
 ## Starting point and measured limits
 
@@ -1049,7 +1052,10 @@ QSA mask or FP16 input image. [`ik_llama.cpp` PR #2913](https://github.com/ikawr
 and aligns pinned CPU buffers. We use sorted selected IDs instead of those dense
 masks; the measured GDN schedule here is the ordered FP32 quad2c path, not their tile.
 
-## Active route and artifacts
+## Historical route and artifacts before consolidation
+
+These directions record the earlier research state. The current qualification and
+[deployment receipt](../../CURRENT_PROFILES.md) above supersede their rollout assumptions.
 
 1. Keep the qualified exact HC profile and rollback. KFD notifiers can
    quiesce unrelated work in the process, and raw queue markers cover most

@@ -256,12 +256,14 @@ GPU by default (several keep the budget, as above). It does not ask on AMD: its 
 off by default; NVIDIA): the image path has no restriction for this pack, which uses the original model's image
 encoder; not yet run with images.
 
-What is known so far: it packs and runs on a Strix Halo (AMD gfx1151, 128 GB unified memory), where prompts read at
+Historical qualification: it packed and ran on a Strix Halo (AMD gfx1151, 128 GB unified memory), where prompts read at
 ~820 tokens/s at 8K and 64K and the answers passed the retrieval checks at 8K and 64K. It has **not** been measured on
 NVIDIA yet; please report what you see. One fidelity note that applies to every `--compat-bf16` pack (UD-Q4_K_XL too):
 the pack rounds the file's Q8_0 hyper-connection projections to BF16, and on the Strix Halo that rounding put
 perplexity 6-9% above llama.cpp's on the same file (teacher-forced, short context). Reading the Q8_0 values instead
 closes most of that gap; it is measured on AMD only and not in this release.
+The gfx1151 build route was retired on 2026-12-08; these measurements are preserved
+as evidence, not current installation instructions. See [AMD_HIP.md](AMD_HIP.md) for supported HIP targets.
 
 ## Q4_0 files
 

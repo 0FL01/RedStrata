@@ -129,6 +129,9 @@ solo run there too, with and without `--batch-mtp`.
 
 ## Speed (0.1.45)
 
+These are historical 0.1.45 measurements. The R9700/gfx1201 build and its gfx12
+defaults were retired on 2026-12-08; current HIP targets are listed in [AMD_HIP.md](AMD_HIP.md).
+
 Decode and prompt kernels of this engine path were rewritten for speed; **every change on the decode path gives the old kernels' bits**
 (`STRATA_Q36_VERIFY=1 strata ... --no-graph` runs the old kernel beside each new one on the real activations and compares them bit for bit:
 0 mismatches in 18,360 / 8,187 / 6,399 comparisons on the R9700 and the RTX 3060; `STRATA_Q36_OLD_KERNELS=1` switches them all off). The

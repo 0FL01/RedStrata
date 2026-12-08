@@ -40,7 +40,7 @@ NVIDIA：Q2_0 用的是引擎 0.1.36，其他各行用的是 0.1.26（4K 回答�
 
 | | |
 | --- | --- |
-| **显卡** | **NVIDIA** GeForce RTX 20、30、40 或 50 系列，或 **AMD** Radeon RX 7900 XT / XTX、RX 7800 XT / 7700 XT、RX 9060 XT、RX 9070 / 9070 XT、Radeon AI PRO R9700 或 RX 6800 / 6900 系列。需要 **12 GB 或以上显存**。 |
+| **显卡** | **NVIDIA** GeForce RTX 20、30、40 或 50 系列，或 **AMD** Radeon RX 7900 XT / XTX、RX 7800 XT / 7700 XT 或 RX 6800 / 6900 系列。需要 **12 GB 或以上显存**。 |
 | **内存** | 32 GB 或以上。内存大小决定能装下[哪个规格](#该选哪个模型)。64 GB 可以运行所有规格。 |
 | **硬盘** | 约 80 GB 可用空间。尽量用 SSD：第一次启动会快很多。 |
 | **系统** | Windows 10 / 11 或 Linux，以及 NVIDIA 或 AMD 的最新显卡驱动。 |
@@ -49,8 +49,8 @@ NVIDIA：Q2_0 用的是引擎 0.1.36，其他各行用的是 0.1.26（4K 回答�
 
 实验性支持，由社区成员在自己的机器上编写和测试：
 
-- **较老的显卡**（Tesla P40 / V100、GTX 10、Radeon VII / MI50、RX 6700 XT、RX 5500 XT）：[较老的 GPU](../OLDER_GPUS.md)。
-- **AMD Ryzen AI Max（Strix Halo）**，在 Linux 上从源码构建：[Strix Halo](../STRIX_HALO.md)。
+- **较老的显卡**（Tesla P40 / V100、GTX 10、RX 6700 XT）：[较老的 GPU](../OLDER_GPUS.md)。
+- **AMD 历史报告（已停止支持的架构）**：[RDNA1/gfx906/RDNA4](../AMD_HIP_HISTORY.md) 和 [Strix Halo](../STRIX_HALO.md)。这些不是当前的构建说明。
 - **不支持 AVX2 的老处理器**：能用，但很慢。[较老的 CPU](../INSTALL.md#older-cpus-experimental)。
 
 完整列表：[docs/INSTALL.md](../INSTALL.md#what-you-need)。
