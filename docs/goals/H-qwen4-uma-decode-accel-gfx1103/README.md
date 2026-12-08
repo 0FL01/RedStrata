@@ -79,6 +79,12 @@ down 5.24, Q8_0 inject pair 2.90 (179 MB, ~62 GB/s), attention 3.2, BF16 GEMV 1.
 | Q8_0 HC down+inject pair (8192 → 256 + 4, 80 a round) | **Shipped opt-in** (`STRATA_PHOENIX_Q8_PAIR_NB`). ISA: each row's loads sat in its own basic block behind `row0 + i < n_out`, six loads then `s_waitcnt`, twice per iteration. Without the branch: 2.62 → 2.38 ms per sweep (69 → 76 GB/s), 41,600 outputs bit-identical; LDS row staging was slower (3.68 ms), unrolling did not help. In the engine −0.15 ms verify. | `q80/`, `q80-01..03-guard`, `b5-*` |
 | Early PLE prefetch of the next anchor (`STRATA_PLE_EARLY`) | **No gain now.** Host PLE time 0.70 → 0.48 ms per window, verify unchanged (45.83 vs 45.95): the rows arrive before layer 0 finishes at the current speed. Kept out of main; retest when layer 0 gets faster. | `b4-*` |
 
+| HC up + `pre_gated` + Q8_1 of mixed in one launch (`STRATA_PHOENIX_HC_UP_PREGATED`, R&D branch) | **No E2E gain; not promoted.** Bit-exact (mixed, products, Q8_1 bytes) after writing pre_gated's accumulation as compiled: HIP's `__fadd_rn`/`__fmul_rn` are plain ops and the add for streams 1–3 contracts into `v_fmac` (checked in the engine's object too). The trace confirms 80 fused launches and ~120 fewer dispatches, but the fused kernel is ~3 µs slower per call than the two-row kernel (block of 32 positions × 4 streams), so steady verify moved 45.61 → 45.49 ms, within noise. | `hcf/`, `b6-*`, `tr-fuse1` |
+| P0 in the engine: fold the W2 GDN state commit into the next W2 window (`STRATA_GDN_FOLD_COMMIT`) | **Shipped** (`8543e094`). Session SAVE files byte-identical with the fold on/off after 160 decoded IDs, after a prefix-reuse continuation and after STOP + retry (`st1..st6`). Writing the state back in every window (H = 1): commit/emit 2.12 → 0.48 ms but verify +1.30 ms (the 32-block step kernel writes 2 MB a layer at ~48 GB/s), window −0.31 ms. A four-slot ring that writes back once the ring is full: window −0.78 ms (verify +0.85, commit −1.64). Per round the step kernel costs ~43 µs base, 50–54 / 56–60 µs with one / two pending windows and 75–82 µs with three plus the write-back. Staging keys in LDS (+1.01), prefetching all pending operands (+0.96), `__ldg` or scalar key loads (+0.85–1.0) did not lower it. | `b7`–`b12`, `tr-fold` |
+| GDN step over 4 blocks per head (existing `STRATA_GDN_SPLIT`) | **Rejected on gfx1103.** Step 1.24 → 2.12 ms per round plus 30 norm launches. | `tr-split` |
+| Routed gate/up two rows per pass (`STRATA_PHOENIX_GU_RP2`) | **Rejected.** +0.27 ms verify; the IQ gate/up gains from occupancy, not per-wave ILP. | `b11` |
+| Several rows a wave for the routed downs (`STRATA_PHOENIX_DOWN_ROWS`, `STRATA_PHOENIX_DOWN_HALF_ROWS`) | **Shipped** (`64728f15`). The downs ran at 48–62 GB/s with one K = 512 row a wave / half-warp. Four Q4_K rows a wave: verify 46.34 → 45.80 ms (2 rows 46.00, 8 no better); plus two IQ rows a half-warp: 45.38 (4 rows 45.52). IDs and state equal. | `b13`, `b14`, `st6` |
+
 ### Qualified package 1 (`q1`)
 
 ELF `strata-cand1` = origin/main `1e7e9f53` + the two opt-in kernels, SHA-256 `08351672…e775`. Production env vs
@@ -120,6 +126,25 @@ outputs, 255/255 drafts), a restart before each pair, `livepair1` = old then new
 The steady request is 2.5–2.7% faster; the first request after a restart is 0.3–1.4 TG slower in this sample (one-time
 start costs; not investigated yet). `smoke.py` after the cutover: text 323, vision "green", text after vision 323, a
 forced tool call and its follow-up `FERN-29`; no guard stop.
+
+### Qualified package 2 (`q2`) and production cutover 2
+
+ELF `strata-cand2` = main `8543e094`, SHA-256 `a943770da193e5c66fe86b9d3f6280d6564926575844d64ac8f06036201626db`.
+Deployed package env vs + `STRATA_GDN_FOLD_COMMIT=1 STRATA_PHOENIX_DOWN_ROWS=1 STRATA_PHOENIX_DOWN_HALF_ROWS=1`, ABBA.
+
+| arm | 32,680 fresh PP | 32,680 fresh TG | window ms | restored holdouts, pooled TG |
+|---|---:|---:|---:|---:|
+| package 1 | 379.66 / 376.93 | 34.32 / 34.24 | 51.09 / 51.21 | 34.96 / 35.23 |
+| package 2 | 377.49 / 376.54 | **35.45 / 35.55** | **49.46 / 49.32** | **36.65 / 36.63** |
+
+All cold and restored IDs and draft counts equal (and equal to the main baseline's holdouts); STOP/retry and SAVE/RESTORE
+replays equal across arms; RSS and VRAM unchanged, GTT +6 MiB. No guard stop.
+
+`strata.service` now loads `~/.local/share/strata-deployments/qwen4-780m-decode-accel-8543e094/` through drop-in 95
+(package 1 deployment kept; rollback = point 95 back at `qwen4-780m-decode-accel-a986482c` or delete it for
+`ced92be7`). Live HTTP, same 32K counting request, `livepair2` (restart before each pair): package 1 **37.8 / 38.6**,
+package 2 **39.7 / 40.0 TG** (first / second request), PP 376–383; smoke (text, vision, text after vision, tool call
+and result) passed.
 
 ## Live plan
 

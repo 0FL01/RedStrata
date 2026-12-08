@@ -461,6 +461,12 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, direc
 - **Package 1 (accepted, E2E, opt-in flags):** two-row Q6_K HC up, branch-free Q8_0 pair, and the existing exact
   switches LFUSE (+MMVF_ROWS), TSUM, QDEDUP: 32,680 fresh **33.5 → 34.3 TG**, verify −1.1 ms/window, all IDs, drafts,
   STOP/retry and SAVE/RESTORE equal. QDEDUP is silently off when `STRATA_SH_STREAM` forks the shared expert.
+- **Folded GDN commit (accepted, E2E):** the next W2 window applies committed rows in registers; a four-window ring
+  writes the 63 MB state back once per three windows. commit/emit −1.64 ms, verify +0.85 ms; state byte-identical.
+  The 32-block GDN step kernel is the limit for further gains (4-block split is slower on gfx1103).
+- **Short-row routed downs (accepted, E2E):** K = 512 downs with one row per wave/half-warp ran at 48–62 GB/s; four
+  Q4_K rows a wave and two IQ rows a half-warp: verify −0.96 ms, exact. Package 2 (fold + downs): 32K 34.3 → 35.5 TG,
+  holdouts 35.1 → 36.6; live counting request 38.6 → 40.0 TG.
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
