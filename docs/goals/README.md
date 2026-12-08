@@ -51,6 +51,7 @@ Unless a row says otherwise, it concerns Inkling on RDNA2.
 
 | Goal / primary record | Outcome and useful handoff |
 |---|---|
+| [Qwen4 GSQ-RCO on Radeon 780M](2026-12-08-qwen4-gsq-rco-780m.md) | Native IQ1_M and about 14% faster GSQ decode on 780M. Compared both tables; original model retained after the strict task gates. |
 | [Qwen4 Long Horizon prefix reuse](2026-12-06-qwen4-long-horizon.md) | Active: exact native MTP turn rewind and STOP/retry on RX 6700 XT and Radeon 780M. |
 | [Qwen4-35B-A3B with native MTP and vision on RX 6700 XT](2026-12-04-qwen4-gfx1031.md) | Production bring-up complete, gfx1031. Original split UD-IQ3_S and F16 projector; native W2 and direct SSD PLE, 200,000 cells, `high`. See the [current Q4_0/c3200 deployment](H-qwen4-decode-roofline/README.md#deployed-baseline-200k-q4_0-and-c3200). |
 | [Qwen4 UD-IQ3_S prefill on Phoenix RX 6700 XT](2026-12-04-qwen4-prefill-gfx1031.md) | Complete for this round. Exact NextN/QSA deployed; 198K cold PP 255.42→269.11 with identical IDs. 64K expert pair is an unshipped trial. |

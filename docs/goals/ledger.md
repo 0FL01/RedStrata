@@ -328,6 +328,107 @@ update an entry when comparable evidence changes it, retaining the old condition
 
 
 
+### H-qwen4-gsq-bf16-kv — a native dense projection is not always GGUF quantized
+
+- Verdict: rejected for the quant-only QSA admission rule on GSQ-RCO.
+- Conditions: actual Qwen4-35B-A3B-GSQ-RCO-IQ3_S trunk, Phoenix gfx1103, physical 200K, Q4_0 KV.
+- Result: the first real B prefill stopped at `blk.3.attn_k.weight`: all ten trunk QSA layers store `[2048,512]`
+  BF16 K/V matrices, so the load correctly put them in the pack's BF16 arena, not the native quant table. The
+  same quant-only assumption existed in W1/W2 verify. NextN is Q4_K and does not have this mismatch.
+- Revisit: dispatch resident BF16 K/V to native BF16 products, preserving quantized Q/O and the cache write path;
+  verify actual target prefill, decode and continuation. Do not requantize the source K/V to get past admission.
+- Evidence: [GSQ 780M qualification](2026-12-08-qwen4-gsq-rco-780m.md), `screen-B-before-bf16-guard`.
+
+### H-qwen4-gsq-iq1m-native-prefill — keep IQ1_M in the original GGUF
+
+- Verdict: accepted for native prefill on the audited Linux gfx1103 built-in `q4_lite` build.
+- Conditions: actual GSQ layer 1 (IQ1_M gate/up and IQ3_S down); pinned GGML `3cf03257`, Q8_1 D4 inputs.
+- Result: the integer WMMA loader expands the signed grid inside the tile without requantizing expert weights.
+  Joined and split projections match bit for bit; relative L2 is `2.06e-7` vs the independent GGML/D4 FP64 oracle.
+  The staged FP16 fallback changes the first greedy ID at position 26 on 4,352 fresh IDs. This is a different
+  arithmetic policy, so keep its state identity separate. Direct and staged W2 placements are also distinct.
+- Speed: the first FP16/native staged pilot had unequal disk reads. Controlled staged ABBA on 4,352
+  prompt IDs, with equal disk reads to within 1.21 MiB, gave 329.49/329.67 → 336.89/336.11 PP tok/s.
+  Direct-role enablement is measured separately. Do not select a PLE table by the kernel oracle.
+- Evidence: [GSQ 780M qualification](2026-12-08-qwen4-gsq-rco-780m.md), commit `f8fc3cfa`.
+
+### H-qwen4-gsq-iq2s-mapped-prefill — output row tiling can block all-layer admission
+
+- Verdict: accepted (micro and real-weight pilot) for the mapped scheduler only.
+- Conditions: GGML `3cf03257`, 780M, GSQ's IQ2_S down at layer 2 and gate/up at layers 4 and 22.
+- Result: `B-admission-04-guard` registered all 40 decoder layers, then the prompt role check declined
+  layer 2 on tile scheduling. J=64 uses I=128; other viable widths use I=64. The mapped and staged groups
+  keep `max_rows` and select the same J, and the I variants have the same K/load layout with no stream-K.
+- Result with the fix: IQ2_S GU/down joined/split products were bitwise exact; real GSQ used direct roles
+  for all 40 prefill and W2 layers, 128/128 IDs vs the same mapped decoder, and zero expert staging.
+  4,352-ID B with Q8_0: 342.52 → 394.30 prefill tok/s; this pilot still paid the W2 validation oracle.
+- Revisit for a changed donor, row shape, grouping or stream-K policy; do not extend to generic group sort.
+- Evidence: [GSQ 780M qualification](2026-12-08-qwen4-gsq-rco-780m.md).
+
+### H-qwen4-gsq-decode-780m — profile the dense-format change before chasing attention
+
+- Verdict: accepted for the three exact decode opt-ins on the qualified GSQ gfx1103 profile; trace
+  attribution by itself does not establish a speedup.
+- Conditions: original A and GSQ C with the same original IQ4_NL Engram, mapped roles, Q4_0, physical 200K,
+  4,352 fresh input IDs, 128 greedy outputs, ten late W2 rounds. Each traced arm matches its own untraced IDs.
+- Result: steady wall **55.338 → 64.560 ms**, kernel interval union **48.924 → 58.421 ms**, yield **1.73 → 1.78 IDs/round**.
+  Dense projection totals outside the head/BF16 add **6.77 ms**; routed GU adds **2.58 ms** despite cheaper down.
+  GSQ's 80 Q8_0 HC-ups [256,8192] alone cost **7.261 ms**, with one calculating wave out of four on stock MMVQ.
+- Combined, untraced: on the same GSQ tapes, B goes 26.66 → 30.43 and 28.12 → 31.96 TG tok/s (4K / 32K);
+  C goes 28.73 → 32.67 and 27.98 → 31.92. All 512 greedy IDs and draft counts match their own control. The
+  original A still reaches 33.13 TG at 32K. Do not infer a better model from this kernel result or reprioritize
+  routed down or the Q6 head without new attribution.
+- Evidence: [GSQ 780M qualification](2026-12-08-qwen4-gsq-rco-780m.md#decode-optimization-route-operator-follow-up).
+
+### H-qwen4-gsq-iq3s-owner8 — 25 mapped W2 layers can reuse the LDS gate/up
+
+- Verdict: accepted for GSQ on Phoenix 780M (`gfx1103`, built-in `q4_lite`, direct GGUF W2).
+- Conditions: C with original IQ4_NL, `STRATA_RDNA3_IQ_W2_OWNER8=1` and `STRATA_PHOENIX_ROLE_LDS_Q8=1`.
+  Scope the extra admission to `(IQ3_S,IQ3_S)` and `(IQ3_S,IQ3_XXS)` with `STRATA_PHOENIX_GSQ_W2=1`.
+- Result: exact leaf parity, exact 768 greedy IDs and draft counts at 4K fresh / 32K restored. Same-ELF ABBA
+  gives +3.25/+3.65% fresh TG and +3.80/+3.66% restored TG, with a ~2 ms W2 round reduction. No arithmetic
+  or admission change to the original UD-IQ3_S. The unfused owner8 variant was checked for parity only.
+- Evidence: [GSQ 780M qualification](2026-12-08-qwen4-gsq-rco-780m.md#exact-gsq-routed-iq3_s-gateup).
+
+### H-qwen4-gsq-low-bit-gdn-pair — share activation work over adjacent output rows
+
+- Verdict: accepted for aligned gfx1103 Q4_K and IQ4_XS GDN at W2, opt-in `STRATA_PHOENIX_GSQ_GDN_PAIR=1`.
+- Conditions: real GSQ-RCO weights, 780M/ROCm 10.2, GSQ C with IQ4_NL and no routed trial.
+- Result: resident leaf, 532,480 exact FP32 words, Q4_K 1.235 → 0.981 ms and IQ4_XS 2.142 → 1.076 ms.
+  Untraced same-ELF ABBA won at 4K (+2.23/+2.51%) and restored 32K (+2.25/+2.51%), all 768 IDs,
+  native W2 counts and reuse matched. Separate QKV/gate launches, preserved lane summation; no evidence
+  for the old rejected joined launch or for other geometries/backends.
+- Evidence: [leaf and engine receipts](2026-12-08-qwen4-gsq-rco-780m.md#paired-q4_k--iq4_xs-gdn-w2-projections), `e17e58fc`.
+
+### H-qwen4-gsq-q8-hc-w2 — fill the unused waves on short HC reads
+
+- Verdict: accepted for opt-in exact W2 on gfx1103; not an Engram quantization change.
+- Conditions: GSQ C [256,8192] Q8_0 HC-up, exact MMVQ, Radeon 780M/ROCm 10.2. The stock path has
+  one active weight wave, with three more adding zero via LDS.
+- Result: four waves each own two output rows. 80 real weights gave 1,310,720 exact FP32 words and
+  ~6.70 → 2.73–2.77 ms/sweep. Engine ABBA gave +7.14/+7.25% TG fresh 4K and +7.16/+5.42% TG on
+  32K restored continuations, with all 768 IDs and MTP unchanged. Do not select by the leaf alone.
+- Evidence: [Q8 HC receipts](2026-12-08-qwen4-gsq-rco-780m.md#compact-q8_0-hc-up-at-w2).
+
+### H-qwen4-gsq-engram-780m — do not infer rollout quality from the aggregate alone
+
+- Verdict: neither table qualified for this GSQ rollout. Q8_0 did not improve overall pass count or
+  paired paid time over IQ4_NL; each candidate missed a different holdout gate.
+- Conditions: same GSQ-RCO/NextN, native mapped IQ1_M prefill and W2 on Radeon 780M, direct SSD lookup.
+  B/Q8_0 versus C/original IQ4_NL; order reversed on the second seed in a six-block A/B/C study.
+- Result: B 6/14, C 7/14, A/original 7/14 strict passes. On five B/C joint passes paid wall was
+  19.36 vs 19.10 s (median paired `C-B` +0.014 s). B has two invalid tool completions and C none in
+  this study. C uses 10.73 GiB vs B 20.27 GiB on disk.
+- Holdout: task asks for a bare integer, A 9/10, B 8/10, C 6/10; all give the correct numerical
+  value 10/10. C misses the predeclared strict gate due to Markdown wrappers; B passes. This is
+  evidence about response format on these prompts, not a general quantization-quality claim.
+- The independent Python holdout was A 5/8, B 5/8 against the predeclared B ≥7/8 floor. B's two extra
+  AST-valid inline expressions are a format diagnostic (7/8 with equivalent Markdown wrappers), not
+  qualifying passes. The exact final B build reproduced all eight visible contents and the same 5/8;
+  at 1,024 output tokens the diagnostic was A 6/8 and B 5/8. Do not equate wins on shared tasks or a
+  passing 198K runtime check with a passing quality gate.
+- Evidence: [paired task receipts and times](2026-12-08-qwen4-gsq-rco-780m.md#paired-task-outcomes-on-the-native-prefill-profile).
+
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
 ### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8

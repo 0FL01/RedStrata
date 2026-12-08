@@ -235,6 +235,26 @@ expert placement. The RDNA2 [mixed-W1 results](goals/2026-11-28-native-mixed-w1.
 not an RDNA3 speed estimate. Before retrying speculation, isolate the W2 versus loaded-W1 divergence;
 check Q5_K head/verify cost, decode throughput and token gaps separately on held-out coding/tool and chat inputs.
 
+## Qwen4-35B-A3B GSQ-RCO on Radeon 780M
+
+Build Linux HIP `gfx1103` with `-DSTRATA_GEOMETRY=q4_lite -DSTRATA_PREFILL_MMQ=ON` and the audited ggml
+MMQ sources at `3cf03257`.
+Use a complete native split and a new `tools/iq_pack.py --compat-bf16` pack: GSQ's BF16 PLE convolution
+needs F16 in the pack, but the expert weights and Engram table are not requantized. `--ple-gguf` selects the
+SSD Engram table independently of the embedded NextN drafter. Keep `--ple-io direct` and the paired native
+W2 settings. The tested split uses the GSQ trunk and the original UD-IQ3_S IQ4_NL shard as its companion.
+
+| Opt-in | Path on the tested build |
+|---|---|
+| `STRATA_MMQ_IQ1_M=1` | Native Q8_1/INT8 WMMA for the routed IQ1_M gate/up product. With admitted direct GGUF roles this also enables their batched prompt path. FP16 fallback arithmetic is different. |
+| `STRATA_PHOENIX_GSQ_W2=1` | Reuse owner8/LDS gate/up for GSQ's two additional IQ3_S role pairs in direct W2; the measured profile already enables `STRATA_RDNA3_IQ_W2_OWNER8=1` and `STRATA_PHOENIX_ROLE_LDS_Q8=1`. |
+| `STRATA_PHOENIX_GSQ_GDN_PAIR=1` | Two outputs per wave for qualifying Q4_K/IQ4_XS GDN W2 projections, preserving the original per-output reduction. |
+| `STRATA_PHOENIX_GSQ_Q8_HC=1` | A four-wave exact W2 layout for Q8_0 HC-up at `256 × 8192`; this is unrelated to the Engram quantization. It is not selected with B6 or TSUM. |
+
+The decode flags leave the tested greedy IDs and MTP counts unchanged. Native IQ1_M can change later IDs
+versus the FP16 fallback; don't reuse saved state across those arithmetic modes. The installer does not set
+these GSQ flags. See the [780M qualification](goals/2026-12-08-qwen4-gsq-rco-780m.md) for rate and task results.
+
 ---
 
 The Radeon 780M (Phoenix / Hawk Point, RDNA3, `gfx1103`) runs PolyStrata through the same HIP backend as the Radeon
