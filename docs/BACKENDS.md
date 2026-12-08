@@ -30,8 +30,8 @@ a second machine, a Windows laptop whose card has 8 GB.
 GGUF in place, and it now has eight architectures. It was called `strata-glm`, after its first model; an install
 from then keeps its engine and moves to the new name the next time setup updates it.
 
-The optional CUDA [GDN prefill adapter](DETAILS.md#strata-poly-chunked-gdn-prefill) uses
-`STRATA_GDN_MMA=1` for eligible Qwen35 reads. It is off by default; that section lists its shape and device limits.
+Qwen35 uses its ordinary GDN recurrence. The CUDA-only MMA adapter has been retired;
+[its historical scope](goals/2026-12-08-retired-cuda-noops.md#gdn_mma-retirement) remains documented.
 
 ## Install
 

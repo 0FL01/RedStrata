@@ -75,3 +75,46 @@ Every run at 32K and 100K answered the hidden code. With the fixed flags of a re
 both and of neither were the same 128 tokens at 32K and parted at token 85 at 100K. The RTX 4060 Laptop of
 [issue 107](https://github.com/VecSzn/PolyStrata/issues/107) at 118K: 1.62x reading, 1.60x writing.
 
+
+## GDN_MMA retirement
+
+The shared CUDA library, preparation adapters and controls were excluded from HIP builds. Ordinary FP32 GDN,
+snapshot handling and the main engine's qualified Phoenix recurrence are retained. The generic server env
+precedence test now uses a live HIP control. The original source provenance is retained here:
+
+```json
+{
+  "upstream_revision": "7182ef71e6d5dd0c8ea76486fac134fcd25025d4",
+  "upstream_path": "ggml/src/ggml-cuda/gated-delta-net-mma.cu",
+  "upstream_file_sha256": "b9a54b0f8a60944f948df4da0c94a3ff16eab83d50f8a65f7f409c495e19d9d2",
+  "kernel_body_sha256": "ea7103b9dba784fb55c122f3dd88e906a7c253e1011a979a68d99d3b175dd84e",
+  "helpers_sha256": "868710b3d9f220c5eaf61ffcd6d0a9a691cf39070bf85d688e267a94a6a3c5d8",
+  "pinned_ggml_revision": "3cf03257f219afbe7334045ff7c6a06ac68c627d",
+  "pinned_mma_sha256": "c7e0f3332da182e203b4b953f9fa8535ffca3767d2b7d4d7dbf7ce486262d1af"
+}
+```
+
+### Preserved CUDA implementation notes
+
+#### strata-poly: chunked GDN prefill
+
+`STRATA_GDN_MMA=1` requests the shared CUDA tensor-core GDN kernel for eligible reads in the Qwen35 backend.
+Unset or `0` keeps the stock recurrence. The request is captured at engine initialization; restart to change
+it. The server's existing model `env` map accepts the same setting, and an explicit `"0"` overrides an
+inherited `1`. There is no new API parameter or installer default.
+
+The capability decision is logged once per engine, including fallback on unsupported shapes, devices or
+backends. Eligible calls have 128 values per head, 16 key heads, 16/32/48/64 value heads and at least 64
+contiguous rows from one sequence. Decode, short reads, separate sequence rows, recorded launches and MTP
+intermediate snapshots keep the stock path. No extra persistent GPU buffer is added.
+
+The shared `strata_gdn_mma` library exposes prepared inputs through `include/strata/kernels/gdn_mma.hpp`
+in `strata::kernels`. Qwen35 (`qwen35moe`) is currently the only integrated caller; other compatible models
+can add thin adapters using the same kernel and capability checks. The original `strata` engine is unchanged.
+
+Supported CUDA targets are SM 86/89/120/121, subject to sufficient shared memory; SM100 is not enabled.
+Runtime measurements used SM89. CUDA 13.3 compilation was checked for the SM120/121 kernel and SM120
+adapter, but Blackwell runtime testing is still needed. HIP and SYCL were not built here; the CUDA library
+is excluded on those backends. This experimental opt-in changes floating-point accumulation and can change
+outputs. Prefill gains do not guarantee faster generation; some measured long-response TG runs regressed.
+
