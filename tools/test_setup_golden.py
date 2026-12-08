@@ -94,6 +94,14 @@ def install(ram, found, argv, answers=None, extra=(), avx512=False, configs=()):
             dst.write_bytes(b"")
             setup.mark(dst)
 
+        # A previous config and the new one can have identical filesystem mtimes.
+        # Observe the real writer instead of guessing which config was written last.
+        written = []
+        write_config = setup.write_config
+        def record_config(path, cfg):
+            write_config(path, cfg)
+            written.append(path)
+
         patches = [
             # These fixtures describe PCs, even when the test runner is a Mac.
             mock.patch.object(setup.sys, "platform", "win32" if setup.WIN else "linux"),
@@ -123,6 +131,7 @@ def install(ram, found, argv, answers=None, extra=(), avx512=False, configs=()):
             mock.patch.object(setup, "mtp_corrupt", lambda *a, **k: False),
             mock.patch.object(setup, "refresh_draft_vocab", lambda *a, **k: None),
             mock.patch.object(setup, "write_run_script", lambda tag, cfg, port, *_: t / f"run-{tag}.bat"),
+            mock.patch.object(setup, "write_config", record_config),
             mock.patch.object(setup, "saved_calibration", lambda cfg: None),
             mock.patch.object(setup, "calibrate_config", mock.Mock(side_effect=AssertionError("calibrated"))),
             mock.patch.dict(sys.modules, {"gguf_reader": types.SimpleNamespace(GGUFFile=FakeGGUF)}),
@@ -141,7 +150,6 @@ def install(ram, found, argv, answers=None, extra=(), avx512=False, configs=()):
                     code = setup.main()
                 except SystemExit as e:
                     code = e.code
-        written = sorted(t.glob("strata-*.json"), key=lambda p: p.stat().st_mtime)
         cfg = None
         if written and code == 0:
             cfg = normalize(json.loads(written[-1].read_text(encoding="utf-8")), t)
