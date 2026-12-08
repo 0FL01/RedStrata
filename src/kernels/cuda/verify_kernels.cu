@@ -873,9 +873,7 @@ void row_top_prob(const float* logits, int n_rows, int n_vocab, const int32_t* i
     check("row_top_prob");
 }
 
-// warp-32 kernels: a wave64 card (gfx906) keeps the one-block row_top_prob and sampler_greedy_kernel; RDNA (wave32)
-// builds them too
-#if !defined(__HIPCC__) || !defined(STRATA_HIP_GFX906)
+// Warp-32 kernels, also used by the wave32 RDNA backend.
 namespace {
 
 constexpr int kArgMaxBlocks = 128, kArgThreads = 256, kTopBlocks = 8;
@@ -1011,18 +1009,6 @@ void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int3
         logits, n_vocab, ids, probs, (TopRow*) scratch);
     check("row_top_prob_split");
 }
-#else
-uint64_t argmax_rows_scratch_bytes(int) { return 0; }
-void argmax_rows(const float*, int, int, void*, int32_t*, void*) {
-    std::fprintf(stderr, "argmax_rows: not built for this backend\n");
-    std::exit(1);
-}
-uint64_t row_top_prob_scratch_bytes(int) { return 0; }
-void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int32_t* ids, float* probs, void*,
-                        void* stream) {
-    row_top_prob(logits, n_rows, n_vocab, ids, probs, stream);
-}
-#endif
 
 namespace {
 // grid (kNonfiniteBlocks, rows): block b of row t scans [b * per_block, +per_block) and writes its own word.  The
@@ -1060,9 +1046,7 @@ bool multi_block_head_ops() {
 }
 
 bool argmax_rows_wanted() {
-#if defined(__HIPCC__) && defined(STRATA_HIP_GFX906)
-    return false;
-#elif defined(__HIPCC__)
+#if defined(__HIPCC__)
     // RDNA2: the greedy pick of the verify window and the native NextN draft over many blocks a row instead of one
     // block (sampler_greedy_kernel scans a 248,320-logit row on one CU: ~70 us on an RX 6700 XT); the same token
     // (the larger value, on equality the lower index; 0 when nothing is above -inf).  STRATA_MULTI_BLOCK_ARGMAX=0: off.
@@ -1326,9 +1310,7 @@ __global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t valu
 // the GPU's clock in ns (the same sources as gpu_stamp_kernel)
 __device__ __forceinline__ unsigned long long strata_now_ns() {
     unsigned long long t;
-#if defined(STRATA_HIP_GFX906)
-    t = wall_clock64() * 40ull;
-#elif defined(__HIPCC__)
+#if defined(__HIPCC__)
     t = wall_clock64() * 10ull;
 #else
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
@@ -1760,9 +1742,7 @@ __global__ void gpu_stamp_kernel(unsigned long long* buf, int i) {
         pdl_wait();
     }
     unsigned long long t;
-#if defined(STRATA_HIP_GFX906)
-    t = wall_clock64() * 40ull;   // gfx906: the wall clock runs at 25 MHz (hipDeviceAttributeWallClockRate) -> ns
-#elif defined(__HIPCC__)
+#if defined(__HIPCC__)
     t = wall_clock64() * 10ull;   // gfx10.3 / gfx11 / gfx12: a constant 100 MHz counter, in ns
 #else
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));

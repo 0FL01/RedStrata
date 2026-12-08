@@ -77,7 +77,7 @@ __device__ __forceinline__ uint32_t unpack_ksigns_for(const uint8_t v) {
     return unpack_ksigns(v);
 }
 __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_t* table) {
-#if defined(STRATA_HIP_GFX906) || (defined(STRATA_IQ_RDNA2_DEVICE) && !defined(STRATA_IQ_TABLE16_BYTEPERM))
+#if (defined(STRATA_IQ_RDNA2_DEVICE) && !defined(STRATA_IQ_TABLE16_BYTEPERM))
     // AMD: llama.cpp's HIP lookup (vecdotq.cuh) - v_perm_b32 takes 3-bit byte indices, so the low and high halves
     // of the table are looked up and the index MSB picks between them: 4 perms per 8 values.  RDNA2 too: HIP's
     // __byte_perm with a variable selector is a byte-by-byte emulation (the same bytes either way).
@@ -1691,7 +1691,7 @@ __global__ void __launch_bounds__(256) native_gu_multi_kernel(const WeightPtr* _
     }
 }
 
-#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+#if defined(STRATA_USE_HIP) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
 // W2 gfx1103 GGUF replay: one full wave per output row, eight waves per block. The plan is
 // populated on every replay. Leave unused blocks idle and branch on the actual owner count.
 constexpr int kOwner8Threads = GU_ROWS * 32;
@@ -2432,7 +2432,7 @@ __global__ void __launch_bounds__(256) swiglu_q8_1_entries_kernel(const float* _
     }
 }
 
-#if defined(STRATA_USE_HIP) && defined(__linux__) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
 // Direct GGUF owner8 admission guarantees gfx1103 Wave32. One CTA owns one Q8_1 block per group entry.
 constexpr int kRoleLdsRows = 32;
 static_assert(kOwner8Threads == GU_ROWS * kRoleLdsRows && kRoleLdsRows % GU_ROWS == 0 &&
@@ -4180,41 +4180,17 @@ size_t native_expert_scratch_bytes(int64_t cap, int64_t n_ff) {
 
 // The AMD layouts below (STRATA_EXP_MODE) also build for CUDA: Volta takes mode 8 by default (exp_mode), every
 // other CUDA card keeps mode 0, the CUDA layout above.
-#if defined(STRATA_HIP_GFX906) || !defined(__HIPCC__)
+#if !defined(__HIPCC__)
 #define STRATA_EXP_LAYOUTS 1
 #else
 #define STRATA_EXP_LAYOUTS 0
 #endif
-#if defined(STRATA_HIP_GFX906)
-constexpr int kExpModeDefault = 7;
-constexpr int kExpFallback = 2;   // modes 5-8 on a format without an LDS kernel: R2
-constexpr bool kExpLds16 = false; // IQ2_XXS gate/up: R2 as measured on gfx906
-#else
 constexpr int kExpModeDefault = 0;
 constexpr int kExpFallback = 0;   // ... the CUDA layout (V100, IQ2_XXS gate/up: R2 183 us vs 113)
 constexpr bool kExpLds16 = true;  // IQ2_XXS gate/up in LDS too
-#endif
 #if STRATA_EXP_LAYOUTS
 // ---- AMD layouts for the grouped native experts (STRATA_EXP_MODE; 0 = the CUDA one above).
-// 1 (W64): a row per 64-lane wavefront - 4x the wavefronts, ~1-2 calls per lane, a 64-lane butterfly.
-// 2 (R2):  a 32-lane logical warp computes TWO rows in one loop - two independent load chains in flight.
-// Either way a (row, entry) sum does not depend on the window size.
-template<int TY>
-__device__ __forceinline__ float row_dot64(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
-    using F = Fmt<TY>;
-    float s = 0.0f;
-    for (int k = lane; k < nb * F::ipb; k += 64) {
-        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
-        s += F::dot(row, x + kbx * (F::qk / 32), kbx, iqs);
-    }
-#pragma unroll
-#if defined(__HIPCC__)
-    for (int o = 32; o > 0; o >>= 1) s += __shfl_xor(s, o, 64);
-#else
-    __trap();   // a 64-lane wavefront: mode 1 is gfx906's only
-#endif
-    return s;
-}
+// 2 (R2): a 32-lane logical warp computes two rows with independent load chains.
 template<int TY>
 __device__ __forceinline__ void row_dot2(const uint8_t* r0, const uint8_t* r1, const block_q8_1* x, int nb, int lane,
                                          float& o0, float& o1) {
@@ -4270,15 +4246,7 @@ __global__ void __launch_bounds__(256) native_gu_amd_kernel(const unsigned long 
         const bool is_up = row >= L.n_ff;
         (is_up ? up : gate)[(size_t) e * L.n_ff + (is_up ? row - (int) L.n_ff : row)] = v;
     };
-    if constexpr (MODE == 1) {
-        const int lane = threadIdx.x & 63, row = blockIdx.x * 4 + (threadIdx.x >> 6);
-        if (row >= nrow) return;
-        const uint8_t* wr = wrow(row);
-        for (int e = e0; e < e1; ++e) {
-            const float v = row_dot64<TG>(wr, xq + (size_t) ent_tok[e] * xb, nb, lane);
-            if (lane == 0) put(row, e, v);
-        }
-    } else if constexpr (MODE == 4) {
+    if constexpr (MODE == 4) {
         const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
         const int row0 = blockIdx.x * 32 + warp;
         if (row0 >= nrow) return;
@@ -4319,15 +4287,7 @@ __global__ void __launch_bounds__(256) native_down_amd_kernel(const unsigned lon
     const int nb = (int) (L.n_ff / Fmt<TD>::qk), hb = (int) (L.n_ff / 32);
     const int e0 = grp_start[g], e1 = grp_start[g + 1];
     const int nrow = (int) L.n_embd;
-    if constexpr (MODE == 1) {
-        const int lane = threadIdx.x & 63, r = blockIdx.x * 4 + (threadIdx.x >> 6);
-        if (r >= nrow) return;
-        const uint8_t* wr = blob + L.down_off + (size_t) r * L.d_row;
-        for (int e = e0; e < e1; ++e) {
-            const float v = row_dot64<TD>(wr, hq + (size_t) e * hb, nb, lane);
-            if (lane == 0) out[(size_t) ent_dst[e] * L.n_embd + r] = v;
-        }
-    } else if constexpr (MODE == 4) {
+    if constexpr (MODE == 4) {
         const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
         const int r0 = blockIdx.x * 32 + warp;
         if (r0 >= nrow) return;
@@ -4370,7 +4330,7 @@ template<> struct GridOf<18> { using T = uint32_t; static constexpr int N = 256;
 template<> struct GridOf<21> { using T = uint32_t; static constexpr int N = 512; __device__ static const T* src() { return iq3s_grid; } };
 template<> struct GridOf<23> { using T = uint32_t; static constexpr int N = 1; __device__ static const T* src() { return iq3s_grid; } };   // IQ4_XS: no grid
 
-// SG = 1 (mode 6): the signs without byte-SIMD ops, which gfx906 lacks (strata_vcmpne4 / strata_vsub4 unpack to
+// SG = 1 (mode 6): the signs without byte-SIMD ops (strata_vcmpne4 / strata_vsub4 unpack to
 // ~12 word ops each).  m = the sign nibble as 0x00/0xff bytes; (g ^ m) is g or -g-1 per byte, so
 // dp4a(g ^ m, u) - dp4a(m, u) = sum(s g u) exactly - the same integers, the same floats.
 __device__ __forceinline__ int nib_mask(uint32_t n) {
@@ -4773,9 +4733,6 @@ int exp_mode() {
     static const int m = [] { const char* v = std::getenv("STRATA_EXP_MODE"); return v ? std::atoi(v) : -1; }();
     if (g_exp_mode >= 0) return g_exp_mode;
     if (m >= 0) return m;
-#if defined(STRATA_HIP_GFX906)
-    return kExpModeDefault;
-#else
     // Volta (sm_70): mode 8, the grid and the group's activations in shared memory with SwiGLU + q8_1 fused
     // (V100-SXM2, a verify window's VRAM call: 227 -> 159 us); every other CUDA card keeps the CUDA layout
     static int per_dev[64];   // 0 unknown, else mode + 1
@@ -4803,7 +4760,6 @@ int exp_mode() {
         per_dev[dev] = 1 + ((major == 7 && minor == 0 && sm70 != nullptr && std::atoi(sm70) != 0) || p100 || p40 ? 8 : turing ? 4 : kExpModeDefault);
     }
     return per_dev[dev] - 1;
-#endif
 }
 #endif
 int g_exp_phase = 0;   // the bench: 0 all, 1 gate/up + swiglu + quantize only, 2 down only
@@ -4869,7 +4825,7 @@ bool native_expert_expdec_takes(const NativeExpertLayout& L, bool& gu, bool& dow
 
 #if defined(STRATA_USE_HIP)
 bool native_expert_w2_owner8_enabled([[maybe_unused]] bool direct_roles) {
-#if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+#if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     const char* flag = std::getenv("STRATA_RDNA3_IQ_W2_OWNER8");
     if (!flag || flag[0] != '1' || flag[1] != '\0') return false;
     int device = 0;
@@ -4929,7 +4885,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
     static const bool v2k = [] {
         const char* v = std::getenv("STRATA_EXPERT_V2K");
         if (v != nullptr && v[0] != '\0') return v[0] == '1';
-#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+#if defined(__HIPCC__)
         int dev = 0;
         cudaDeviceProp p;
         const bool g12 = cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
@@ -4970,13 +4926,9 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
     const int gu_rows = (!g_no_sub16_gu && L.n_embd == 2560 && gu_split(L.gu_type)) ? 16 : GU_ROWS;
     const dim3 ggu((unsigned) ((2 * L.n_ff + gu_rows - 1) / gu_rows), (unsigned) gy);
 #if STRATA_EXP_LAYOUTS
-#if defined(STRATA_HIP_GFX906)
-    const int em0 = exp_mode();
-#else
     // CUDA: the AMD layouts launch a block row per possible group, so a call that strides (a verify window's PCIe
     // call, grid_groups 1..cap) keeps the CUDA layout: V100, 0 groups 11.3 vs 6.5 us, 1 group of 2 29.6 vs 21.3
     const int em0 = (grid_groups > 0 && grid_groups < cap_groups) ? 0 : exp_mode();
-#endif
 #endif
 #if STRATA_EXP_LAYOUTS
     const bool fused_gu = em0 == 8 && ((kExpLds16 && L.gu_type == 16) || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22 || L.gu_type == 23) &&
@@ -4998,7 +4950,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
     if (g_exp_phase != 2) {
 #endif
     bool owner8_used = false;
-#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+#if defined(STRATA_USE_HIP) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     if (w2_owner8 && !v1 && !g_expdec && grid_groups == 0 && cap_groups == 16 && cap_entries == 16 &&
         L.n_embd == kOwner8Width && L.n_ff == kOwner8Ff && L.tail_off == 0) {
         owner8_used = launch_qwen4_owner8(ggu, s, L, grp_ptr, grp_start, n_groups, ent_tok, X, gate, up);
@@ -5018,15 +4970,14 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
         }
     } else {
     const int em = em0 >= 5 ? kExpFallback : em0;
-    const dim3 ggu_amd((unsigned) ((2 * L.n_ff + (em == 1 ? 3 : em == 4 ? 31 : 15)) / (em == 1 ? 4 : em == 4 ? 32 : 16)), (unsigned) cap_groups);
+    const dim3 ggu_amd((unsigned) ((2 * L.n_ff + (em == 4 ? 31 : 15)) / (em == 4 ? 32 : 16)), (unsigned) cap_groups);
 #define STRATA_GU_AMD(T) \
-    case T: if (em == 1) native_gu_amd_kernel<T, 1><<<ggu_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); \
-            else if (em == 4) native_gu_amd_kernel<T, 4><<<ggu_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); \
+    case T: if (em == 4) native_gu_amd_kernel<T, 4><<<ggu_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); \
             else native_gu_amd_kernel<T, 2><<<ggu_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
     // the AMD layouts cover the IQ packs' gate/up types; Unsloth's Q4_K / Q5_K take the CUDA layout below
     const bool amd_gu = L.gu_type == 16 || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22 ||
                         L.gu_type == 23 || L.gu_type == 29 || L.gu_type == 42;
-    if ((em == 1 || em == 2 || em == 4) && amd_gu) {
+    if ((em == 2 || em == 4) && amd_gu) {
         switch (L.gu_type) {
             STRATA_GU_AMD(16) STRATA_GU_AMD(17) STRATA_GU_AMD(18) STRATA_GU_AMD(21) STRATA_GU_AMD(22) STRATA_GU_AMD(23)
             STRATA_GU_AMD(29) STRATA_GU_AMD(42)
@@ -5046,14 +4997,7 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
 #endif
     check("native_expert_grouped/gu");
     const long long nh = (long long) cap_entries * L.n_ff;
-#if defined(STRATA_HIP_GFX906)
-    // gfx906: the separate SwiGLU and q8_1 passes stay the default (the A/B baseline); the RDNA one-pass
-    // kernel (bitwise the same) with STRATA_HIP_SWIGLU_FUSED=1
-    static const bool sw_fused = env_on("STRATA_HIP_SWIGLU_FUSED");
-    const bool sw_v1 = v1 || !sw_fused;
-#else
     const bool sw_v1 = v1;
-#endif
     if (sw_v1) {
         swiglu_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, h, nh);
         quantize_q8_1_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(h, hq, nh);
@@ -5077,14 +5021,13 @@ static void native_expert_grouped_impl(const NativeExpertLayout& L, const unsign
         return;
     }
     const int em = em0d >= 5 ? kExpFallback : em0d;
-    const dim3 gd_amd((unsigned) ((L.n_embd + (em == 1 ? 3 : em == 4 ? 31 : 15)) / (em == 1 ? 4 : em == 4 ? 32 : 16)), (unsigned) cap_groups);
+    const dim3 gd_amd((unsigned) ((L.n_embd + (em == 4 ? 31 : 15)) / (em == 4 ? 32 : 16)), (unsigned) cap_groups);
 #define STRATA_D_AMD(T) \
-    case T: if (em == 1) native_down_amd_kernel<T, 1><<<gd_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); \
-            else if (em == 4) native_down_amd_kernel<T, 4><<<gd_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); \
+    case T: if (em == 4) native_down_amd_kernel<T, 4><<<gd_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); \
             else native_down_amd_kernel<T, 2><<<gd_amd, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
     // the AMD layouts cover the IQ packs' down types; the others (Unsloth's Q4_K / Q5_K / Q5_1 / Q8_0) take the
     // CUDA layout below
-    if ((em == 1 || em == 2 || em == 4) && (L.d_type == 20 || L.d_type == 23 || L.d_type == 42)) {
+    if ((em == 2 || em == 4) && (L.d_type == 20 || L.d_type == 23 || L.d_type == 42)) {
         switch (L.d_type) {
             STRATA_D_AMD(20) STRATA_D_AMD(23) STRATA_D_AMD(42)
         }
@@ -5141,7 +5084,7 @@ bool qwen4_role_pair_supported(const NativeExpertLayout& L) noexcept {
     return false;
 }
 
-#if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+#if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
 bool qwen4_role_gsq_w2_enabled(const NativeExpertLayout& L) noexcept {
     if (L.gu_type != 21 || (L.d_type != 21 && L.d_type != 18)) return false;
     static const bool enabled = [] {
@@ -5191,7 +5134,7 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
     const dim3 half_down((unsigned) (L.n_embd / 16), (unsigned) cap);
 
     bool gu_used = false, hq_ready = false;
-#if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+#if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     // The verifier only sets w2_owner8 for an actual W2 decode on an admitted gfx1103 direct-role path.
     if (w2_owner8 && cap == 16 && (qwen4_role_w2_qualified(L) || qwen4_role_gsq_w2_enabled(L)) &&
         qwen4_expert_roles_supported(L)) {

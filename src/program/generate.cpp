@@ -250,7 +250,7 @@ bool slot_copy_batchsync_env() {
 // Whether pin_blobs locks anything (AMD on Linux with STRATA_ARENA_MMAP=1): the callers only gather the swaps' spans
 // then - `blob()` is not free (it counts reads, and the file tier may assemble the blob), so the default runs skip it.
 bool pin_blobs_on() {
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && !defined(_WIN32)
+#if defined(STRATA_USE_HIP) && !defined(_WIN32)
     static const bool on = std::getenv("STRATA_ARENA_MMAP") && std::getenv("STRATA_ARENA_MMAP")[0] == '1';
     return on;
 #else
@@ -283,7 +283,7 @@ cudaError_t adapt_copy_h2d(void* dst, const void* src, size_t bytes, cudaStream_
 }
 int pin_blobs(std::vector<std::pair<uintptr_t, uintptr_t>> r, std::vector<void*>& live) {
     int failed = 0;   // ranges left pageable (a copy from them still works, through the driver's staging)
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && !defined(_WIN32)
+#if defined(STRATA_USE_HIP) && !defined(_WIN32)
     if (!pin_blobs_on() || r.empty()) return 0;
     for (auto& [a, e] : r) { a &= ~(uintptr_t) 4095; e = (e + 4095) & ~(uintptr_t) 4095; }
     std::sort(r.begin(), r.end());
@@ -1383,7 +1383,7 @@ void pl_diag_print(std::FILE* f) {
 // raises once cudaGraphLaunch has returned, and a blocking launch returns only when the graph has finished, so the
 // first window never ends (the batched prompt path has no such wait and runs).  HIP's own switches are not checked.
 bool launch_blocking() {
-#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+#if defined(STRATA_USE_HIP)
     return false;
 #else
     const char* v = std::getenv("CUDA_LAUNCH_BLOCKING");
@@ -1909,7 +1909,7 @@ static bool pcie_auto_split_ok() {
 }
 
 // 0.1.43: the HIP defaults of the decode speed push (route tail skip, measured PCIe share) were measured on gfx1201 (Radeon AI PRO
-// R9700) and apply on gfx1200 / gfx1201 only; every other AMD part (gfx11, gfx906, ...) keeps its earlier behaviour.  CUDA: always true.
+// R9700) and apply on gfx1200 / gfx1201 only; every other AMD part (gfx11, ...) keeps its earlier behaviour.  CUDA: always true.
 [[maybe_unused]] static bool decode_defaults_arch_ok() {
 #if defined(STRATA_USE_HIP)
     int dev = 0;
@@ -2190,7 +2190,7 @@ static double ple_direct_rows_per_s(strata::kernels::PleTable& t) {
     return el > 0 ? (double) done / el : -1.0;
 }
 
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+#if defined(STRATA_USE_HIP) && defined(__linux__)
 namespace {
 // host_limits::swap_verdict's inputs: SwapTotal in bytes, and whether a cgroup from this process's own up to the root
 // has memory.swap.max 0 (cgroup v2; unreadable files count as no limit)
@@ -2266,7 +2266,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && !defined(_WIN32)
+#if defined(STRATA_USE_HIP) && !defined(_WIN32)
     // AMD, a file-backed arena (STRATA_ARENA_MMAP): ROCclr copies a pageable source of 1 MiB or more by locking its
     // pages in place (a GPU userptr), and keeps them - so every expert the VRAM fill copied from the mapped
     // experts.bin stayed resident, the release of the VRAM-held ones was undone by the driver at once, and a
@@ -2297,7 +2297,7 @@ int main(int argc, char** argv) {
         // The caller's own environment is overridden, so say so (a stale CUDA_VISIBLE_DEVICES from a launcher
         // would otherwise silently lose to the flag).
         const char* envname = "CUDA_VISIBLE_DEVICES";
-#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+#if defined(STRATA_USE_HIP)
         envname = "HIP_VISIBLE_DEVICES";   // the AMD runtime ignores CUDA_VISIBLE_DEVICES (serve/server.py sets this one)
 #endif
         const char* prev = std::getenv(envname);
@@ -2728,23 +2728,6 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: gfx12: --prefill auto may take chunks up to 16384 (STRATA_GFX12_CHUNK=0 keeps 8192)\n");
         }
         (void) cudaGetLastError();
-    }
-#endif
-#if defined(STRATA_HIP_GFX906)
-    {   // #1728: the gfx906 build's kernels assume 64-lane waves; on a wave32 card they would fault or give wrong
-        // numbers, so say so before the first launch (the ready-made wave32 engine is the one for those cards)
-        int n_dev = 0;
-        if (cudaGetDeviceCount(&n_dev) == cudaSuccess) {
-            for (int d = 0; d < n_dev; ++d) {
-                cudaDeviceProp wp{};
-                if (cudaGetDeviceProperties(&wp, d) == cudaSuccess && wp.warpSize != 64) {
-                    std::fprintf(stderr, "strata generate: this engine was built for gfx906 (wave64, STRATA_HIP_GFX906), but GPU %d "
-                                         "(%s) has %d-lane waves: use the ready-made engine for that card, or hide it "
-                                         "(HIP_VISIBLE_DEVICES)\n", d, wp.name, wp.warpSize);
-                    return 2;
-                }
-            }
-        } else (void) cudaGetLastError();
     }
 #endif
     strata::core::set_coupled_draft(o.coupled_draft);
@@ -3733,7 +3716,7 @@ int main(int argc, char** argv) {
         // #486: the arena is the first large allocation and its size does not depend on the context, so what is
         // missing is held by something else: say how much was free
         cudaGetLastError();
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && !defined(_WIN32)
+#if defined(STRATA_USE_HIP) && !defined(_WIN32)
         // HIP sees no device at all and /dev/kfd exists but this user cannot open it: the missing render / video group,
         // not another program holding the memory (0 MiB of 0 MiB would blame the wrong thing)
         {
@@ -5544,7 +5527,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: GPU %d: %s, compute capability %d.%d%s\n", dev, name,
                      strata::cc_major_of(p.major), strata::cc_minor_of(p.minor),
                      strata::emulated_cc() ? " (STRATA_EMULATE_CC: a test mode, the card is emulated)" : "");
-#if !defined(STRATA_HIP_GFX906)   // a CUDA toolkit mismatch; the gfx906 HIP build has no CUDART_VERSION
         {   // #542: a build whose libcudart is older than its headers (a CUDA 13 kit with a dangling libcudart.so that
             // CMake resolved to the system's CUDA 12 one) reads cudaDeviceProp shifted - silently, and slowly
             int rt = 0;
@@ -5555,7 +5537,6 @@ int main(int argc, char** argv) {
                                      "toolkit>, with its libcudart.so present) (#542)\n",
                              CUDART_VERSION / 1000, CUDART_VERSION % 1000 / 10, rt / 1000, rt % 1000 / 10);
         }
-#endif
 #endif
         const std::string e = strata::core::device_code_error();
         if (!e.empty()) {
@@ -5757,7 +5738,7 @@ int main(int argc, char** argv) {
         if (!arena_src.ram_warning().empty())   // #633: said before the load's numbers, which it explains
             std::fprintf(stderr, "strata generate: WARNING: %s\n", arena_src.ram_warning().c_str());
         std::fprintf(stderr, "strata generate: expert arena: %s\n", arena_src.note().c_str());
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+#if defined(STRATA_USE_HIP) && defined(__linux__)
         if (const auto sw = strata::platform::host_limits::swap_verdict(arena_src.arena_registered_bytes(), arena_src.arena_large_pages(),
                                                                        linux_swap_total(), linux_cgroup_swap_off());
             sw.warn)
@@ -15430,7 +15411,7 @@ int main(int argc, char** argv) {
                          prompt_ms > 0 ? 1000.0 * read_n / prompt_ms : 0.0, (long long) produced_n, decode_ms,
                          decode_ms > 0 ? 1000.0 * produced_n / decode_ms : 0.0, (long long) draft_accepted,
                          (long long) draft_offered, checks.size(), cancelled ? " (cancelled)" : "");
-#if (defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)) && defined(__linux__)
+#if defined(STRATA_USE_HIP) && defined(__linux__)
             if (const std::string kn = kfd_request_note(); !kn.empty()) std::fputs(kn.c_str(), stderr);
 #endif
             // the VRAM share of the experts the pool looked up while decoding; experts it sent over PCIe for the GPU
