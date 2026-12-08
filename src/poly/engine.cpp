@@ -4593,17 +4593,12 @@ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
                 else if (cold_skip_.shadow) stats_.cold_shadow += dropped;
                 else stats_.tail_experts += dropped;
                 if (cold_skip_.shadow) dropped = 0;
-                const float f = dropped && cold_skip_.renorm && 1.f - share > 1e-6f ? 1.f / (1.f - share) : 1.f;
-                if (f != 1.f)
-                    for (int i = 0; i < n_cached; ++i)
-                        if (cached[i].row == at + row) cached[i].w *= f;
                 for (int i = first_host; i < end; ++i) {
                     if (dropped && drop[i - first_host]) continue;
                     host_e[out] = host_e[i];
                     host_k[out] = host_k[i];
                     host_rel[out] = host_rel[i];
                     host[out] = host[i];
-                    if (f != 1.f) host[out].weight *= f;
                     ++out;
                 }
                 first_host = end;

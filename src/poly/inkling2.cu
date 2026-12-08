@@ -653,7 +653,7 @@ void Inkling2::load_geometry() {
     if (opt_.batch || !opt_.layer_split.empty() || opt_.tail_skip || opt_.skip_weight > 0.f)
         throw std::runtime_error("Inkling-2-Mini requires one sequence and one card, without expert skipping");
     // STRATA_INKLING_COLD_SKIP: tiers separated by ';', each share=F,visits=A-B[:C-D][,host=N][,max=N][,cap=F]
-    // [,heavy=H,heavymax=K] (host 2, max 1 and cap 1 unless given; heavymax with H or more on the CPU; a later tier's visits override an earlier one's), plus renorm=1 or
+    // [,heavy=H,heavymax=K] (host 2, max 1 and cap 1 unless given; heavymax with H or more on the CPU; a later tier's visits override an earlier one's), plus
     // shadow=1 in any tier.  On those logical visits a serial step leaves out its weakest experts outside VRAM
     // (Engine::moe()).
     if (const char* spec = std::getenv("STRATA_INKLING_COLD_SKIP"); spec && *spec && std::strcmp(spec, "0") != 0) {
@@ -699,9 +699,11 @@ void Inkling2::load_geometry() {
                 else if (key == "max") most = whole_int(val);
                 else if (key == "heavy") heavy = whole_int(val);
                 else if (key == "heavymax") heavy_max = whole_int(val);
-                else if (key == "renorm" || key == "shadow") {
-                    if (val != "0" && val != "1") throw bad(key + " is 0 or 1");
-                    (key == "renorm" ? c.renorm : c.shadow) = val == "1";
+                else if (key == "renorm")
+                    throw bad("renorm was retired; remove the key (including renorm=0). Old renorm=1 sessions need a fresh prefill");
+                else if (key == "shadow") {
+                    if (val != "0" && val != "1") throw bad("shadow is 0 or 1");
+                    c.shadow = val == "1";
                 }
                 else if (key == "visits") {
                     for (const std::string& range : split(val, ':')) {
@@ -735,9 +737,8 @@ void Inkling2::load_geometry() {
         }
         c.on = true;
         cold_skip_ = c;
-        std::fprintf(stderr, "strata-poly: STRATA_INKLING_COLD_SKIP: %s%s\n",
-                     c.shadow ? "shadow: decided and counted, every expert computed" : "left out on the CPU path",
-                     c.renorm ? ", kept weights renormalized" : "");
+        std::fprintf(stderr, "strata-poly: STRATA_INKLING_COLD_SKIP: %s\n",
+                     c.shadow ? "shadow: decided and counted, every expert computed" : "left out on the CPU path");
     }
     // STRATA_INKLING_LOOPCD=MODE[,omega=W][,pass=B][,control=guide|keep][,think=guide|skip|only]: MODE off, logits
     // (fixed w), adaptive (w (1 - (p1 - p2)), omega 0.5 unless given), sharpen (control arm, no reference) or hidden

@@ -228,3 +228,16 @@ On the RX 6700 XT (Ablit49 IQ4_XS, production placement, teacher-forced, two run
 [graph]: ../src/poly/inkling2.cu
 [banks]: goals/arch-decode-recon/loop/loop-dependency-graph.md
 [xl]: goals/2026-11-21-inkling2-mini-rdna2.md#verification
+
+## Cold-skip configuration and saved sessions
+
+The supported cold-skip policies keep each retained expert's original router weight. The rejected
+`renorm` experiment has been removed; remove the key from `STRATA_INKLING_COLD_SKIP`, including
+`renorm=0`. Both old values now fail with a migration message instead of silently choosing different
+arithmetic. The shipped d policy, heavy/heavymax tiers, shadow accounting and DSpark leases remain.
+The [cold-skip experiment](goals/2026-11-28-cold-expert-skip.md) preserves the measurements and conditions.
+
+Current no-renorm SAVE/RESTORE keeps its existing format and fingerprint. Older Inkling SAVE files do
+not encode cold-skip/renorm provenance: matching their fingerprint cannot prove that renorm was off.
+Restore an old file only when its saved launch/profile proves no-renorm arithmetic; otherwise start
+from a fresh prefill. The engine does not delete or rewrite old session files.

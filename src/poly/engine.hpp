@@ -206,11 +206,11 @@ struct Stats {
 /// least min_host[v] experts outside VRAM, the weakest of those whose weight is under share[v] of its token's
 /// experts' weight are not computed, at most max[v] of them (heavy_max[v] with heavy_host[v] or more on the CPU)
 /// and together under cap[v].  The router's choice still
-/// counts for the cache (use_, recent_): only the CPU's work is left out.  `renorm` scales the kept weights back to
-/// the full sum.  `shadow` decides and counts (Stats::cold_shadow) but computes every expert.
+/// counts for the cache (use_, recent_): only the CPU's work is left out. Retained router weights are unchanged.
+/// `shadow` decides and counts (Stats::cold_shadow) but computes every expert.
 struct ColdSkip {
     static constexpr int kVisits = 64;
-    bool on = false, renorm = false, shadow = false;
+    bool on = false, shadow = false;
     float share[kVisits] = {}, cap[kVisits] = {};   ///< share 0: not on this visit
     int min_host[kVisits] = {}, max[kVisits] = {};
     int heavy_host[kVisits] = {}, heavy_max[kVisits] = {};   ///< with heavy_host or more on the CPU: heavy_max
