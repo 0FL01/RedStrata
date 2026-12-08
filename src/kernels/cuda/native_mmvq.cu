@@ -3243,6 +3243,88 @@ __global__ void q5_gdn_pair_kernel(const uint8_t* __restrict__ weights, const Q8
 }
 
 
+template<int FMT>
+__device__ __forceinline__ Q5GdnPairAct gsq_gdn_pair_act(const Q81Block* block, int offset) {
+    if constexpr (FMT == 12) return q5_gdn_pair_act(block, offset);
+    // IQ4_XS has a signed sub-scale and no affine minimum; its byte sum isn't used.
+    const int* words = reinterpret_cast<const int*>(block->qs + offset);
+    return {words[0], words[1], 0, __low2float(block->ds)};
+}
+
+template<int FMT>
+__device__ __forceinline__ void gsq_gdn_pair_dot(const uint8_t* b, int group, int offset,
+                                                 Q5GdnPairAct a0, Q5GdnPairAct a1, float& acc0, float& acc1) {
+    if constexpr (FMT == 12) {
+        const uint4 header = *reinterpret_cast<const uint4*>(b);
+        const uint2 q = *reinterpret_cast<const uint2*>(b + 16 + 32 * (group >> 1) + offset);
+        const int shift = 4 * (group & 1);
+        const int w0 = int((q.x >> shift) & 0x0f0f0f0fu), w1 = int((q.y >> shift) & 0x0f0f0f0fu);
+        int scale, min;
+        if (group < 4) {
+            scale = q5_gdn_pair_scale_byte(header, group) & 63;
+            min = q5_gdn_pair_scale_byte(header, group + 4) & 63;
+        } else {
+            const int packed = q5_gdn_pair_scale_byte(header, group + 4);
+            scale = (packed & 15) | ((q5_gdn_pair_scale_byte(header, group - 4) >> 6) << 4);
+            min = (packed >> 4) | ((q5_gdn_pair_scale_byte(header, group) >> 6) << 4);
+        }
+        const float2 dm = __half22float2(*reinterpret_cast<const half2*>(&header.x));
+        const float f1 = dm.x * float(scale), f2 = dm.y * float(min);
+        const int s0 = STRATA_DP4A(w1, a0.hi, STRATA_DP4A(w0, a0.lo, 0));
+        const int s1 = STRATA_DP4A(w1, a1.hi, STRATA_DP4A(w0, a1.lo, 0));
+        acc0 = fmaf(a0.d, f1 * float(s0) - f2 * float(a0.sum), acc0);
+        acc1 = fmaf(a1.d, f1 * float(s1) - f2 * float(a1.sum), acc1);
+    } else {
+        static_assert(FMT == 23);
+        const uint2 header = *reinterpret_cast<const uint2*>(b);
+        const uint2 q = *reinterpret_cast<const uint2*>(b + 8 + 16 * group + (offset & 15));
+        const int shift = offset >= 16 ? 4 : 0;
+        const int w0 = int(iq4_lut4((q.x >> shift) & 0x0f0f0f0fu));
+        const int w1 = int(iq4_lut4((q.y >> shift) & 0x0f0f0f0fu));
+        const int ls = ((header.y >> (4 * group)) & 15) | (((header.x >> (16 + 2 * group)) & 3) << 4);
+        const float f1 = __half2float(*reinterpret_cast<const __half*>(&header.x)) * float(ls - 32);
+        const int s0 = STRATA_DP4A(w1, a0.hi, STRATA_DP4A(w0, a0.lo, 0));
+        const int s1 = STRATA_DP4A(w1, a1.hi, STRATA_DP4A(w0, a1.lo, 0));
+        acc0 = fmaf(a0.d * f1, float(s0), acc0);
+        acc1 = fmaf(a1.d * f1, float(s1), acc1);
+    }
+}
+
+// One Wave32 owns two adjacent rows, reading both native weight rows but only
+// one pair of Q8_1 fragments per lane. Q4_K also shares their integer byte sums.
+// This halves wave count and activation issue, not DRAM weight payload. Within
+// each result the kq_kernel<...,2> lane, DOT4/FMA order and wsum32 are unchanged.
+template<int FMT>
+__launch_bounds__(128)
+__global__ void gsq_gdn_pair_kernel(const uint8_t* __restrict__ weights, const Q81Block* __restrict__ x,
+                                    float* __restrict__ output, int n_in, int n_out) {
+    const int lane = int(threadIdx.x) & 31;
+    const int group = lane >> 2, offset = (lane & 3) * 8;
+    const int row = __builtin_amdgcn_readfirstlane(int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5) * 2);
+    constexpr int block_bytes = KFmt<FMT>::B;
+    const int blocks = n_in / QK, x_stride = n_in / Q8K;
+    const uint8_t* row0 = weights + std::size_t(row) * blocks * block_bytes;
+    const uint8_t* row1 = row0 + blocks * block_bytes;
+    float acc0 = 0.0f, acc1 = 0.0f, pair0 = 0.0f, pair1 = 0.0f;
+#pragma unroll 2
+    for (int sb = 0; sb < blocks; ++sb) {
+        const Q81Block* xb = x + sb * 8 + group;
+        const auto a0 = gsq_gdn_pair_act<FMT>(xb, offset), a1 = gsq_gdn_pair_act<FMT>(xb + x_stride, offset);
+        gsq_gdn_pair_dot<FMT>(row0 + sb * block_bytes, group, offset, a0, a1, acc0, acc1);
+        gsq_gdn_pair_dot<FMT>(row1 + sb * block_bytes, group, offset, a0, a1, pair0, pair1);
+    }
+    acc0 = wsum32(acc0);
+    acc1 = wsum32(acc1);
+    pair0 = wsum32(pair0);
+    pair1 = wsum32(pair1);
+    if (lane == 0) {
+        output[row] = acc0;
+        output[n_out + row] = acc1;
+        output[row + 1] = pair0;
+        output[n_out + row + 1] = pair1;
+    }
+}
+
 // Q5_K rows of 2304 (STRATA_PHOENIX_KQ_UNIFORM): each wave first reads its whole 1584-byte row with 16-byte
 // coalesced loads into its own LDS slice, then runs kq_kernel's Uniform per-lane math on those bytes. The same
 // values and order; no block barrier (a wave's own LDS accesses are ordered). Measured on gfx1103: head
@@ -3571,6 +3653,48 @@ void launch_q6k(const void* weights, const void* x_q8_1, float* y, int n_in, int
 }
 
 }  // namespace rdna3_mmvq
+#endif
+
+#if defined(STRATA_USE_HIP)
+bool native_gsq_gdn_pair(int type, const void* weights, const void* x_q8_1, float* y,
+                         int n_in, int n_out, int ncols, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__)
+    if (ncols != 2 || (type != 12 && type != 23)) return false;
+    // Only the logical Qwen4 GDN QKV, gate and output extents, not a joined QKV/gate launch.
+    if (!((n_in == 2048 && (n_out == 8192 || n_out == 4096)) || (n_in == 4096 && n_out == 2048))) return false;
+    static const bool requested = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_GSQ_GDN_PAIR");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    if (!requested || !rdna3_mmvq::enabled()) return false;
+    if (type == 12 ? !rdna3_mmvq::kq_uniform_aligned<12>(weights) : !rdna3_mmvq::kq_uniform_aligned<23>(weights))
+        return false;
+    static thread_local int last_device = -1;
+    static thread_local bool phoenix = false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess) return false;
+    if (dev != last_device) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
+        phoenix = p.warpSize == 32 && gfx_arch_is(p.gcnArchName, "gfx1103");
+        last_device = dev;
+    }
+    if (!phoenix) return false;
+    validate_pointer(weights);
+    validate_pointer(x_q8_1);
+    validate_pointer(y);
+    validate_stream(stream);
+    const auto* w = static_cast<const uint8_t*>(weights);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const auto s = static_cast<cudaStream_t>(stream);
+    if (type == 12) rdna3_mmvq::gsq_gdn_pair_kernel<12><<<n_out / 8, 128, 0, s>>>(w, x, y, n_in, n_out);
+    else rdna3_mmvq::gsq_gdn_pair_kernel<23><<<n_out / 8, 128, 0, s>>>(w, x, y, n_in, n_out);
+    launch_check();
+    return true;
+#else
+    return false;
+#endif
+}
 #endif
 
 void native_q5_k_mmvq(const void* weights, const void* x_q8_1, float* y,

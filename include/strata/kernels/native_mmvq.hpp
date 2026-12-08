@@ -67,6 +67,13 @@ void native_rms_norm_q8_1_rows(const NormQ8Row* rows, int count, int n, int toke
 void native_swiglu_quantize_q8_1(const float* gate, const float* up, void* x_q8_1,
                                  int n_in, int ncols, void* stream);
 
+#if defined(STRATA_USE_HIP)
+// gfx1103 W2 Q4_K / IQ4_XS pair. GDN callers only: QSA also has matching shapes.
+// Returns false without launching if the opt-in or shape/alignment/device checks fail.
+bool native_gsq_gdn_pair(int type, const void* weights, const void* x_q8_1, float* y,
+                         int n_in, int n_out, int ncols, void* stream);
+#endif
+
 void native_q5_k_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream);
 

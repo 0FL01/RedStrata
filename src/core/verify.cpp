@@ -1546,6 +1546,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 float* hb = h_L_ + (size_t) gi * MT * C;
                 float* gate = gate_L_ + (size_t) gi * MT * HV;
                 float* beta = beta_L_ + (size_t) gi * MT * HV;
+                auto gdn_mm = [&](const WeightRef* w, float* out, int n_in, int n_out, cudaStream_t sx) {
+#if defined(STRATA_USE_HIP)
+                    if (n == 2 && strata::kernels::native_gsq_gdn_pair(w->native_type, w->native_data, xq_, out,
+                                                                        n_in, n_out, n, sx)) return;
+#endif
+                    if (sx == cs) mm(w, out, n_in, n_out);
+                    else native_mmvq(w->native_type, w->native_data, xq_, out, n_in, n_out, n, sx);
+                };
                 const bool quant_ab = wa->native_data || wb->native_data;
                 if (quant_ab && (!wa->native_data || !wb->native_data)) {
                     err = "verify GDN: both alpha and beta need native projections";
@@ -1569,10 +1577,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                         il_ready = true;
                     }
                     if (!branch(pfork_, cs, side2_, "fork")) return false;
-                    mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);
+                    gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, cs);
                     if (g_il) strata::kernels::native_mmvq_il(wg->native_type, wg->native_data, xq_, xil_, z_ + (size_t) tb * ZV,
                                                               (int) N, (int) ZV, n, side2_);
-                    else native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
+                    else gdn_mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, side2_);
                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the gate projection's branch could not join"; return false; }
                 }
                 if (br) {   // STRATA_DF_BRANCH: a/b and z beside q/k/v and the conv; all of them read only this layer's input
@@ -1581,11 +1589,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                                  (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
                                  (int) HV, n, df_side_[0]);
                     fork(1);
-                    native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n,
-                                df_side_[1]);
+                    gdn_mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, df_side_[1]);
                 }
                 const bool fuse_ab = !quant_ab && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
-                if (!side_proj) mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
+                if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, cs);   // with side_proj: above, first
                 stamp(l, 2, grp);
                 if (batch_rec_) {   // contiguous rows may be proposals for the same slot
                     for (int t = tb; t < te;) {
@@ -1625,7 +1632,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                                  (int) HV, n, cs);
                 }
                 stamp(l, 4, grp);
-                if (!side_proj) mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV);
+                if (!side_proj) gdn_mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, cs);
                 stamp(l, 5, grp);
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
@@ -1683,7 +1690,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
                 if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
-                mm(wout, bo_ + tb * N, (int) ZV, (int) N);
+                gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N, cs);
             } else {
                 // ======================= QSA =======================
                 const int64_t qi = qsa_idx[(size_t) l];

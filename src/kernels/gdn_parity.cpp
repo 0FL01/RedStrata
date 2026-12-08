@@ -21,6 +21,11 @@
 #include "strata/kernels/gdn.hpp"
 #include "strata/kernels/fused_gdn.hpp"
 #include "strata/kernels/verify_kernels.hpp"
+#if defined(STRATA_USE_HIP)
+#include "strata/artifact/gguf_reader.hpp"
+#include "strata/kernels/gfx_arch.hpp"
+#include "strata/kernels/native_mmvq.hpp"
+#endif
 
 #include <cuda_runtime.h>
 
@@ -94,9 +99,193 @@ double rel_l1(const std::vector<float>& a, const std::vector<float>& b) {
     return d / (m > 1e-30 ? m : 1e-30);
 }
 
+#if defined(STRATA_USE_HIP)
+// Private GSQ W2 leaf. Stock and trial see the same resident GGUF and Q8_1 bytes.
+int gsq_pair_leaf(const char* model) {
+    namespace K = strata::kernels;
+    int dev = -1;
+    cudaDeviceProp prop{};
+    check(cudaGetDevice(&dev), "device");
+    check(cudaGetDeviceProperties(&prop, dev), "properties");
+    if (prop.warpSize != 32 || !K::gfx_arch_is(prop.gcnArchName, "gfx1103"))
+        throw std::runtime_error("GSQ pair leaf requires a Wave32 gfx1103");
+    cudaStream_t s;
+    check(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking), "stream");
+    struct Projection { std::string name; int type, nin, nout; const uint8_t* w; };
+    std::vector<Projection> cases;
+    std::vector<void*> allocations;
+    auto upload = [&](const uint8_t* data, size_t bytes) {
+        void* w = nullptr;
+        check(cudaMalloc(&w, bytes), "weights malloc");
+        check(cudaMemcpy(w, data, bytes, cudaMemcpyHostToDevice), "weights upload");
+        allocations.push_back(w);
+        return static_cast<const uint8_t*>(w);
+    };
+    std::mt19937 rng(3479);
+    if (model) {
+        const auto gguf = strata::GgufModel::open(model);
+        strata::core::ModelGeometry g{};
+        const std::string err = strata::read_geometry(gguf.meta(), g);
+        if (!err.empty()) throw std::runtime_error(err);
+        if (g.n_layers != 40 || g.n_embd != 2048 || g.ssm_conv_channels != 8192 || g.ssm_value_dim != 4096)
+            throw std::runtime_error("expected Qwen4-35B-A3B Q4-lite geometry");
+        for (int l = 0; l < g.n_layers; ++l) {
+            if (strata::core::is_qsa_layer(g, l)) continue;
+            const std::string prefix = "blk." + std::to_string(l) + ".";
+            for (const char* suffix : {"attn_qkv_gate.weight", "ssm_out.weight"}) {
+                size_t shard;
+                const auto* t = gguf.find(prefix + suffix, &shard);
+                if (!t) throw std::runtime_error("missing " + prefix + suffix);
+                const int type = int(t->type);
+                if (type != 12 && type != 23) continue;
+                const bool fused = suffix[0] == 'a';
+                const int nin = fused ? 2048 : 4096, nout = fused ? 12288 : 2048;
+                const size_t bytes = K::native_mmvq_weight_bytes(type, nin, nout);
+                if (t->shape.size() != 2 || t->shape[0] != uint64_t(nin) || t->shape[1] != uint64_t(nout) ||
+                    !gguf.in_bounds(*t, shard)) throw std::runtime_error("invalid " + t->name);
+                const uint8_t* w = upload(gguf.shard(shard).tensor_data(*t), bytes);
+                if (fused) {
+                    for (const auto& view : strata::qwen4_split_rows(*t, g))
+                        cases.push_back({view.name, type, nin, int(view.shape[1]), w + (view.offset - t->offset)});
+                } else cases.push_back({t->name, type, nin, nout, w});
+            }
+        }
+    } else {
+        for (int type : {12, 23}) {
+            const int bb = type == 12 ? 144 : 136;
+            for (int nout : {8192, 4096, 2048}) {
+                const int nin = nout == 2048 ? 4096 : 2048;
+                std::vector<uint8_t> bytes(K::native_mmvq_weight_bytes(type, nin, nout));
+                for (auto& b : bytes) b = uint8_t(rng());
+                for (size_t i = 0; i < bytes.size(); i += bb) {
+                    for (int off = 0; off < (type == 12 ? 4 : 2); off += 2) {
+                        const uint32_t r = rng();
+                        const uint16_t half = (r & 0x83ffu) | ((7u + (r >> 10) % 4) << 10);
+                        std::memcpy(bytes.data() + i + off, &half, 2);
+                    }
+                }
+                cases.push_back({"synthetic", type, nin, nout, upload(bytes.data(), bytes.size())});
+            }
+        }
+    }
+    for (int type : {12, 23}) {
+        if (std::none_of(cases.begin(), cases.end(), [type](const auto& c) { return c.type == type; }))
+            throw std::runtime_error("leaf requires both Q4_K and IQ4_XS GDN cases");
+    }
+    constexpr int guard = 16, words = 2 * 8192 + 2 * guard;
+    float *dx = nullptr, *dy[2] = {};
+    void* xq[2] = {};
+    check(cudaMalloc(&dx, 2 * 4096 * sizeof(float)), "input malloc");
+    for (int i = 0; i < 2; ++i) {
+        check(cudaMalloc(&xq[i], K::native_q8_1_bytes(2048 * (i + 1), 2)), "Q8_1 malloc");
+        check(cudaMalloc(&dy[i], words * sizeof(float)), "output malloc");
+    }
+    auto dispatch = [&](const Projection& c, int trial) {
+        const void* x = xq[c.nin == 4096];
+        float* y = dy[trial] + guard;
+        if (!trial) K::native_mmvq(c.type, c.w, x, y, c.nin, c.nout, 2, s);
+        else if (!K::native_gsq_gdn_pair(c.type, c.w, x, y, c.nin, c.nout, 2, s))
+            throw std::runtime_error("pair not selected; set STRATA_PHOENIX_GSQ_GDN_PAIR=1, keep RDNA3 MMVQ on");
+    };
+    const auto& c = cases.front();
+    const auto try_invalid = [&](int type, const void* w, int nout, int ncols) {
+        return K::native_gsq_gdn_pair(type, w, xq[c.nin == 4096], dy[0], c.nin, nout, ncols, s);
+    };
+    if (try_invalid(13, c.w, c.nout, 2) || try_invalid(c.type, c.w, c.nout - 1, 2) ||
+        try_invalid(c.type, c.w, c.nout, 1) || try_invalid(c.type, c.w, c.nout, 3) ||
+        try_invalid(c.type, c.w + 4, c.nout, 2)) throw std::runtime_error("pair admitted a negative control");
+    std::normal_distribution<float> gauss(0.0f, 1.0f);
+    std::vector<float> input(2 * 4096);
+    std::vector<uint32_t> out[2] = {std::vector<uint32_t>(words), std::vector<uint32_t>(words)};
+    size_t checked = 0;
+    for (int seed = 0; seed < 2; ++seed) {
+        for (int i = 0; i < 2; ++i) {
+            const int k = 2048 * (i + 1);
+            for (int j = 0; j < 2 * k; ++j) input[j] = gauss(rng) + (seed ? (j < k ? -0.5f : 0.7f) : 0.0f);
+            check(cudaMemcpyAsync(dx, input.data(), 2 * k * sizeof(float), cudaMemcpyHostToDevice, s), "input upload");
+            K::native_quantize_q8_1(dx, xq[i], k, 2, s);
+            check(cudaStreamSynchronize(s), "quantize input");
+        }
+        for (const auto& w : cases) {
+            for (int i = 0; i < 2; ++i) {
+                check(cudaMemsetAsync(dy[i], 0xff, words * sizeof(float), s), "poison output");
+                dispatch(w, i);
+                check(cudaMemcpyAsync(out[i].data(), dy[i], words * sizeof(float), cudaMemcpyDeviceToHost, s), "read output");
+            }
+            check(cudaStreamSynchronize(s), "parity");
+            for (int i = 0; i < words; ++i) {
+                const bool live = i >= guard && i < guard + 2 * w.nout;
+                const bool valid = live ? (out[0][i] & 0x7f800000u) != 0x7f800000u : out[0][i] == 0xffffffffu;
+                if (!valid || out[0][i] != out[1][i]) {
+                    std::fprintf(stderr, "%s t%d %dx%d seed %d word %d: %08x vs %08x\n", w.name.c_str(), w.type,
+                                 w.nin, w.nout, seed, i - guard, out[0][i], out[1][i]);
+                    return 1;
+                }
+            }
+            checked += 2 * w.nout;
+        }
+    }
+    std::printf("%zu W2 FP32 words, output canaries and rejection controls match\n", checked);
+    for (int type : {12, 23}) {
+        cudaGraphExec_t exec[2];
+        int count = 0;
+        size_t bytes = 0;
+        for (const auto& w : cases) if (w.type == type) {
+            ++count;
+            bytes += K::native_mmvq_weight_bytes(type, w.nin, w.nout);
+        }
+        for (int i = 0; i < 2; ++i) {
+            cudaGraph_t graph;
+            check(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal), "begin capture");
+            for (const auto& w : cases) if (w.type == type) dispatch(w, i);
+            check(cudaStreamEndCapture(s, &graph), "end capture");
+            check(cudaGraphInstantiate(&exec[i], graph, 0), "instantiate");
+            check(cudaGraphDestroy(graph), "destroy graph");
+        }
+        cudaEvent_t start, stop;
+        check(cudaEventCreate(&start), "start event");
+        check(cudaEventCreate(&stop), "stop event");
+        std::printf("%s: %d projections, %zu bytes per sweep\n", strata::ggml_type_name(type), count, bytes);
+        std::vector<float> results[2];
+        for (int trial : {0, 1, 1, 0, 1, 0, 0, 1}) {
+            for (int i = 0; i < 4; ++i) check(cudaGraphLaunch(exec[trial], s), "warm graph");
+            check(cudaEventRecord(start, s), "record start");
+            constexpr int reps = 24;
+            for (int i = 0; i < reps; ++i) check(cudaGraphLaunch(exec[trial], s), "timed graph");
+            check(cudaEventRecord(stop, s), "record stop");
+            check(cudaEventSynchronize(stop), "sync stop");
+            float ms = 0.0f;
+            check(cudaEventElapsedTime(&ms, start, stop), "sweep time");
+            results[trial].push_back(ms * 1000 / reps);
+            std::printf("  %s %.3f us/sweep\n", trial ? "pair" : "stock", results[trial].back());
+        }
+        for (auto& v : results) std::sort(v.begin(), v.end());
+        std::printf("  median stock -> pair: %.3f -> %.3f us\n",
+                    (results[0][1] + results[0][2]) / 2, (results[1][1] + results[1][2]) / 2);
+        for (auto e : exec) check(cudaGraphExecDestroy(e), "destroy exec");
+        check(cudaEventDestroy(start), "destroy start");
+        check(cudaEventDestroy(stop), "destroy stop");
+    }
+    for (auto w : allocations) check(cudaFree(w), "free weights");
+    for (int i = 0; i < 2; ++i) {
+        check(cudaFree(dy[i]), "free output");
+        check(cudaFree(xq[i]), "free Q8_1");
+    }
+    check(cudaFree(dx), "free input");
+    check(cudaStreamDestroy(s), "destroy stream");
+    return 0;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(STRATA_USE_HIP)
+    if ((argc == 2 || argc == 3) && std::strcmp(argv[1], "--gsq-pair-leaf") == 0) {
+        try { return gsq_pair_leaf(argc == 3 ? argv[2] : nullptr); }
+        catch (const std::exception& e) { std::fprintf(stderr, "GSQ pair leaf: %s\n", e.what()); return 1; }
+    }
+#endif
     bool selftest = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--selftest") selftest = true;
