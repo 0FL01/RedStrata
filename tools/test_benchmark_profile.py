@@ -67,6 +67,22 @@ class ComparisonTests(unittest.TestCase):
                 r = P.compare_receipts(x['contract'], x['arms'])
                 self.assertFalse(r['pooled_allowed']); self.assertEqual(len(r['strata']), 2)
 
+    def test_identically_incomplete_or_invalid_profiles_cannot_pass(self):
+        invalid = [(key, value) for key in P.PROFILE_FIELDS if key != 'admission'
+                   for value in ({}, [], '', 'unknown')]
+        invalid += [('model_identity', {'sha256':'unknown'}), ('hardware', {'device':'not recorded'}),
+                    ('capacity', {'ram_limit_bytes':-1}), ('capacity', {'ram_limit_bytes':float('inf')}),
+                    ('capacity', {'ram_limit_bytes':'4096'}), ('expert_cache', {'slots':-1}),
+                    ('expert_cache', {'slots':True}), ('expert_cache', {'mode':'enabled'}),
+                    ('prefill_chunk',0), ('prefill_chunk',1.5), ('prefill_chunk',True)]
+        for field,value in invalid:
+            with self.subTest(field=field,value=value):
+                x=fixture()
+                for p in [x['contract']['baseline_profile'], *[a['profile'] for a in x['arms']]]:
+                    p[field]=copy.deepcopy(value)
+                self.assertFalse(P.compare_receipts(x['contract'],x['arms'])['pooled_allowed'])
+                self.assertFalse(P.admit_candidate(x['contract'],x['arms'][1]['profile'])['allowed'])
+
     def test_source_patch_declares_two_elfs_and_sources(self):
         x = fixture(); c = x['contract']; a,b = x['arms']
         b['profile']['elf_sha256']='7'*64; b['profile']['source_sha']='2'*40
@@ -129,6 +145,16 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(P.admission_from_logs(lines)['final_route'],'unknown')
         lines.append('strata: prompt experts use Q8_1 MMQ on registered GGUF roles')
         self.assertEqual(P.admission_from_logs(lines)['final_route'],'mapped')
+        mapped=P.admission_from_logs(lines)
+        lines.append('strata serve: direct GGUF role fallback to CPU/VRAM for the image request')
+        self.assertEqual(P.admission_from_logs(lines)['final_route'],'cpu_vram')
+        self.assertNotEqual(P.admission_from_logs(lines),mapped)
+        before=P.admission_from_logs(lines)
+        lines.extend(['strata verify: layers [0, 40) have experts out of VRAM (a prompt loan, a shrink or a swap): the doorbell graph runs the windows',
+                      'strata verify: layers [0, 40) are 100% VRAM resident again: the zero-doorbell graph'])
+        after=P.admission_from_logs(lines)
+        self.assertEqual(after['final_route'],'cpu_vram')
+        self.assertNotEqual(before,after)  # A transient placement change is still an observed change.
 
     def test_preflight_failure_happens_before_server_or_requests(self):
         x=fixture();x['arms'][1]['profile']['expert_cache']['slots']=31

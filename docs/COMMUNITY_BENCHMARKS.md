@@ -270,6 +270,10 @@ source identities, the compiler/build profile and an explained source delta. Mod
 identity, effective settings, capacity, expert cache, prefill chunk, power policy and actual
 expert admission remain comparison conditions. Placement/fallback changes form separate
 observational strata. Two matching CPU/VRAM fallback arms are a valid workload.
+Required profile facts reject empty/unknown values; capacity limits and cache size/slot
+facts use nonnegative integers, prefill chunk is positive, and refused admission counts
+may be zero. B01's observed available-memory value may be null without being treated as
+a known capacity limit.
 
 The offline entry point executes no GPU work:
 

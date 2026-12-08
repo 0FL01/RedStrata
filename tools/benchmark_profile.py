@@ -94,20 +94,72 @@ def contract_errors(contract):
     return errors
 
 
+
+def _unknown_fact(value):
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in ("", "unknown", "unavailable", "unrecorded", "not recorded", "not read", "n/a", "?")
+    if isinstance(value, dict):
+        return any(_unknown_fact(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_unknown_fact(v) for v in value)
+    return False
+
+
+def _leaves(value):
+    if isinstance(value, dict):
+        return [(k, v) for key, child in value.items() for k, v in
+                (_leaves(child) if isinstance(child, (dict, list)) else [(key, child)])]
+    if isinstance(value, list):
+        return [(k, v) for child in value for k, v in
+                (_leaves(child) if isinstance(child, (dict, list)) else [("", child)])]
+    return [("", value)]
+
+
+def _count(value, positive=False):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= (1 if positive else 0)
+
+
 def profile_errors(profile, contract):
     errors = ["missing " + k for k in PROFILE_FIELDS if profile.get(k) is None]
+    for key in PROFILE_FIELDS:
+        value = profile.get(key)
+        if key in ("admission", "prefill_chunk") or value is None:
+            continue
+        allowed = (str, dict) if key in ("model_identity", "nextn_identity") else (dict,)
+        if not isinstance(value, allowed) or not _leaves(value) or _unknown_fact(value):
+            errors.append("incomplete or unknown " + key)
+    if not _count(profile.get("prefill_chunk"), positive=True):
+        errors.append("prefill_chunk must be a positive integer")
+    capacity = profile.get("capacity")
+    if not isinstance(capacity, dict) or not _leaves(capacity) or any(not _count(v) for _,v in _leaves(capacity)):
+        errors.append("capacity requires finite nonnegative integer limits/counts")
+    cache = profile.get("expert_cache")
+    cache_counts = [(k,v) for k,v in _leaves(cache) if re.search(r"(?:slots|bytes|mib|gib|count|experts|rows|budget|size)$", k)]
+    if not cache_counts or any(not _count(v) for _,v in cache_counts):
+        errors.append("expert_cache requires finite nonnegative integer size/slot facts")
     if not _sha(profile.get("elf_sha256")):
         errors.append("missing or invalid ELF SHA256")
     admission = profile.get("admission") or {}
     errors += ["missing admission." + k for k in ADMISSION_FIELDS if admission.get(k) is None]
+    for key in ("admitted_layers", "admitted_role_triples", "admitted_rows"):
+        if not _count(admission.get(key)):
+            errors.append("invalid admission." + key + ": expected a nonnegative integer")
+    if (admission.get("outcome") not in ("admitted", "budget_refused", "registration_failed", "ineligible") or
+            not isinstance(admission.get("reason"), str) or _unknown_fact(admission.get("reason"))):
+        errors.append("admission requires an explicit known outcome and reason")
+    for key in ("requested_bytes", "effective_bytes", "reserve_bytes", "required_page_bytes", "available_bytes"):
+        if key in admission and not (key == "available_bytes" and admission[key] is None) and not _count(admission[key]):
+            errors.append("invalid admission." + key + ": expected a nonnegative integer")
     if (admission.get("route") not in ("mapped", "cpu_vram", "device_resident") or
             ((admission.get("scope") == "registration" or "final_route" in admission) and
              admission.get("final_route") != admission.get("route"))):
         errors.append("final expert admission is unknown")
     if (contract.get("treatment") or {}).get("kind") == "source_patch":
-        if not profile.get("compiler"):
+        if not profile.get("compiler") or _unknown_fact(profile.get("compiler")):
             errors.append("source-patch comparison requires the compiler identity")
-        if not profile.get("source_sha"):
+        if not isinstance(profile.get("source_sha"), str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", profile["source_sha"]):
             errors.append("source-patch comparison requires the source identity")
     return errors
 
@@ -252,6 +304,7 @@ def admission_from_logs(lines):
     receipt = None
     mapped = False
     fallback = None
+    residency_events = []
     for line in lines:
         marker = "strata: gguf_gpu_admission "
         if marker in line:
@@ -264,10 +317,14 @@ def admission_from_logs(lines):
                 continue
         if "prompt experts use Q8_1 MMQ on registered GGUF roles" in line:
             mapped, fallback = True, None
+        if "strata verify: layers [" in line and ("have experts out of VRAM" in line or "are 100% VRAM resident again" in line):
+            residency_events.append(line.strip())
         if "direct GGUF role fallback to CPU/VRAM" in line:
             mapped = False
             fallback = line.split("direct GGUF role fallback to CPU/VRAM", 1)[1].strip(": ") or "unspecified"
     result = copy.deepcopy(receipt) if receipt else {}
+    if residency_events:
+        result["residency_events"] = residency_events
     if fallback:
         result.update(route="cpu_vram", final_route="cpu_vram", fallback_reason=fallback)
     elif mapped:
