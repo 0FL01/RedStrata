@@ -441,6 +441,27 @@ update an entry when comparable evidence changes it, retaining the old condition
   file-backed pages. Do not count file pins twice by adding them to RSS.
 - Evidence: [budget formulas and guard receipt](2026-12-08-qwen4-gsq-rco-780m.md#unified-memory-budget-on-the-laptop).
 
+### H-qwen4-uma-decode-accel — the 780M W2 round is verify + commit + drafter in series
+
+Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, direct PLE, low-power profile.
+[Goal](H-qwen4-uma-decode-accel-gfx1103/README.md).
+
+- **Round anatomy (E2E timers + TRACE):** 52.2 ms/window at 4K–32K = verify graph 47.8 + commit/emit 2.1 + NextN
+  proposal 2.2–2.3 (the proposal is outside the decode-timing `verify`). ~1,600 graph dispatches a round with
+  2.1–3.0 µs between each; the NextN work is ~100 eager launches with three host syncs.
+- **Overlapping the commit with the drafter (rejected, E2E):** highest HIP priority for the NextN stream plus a
+  deferred `wait_commit` moved 0.4 ms from commit/emit into the proposal; the round did not shrink. Treat the GDN
+  commit as critical-path work: make it cheaper (chained state), not concurrent.
+- **GGUF page locality (rejected as a lever, MICRO):** registered file pages stream at 87–89 GB/s (hipMalloc 92) and
+  83–85 GB/s in shuffled 768 KiB slices; sequential vs random page-cache refill moves this 1–3%. The 12–27% loss
+  noted for 4K-page experts earlier does not reproduce for these reads; look at the routed kernels instead.
+- **Per-row branch in multi-row MMVQ (accepted, MICRO + E2E):** a `row0 + i < n_out` check inside the loop put each
+  row's loads in its own basic block (load, wait, load, wait). Dropping it when all rows are in range took the Q8_0
+  HC down+inject pair from 69 to 76 GB/s, bit-identical. Check other multi-row kernels' ISA for the same shape.
+- **Package 1 (accepted, E2E, opt-in flags):** two-row Q6_K HC up, branch-free Q8_0 pair, and the existing exact
+  switches LFUSE (+MMVF_ROWS), TSUM, QDEDUP: 32,680 fresh **33.5 → 34.3 TG**, verify −1.1 ms/window, all IDs, drafts,
+  STOP/retry and SAVE/RESTORE equal. QDEDUP is silently off when `STRATA_SH_STREAM` forks the shared expert.
+
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
 ### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8

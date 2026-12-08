@@ -5,6 +5,11 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
+## Phoenix Qwen4 UMA decode acceleration — active
+
+[Single-stream W2 decode on the 780M toward 40+ TG](H-qwen4-uma-decode-accel-gfx1103/README.md): round anatomy,
+rejected overlaps, qualified exact kernel package.
+
 ## Phoenix Qwen4 numerical stabilization — active
 
 [32K holdout replay, layer probes and deployment gates](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md).

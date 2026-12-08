@@ -1,0 +1,109 @@
+# H-qwen4-uma-decode-accel-gfx1103
+
+Status: active. [Operator request](request.md), 2026-12-08. Continues the
+[UMA decode roofline goal](../H-qwen4-uma-decode-roofline-gfx1103/README.md) and the
+[GSQ-RCO decode attribution](../2026-12-08-qwen4-gsq-rco-780m.md#decode-optimization-route-operator-follow-up).
+
+## Contract
+
+Single-stream decode of the original Qwen4-35B-A3B UD-IQ3_S on phoenix-nxm (Ryzen 7 7840HS, Radeon 780M gfx1103,
+UMA, ROCm 10.2). First milestone: sustained 40+ TG on real workloads; not a ceiling.
+
+Fixed: original UD-IQ3_S, native W2, physical 200K Q4_0 KV, IQ4_NL Engram (direct SSD PLE), mapped GGUF roles,
+exact target arithmetic, the measured PP. Out of scope: DFlash2, MTP3, DMTP, Engram R&D, another model.
+
+Acceptance: sustained TG and a shorter full W2 round, not only kernel time; matched A/B with acceptance/yield, raw
+target IDs, placement, clocks, power profile and memory footprint; exact W1 fallback, rejection, STOP/retry, prefix
+reuse, SAVE/RESTORE; no material PP, long-context or AgentOps regression; the GPU guard and
+`rdna3-prefill-next/gpu.lock`. Leaf wins are not E2E wins; overlapping intervals and independent percentages are
+not added.
+
+## Environment
+
+- Run directory on phoenix-nxm: `~/.cache/opencode-tmp/opencode/polystrata-runs/qwen4-uma-decode-accel-20261208/`.
+  `src/` is a private git checkout fed from the development host (branch `main` = origin/main `1e7e9f53`, branch
+  `uma-decode-accel` = experiments), `build/` the gfx1103 q4_lite Release build with the production options
+  (`STRATA_PREFILL_MMQ=ON`, `STRATA_MMQ_KQUANTS=ON`, ROCm 10.2 clang). The stale laptop checkout
+  `~/ai/agent-frameworks/RedStrata` is untouched; only its `.venv-rocm102` SDK is used, as every earlier goal did.
+- Harness (copied from the GSQ-RCO run, adapted): `prepare.py` (production `server.json` with an ELF/env override;
+  drops `--no-spec-split`, removed by `b28ce2a5`, whose value was the default), `perf.py` (fresh-prompt requests),
+  `decode-hold.py` (restored 32,680-cell English/code prefix, three 192-ID continuations, one unrecorded warm-up),
+  `ab.sh` (same ELF, env off/on/on/off), `trace.sh` (rocprofv3), `summ.py`, `ids.py`, `round_seq.py`, `api_window.py`.
+  Every GPU run goes through `guarded.sh` (lock + recovery-aware guard, service stopped and restored).
+- A default HIP configure of main does not link `strata` (`prefill.cpp` references `fused::role_wmma_supported` and
+  `experts_role_wmma_f16`, compiled only with `STRATA_PREFILL_MMQ=ON`). Production builds set the option.
+
+## Baseline (main `1e7e9f53` vs installed production)
+
+`base01`: production config (`qwen4-780m-native-turn-cache/server.json`), 780M, low-power profile, AC, PPT ~30 W.
+Main ELF `eb4a29f2…` (`strata-main-1e7e9f53`), production ELF `ced92be7…`. Fresh worker per arm, ABBA.
+
+| arm | 4,352 fresh (first request) TG | 32,680 fresh (second request) PP / TG | ms/window = verify + commit/emit + proposal |
+|---|---:|---:|---|
+| main | 32.96 / 25.69 | 374.02 / 33.15, 358.94 / 33.05 | 52.18 = 47.76 + 2.09 + 2.33 |
+| production | 23.19 / 32.13 | 375.02 / 33.12, 371.60 / 33.08 | 52.23 = 47.82 + 2.09 + 2.32 |
+
+All 8 × 128 IDs equal between ELFs; 54/73 drafts accepted, 1.73 IDs per window. The first request in a fresh worker
+varies 23–33 TG (verify up to 70 ms/window); later requests are stable. Restored 32,680-cell holdouts, main:
+34.50 TG pooled (35.01 / 34.89 / 33.62), 85/105, 85/105, 82/109 drafts, ~51.3–51.9 ms/window. The production ELF
+refused the main-written session ("model fingerprint differs"): a slot saved by the deployed ELF may not restore on a
+main ELF. Check before cutover.
+
+`STRATA_DECODE_TIMING`'s `verify` starts after the NextN proposal; the proposal is the remainder
+(ms/window − verify − commit/emit − draft).
+
+## Where a W2 round goes (historical trace, re-read)
+
+`gsq-rco…/decode-attrib-01-A`, deployed ELF, 4,352 fresh IDs, one late round (`round_seq.py`): 55.51 ms traced,
+1,689 dispatches. Inside the verify graph every dispatch is followed by a 2.1–3.0 µs gap; the round's positive gaps
+sum to 7.28 ms. Per layer the mixer is five launches (`hc_post_norm_q8`, Q8_0 inject/down pair, `hc_silu_q8`, Q6_K up,
+`pre_gated`), the MoE block about 14 more. Layer 1 waits **537 µs** in `wait_flag_ge` for the host's PLE rows, then
+reads `ple_key` (33.5 MB BF16, 499 µs). After the graph: the saved GDN commit (1.70 ms), then the NextN work
+**launched eagerly** on its own stream: ~100 `hipLaunchKernel` per round with 30–50 µs between kernels under the
+tracer, three host synchronizations, and a host round trip for the drafter's expert IDs. Untraced, the proposal costs
+2.17–2.33 ms and commit/emit 2.08–2.10 ms of the 52.2 ms window.
+
+Largest kernels (ms per round, traced): Q6_K `q6k_kernel<2,2,4>` 11.24 (head 4.87 at ~86 GB/s; 80 HC-up 2.2 at
+~62 GB/s; shared experts ~1.4 at ~72 GB/s; attention Q ~1.6 at ~85 GB/s), Q5 pair 8.81 (~78 GB/s), routed GU 6.31 and
+down 5.24, Q8_0 inject pair 2.90 (179 MB, ~62 GB/s), attention 3.2, BF16 GEMV 1.92, GDN step 1.35.
+
+## Findings so far
+
+| Hypothesis | Result | Evidence |
+|---|---|---|
+| H1: run the commit beside the NextN work (NextN stream at the highest HIP priority, `wait_commit` deferred to before the next verify) | **Rejected.** commit/emit 2.10 → 1.65–1.80 ms, proposal 2.2 → 2.5–2.6 ms: the wait moved, the round did not shrink. The drafter's short kernels still queue behind the commit's workgroups, so the commit is on the critical path. All 12 requests' IDs equal. | `h1ab-*`, ELF `strata-h1a` |
+| P1: compact Q6_K K=256 HC up, two rows per Wave32 | **Leaf reproduced, shipped opt-in.** 80 real matrices, 2 columns: 2.34 → 2.07 ms per sweep including `hc_silu_q8`; 1,310,720 FP32 outputs bit-identical. A store under `lane == 0` inside the row loop stopped the compiler hoisting the next row's loads (first version: no gain). | `hcup/`, `hcup01..03-guard` |
+| SiLU + Q8_1 folded into the HC up launch (prologue per block) | **Rejected.** Bit-exact, but every block recomputes 512 SiLU/quantizations: 1 row/wave 7.71 ms, best (8 rows × 8 waves) 2.38–2.42 ms vs 2.34 stock. | `hcup02/03` |
+| P2a: GPU reads of registered GGUF pages lose to TLB/page locality | **Not a lever.** 1 GiB of real IQ3_S experts, `hipHostRegister(ReadOnly|Mapped)` as the engine does: 87–89 GB/s streamed (hipMalloc copy 92), 83–85 GB/s in shuffled 768 KiB slices (hipMalloc 87). Re-reading the pages sequentially vs in random 4 KiB order changes this by 1–3%. The routed kernels' ~72–75 GB/s is a kernel limit, not a page limit. | `p2a/`, `p2a01-guard` |
+| Existing exact switches on gfx1103 (`STRATA_LFUSE` + `STRATA_MMVF_ROWS` + `STRATA_TSUM` + `STRATA_VERIFY_QDEDUP`) | **Shipped (with P1).** LFUSE's shared-gate row needs `MMVF_ROWS`; QDEDUP is ignored when `STRATA_SH_STREAM` forks the shared expert. Three-way ABCCBA on one ELF, 4,352-ID steady requests: production 46.80, +SH_STREAM bundle 46.72 (two requests at 47.75/53.31), +QDEDUP bundle **45.91 ms** verify. | `b3-*` |
+| Q8_0 HC down+inject pair (8192 → 256 + 4, 80 a round) | **Shipped opt-in** (`STRATA_PHOENIX_Q8_PAIR_NB`). ISA: each row's loads sat in its own basic block behind `row0 + i < n_out`, six loads then `s_waitcnt`, twice per iteration. Without the branch: 2.62 → 2.38 ms per sweep (69 → 76 GB/s), 41,600 outputs bit-identical; LDS row staging was slower (3.68 ms), unrolling did not help. In the engine −0.15 ms verify. | `q80/`, `q80-01..03-guard`, `b5-*` |
+| Early PLE prefetch of the next anchor (`STRATA_PLE_EARLY`) | **No gain now.** Host PLE time 0.70 → 0.48 ms per window, verify unchanged (45.83 vs 45.95): the rows arrive before layer 0 finishes at the current speed. Kept out of main; retest when layer 0 gets faster. | `b4-*` |
+
+### Qualified package 1 (`q1`)
+
+ELF `strata-cand1` = origin/main `1e7e9f53` + the two opt-in kernels, SHA-256 `08351672…e775`. Production env vs
+production env + `STRATA_PHOENIX_Q6_HC_COMPACT=1 STRATA_LFUSE=1 STRATA_MMVF_ROWS=1 STRATA_TSUM=1
+STRATA_VERIFY_QDEDUP=1 STRATA_PHOENIX_Q8_PAIR_NB=1`, ABBA, fresh worker per arm, 780M low-power, AC.
+
+| arm | 32,680 fresh PP | 32,680 fresh TG | verify ms/window | restored holdouts, pooled TG |
+|---|---:|---:|---:|---:|
+| base | 370.37 / 376.24 | 33.59 / 33.40 | 47.88 / 48.16 | 34.09 / 34.46 |
+| package | 378.59 / 375.12 | **34.29 / 34.24** | **46.80 / 46.86** | 34.42 / 34.65 |
+
+All 8 cold requests (4,352 and 32,680 fresh, 128 IDs) and all 12 restored 192-ID tasks have the same IDs in every arm;
+acceptance 54/73, 55/71 and 85/105, 85/105, 82/109 throughout. STOP after the first prompt batch returns `cancel` with
+no output; the retry reuses 8,192 cells and reads 24,491; SAVE → RESTORE repeats the same 32 IDs (13/18 drafts) in
+every arm. Worker RSS 16.19/16.27 GiB, GTT 6,571 MiB, VRAM 1,666 MiB in every arm. No guard stop. First requests in a
+fresh worker stay noisy in both arms (24.8–33.4 TG at 4,352; one package arm spent 12 ms/window in the proposal of
+its first request), as in the baseline.
+Independent review of the kernel diff: no defects (bit-identity, launch geometry, preprocessor guards).
+
+## Live plan
+
+1. Count dispatches in the bundle trace; drop what does not fire on the direct-role path.
+2. Remove launches from the verify graph where the arithmetic stays bit-identical: `pre_gated` + Q8_1, top-k + plan,
+   combine folded into the next `hc_post_norm_q8`, the beta/alpha pair, the HC SiLU as the last wave of each Q8_1 group.
+3. NextN: device-side expert plan (no host round trip), then capture the proposal and the accepted-row appends.
+4. P0 chained GDN state: the commit is on the critical path (H1), so its 1.7 ms is a real target.
+5. P2: Q8_0 inject pair (62 GB/s), routed GU/down, page locality of the registered GGUF (fragment size of the GPU
+   mapping), PLE row latency before layer 1.
