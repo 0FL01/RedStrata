@@ -12,7 +12,9 @@ static void env(const char* key, const char* value) {
 }
 static void require(bool ok) { if (!ok) std::abort(); }
 int main() {
-    for (const char* key : {"STRATA_UMA_MOE_WMMA", "STRATA_ATTN_Q4_WMMA", "STRATA_GDN_CHUNKED"}) {
+    constexpr const char* keys[] = {"STRATA_UMA_MOE_WMMA", "STRATA_ATTN_Q4_WMMA", "STRATA_GDN_CHUNKED"};
+    for (const char* key : keys) env(key, nullptr);
+    for (const char* key : keys) {
     for (const char* off : std::initializer_list<const char*>{nullptr, "", "0"}) {
         env(key, off);
         require(!strata::core::phoenix_exact_override(true));
