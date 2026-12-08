@@ -1,5 +1,14 @@
 # Radeon 780M / 760M (Ryzen 7040 / 8040, gfx1103): build from source on Linux
 
+## Updating an existing Qwen launch
+
+The experimental two-group verifier and both `--spec-split` and `--no-spec-split` have been removed.
+When replacing an older `strata` executable, remove either option from the server's `engine_args`
+and from any wrapper command in the same deployment. Both old options now fail as unknown arguments;
+there is no compatibility alias. The verifier processes the whole proposed window, as the previous
+default did. This does not change `--batch-groups`, layer splits, native MTP or the session format.
+Keep the running service's configuration paired with its current executable until that deployment.
+
 ## Inkling 2 Mini on Radeon 780M
 
 RedStrata's `strata-poly` accepts all RDNA3 targets (`gfx1100`–`gfx1103`) on its baseline HIP path. Build it by hand
