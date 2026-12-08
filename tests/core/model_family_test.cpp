@@ -1,7 +1,7 @@
 // tests/core/model_family_test.cpp - the model families (NEW-MODELS-PLAN.md T0) on synthetic GGUFs: no model, no GPU.
 //
 //   * the architecture guard accepts qwen4exp and qwen35moe and refuses anything else; the engine's guard refuses
-//     qwen35moe with "not ... yet" (no engine path for Qwen3.6 before T1);
+//     qwen35moe on the Flash-Next path and directs it to its separate model-specific engine;
 //   * geometry_from_gguf reads Qwen3.6-35B-A3B's real metadata values (hidden 2048, 40 + 1 MTP layers, 32 GDN V
 //     heads, conv 8192, no hyper-connections, no indexer) and Flash-Next's as exactly the compiled defaults;
 //   * the layout tables, on tiny files of either family: a complete file passes, a wrong shape, a missing tensor
@@ -209,8 +209,9 @@ int main(int argc, char** argv) {
         check(strata::check_architecture(b).empty() == flash_shape, "the architecture guard checks the qwen4exp trunk shape");
         check(strata::check_architecture(c).find("'llama'") != std::string::npos, "and refuses llama, naming it");
         const std::string e = strata::check_engine_architecture(a);
-        check(e.find("Qwen3.6-35B-A3B") != std::string::npos && e.find("does not run it yet") != std::string::npos,
-              "the engine guard refuses Qwen3.6: recognised, not supported yet");
+        check(e.find("Qwen3.6-35B-A3B") != std::string::npos && e.find("qwen35moe") != std::string::npos &&
+                  e.find("model-specific engine path") != std::string::npos,
+              "the engine guard directs Qwen3.6 to its model-specific path");
         check(strata::check_engine_architecture(b).empty() == flash_shape, "the engine guard checks the qwen4exp trunk shape");
         std::vector<Kv> kv = metadata("qwen35moe", kQwen36, 8);
         for (auto it = kv.begin(); it != kv.end(); ++it)
