@@ -5141,6 +5141,17 @@ bool qwen4_role_pair_supported(const NativeExpertLayout& L) noexcept {
     return false;
 }
 
+#if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+bool qwen4_role_gsq_w2_enabled(const NativeExpertLayout& L) noexcept {
+    if (L.gu_type != 21 || (L.d_type != 21 && L.d_type != 18)) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_GSQ_W2");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    return enabled;
+}
+#endif
+
 template<int TG>
 void launch_role_gu(dim3 grid, cudaStream_t s, const NativeExpertRoles* roles, const int32_t* grp_start,
                     const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X,
@@ -5182,13 +5193,17 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
     bool gu_used = false, hq_ready = false;
 #if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     // The verifier only sets w2_owner8 for an actual W2 decode on an admitted gfx1103 direct-role path.
-    if (w2_owner8 && cap == 16 && qwen4_role_w2_qualified(L) && qwen4_expert_roles_supported(L)) {
+    if (w2_owner8 && cap == 16 && (qwen4_role_w2_qualified(L) || qwen4_role_gsq_w2_enabled(L)) &&
+        qwen4_expert_roles_supported(L)) {
         static const bool role_lds_q8 = [] {
             const char* v = std::getenv("STRATA_PHOENIX_ROLE_LDS_Q8");
             return v && v[0] == '1' && v[1] == '\0';
         }();
         hq_ready = role_lds_q8 && launch_qwen4_role_lds_q8(s, L, roles, grp_start, n_groups, ent_tok, X, hq);
-        gu_used = hq_ready || launch_qwen4_owner8(gu, s, L, roles, grp_start, n_groups, ent_tok, X, gate, up);
+        // The extra IQ3_S pair admission is direct-only; keep the packed launcher's qualified pairs unchanged.
+        gu_used = hq_ready || (qwen4_role_w2_qualified(L)
+            ? launch_qwen4_owner8(gu, s, L, roles, grp_start, n_groups, ent_tok, X, gate, up)
+            : launch_owner8<21>(gu, s, L, roles, grp_start, n_groups, ent_tok, X, gate, up));
     }
 #endif
     // Stock role kernels: 2048 skips the 2560 subwarp branch.

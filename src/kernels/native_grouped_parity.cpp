@@ -5,6 +5,7 @@
 //     build/native_grouped_parity           the checks (a ctest; needs the GPU)
 //     build/native_grouped_parity --bench   the checks, then v1/new timings of 48 calls in a graph (a window's layers)
 //     build/native_grouped_parity --roles  Qwen4 packed/direct-role parity only (q4_lite Linux HIP, needs the GPU)
+//     build/native_grouped_parity --roles-w2  same checks, must admit gfx1103 direct-role W2 optimization
 //     build/native_grouped_parity --role-admission  Qwen4 role format and settings checks only (no GPU)
 //
 // Every gate/up format with every down format; calls of 0..cap groups of 1..T entries each (an empty call is what the
@@ -298,11 +299,37 @@ void check_role_admission() {
     k::native_expert_set_expdec(expdec);
 }
 
-void check_roles(cudaStream_t s) {
+// Read FP32 gate/up only after read_result synchronized the stream. Fused LDS must leave both planes untouched.
+std::vector<uint32_t> read_role_gu(const Setup& S, bool all = false) {
+    const size_t fa = ((size_t) S.cap * S.L.n_ff * sizeof(float) + 255) & ~(size_t) 255;
+    const size_t first = all ? 0 : (size_t) S.active_lo * S.L.n_ff;
+    const size_t words = all ? fa / sizeof(uint32_t) : (size_t) (S.active_hi - S.active_lo) * S.L.n_ff;
+    std::vector<uint32_t> gu(2 * words);
+    if (words) {
+        ck(cudaMemcpy(gu.data(), S.scr + first * sizeof(uint32_t), words * sizeof(uint32_t), cudaMemcpyDeviceToHost), "gate");
+        ck(cudaMemcpy(gu.data() + words, S.scr + fa + first * sizeof(uint32_t), words * sizeof(uint32_t), cudaMemcpyDeviceToHost), "up");
+    }
+    return gu;
+}
+
+void check_roles(cudaStream_t s, bool require_owner8) {
     const bool owner8 = k::native_expert_w2_owner8_enabled(true);
+    if (require_owner8 && !owner8) {
+        std::fprintf(stderr, "--roles-w2 requires gfx1103 Wave32 and passing W2 owner8 occupancy (STRATA_RDNA3_IQ_W2_OWNER8=1)\n");
+        ++g_fail;
+        return;
+    }
+    const auto flag_on = [](const char* name) {
+        const char* v = std::getenv(name);
+        return v && std::strcmp(v, "1") == 0;
+    };
+    const bool role_lds = flag_on("STRATA_PHOENIX_ROLE_LDS_Q8");
+    const bool gsq_w2 = flag_on("STRATA_PHOENIX_GSQ_W2");
     std::mt19937 rng(392);
     for (const auto& pair : kRolePairs) {
         const auto [gu, dt] = pair;
+        const bool pair_lds = (gu == 18 && dt == 21) || (gu == 21 && dt == 23) || (gu == 23 && dt == 12) ||
+                              (gsq_w2 && gu == 21 && (dt == 21 || dt == 18));
         Setup S(gu, dt, 2048, 512, 2, 8, 16, rng, s);
         const size_t gu_bytes = S.L.up_off, d_bytes = S.L.bytes - S.L.down_off;
         const size_t ne = (size_t) S.n_blobs;
@@ -332,6 +359,7 @@ void check_roles(cudaStream_t s) {
                 ck(cudaMemcpy(d_roles, roles.data(), roles.size() * sizeof(roles[0]), cudaMemcpyHostToDevice), "role plan");
             }
             const auto ref = S.result(false, 0, 0, s);
+            const auto ref_gu = read_role_gu(S);
             const auto written = std::count_if(ref.begin(), ref.begin() + S.out_floats,
                                               [](uint32_t x) { return (x & 0x7f800000u) != 0x7f800000u; });
             if ((size_t) written != (size_t) (S.active_hi - S.active_lo) * S.L.n_embd) {
@@ -347,12 +375,22 @@ void check_roles(cudaStream_t s) {
                                  name_of(gu), name_of(dt), ng, base, optimized);
                     ++g_fail;
                 }
+                const bool fused = optimized && role_lds && pair_lds;
+                const auto got_gu = read_role_gu(S, fused);
+                const bool gu_ok = fused ? std::all_of(got_gu.begin(), got_gu.end(), [](uint32_t x) { return x == 0x7f7f7f7fu; })
+                                         : got_gu == ref_gu;
+                if (!gu_ok) {
+                    std::fprintf(stderr, "%s/%s: %s (%d groups, base %d, W2 opt %d)\n", name_of(gu), name_of(dt),
+                                 fused ? "LDS wrote FP32 scratch" : "role FP32 gate/up differ from packed", ng, base, optimized);
+                    ++g_fail;
+                }
             }
         }
         cudaFree(d_roles);
         cudaFree(planes);
     }
-    std::printf("Qwen4 roles: %zu packed/role pairs, W2 optimization %s\n", std::size(kRolePairs), owner8 ? "also checked" : "not enabled");
+    std::printf("Qwen4 roles: %zu packed/role pairs, W2 optimization %s (LDS=%d, GSQ W2=%d)\n",
+                std::size(kRolePairs), owner8 ? "also checked" : "not enabled", role_lds, gsq_w2);
 }
 #endif
 
@@ -463,7 +501,8 @@ void bench(cudaStream_t s, std::mt19937& rng) {
 
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
-    const bool roles_only = mode == "--roles", admission_only = mode == "--role-admission";
+    const bool roles_w2 = mode == "--roles-w2";
+    const bool roles_only = mode == "--roles" || roles_w2, admission_only = mode == "--role-admission";
     bool q4_roles = false;
 #if defined(STRATA_USE_HIP) && defined(__linux__)
     q4_roles = std::strcmp(strata::core::kGeometryName, "q4_lite") == 0;
@@ -480,7 +519,7 @@ int main(int argc, char** argv) {
     cudaStream_t s;
     ck(cudaStreamCreate(&s), "stream");
 #if defined(STRATA_USE_HIP) && defined(__linux__)
-    if (q4_roles && stock_half() && !k::native_expert_expdec()) check_roles(s);
+    if (q4_roles && stock_half() && !k::native_expert_expdec()) check_roles(s, roles_w2);
     else if (roles_only) {
         std::fprintf(stderr, "Qwen4 role parity requires the stock down and gate/up settings\n");
         cudaStreamDestroy(s);
