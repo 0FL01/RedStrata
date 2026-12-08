@@ -36,10 +36,10 @@ execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
    [resident census](#w2-resident-gudown-payload-census) leaves room for
    a GU/down layout trial (719.6 MB per window, below the 833 MB screen).
 
-The operator later chose a [256,000-token OpenCode compaction threshold](context-350k.md)
-with 64,000 tokens of output room. The 200K/c3200 profile above is the
-throughput reference and rollback for that capacity change, not the new
-client target. Keep the 120+ TG goal separate from capacity qualification.
+Production now uses [350K physical Q4_0 and c2560](context-350k.md), with
+a 256,000-token OpenCode compaction threshold and 64,000 tokens of output
+room. Keep 200K/c3200 as the throughput reference and rollback. This
+capacity change does not close the 120+ TG goal.
 
 The previous W3/W4 route below is historical; where it calls for a
 follow-up, that follow-up is closed by scope, not by a throughput win.
@@ -79,7 +79,7 @@ operator then limited subsequent work to native W2.
 Speed up single-stream decode of the original Qwen4-35B-A3B UD-IQ3_S on Phoenix (RX 6700 XT
 gfx1031 + Ryzen 7 5700X, 32 GB DDR4, PCIe 4.0 x16) as far as the hardware allows. The 39–45 tok/s
 starting range gives way to 50 and then 60 tok/s waypoints, not ceilings. Primary test: 32K prompt; 64K is
-the control. Production keeps 200,000 all-DEVICE cells, direct SSD PLE,
+the control. The original control uses 200,000 all-DEVICE cells, direct SSD PLE,
 and native MTP. The operator changed production KV from Q8_0 to **Q4_0**
 and assigned the recovered memory to experts. Earlier Q8_0 results are
 historical controls, not this baseline.
@@ -87,8 +87,8 @@ historical controls, not this baseline.
 ## Deployed baseline: 200K Q4_0 and c3200
 
 The operator selected Q4_0 for physical KV and asked to use the recovered
-VRAM for more experts. On RX 6700 XT / ROCm 10.2, `strata.service` is
-active with **200,000 all-DEVICE cells, Q4_0 KV, c3200, native W2 and T4096**.
+VRAM for more experts. In the 200K baseline deployment on RX 6700 XT /
+ROCm 10.2, `strata.service` ran with **200,000 all-DEVICE cells, Q4_0 KV, c3200, native W2 and T4096**.
 The original split model, native turn reuse, exact Prefill ELF
 `3334a743…ae21`, and existing 1-window/32-swap adaptation are unchanged.
 The Q8-only prefill branch does not run with Q4_0. The `/health` check
@@ -850,13 +850,16 @@ the one-row and seeded W2 follow-ups. Guard minima **1,878.1 MiB** (ABBA)
 and **1,915.1 MiB** (near-cap); production was restored after each run.
 The speedup is about 1–2% of chain TG, well short of 120 tok/s.
 
-**Production (2026-12-08).** The service now runs `f3c6ad26…e14c` from
+**Mapped-combine rollout (2026-12-08).** The service switched to `f3c6ad26…e14c` from
 `strata-deployments/qwen4-ablitv2-r102-rdna2-exact-2585e5ad-q4kv-c3200/`
 through drop-in `99-w2-mapped-combine.conf`, with the same argv, KV,
-c3200, T4096, native W2, adapt 1/32 and IQ4_NL Engram. Health, auth,
-worker ELF, argv and open model files pass the production check, and a
-160-token chat request decoded at 98.9 tok/s. Rollback: remove that
-drop-in, `systemctl --user daemon-reload`, restart; the previous
+c3200, T4096, native W2, adapt 1/32 and IQ4_NL Engram. The later
+[350K deployment](context-350k.md) keeps this ELF and retains this
+200K profile for rollback. At the mapped-combine rollout, health, auth,
+worker ELF, argv and open model files passed the production check; a
+160-token chat request decoded at 98.9 tok/s. To roll back the older
+ELF change after returning to 200K, remove `99-w2-mapped-combine.conf`,
+run `systemctl --user daemon-reload` and restart the service. The previous
 `3334a743…ae21` deployment and its drop-in are unchanged. Receipts: `mapped-main-01/{main-abba-01/report.json,nearcap-02/comparison.json}`.
 
 ### W2 resident GU+down payload census

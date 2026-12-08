@@ -1,8 +1,8 @@
 # Qwen4 on Phoenix: 256K OpenCode compaction and 350K physical context
 
-Status: qualified for local deployment. The operator approved moving the local production
-window, keeping 64,000 output tokens and the existing 28,000-token
-compaction buffer. This changes capacity, not the W2 throughput goal.
+Status: deployed on Phoenix. The local production window keeps
+64,000 output tokens and the existing 28,000-token compaction buffer.
+This changes capacity, not the W2 throughput goal.
 
 ## Limits and footprint
 
@@ -92,6 +92,44 @@ of a full 64,000-token reply. Minimum free VRAM:
 Receipts: `context-350k-01/lifecycle/witness-01/receipt.json` and
 `context-350k-01/http-01/report.json`.
 
+## OpenCode boundary check
+
+The installed OpenCode v2.4.5, isolated from the user profile and using
+an OpenAI-compatible mock, resolved the new limits and requested up to
+64,000 output tokens. After a real `read` call and streamed usage with
+cached input counts, the next turn at an estimated **255,999** tokens
+ran without compaction. At **256,000** and **256,001**, one automatic
+summary completed before the next request. No overflow or manual
+compaction triggered those summaries. This checks OpenCode's boundary
+logic, not Strata or summary quality. Receipt:
+`context-350k-01/opencode/mock-e7kan_sb/`.
+
+With the retained `keep.tokens: 0`, the summary request saw the new
+user turn, but the next model request saw that turn only in the
+summary, not verbatim. This is the existing policy, not a change from
+raising the context limit.
+
+## Live rollout
+
+Qualification commit `e8d83c9d` was pushed to `origin/main` before
+switching Strata. The service uses drop-in `99-z-context-350k.conf` for
+**350,000 all-DEVICE Q4_0 cells / c2560** on the unchanged ELF. The live
+worker arguments, `/health`, auth gate, vision and IQ4_NL `O_DIRECT`
+reader passed verification. OpenCode reports the new limits for this
+repository; no compaction setting changed. Guarded service startup and
+the short OpenCode request sampled at least **1,640.86 MiB** free VRAM.
+
+An archived OpenCode session against the live service measured **247,254**
+tokens without compaction. The next turn brought the estimated history
+to about **257,000**; one automatic summary completed, and the next
+answer retained the readiness code from the earlier prompt. A later
+turn called `execute` for a pure calculation and correctly returned its
+result along with the same code, without another compaction. Minimum
+free VRAM during the live crossing was **1,820.95 MiB**. This confirms
+live continuation, while the isolated test checks the exact threshold.
+Receipts: `context-350k-01/live-02-guard/`, `live-opencode-01-guard/` and
+`live-compact-01/{report,tool-report}.json` in the same run directory.
+
 ## Reproduction and rollback
 
 The only engine arguments intended to change are `--max-context 350000`
@@ -104,9 +142,10 @@ cache-hit or token-trajectory changes; do not infer them from capacity.
 
 Deploy the worker first, retaining `99-w2-mapped-combine.conf` and its
 profile. Verify the loaded worker and `/health` before changing the
-OpenCode model limits. On rollback lower the OpenCode limits first,
-remove only the new drop-in, reload systemd, restart Strata and check
-that port 8080 reports 200,000. `max_context` is part of the SAVE config
-fingerprint; retain 200K SAVE files for the 200K profile. Existing
+OpenCode model limits. On rollback first restore the model limits to
+`200000 / 135992 / 64000`. Then remove only `99-z-context-350k.conf`,
+reload systemd, restart Strata and check that port 8080 reports 200,000.
+`max_context` is part of the SAVE config fingerprint; retain 200K SAVE
+files for the 200K profile. Existing
 OpenCode conversations can render their history again, but the live
 prefix does not survive the worker restart.
