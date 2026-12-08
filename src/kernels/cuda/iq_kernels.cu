@@ -738,8 +738,11 @@ template<> struct Fmt<8> { static constexpr int qk = 32, ipb = QI8_0 / VDR_Q8_0,
 #else
 #define STRATA_GU_FMTS(X) X(16) X(17) X(18) X(21) X(22) X(23) X(29) X(42) X(12) X(13) X(6) X(2) X(3) X(8) X(40)
 #endif
-// UD-IQ3_S adds IQ3_S and Q4_K expert downs at FF 512. Don't add these kernel instances to Flash-Next.
-#ifdef STRATA_Q4_LITE
+// Qwen4 has 512-wide down rows. GSQ-RCO adds IQ3_XXS and IQ2_S to the original UD-IQ3_S formats.
+// Keep these in the packed dispatch too, for startup format checks and CPU/VRAM fallback.
+#if defined(STRATA_Q4_LITE) && defined(STRATA_USE_HIP)
+#define STRATA_D_QWEN4(X) X(21) X(12) X(18) X(22)
+#elif defined(STRATA_Q4_LITE)
 #define STRATA_D_QWEN4(X) X(21) X(12)
 #else
 #define STRATA_D_QWEN4(X)
@@ -5117,15 +5120,50 @@ void native_expert_grouped_w2_owner8(const NativeExpertLayout& L, const unsigned
 #endif
 
 #if defined(STRATA_USE_HIP) && defined(__linux__)
+namespace {
+
+bool qwen4_role_w2_qualified(const NativeExpertLayout& L) noexcept {
+    // Keep the owner8/LDS choice on the original UD-IQ3_S pairs. Direct GPU roles also work with the stock kernels.
+    return (L.gu_type == 18 && L.d_type == 21) || (L.gu_type == 21 && L.d_type == 23) ||
+           (L.gu_type == 23 && L.d_type == 12);
+}
+
+bool qwen4_role_pair_supported(const NativeExpertLayout& L) noexcept {
+    if (qwen4_role_w2_qualified(L)) return true;
+#if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+    // Other pairs in Qwen4-35B-A3B-GSQ-RCO-IQ3_S, trunk layers 0..39 (gate and up share a type).
+    switch (L.gu_type) {
+        case 16: return L.d_type == 21 || L.d_type == 22;
+        case 17: case 22: case 29: return L.d_type == 21;
+        case 21: return L.d_type == 18 || L.d_type == 21;
+    }
+#endif
+    return false;
+}
+
+template<int TG>
+void launch_role_gu(dim3 grid, cudaStream_t s, const NativeExpertRoles* roles, const int32_t* grp_start,
+                    const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X,
+                    const NativeExpertLayout& L, float* gate, float* up) {
+    static_assert(kSplit<TG>);
+    if constexpr (kStageIqGrid<TG>) {
+        if (g_stage_grid) {
+            native_gu_multi_kernel<TG, true, false><<<grid, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up);
+            return;
+        }
+    }
+    native_gu_multi_kernel<TG, false, false><<<grid, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up);
+}
+
+}  // namespace
+
 bool qwen4_expert_roles_supported(const NativeExpertLayout& L) noexcept {
     static const bool stock_half = [] {
         const char* v = std::getenv("STRATA_DOWN_HALF");
         return v == nullptr || std::atoi(v) != 0;
     }();
     return L.n_embd == 2048 && L.n_ff == 512 && L.tail_off == 0 && !g_grouped_v1 && !g_expdec &&
-           g_exp_phase == 0 && stock_half &&
-           ((L.gu_type == 18 && L.d_type == 21) || (L.gu_type == 21 && L.d_type == 23) ||
-            (L.gu_type == 23 && L.d_type == 12));
+           g_exp_phase == 0 && stock_half && qwen4_role_pair_supported(L);
 }
 
 void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertRoles* roles, const int32_t* grp_start,
@@ -5144,7 +5182,7 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
     bool gu_used = false, hq_ready = false;
 #if !defined(STRATA_HIP_GFX906) && defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
     // The verifier only sets w2_owner8 for an actual W2 decode on an admitted gfx1103 direct-role path.
-    if (w2_owner8 && cap == 16 && qwen4_expert_roles_supported(L)) {
+    if (w2_owner8 && cap == 16 && qwen4_role_w2_qualified(L) && qwen4_expert_roles_supported(L)) {
         static const bool role_lds_q8 = [] {
             const char* v = std::getenv("STRATA_PHOENIX_ROLE_LDS_Q8");
             return v && v[0] == '1' && v[1] == '\0';
@@ -5155,9 +5193,12 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
 #endif
     // Stock role kernels: 2048 skips the 2560 subwarp branch.
     if (!gu_used) switch (L.gu_type) {
-        case 18: native_gu_multi_kernel<18, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
-        case 21: native_gu_multi_kernel<21, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
-        case 23: native_gu_multi_kernel<23, false, false><<<gu, 256, 0, s>>>(roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
+#define STRATA_ROLE_GU(T) case T: launch_role_gu<T>(gu, s, roles, grp_start, n_groups, ent_tok, X, L, gate, up); break;
+        STRATA_ROLE_GU(18) STRATA_ROLE_GU(21) STRATA_ROLE_GU(23)
+#if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+        STRATA_ROLE_GU(16) STRATA_ROLE_GU(17) STRATA_ROLE_GU(22) STRATA_ROLE_GU(29)
+#endif
+#undef STRATA_ROLE_GU
         default: std::abort();
     }
     if (!hq_ready)
@@ -5165,6 +5206,10 @@ void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertR
     switch (L.d_type) {
         case 21: native_down_half_kernel<21><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
         case 23: native_down_half_kernel<23><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+#if defined(STRATA_Q4_LITE) && STRATA_Q4_LITE
+        case 18: native_down_half_kernel<18><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+        case 22: native_down_half_kernel<22><<<half_down, 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
+#endif
         case 12: native_down_kernel<12><<<dim3((unsigned) (L.n_embd / 8), (unsigned) cap), 256, 0, s>>>(roles, grp_start, n_groups, ent_dst, hq, L, out); break;
         default: std::abort();
     }

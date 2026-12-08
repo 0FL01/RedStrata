@@ -14,7 +14,8 @@ namespace strata::prefill::mmq {
 bool built();
 /// MMQ covers this ggml type (the i-quants and Q2_0 the packs use, Q8_0, NVFP4 unless fp16, and with
 /// STRATA_MMQ_KQUANTS the K-quants Q4_K / Q5_K / Q5_1 / Q6_K: Unsloth's UD-Q4_K_XL experts (CUDA), and the dense GGUF
-/// projections of the mixed-quant packs through Gemm::native's STRATA_DENSE_MMQ path (HIP); IQ1_M is not covered).
+/// projections of the mixed-quant packs through Gemm::native's STRATA_DENSE_MMQ path (HIP). IQ1_M: opt-in
+/// STRATA_MMQ_IQ1_M=1 on the pinned gfx1103 q4_lite build.
 bool supported(int ggml_type);
 /// #420: `supported`, and on every visible GPU llama.cpp's MMQ has a tile for this type and a weight matrix of
 /// `w_rows` rows that fits the card's shared memory - the same test its tile choice makes, which aborts the process
@@ -177,7 +178,8 @@ constexpr size_t kSlotGuard = 256;
 /// with no stream-k K split, and every tile width has the same I/K tiles and SRAM layout, on every visible GPU - so an
 /// expert's rows get the same bits in any such launch, whatever its group-mates and max_rows (STRATA_MMQ_GROUP_SORT).
 /// 160 or 320 tiles per column tile on 82 SMs: yes; 108 or 128 SMs: no (stream-k splits the few-tile launches).
-bool whole_tiles(int ggml_type, int64_t w_rows, int n_experts);
+/// matched_role_groups is for the pinned gfx1103 split-role path: it keeps each staged group's max_rows.
+bool whole_tiles(int ggml_type, int64_t w_rows, int n_experts, bool matched_role_groups = false);
 /// STRATA_MMQ_DIRECT, read once: 0 (default) today's gather; 1 the guard layout and resident experts read in
 /// place; 2 the guard layout with today's gather (the bitwise A/B reference).  0 whenever !tab_built().
 int direct_mode();

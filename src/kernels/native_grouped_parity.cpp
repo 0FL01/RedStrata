@@ -4,6 +4,8 @@
 //
 //     build/native_grouped_parity           the checks (a ctest; needs the GPU)
 //     build/native_grouped_parity --bench   the checks, then v1/new timings of 48 calls in a graph (a window's layers)
+//     build/native_grouped_parity --roles  Qwen4 packed/direct-role parity only (q4_lite Linux HIP, needs the GPU)
+//     build/native_grouped_parity --role-admission  Qwen4 role format and settings checks only (no GPU)
 //
 // Every gate/up format with every down format; calls of 0..cap groups of 1..T entries each (an empty call is what the
 // verify window's PCIe call usually is), entries from 0 and from past 0 (the PCIe call's follow the VRAM call's),
@@ -13,6 +15,9 @@
 // Random bytes are valid codes for every format here (every grid index is in range); only the fp16 block scales are
 // set, small enough that the SwiGLU outputs keep a finite fp16 q8_1 scale.
 #include "strata/kernels/iq_kernels.hpp"
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+#include "strata/core/geometry.hpp"
+#endif
 
 #include <cuda_runtime.h>
 
@@ -190,13 +195,19 @@ struct Setup {
     void call(int64_t grid_groups, cudaStream_t s) {
         k::native_expert_grouped(L, ptr, start, n, dst, tok, cap, cap, xq, scr, out, s, grid_groups);
     }
-    // `out` after one call from the NaN pattern, the scratch holding `junk` (what earlier calls left there)
-    std::vector<uint32_t> result(bool v1, int64_t grid_groups, int junk, cudaStream_t s) {
+    void reset_result(int junk) {
         ck(cudaMemset(out, 0xFF, out_floats * 4), "memset");
         ck(cudaMemset(scr, junk, scr_bytes), "memset");
+    }
+    // `out` after one call from the NaN pattern, the scratch holding `junk` (what earlier calls left there)
+    std::vector<uint32_t> result(bool v1, int64_t grid_groups, int junk, cudaStream_t s) {
+        reset_result(junk);
         k::native_grouped_set_v1(v1);
         call(grid_groups, s);
         k::native_grouped_set_v1(false);
+        return read_result(s);
+    }
+    std::vector<uint32_t> read_result(cudaStream_t s) {
         ck(cudaStreamSynchronize(s), "sync");
         std::vector<uint32_t> o(out_floats);
         ck(cudaMemcpy(o.data(), out, o.size() * 4, cudaMemcpyDeviceToHost), "out");
@@ -242,6 +253,108 @@ void check(int gu, int dt, int64_t H, int64_t FF, cudaStream_t s, std::mt19937& 
     if (written == 0) { std::printf("  nothing was written: the check checked nothing  FAIL\n"); ++bad; }
     g_fail += bad;
 }
+
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+// Every distinct (gate/up, down) pair in the two Qwen4 first shards, trunk layers only.
+constexpr int kRolePairs[][2] = {{18, 21}, {21, 23}, {23, 12},
+                                 {16, 21}, {29, 21}, {16, 22}, {17, 21}, {22, 21}, {21, 21}, {21, 18}};
+
+bool stock_half() {
+    const char* v = std::getenv("STRATA_DOWN_HALF");
+    return v == nullptr || std::atoi(v) != 0;
+}
+
+void check_role_admission() {
+    auto expect = [](const k::NativeExpertLayout& L, bool want, const char* mode) {
+        if (k::qwen4_expert_roles_supported(L) != want) {
+            std::fprintf(stderr, "%s/%s: expected roles %s (%s)\n", name_of(L.gu_type), name_of(L.d_type),
+                         want ? "admitted" : "denied", mode);
+            ++g_fail;
+        }
+    };
+    const int expdec = k::native_expert_expdec();
+    k::native_grouped_set_v1(false);
+    k::native_expert_set_expdec(0);
+    for (const auto& pair : kRolePairs) {
+        const auto L = k::native_expert_layout(pair[0], pair[1], 2048, 512);
+        if (!k::native_expert_supported(pair[0], pair[1], L.n_embd, L.n_ff)) {
+            std::fprintf(stderr, "%s/%s: missing packed fallback\n", name_of(pair[0]), name_of(pair[1]));
+            ++g_fail;
+        }
+        expect(L, stock_half(), "stock settings");
+        auto scaled = L;
+        scaled.tail_off = L.bytes;
+        expect(scaled, false, "scaled expert");
+        expect(k::native_expert_layout(pair[0], pair[1], 2048, 256), false, "non-Qwen4 geometry");
+        k::native_grouped_set_v1(true);
+        expect(L, false, "grouped v1");
+        k::native_grouped_set_v1(false);
+        k::native_expert_set_expdec(1);
+        expect(L, false, "experimental decode");
+        k::native_expert_set_expdec(0);
+    }
+    expect(k::native_expert_layout(12, 12, 2048, 512), false, "NextN, not a trunk role pair");
+    expect(k::native_expert_layout(29, 22, 2048, 512), false, "absent mixed pair");
+    k::native_expert_set_expdec(expdec);
+}
+
+void check_roles(cudaStream_t s) {
+    const bool owner8 = k::native_expert_w2_owner8_enabled(true);
+    std::mt19937 rng(392);
+    for (const auto& pair : kRolePairs) {
+        const auto [gu, dt] = pair;
+        Setup S(gu, dt, 2048, 512, 2, 8, 16, rng, s);
+        const size_t gu_bytes = S.L.up_off, d_bytes = S.L.bytes - S.L.down_off;
+        const size_t ne = (size_t) S.n_blobs;
+        // Store each role in a different plane (as in the shard); none is addressed through the packed blob.
+        auto* planes = dalloc<uint8_t>(ne * S.L.bytes);
+        auto* up = planes + ne * gu_bytes;
+        auto* down = up + ne * gu_bytes;
+        auto* d_roles = dalloc<k::NativeExpertRoles>(S.cap);
+        for (size_t e = 0; e < ne; ++e) {
+            const auto* packed = S.blobs + S.slot * e;
+            ck(cudaMemcpy(planes + e * gu_bytes, packed, gu_bytes, cudaMemcpyDeviceToDevice), "gate plane");
+            ck(cudaMemcpy(up + e * gu_bytes, packed + S.L.up_off, gu_bytes, cudaMemcpyDeviceToDevice), "up plane");
+            ck(cudaMemcpy(down + e * d_bytes, packed + S.L.down_off, d_bytes, cudaMemcpyDeviceToDevice), "down plane");
+        }
+        const std::vector<int> cases[] = {{}, {1, 2, 1, 2}, std::vector<int>(16, 1), std::vector<int>(8, 2)};
+        for (const auto& sizes : cases) {
+            const int base = sizes.size() == 4 ? 3 : 0;
+            const int ng = S.plan_sizes(sizes, base, rng);
+            if (ng) {
+                std::vector<unsigned long long> p(ng);
+                std::vector<k::NativeExpertRoles> roles(ng);
+                ck(cudaMemcpy(p.data(), S.ptr, p.size() * sizeof(p[0]), cudaMemcpyDeviceToHost), "packed plan");
+                for (int g = 0; g < ng; ++g) {
+                    const size_t e = (p[g] - (unsigned long long) S.blobs) / S.slot;
+                    roles[g] = {planes + e * gu_bytes, up + e * gu_bytes, down + e * d_bytes};
+                }
+                ck(cudaMemcpy(d_roles, roles.data(), roles.size() * sizeof(roles[0]), cudaMemcpyHostToDevice), "role plan");
+            }
+            const auto ref = S.result(false, 0, 0, s);
+            const auto written = std::count_if(ref.begin(), ref.begin() + S.out_floats,
+                                              [](uint32_t x) { return (x & 0x7f800000u) != 0x7f800000u; });
+            if ((size_t) written != (size_t) (S.active_hi - S.active_lo) * S.L.n_embd) {
+                std::fprintf(stderr, "%s/%s: packed reference did not write the expected finite outputs\n", name_of(gu), name_of(dt));
+                ++g_fail;
+            }
+            for (const bool optimized : {false, true}) {
+                if (optimized && !owner8) continue;
+                S.reset_result(0x7f);
+                k::qwen4_expert_grouped_roles(S.L, d_roles, S.start, S.n, S.dst, S.tok, S.cap, S.xq, S.scr, S.out, s, optimized);
+                if (ref != S.read_result(s)) {
+                    std::fprintf(stderr, "%s/%s: roles differ from packed output/Q8 bytes (%d groups, base %d, W2 opt %d)\n",
+                                 name_of(gu), name_of(dt), ng, base, optimized);
+                    ++g_fail;
+                }
+            }
+        }
+        cudaFree(d_roles);
+        cudaFree(planes);
+    }
+    std::printf("Qwen4 roles: %zu packed/role pairs, W2 optimization %s\n", std::size(kRolePairs), owner8 ? "also checked" : "not enabled");
+}
+#endif
 
 // ------------------------------------------------------------------------------------------------ --bench
 // A window's 48 calls, one per layer, each with ITS OWN experts as the layers have: copies of the Setup's blobs in one
@@ -349,20 +462,44 @@ void bench(cudaStream_t s, std::mt19937& rng) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const bool do_bench = argc > 1 && std::string(argv[1]) == "--bench";
+    const std::string mode = argc > 1 ? argv[1] : "";
+    const bool roles_only = mode == "--roles", admission_only = mode == "--role-admission";
+    bool q4_roles = false;
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    q4_roles = std::strcmp(strata::core::kGeometryName, "q4_lite") == 0;
+    if (q4_roles) check_role_admission();
+#endif
+    if ((roles_only || admission_only) && !q4_roles) {
+        std::fprintf(stderr, "Qwen4 roles require a q4_lite Linux HIP build\n");
+        return 2;
+    }
+    if (admission_only || g_fail) {
+        std::printf("Qwen4 role admission: %d failures\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     cudaStream_t s;
     ck(cudaStreamCreate(&s), "stream");
-    std::mt19937 rng(316);
-    for (int gu : {16, 17, 18, 21, 22, 23, 29, 42, 12, 13,
-#ifdef STRATA_Q6K_EXPERTS
-                   14,
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+    if (q4_roles && stock_half() && !k::native_expert_expdec()) check_roles(s);
+    else if (roles_only) {
+        std::fprintf(stderr, "Qwen4 role parity requires the stock down and gate/up settings\n");
+        cudaStreamDestroy(s);
+        return 2;
+    }
 #endif
-                   8})        // STRATA_GU_FMTS
-        for (int dt : {20, 23, 42, 7, 8}) check(gu, dt, 512, 256, s, rng);   // STRATA_D_FMTS; IQ4_XS: n_ff % 256
-    check(42, 42, 2560, 640, s, rng);
-    check(21, 20, 2560, 640, s, rng);                                   // a model's shapes
-    check(21, 23, 2560, 768, s, rng);
-    if (do_bench) bench(s, rng);
+    if (!roles_only) {
+        std::mt19937 rng(316);
+        for (int gu : {16, 17, 18, 21, 22, 23, 29, 42, 12, 13,
+#ifdef STRATA_Q6K_EXPERTS
+                       14,
+#endif
+                       8})        // STRATA_GU_FMTS
+            for (int dt : {20, 23, 42, 7, 8}) check(gu, dt, 512, 256, s, rng);   // STRATA_D_FMTS; IQ4_XS: n_ff % 256
+        check(42, 42, 2560, 640, s, rng);
+        check(21, 20, 2560, 640, s, rng);                                   // a model's shapes
+        check(21, 23, 2560, 768, s, rng);
+        if (mode == "--bench") bench(s, rng);
+    }
     std::printf("native_grouped_parity: %d failures\n", g_fail);
     cudaStreamDestroy(s);
     return g_fail ? 1 : 0;

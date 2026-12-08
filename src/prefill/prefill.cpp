@@ -99,7 +99,7 @@ void iota(int32_t*, int64_t, void*) {}
 bool tab_built() { return false; }
 bool tab_fits(int, int64_t) { return false; }
 size_t overread_bytes(int, int64_t) { return 0; }
-bool whole_tiles(int, int64_t, int) { return false; }
+bool whole_tiles(int, int64_t, int, bool) { return false; }
 int direct_mode() { return 0; }
 size_t direct_slot_guard() { return 0; }
 void prep_group(const GuardTab&, size_t, void*, void*, size_t, void*) {}
@@ -1141,12 +1141,12 @@ uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_ba
     return a.used;
 }
 // Step 2b: which layers' experts go through MMQ (both weight types covered; the Strata Q2_0 pack always - its blob
-// is converted to GGUF Q2_0 blocks on the gather), whether any layer keeps the FP16 path (IQ1_M), and the largest
+// is converted to GGUF Q2_0 blocks on the gather), whether any layer needs the FP16 path, and the largest
 // gate/up and down matrices a group buffer slot holds.  STRATA_PREFILL_MMQ=0: the FP16 path everywhere (the A/B).
 constexpr int MMQ_GROUP = 16;                  // experts per MMQ launch (the gather is per expert, as blobs arrive)
 // The pinned MMQ loads the whole J-wide destination-ID tile before masking writes; J <= 128.
 // q8_bytes already reserves a full 128-block activation tail, but the ID allocation needs its own guard.
-#if defined(STRATA_PHOENIX_ROLE_MMQ)
+#if defined(STRATA_PHOENIX_ROLE_MMQ) || defined(STRATA_PREFILL_IQ1M_MMQ)
 constexpr size_t MMQ_ID_PAD = 128;
 #else
 constexpr size_t MMQ_ID_PAD = 0;
@@ -1899,7 +1899,7 @@ bool Prefill::bind_stage_helper(int64_t T) {
             return false;
     }
     const core::OnDevice on(P.dev);
-    mmq::iota(P.ident, T * K, P.s);           // the helper's row table: a refill may have overwritten its slots
+    mmq::iota(P.ident, T * K + MMQ_ID_PAD, P.s);           // the helper's row table: a refill may have overwritten its slots
     return true;
 }
 
@@ -2016,14 +2016,14 @@ bool Prefill::set_peer(core::PeerExperts* peer, int64_t cap_rows, std::string& e
         pp->pair = (int32_t*) take((size_t) Rt * 4);
     }
     pp->src = (int32_t*) take((size_t) Rt * 4);
-    pp->ident = (int32_t*) take((size_t) Rt * 4);
+    pp->ident = (int32_t*) take(((size_t) Rt + MMQ_ID_PAD) * sizeof(int32_t));
     pp->bounds = (int32_t*) take((size_t) (2 * (NE + NE / MMQ_GROUP + 2)) * 4);
     pp->grp_gu = (uint8_t*) take(MMQ_GROUP * mp.gu_max + MMQ_TAIL);
     pp->grp_d = (uint8_t*) take(MMQ_GROUP * mp.d_max + MMQ_TAIL);
     if (ok) {
         pp->ctx = std::make_unique<mmq::Context>();
         pp->run_ctx = pp->ctx.get();
-        mmq::iota(pp->ident, pp->cap_rows, pp->s);
+        mmq::iota(pp->ident, pp->cap_rows + MMQ_ID_PAD, pp->s);
         ok = cudaStreamSynchronize(pp->s) == cudaSuccess;
     }
     if (ok && !pp->p2p) {   // the host route's mapped buffers, sized for the largest chunk
@@ -2284,27 +2284,38 @@ bool Prefill::admit_gguf_role_mmq(const core::FileExpertSource& source, const st
     m.role_mmq.clear();
     const auto& layout = kernels::cpu::expert_layout();
     const auto& mp = mmq_plan();
+    const char* log = std::getenv("STRATA_MMQ_DIRECT_LOG");
+    const auto decline = [&](const char* reason, int layer = -1) {
+        if (log && std::atoi(log))
+            std::fprintf(stderr, "strata: prompt GGUF role MMQ declined: %s (layer=%d)\n", reason, layer);
+        return false;
+    };
     if (m.src != &source || !source.gguf_mode() || !m.g || m.g->n_layers != 40 || m.g->n_expert != 256 || m.g->n_expert_used != K ||
         N != 2048 || kFF != 512 || K != 8 || m.g->n_embd != N || m.g->n_ff != kFF ||
-        !layout.native || layout.fmt.size() != (size_t) m.g->n_layers || !mp.any || mp.fallback ||
-        cpu_share_on() || detail::mmq_resident_sort_requested() ||
+        !layout.native || layout.fmt.size() != (size_t) m.g->n_layers) return decline("geometry or expert layout");
+    if (!mp.any || mp.fallback) return decline("one or more layers lack a staged MMQ tile");
+    if (cpu_share_on() || detail::mmq_resident_sort_requested() ||
         std::any_of(mp.group_sort.begin(), mp.group_sort.end(), [](char on) { return on != 0; }) ||
-        core::peer_portable() || m.pp || next_ || stage_lb_ != 0 || stage_le_ != m.g->n_layers ||
-        m.fused_bufs || !m.mmq_ctx || !m.mixed || !m.GU || !m.H || !m.Dm || !m.Xq || !m.Hq ||
+        core::peer_portable() || m.pp || next_ || stage_lb_ != 0 || stage_le_ != m.g->n_layers)
+        return decline("CPU share, grouping, or peer/stage policy");
+    if (m.fused_bufs || !m.mmq_ctx || !m.mixed || !m.GU || !m.H || !m.Dm || !m.Xq || !m.Hq ||
         !m.slot_dev || !m.src_dev || !m.bounds_dev || !m.ids_identity || m.T <= 0 ||
-        m.T > (INT_MAX - (int64_t) MMQ_ID_PAD) / (K * N)) return false;
+        m.T > (INT_MAX - (int64_t) MMQ_ID_PAD) / (K * N)) return decline("prompt scratch");
 
     std::vector<Impl::RoleLayer> layers;
     layers.reserve(layout.fmt.size());
     for (const auto& f : layout.fmt) {
         const auto shape = kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+        const int l = (int) layers.size();
         if (f.tail_off || f.n_embd != N || f.n_ff != kFF || !kernels::qwen4_expert_roles_supported(shape) ||
-            fused::native_supported(f.gu_type, f.d_type) || !mmq::fits(f.gu_type, kFF) ||
-            !mmq::whole_tiles(f.gu_type, kFF, MMQ_GROUP) || !mmq::whole_tiles(f.d_type, N, MMQ_GROUP) ||
-            mmq::overread_bytes(f.gu_type, N) != 0 || mmq::overread_bytes(f.d_type, kFF) != 0) return false;
+            fused::native_supported(f.gu_type, f.d_type) || !mmq::fits(f.gu_type, kFF)) return decline("split weight format", l);
+        if (!mmq::whole_tiles(f.gu_type, kFF, MMQ_GROUP, true) || !mmq::whole_tiles(f.d_type, N, MMQ_GROUP, true))
+            return decline("split tile schedules differ", l);
+        if (mmq::overread_bytes(f.gu_type, N) != 0 || mmq::overread_bytes(f.d_type, kFF) != 0)
+            return decline("weight load would over-read", l);
         const size_t gu = mmq::matrix_bytes(f.gu_type, kFF, N), d = mmq::matrix_bytes(f.d_type, N, kFF);
         if (!gu || !d || f.up_off != gu || f.down_off != 2 * gu || f.bytes != 2 * gu + d ||
-            f.gu_row * kFF != gu || f.d_row * N != d || ((gu | d) & 15)) return false;
+            f.gu_row * kFF != gu || f.d_row * N != d || ((gu | d) & 15)) return decline("role span size or alignment", l);
         layers.push_back({{}, gu, d});
     }
     if (register_roles && !register_roles()) return false;
@@ -3421,8 +3432,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                           *wikn = need(v, "indexer.k_norm.weight", err);
                     if (!wq || !wk || !wv || !wo || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
                     pt.mark(kPfQsa, cs);
-                    if (!native_proj(m.gemm, wk, m.mixed_h, m.Kc, T, v.name("attn_k.weight"), err)) return false;
-                    if (!native_proj(m.gemm, wv, m.mixed_h, m.Vc, T, v.name("attn_v.weight"), err)) return false;
+                    // GSQ-RCO keeps K/V projections in BF16. Read the packed weights with the same BF16
+                    // activations as the indexer; the quantized Q/O and the cache format do not change.
+                    auto kv_proj = [&](const core::WeightRef* w, float* out, const char* name) {
+                        if (!w->packed_bf16()) return native_proj(m.gemm, w, m.mixed_h, out, T, v.name(name), err);
+                        if (!w->matrix_shape(g.n_embd, g.n_head_kv * g.head_dim)) {
+                            err = "prefill: " + v.name(name) + " has the wrong BF16 K/V shape";
+                            return false;
+                        }
+                        return bf16_proj(m.gemm, w, m.mixed_bf, out, T, v.name(name), err, 0, m.mixed_bf_lo);
+                    };
+                    if (!kv_proj(wk, m.Kc, "attn_k.weight") || !kv_proj(wv, m.Vc, "attn_v.weight")) return false;
                     if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err)) return false;
                     if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                     if (!bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
@@ -3754,7 +3774,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // order - and where the MMQ buffers exist: they hold the fused path's own (the per-token int8
                     // activations in Xq, the int8 H in H, the grouping tables in GU).  Chunks below stream_all_min()
                     // keep MMQ; without the variable nothing here runs.  A native pack's layer takes the native kernels
-                    // (moe_fused_iq.hpp) where they cover its two formats, else MMQ (or the FP16 path: IQ1_M).
+                    // (moe_fused_iq.hpp) where they cover its two formats, else MMQ or the FP16 path.
                     const strata::kernels::cpu::ExpertLayout& lay = strata::kernels::cpu::expert_layout();
                     const bool use_mmq = mmq_plan().any && mmq_plan().layer[(size_t) l];
                     const int mmq_gt = lay.native ? lay.fmt[(size_t) l].gu_type : 42;

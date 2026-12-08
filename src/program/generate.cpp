@@ -9289,6 +9289,16 @@ int main(int argc, char** argv) {
                     routed_mmq = strata::prefill::mmq::built() && (!routed || std::atoi(routed) != 0);
                     dense_mmq = strata::prefill::mmq::built() && one("STRATA_DENSE_MMQ");
                     mmq_kq = strata::prefill::mmq::supported(12);   // GGML_TYPE_Q4_K (same gate as dense Q5_K / Q6_K)
+                    // Key the opt-in math only for models with IQ1_M expert operands. The original UD profile
+                    // keeps its previous fingerprint, while GSQ must not restore an FP16-fallback prompt as MMQ.
+                    constexpr int iq1_m = 29;  // GGML_TYPE_IQ1_M
+                    const auto& formats = strata::kernels::cpu::expert_layout().fmt;
+                    if (routed_mmq && strata::prefill::mmq::supported(iq1_m) &&
+                        std::any_of(formats.begin(), formats.end(), [=](const auto& f) {
+                            return f.gu_type == iq1_m || f.d_type == iq1_m;
+                        })) {
+                        c.switches.emplace_back("phoenix_routed_iq1m_mmq", 1);
+                    }
 #endif
                     const bool pf_gemm = one("STRATA_PF_GEMM");
                     const char* pf_min_rows = std::getenv("STRATA_PF_SWITCH_MIN_T");

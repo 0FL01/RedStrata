@@ -99,8 +99,10 @@ struct NativeExpertRoles {
     const uint8_t* down = nullptr;
 };
 #if defined(STRATA_USE_HIP) && defined(__linux__)
+/// Decoding support for unscaled Qwen4 GGUF expert roles. Registration requires every trunk layer to pass.
 bool qwen4_expert_roles_supported(const NativeExpertLayout& layout) noexcept;
-/// Set w2_owner8 only for a W2 verifier whose direct-role occupancy check passed.
+/// Requires qwen4_expert_roles_supported(L). Set w2_owner8 only for a W2 verifier whose direct-role occupancy check
+/// passed; pairs not qualified for that optimization use the stock direct-role kernels.
 void qwen4_expert_grouped_roles(const NativeExpertLayout& L, const NativeExpertRoles* roles, const int32_t* grp_start,
                                const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap,
                                const void* x_q8_1, void* scratch, float* out, void* stream, bool w2_owner8 = false);

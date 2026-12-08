@@ -1136,13 +1136,24 @@ Planes p_k, p_v, p_o, p_q;
 const auto projection = [&](const WeightRef& w, const char* name, SForm& form, Planes& planes) {
     return (nextn && w.native_data) || (sform_of(w, form, v.name(name), err) && plane_ptrs(w, v.name(name), planes, err));
 };
-if (!projection(*w_attnk, "attn_k.weight", f_k, p_k) || !projection(*w_attnv, "attn_v.weight", f_v, p_v) ||
-    !projection(*w_attno, "attn_output.weight", f_o, p_o) || !projection(*w_attnq, "attn_q.weight", f_q, p_q)) return false;
-// k and v, with the activation THIS layer's tensors ask for.  Both are K-quants in every QSA layer of this
-// artifact, but the dispatch is here for the same reason it is in `gdn_layer`: the pack decides per tensor,
-// and "it happens to be uniform here" is the assumption that was wrong for `attn_q`.
-if (!gemv_quantized(*w_attnk, p_k, f_k, b.x_q8_0, b.x_q8k, b.kcur, g.n_embd, g.n_head_kv * g.head_dim,                        v.name("attn_k.weight"), stream, err, x)) return false;
-    if (!gemv_quantized(*w_attnv, p_v, f_v, b.x_q8_0, b.x_q8k, b.vcur, g.n_embd, g.n_head_kv * g.head_dim,                        v.name("attn_v.weight"), stream, err, x, w_attnk->native_data && w_attnv->native_data)) return false;    dump_slot(dump, g, layer, b.vcur,                            (uint64_t) 2 * g.n_embd + 2 * g.hc + (uint64_t) g.n_head * g.head_dim,                            (uint64_t) g.n_head_kv * g.head_dim, stream);
+const auto kv_proj = [&](const WeightRef& w, const char* name, SForm& form, Planes& planes,
+                         float* out, bool reuse_xq) {
+    const int64_t n_out = g.n_head_kv * g.head_dim;
+    if (w.packed_bf16()) {
+        if (!w.matrix_shape(g.n_embd, n_out)) {
+            err = "qsa_layer: " + v.name(name) + " has the wrong BF16 K/V shape";
+            return false;
+        }
+        project_bf16(x, b.x_bf16, (const uint16_t*) w.data, out, g.n_embd, n_out, false, stream);
+        return true;
+    }
+    return projection(w, name, form, planes) &&
+           gemv_quantized(w, planes, form, b.x_q8_0, b.x_q8k, out, g.n_embd, n_out, v.name(name), stream, err, x, reuse_xq);
+};
+if (!projection(*w_attno, "attn_output.weight", f_o, p_o) || !projection(*w_attnq, "attn_q.weight", f_q, p_q)) return false;
+if (!kv_proj(*w_attnk, "attn_k.weight", f_k, p_k, b.kcur, false) ||
+    !kv_proj(*w_attnv, "attn_v.weight", f_v, p_v, b.vcur, w_attnk->native_data && w_attnv->native_data)) return false;
+    dump_slot(dump, g, layer, b.vcur,                            (uint64_t) 2 * g.n_embd + 2 * g.hc + (uint64_t) g.n_head * g.head_dim,                            (uint64_t) g.n_head_kv * g.head_dim, stream);
     if (!normalize_rotate(b.kcur, w_kn, (int) g.n_head_kv, (int) g.head_dim)) return false;
 // ---- 5. into the cache, and the indexer's append (which pools AND rotates on a block completion).
 // EVERY ENTRY POINT FROM HERE ON IS THE CAPTURABLE ONE: the per-token counts come from `st.step` and every

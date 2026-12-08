@@ -7,6 +7,11 @@
 #include "common.cuh"
 #include "mmq.cuh"
 #include "quantize.cuh"
+#if defined(STRATA_PREFILL_IQ1M_MMQ)
+#include "mmq_iq1m_config.cuh"
+template <ggml_type type>
+void strata_iq1m_mul_mat_q_case(ggml_backend_cuda_context&, const mmq_args&, cudaStream_t);
+#endif
 #if defined(STRATA_MMQ_TAB) && !defined(__HIPCC__)
 #include "moe_mmq_tab.hpp"   // declarations only: the tab kernels live in the per-type mmq-tab-*.cu TUs
 #endif
@@ -79,6 +84,21 @@ bool iq3s_perm_rdna2() {
 #endif
 
 int64_t pad512(int64_t n) { return (n + 511) / 512 * 512; }
+
+ggml_type activation_layout_type(int t) {
+#if defined(STRATA_PREFILL_IQ1M_MMQ)
+    // Both loaders consume the same Q8_1 D4 blocks. The weight type and stride are unchanged.
+    if (t == GGML_TYPE_IQ1_M) return GGML_TYPE_IQ2_XS;
+#endif
+    return static_cast<ggml_type>(t);
+}
+
+ggml_cuda_mmq_config weight_config(int t, int J, bool fallback, int cc) {
+#if defined(STRATA_PREFILL_IQ1M_MMQ)
+    if (t == GGML_TYPE_IQ1_M && cc == GGML_CUDA_CC_RDNA3 + 3) return strata_mmq_iq1m_config(J, fallback);
+#endif
+    return ggml_cuda_mmq_get_config(static_cast<ggml_type>(t), J, fallback, cc);
+}
 
 // ... plus, in the same launch, the expert's 16-byte NVFP4 tail (tail -> tail_dst) and the zeroed MMQ tails after
 // the group's last slot (nz uint4 after ab_dst's and c_dst's copies): one launch per expert instead of a kernel,
@@ -362,6 +382,20 @@ Nvfp4Mode nvfp4_mode() {
 
 bool supported(int t) {
     switch ((ggml_type) t) {
+#if defined(STRATA_PREFILL_IQ1M_MMQ)
+        case GGML_TYPE_IQ1_M: {
+            static const bool on = [] {
+                const char* e = std::getenv("STRATA_MMQ_IQ1_M");
+                if (!e || std::strcmp(e, "1") != 0) return false;
+                const auto& info = ggml_cuda_info();
+                return info.device_count > 0 &&
+                       std::all_of(info.devices, info.devices + info.device_count, [](const auto& dev) {
+                           return dev.cc == GGML_CUDA_CC_RDNA3 + 3 && dev.warp_size == 32;
+                       });
+            }();
+            return on;
+        }
+#endif
         case GGML_TYPE_Q2_0:
 #ifdef STRATA_ORCA_Q4KS_MMQ
         case GGML_TYPE_Q5_0:   // #296 (Q4_K and Q5_1: STRATA_MMQ_KQUANTS)
@@ -395,7 +429,7 @@ bool fits(int t, int64_t w_rows) {
         const size_t smpbo = info.devices[id].smpbo;
         bool any = false;
         for (int J = 8; J <= 128 && !any; J += 8) {
-            const ggml_cuda_mmq_config c = ggml_cuda_mmq_get_config((ggml_type) t, J, fallback, cc);
+            const ggml_cuda_mmq_config c = weight_config(t, J, fallback, cc);
             any = c.type != GGML_TYPE_COUNT && mmq_get_nbytes_shared(c, cc) <= smpbo;
         }
         if (!any) {
@@ -482,7 +516,7 @@ void quantize(const float* x, const int32_t* ids, void* xq, int t, int64_t cols,
     }
 #endif
     (void) yscale;
-    quantize_mmq_q8_1_cuda(x, ids, xq, (ggml_type) t, cols, ld, rows * ld, rows * ld, pad512(cols), rows, 1, 1,
+    quantize_mmq_q8_1_cuda(x, ids, xq, activation_layout_type(t), cols, ld, rows * ld, rows * ld, pad512(cols), rows, 1, 1,
                            (cudaStream_t) stream);
     ck(cudaGetLastError(), "quantize");
 }
@@ -495,7 +529,7 @@ void quantize_scatter(const float* x, const int32_t* slot, const int32_t* src, v
         quantize(x, src, xq, t, cols, ld, tokens * k_used, stream);
         return;
     }
-    quantize_scatter_mmq_q8_1_cuda(x, slot, xq, (ggml_type) t, cols, ld, pad512(cols), tokens, tokens * k_used, k_used,
+    quantize_scatter_mmq_q8_1_cuda(x, slot, xq, activation_layout_type(t), cols, ld, pad512(cols), tokens, tokens * k_used, k_used,
                                    (cudaStream_t) stream);
     ck(cudaGetLastError(), "quantize_scatter");
 }
@@ -538,6 +572,9 @@ void Context::run(const Product& p, void* stream) {
         return;
     }
     switch (t) {
+#if defined(STRATA_PREFILL_IQ1M_MMQ)
+        case GGML_TYPE_IQ1_M: strata_iq1m_mul_mat_q_case<GGML_TYPE_IQ1_M>(ctx, a, s); break;
+#endif
 #ifdef STRATA_ORCA_Q4KS_MMQ
         case GGML_TYPE_Q5_0: mul_mat_q_case<GGML_TYPE_Q5_0>(ctx, a, s); break;
 #endif
@@ -619,13 +656,13 @@ size_t overread_bytes(int t, int64_t cols) {
     const ggml_cuda_device_info& info = ggml_cuda_info();
     for (int id = 0; id < info.device_count; ++id)
         for (int J = 8; J <= 128; J += 8) {
-            const ggml_cuda_mmq_config c = ggml_cuda_mmq_get_config((ggml_type) t, J, false, info.devices[id].cc);
+            const ggml_cuda_mmq_config c = weight_config(t, J, false, info.devices[id].cc);
             if (c.type != GGML_TYPE_COUNT) blocks = std::max<int64_t>(blocks, over(c.K_vram));
         }
     return (size_t) blocks * ggml_type_size((ggml_type) t);
 }
 
-bool whole_tiles(int t, int64_t w_rows, int n_experts) {
+bool whole_tiles(int t, int64_t w_rows, int n_experts, [[maybe_unused]] bool matched_role_groups) {
     if (!supported(t) || w_rows % 128 != 0 || n_experts <= 0) return false;
     // launch_mul_mat_q's grid: without stream-k one block per tile; with it one block per tile when the tiles fill
     // their waves to >= 90 % (NVIDIA), else nsm blocks that split tiles along K at boundaries set by the tile count.
@@ -636,14 +673,22 @@ bool whole_tiles(int t, int64_t w_rows, int n_experts) {
         const int cc = info.devices[id].cc, nsm = info.devices[id].nsm;
         const size_t smpbo = info.devices[id].smpbo;
         bool any = false, stream_k = false;
-        ggml_cuda_mmq_config c0 = ggml_cuda_mmq_get_config((ggml_type) t, 8, false, cc);
+        ggml_cuda_mmq_config c0 = weight_config(t, 8, false, cc);
         for (int J = 8; J <= 128; J += 8) {
-            const ggml_cuda_mmq_config c = ggml_cuda_mmq_get_config((ggml_type) t, J, false, cc);
+            const ggml_cuda_mmq_config c = weight_config(t, J, false, cc);
             if (c.type == GGML_TYPE_COUNT || mmq_get_nbytes_shared(c, cc) > smpbo) continue;
             if (!any) c0 = c;
             any = true;
-            // every tile width accumulates each output over the same K tiles in the same order
-            if (c.I != c0.I || c.K_vram != c0.K_vram || c.sram_layout != c0.sram_layout) return false;
+            // Every tile width accumulates each output over the same K tiles in the same order.
+            bool different_i = c.I != c0.I;
+#if defined(STRATA_PREFILL_IQ1M_MMQ)
+            // The pinned gfx1103 IQ2_S J=64 kernel tiles 128 output rows, versus 64 at other widths.
+            // Staged and split roles keep the same group max_rows (hence J); both I sizes divide their
+            // matrices. Allow this only for the mapped scheduler, never for a stream-K configuration.
+            if (matched_role_groups && t == GGML_TYPE_IQ2_S && cc == GGML_CUDA_CC_RDNA3 + 3 &&
+                !c.stream_k && !c0.stream_k && w_rows % c.I == 0 && w_rows % c0.I == 0) different_i = false;
+#endif
+            if (different_i || c.K_vram != c0.K_vram || c.sram_layout != c0.sram_layout) return false;
             stream_k = stream_k || c.stream_k;
         }
         if (!any) return false;
@@ -787,7 +832,7 @@ void quantize_f16(const uint16_t* x, void* xq, int t, int64_t cols, int64_t rows
     const dim3 grid((unsigned) rows, (unsigned) block_num_y, 1);
     const dim3 block(CUDA_QUANTIZE_BLOCK_SIZE_MMQ, 1, 1);
     const cudaStream_t s = (cudaStream_t) stream;
-    switch (mmq_get_q8_1_ds_layout((ggml_type) t)) {
+    switch (mmq_get_q8_1_ds_layout(activation_layout_type(t))) {
         case MMQ_Q8_1_DS_LAYOUT_D4:
             quantize_mmq_q8_1_f16_kernel<MMQ_Q8_1_DS_LAYOUT_D4><<<grid, block, 0, s>>>(x, xq, cols, ne0, (int) rows);
             break;

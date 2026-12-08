@@ -1694,9 +1694,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                                 *wqn = need(v, "attn_q_norm.weight", err), *wkn = need(v, "attn_k_norm.weight", err),
                                 *wiqn = need(v, "indexer.q_norm.weight", err), *wikn = need(v, "indexer.k_norm.weight", err);
                 if (!wik || !wq || !wk || !wv || !wo || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
-                if (!native_of(wq, v.name("attn_q.weight"), err) || !native_of(wk, v.name("attn_k.weight"), err) ||
-                    !native_of(wv, v.name("attn_v.weight"), err) || !native_of(wo, v.name("attn_output.weight"), err))
+                const auto kv_weight = [&](const WeightRef* w, const char* name) {
+                    if (!w->packed_bf16()) return native_of(w, v.name(name), err);
+                    if (w->matrix_shape(N, NKV * HD)) return true;
+                    err = "verify: " + v.name(name) + " has the wrong BF16 K/V shape";
                     return false;
+                };
+                if (!native_of(wq, v.name("attn_q.weight"), err) || !native_of(wo, v.name("attn_output.weight"), err) ||
+                    !kv_weight(wk, "attn_k.weight") || !kv_weight(wv, "attn_v.weight")) return false;
                 auto norm_rope_on = [&](float* data, const WeightRef* norm, int rows, int cols, const int32_t* pos,
                                         cudaStream_t sx) {
                     if (native_qsa_enabled()) native_qsa_rms_norm_weighted(data, (const float*) norm->data, data, cols, rows, EPS, sx);
@@ -1867,8 +1872,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 }
                 if (!sidem) idx_key(cs);
                 stamp(l, 7, grp);
-                mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
-                mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
+                auto kv_proj = [&](const WeightRef* w, float* out) {
+                    const int n_out = (int) (NKV * HD);
+                    if (!w->packed_bf16()) {
+                        mm(w, out, (int) N, n_out);
+                    } else if (qb) {
+                        bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) w->data, out, n_out, N, n_out, n, cs);
+                    } else {
+                        for (int j = 0; j < n; ++j)
+                            bf16_gemv_fp32_mmvf(xm + j * N, (const uint16_t*) w->data, out + j * n_out, (int) N, n_out, cs);
+                    }
+                };
+                kv_proj(wk, kcur_ + tb * NKV * HD);
+                kv_proj(wv, vcur_ + tb * NKV * HD);
                 if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
                 else for (int t = tb; t < te; ++t) norm_rope(kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_ + t * NH);
                 if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)

@@ -99,6 +99,14 @@ struct WeightRef {
     /// STRATA_HC_Q8 (experiment): non-null when `data` holds int8 codes [ne1][ne0] of a BF16 hyper-connection
     /// projection quantized Q8_0-style (one fp32 scale per 32 contiguous values, `q8_scale[ne1][ne0 / 32]`).
     const float* q8_scale = nullptr;
+
+    bool packed_bf16() const {
+        return !native_data && data && kind == WeightKind::Bf16InF32 && !q8_scale &&
+               elements > 0 && bytes == (uint64_t) elements * sizeof(uint16_t);
+    }
+    bool matrix_shape(int64_t cols, int64_t rows) const {
+        return ne0 == cols && ne1 == rows && elements == cols * rows;
+    }
 };
 
 struct LoadReport {
