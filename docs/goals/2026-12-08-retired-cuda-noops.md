@@ -118,3 +118,15 @@ adapter, but Blackwell runtime testing is still needed. HIP and SYCL were not bu
 is excluded on those backends. This experimental opt-in changes floating-point accumulation and can change
 outputs. Prefill gains do not guarantee faster generation; some measured long-response TG runs regressed.
 
+
+## Legacy CUDA GEMM retirement
+
+The `STRATA_BF16_TC`, `STRATA_DENSE_F32` and `STRATA_XN_F16` selectors, CUDA conversion helpers and dedicated
+BF16/FP32 parity executables are retired. They never selected those arithmetic paths in a HIP build. The
+RDNA2 SGEMM conversion buffers, their sizing/freeing, `f16_io` writers, BF16 model weights and padded BF16
+projections remain. No allocation saving is attributed to the retained buffers and no GPU speedup is claimed.
+
+The original Pascal/Turing/Volta measurements and numerical limitations remain in the explicitly historical
+[older-GPU report](../OLDER_GPUS.md) and [Volta report](../NVIDIA_V100.md). The measured Pascal equality belonged
+to the tested cuBLAS 12.4.5.8 shapes and chunk sizes; it was not a universal identity. CUDA backend retirement
+outside these three selectors remains separate scope.

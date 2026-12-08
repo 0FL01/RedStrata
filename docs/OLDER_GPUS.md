@@ -1,4 +1,11 @@
-# Older GPUs (experimental)
+# Older GPU history (archived 2026-12-08)
+
+**Historical report.** This document preserves inherited Strata measurements and recipes at
+[`10d56855`](https://github.com/0FL01/RedStrata/tree/10d568558489135280f29a2080cc7e0382c5249b).
+It is not a current installation guide. RedStrata targets RDNA2/RDNA3; NVIDIA, gfx906 and gfx1012 are outside
+that scope. The cleanup removes gfx906/gfx1012 admission and the legacy BF16_TC/DENSE_F32/XN_F16 paths, so the
+switches and build recipes quoted below are historical. See [AMD_HIP.md](AMD_HIP.md) for current builds and the
+[retirement record](goals/2026-12-08-retired-cuda-noops.md) for the numerical and source boundaries.
 
 PolyStrata's supported cards are NVIDIA RTX 20 / 30 / 40 / 50 and the AMD cards in [AMD_HIP.md](AMD_HIP.md). The cards
 below run through **opt-in, experimental** paths that community members wrote and measured on their own machines. The
