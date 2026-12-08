@@ -28,6 +28,13 @@ execution, physical **200K Q4_0 all-DEVICE**, **c3200** and T4096 intact.
    all 67 offered drafts on that schedule gives **104.21 TG** at the
    same cost. This is bookkeeping, not a bound for a different schedule.
    Do not treat better acceptance alone as the route to 120.
+4. The [mapped CPU row copy + combine](#w2-mapped-cpu-row-copy-and-combine)
+   is now normal RDNA2 native W2 dispatch in `main`: 349 equal IDs and
+   0.18–0.35 ms less decode per W2 round against the installed ELF, which
+   was left in place. The same-size [dense head fallback](#original-w2-verifier-wall-and-certified-target-head)
+   is slower on W1 and W2, which closes the certified head. The
+   [resident census](#w2-resident-gudown-payload-census) leaves room for
+   a GU/down layout trial (719.6 MB per window, below the 833 MB screen).
 
 The previous W3/W4 route below is historical; where it calls for a
 follow-up, that follow-up is closed by scope, not by a throughput win.
@@ -677,13 +684,52 @@ not a paid end-to-end comparison. The observer guard minimum was
 **Keep the head leaf private.** The same-size nibble layout cannot alias
 the raw head read by stock W1, prompt and NextN loading paths. Keeping
 raw weights plus just the high plane adds **242.5 MiB**; do not trade
-expert slots or guard headroom for the screen. The default `high` HTTP
-preset samples, so it still needs full logits; the AgentOps witness used
-explicit temperature zero. Full real-weight CPU pack/unpack is exact,
+expert slots or guard headroom for the screen. The measured screen only
+returns greedy picks; it cannot drive the default `high` HTTP sampler.
+The AgentOps witness used explicit temperature zero. Other consumers
+still need dense logits. Full real-weight CPU pack/unpack is exact,
 but the dense materializer on the nibble layout was not timed, and the
 other planar dense control lost. Revisit with a screened path over stock
 storage or an exact same-size layout that first preserves dense fallback,
 prefill and sampling. No target-head code or profile change.
+
+**Sampled W2 exact top-20 (CPU).** Without bias, penalties or a
+full-logit consumer, the existing sampler tail only needs the ordered
+20 `(ID, FP32 logit bits)` pairs and the original Philox seed/cell.
+The strongest exact Kth seed tuple can set a threshold; keep all rows
+whose bound can reach it and rescore the two-column union with the
+stock FP32 tree. A bounded oracle-row probe matches 320 tuples, but is
+not a survivor-rate test. The complete scan across the eight archived
+**greedy** 136.9K W2 operand pairs bounds all **3,973,120 logits**.
+With 20 center-ranked seeds per column, the actual union is
+**4,565–23,510** rows; **8/8** exceed the tested greedy leaf's 4,096 cap.
+Even 64/128 seeds leave **4,382–21,940**. Do not truncate or infer
+sampled GPU speed from the greedy leaf. A larger cap or tighter bound
+must pay the sparse reads, and same-size dense W1, prompt and NextN
+fallbacks still need qualification. Receipt:
+`draft-head-cert/private/integration-w2/sampled-tuples/full-archived-01/`.
+
+**Same-size dense fallback misses its speed gate.** A standalone gfx1031
+leaf linked to the release library ran stock raw Q8_0 MMVQ (A) and the
+nibble layout (B) in one 540,344,320-byte allocation. Both widths pass
+13/13 cases with every FP32 word, nonfinite flag and greedy ID equal
+(sampled IDs checked on two fixtures per width), including ties, Inf/NaN scales and signed zeros. The W1 operand is
+a column of a W2 capture, not an actual W1 record. In ABBA BAAB visits of
+24 timed evaluations each:
+
+| Mean of four visits | A (ms) | B (ms) | B slower in |
+|---|---:|---:|---:|
+| W1 projection | 1.4829 | 1.4915 (+0.58%) | 3/4 pairs |
+| W1 projection + greedy/nonfinite | 1.5301 | 1.5303 (+0.01%) | 2/4 pairs |
+| W2 projection | 1.4916 | 1.5167 (+1.68%) | 4/4 pairs |
+| W2 projection + greedy/nonfinite | 1.5249 | 1.5363 (+0.75%) | 2/4 pairs |
+
+The gate needs a paired candidate-minus-stock estimate at or below zero
+for both widths; neither passes. A one-copy packed head would make the
+measured dense projections slower, and keeping raw weights plus the high
+plane costs 242.5 MiB of VRAM the profile does not have spare. With sampled top-20 overflowing the cap on 8/8
+operands, the certified head stays out of the engine. Receipts:
+`draft-head-cert/private/integration-w2/dense-fallback/guard-{W1-replay,W2}-cached-01/command.log`.
 
 **Zen 3 singleton cold gate/up (no integration).** Three no-expansion
 AVX2 approaches for IQ3_XXS, IQ3_S and IQ4_XS preserve the release's
@@ -712,6 +758,125 @@ versus **0.492/0.488 ms** over 40 graph pairs with one/two CPU misses per
 layer; this clears the **0.18 ms** leaf gate. It does not time the live
 producer or the shared-expert queue join. No main dispatch change from the
 leaf. Receipt: `w2-row-combine-01/guard-01/command.log`.
+
+**Paid native W2 on the renamed split.** In guarded ABBA on the same
+private gfx1031 ELF `907f56e1…11f6`, with IQ4_NL Engram and the live
+200K Q4_0/c3200/T4096 profile, all four arms match **349 raw HTTP IDs**
+(145/80/124), SSE, reuse, draft counts and expert hits. These are fresh
+controls with the surviving weights, not the historical 343-ID tape.
+The candidate removes one node per routed layer and retains the
+shared-queue join and CPU publication. Only B records its W2 capture.
+
+| Paired change (A → B) | First pair | Reverse pair |
+|---|---:|---:|
+| Whole-chain TG | 89.03 → 93.76 | 92.71 → 93.76 |
+| Paid decode change per actual W2 round | −1.063 ms | −0.227 ms |
+| 136,886-ID turn TG | 91.99 → 98.47 | 96.92 → 98.67 |
+| Whole-chain PP | 1095.5 → 1176.6 | 1201.3 → 1190.9 |
+| Sum of three SSE request wall times | −6.83% | +0.81% |
+
+54.6K decode loses **0.192 ms/inferred round** in the reverse pair;
+both 81.1K and 136.9K turns gain in both pairs. The prefill and first
+control timing move too; do not attribute the entire first-pair gain to
+a decode-only change. Guard minimum **1,793.53 MiB**, production restored.
+The paid screen is not rollout qualification. Receipt:
+`w2-row-combine-01/wire-paid-01/report.json`.
+
+**Near-cap lifecycle on the renamed split.** The installed worker read
+198,000 IDs at **1,132.34 PP**, stopped before decode, and saved frontier
+**197,999** with frozen placement. Its two continuations matched. From
+the same read-only anchor the private stock and mapped arms both stopped
+an active W2 decode at **198,009** with matching state, then restored and
+matched the independent installed-worker receipt: **64 raw IDs**, **30/32**
+accepted drafts, and the same sealed canonical state at **198,063**.
+The two-ID one-row path and 32-ID seeded W2 follow-up matched too. The
+minimum over both guards was **1,918.78 MiB** and production was restored.
+The short state witnesses are not timing controls. Receipts:
+`w2-row-combine-01/nearcap-renamed-{control,mapped}-01/comparison.json`.
+
+**Repeat BAAB on the private ELF.** The same chain and profile again
+match **349 raw IDs**, SSE, reuse, draft counts and hits in all four
+arms. Control 02-A's 54.6K turn decoded in **2,573.5 ms** versus
+**1,575.2 ms** in its paired candidate; the other three controls took
+1,582–1,645 ms on that turn. Its engine log counts 79 KFD queue
+suspensions (4.52 s over the whole request, not decode-only) and the
+guard recorded no fresh incident. The receipts do not identify the cause;
+that turn is treated as an outlier.
+
+| Paired change (A → B) | 02-A → 01-B | 03-A → 04-B |
+|---|---:|---:|
+| Decode saved per W2 round, whole chain | 5.505 ms (0.235 without the stalled turn) | 0.309 ms |
+| 136,886-ID turn TG | 95.17 → 97.03 | 93.85 → 98.58 |
+| Whole-chain PP | 1166.5 → 1188.6 | 1134.2 → 1172.9 |
+| Sum of three SSE request wall times | −2.59% | −3.23% |
+
+Across both private series every pair saves **≥0.227 ms per W2 round**
+over the chain. B loses decode in single turns (−0.192 ms at 54.6K in
+the first reverse pair, −0.511 ms at 81.1K here). The one pair with
+slower PP and chain wall (ABBA reverse, −0.86% PP / +0.81% wall) is a
+prefill difference. The changed code runs only in two-row W2 decode
+windows, and stock PP alone ranged 1095.5–1201.3 across controls.
+Guard minimum **1,664.1 MiB**. Receipt:
+`w2-row-combine-01/wire-paid-baab-02/report.json`.
+
+**Promoted to main dispatch (RDNA2, native W2).** `Verifier` now calls
+`native_moe_combine_multi_hits_mapped` instead of
+`copy_rows_from_mapped_after` + `native_moe_combine_multi_hits_added`
+when the resident W2 owner8 path is on, the GPU is RDNA2, the group is a
+two-row native W2 window without device plan, PCIe lane, remote helper,
+profiling or LFUSE gate, and the folded row wait and combine hits would
+have run. Every other path is unchanged. An unchanged-source rebuild with
+only this diff (gfx1031, ROCm 10.2, `q4_lite`, ELF `f3c6ad26…e14c`)
+was compared with the installed `3334a743…ae21` in guarded ABBA:
+
+| Installed → main | First pair | Reverse pair |
+|---|---:|---:|
+| Raw IDs / SSE / reuse / hits | 349, equal | 349, equal |
+| Whole-chain TG | 93.50 → 95.15 | 93.88 → 94.75 |
+| Decode saved per W2 round | 0.349 ms | 0.184 ms |
+| 136,886-ID turn TG | 98.06 → 99.22 | 97.73 → 99.11 |
+| Whole-chain PP | 1179.2 → 1202.1 | 1195.2 → 1208.9 |
+| Sum of three SSE request wall times | −1.89% | −1.12% |
+
+From the 197,999-cell anchor both ELFs stopped an active W2 decode at
+**198,009** with matching state and then matched the installed-worker
+receipt: **64 IDs**, **30/32** drafts and sealed state at **198,063**, plus
+the one-row and seeded W2 follow-ups. Guard minima **1,878.1 MiB** (ABBA)
+and **1,915.1 MiB** (near-cap); production was restored after each run.
+The speedup is about 1–2% of chain TG, well short of 120 tok/s. The
+installed service was not replaced. Receipts: `mapped-main-01/{main-abba-01/report.json,nearcap-02/comparison.json}`.
+
+### W2 resident GU+down payload census
+
+A private observer in the paid serial W2 loop recorded the actual
+resident plans (expert, slot, arena offset, owners) of W2 windows 13–24
+in the 136,886-ID turn: **480 layer plans**. The three turns match the
+control `wire-paid-01/01-A` in **349 raw IDs**, SSE, reuse, keeps and
+hits. Per window the resident GU+down logical payload is **620–787 MB**
+(mean **719.6 MB**), below the **833 MB** level at which the historical
+3.07 ms GU+down kernel time leaves under 0.60 ms at 337.8 GB/s. Streaming
+719.6 MB at that rate would take **2.13 ms**. That is an estimate against
+kernel times from different trace cells, not a measured saving. Weight-layout work on
+the resident GU/down kernels is therefore not excluded; it still has to
+be measured before the join on real plans. The census parser first
+rejected 1,549 of 5,692 groups by bounding offsets at 3,200 MiB; sampled
+slots end at up to 5,196 MiB in the 5.08 GiB arena of 3,606 slots, and
+the fixed bound uses the arena size from the startup log. Guard minimum **1,791.7 MiB**. Receipt:
+`w2-owner8-budget-cpu-01/census-01/{price.txt,01-census/plans.json}`.
+
+### W2 HC-up TSUM did not reach its leaf gate
+
+Stock Q6_K SiLU/up does eight Wave32 reductions for four rows and two
+columns. The private S26 TSUM variant preserves the additions in each
+reduction and shares lane moves. On gfx1031 with the 80 original trunk
+matrices rotating through a captured graph and **proxy** activations,
+all gate, product, mixed and bookend words match (plus three edge cases).
+TSUM raises registers **35→53** in this build, keeps **576 B LDS** and
+**8 resident blocks/CU**, and neither arm spills. Including unchanged
+mix, stock→TSUM is **1.245→1.068 ms** (ABBA) and **1.246→1.071 ms**
+(BAAB) over 80 pairs. The **0.176–0.177 ms** savings miss the **0.20 ms**
+screen; no live capture/replay or engine integration. Receipt:
+`w2-hc-up-tsum-cpu-01/replay-01/guard/command.log`.
 
 ### Two wider verifier discriminators
 
