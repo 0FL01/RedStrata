@@ -98,6 +98,8 @@ down 5.24, Q8_0 inject pair 2.90 (179 MB, ~62 GB/s), attention 3.2, BF16 GEMV 1.
 | Router top-k exchanges as DPP / `permlanex16` moves | **Rejected.** Exact (the merge rule is order-free); 43.25 → 43.28 ms. Removed. | `b25` |
 | Top-k and the direct-role plan in one 128-thread launch | **Rejected.** 43.02 → 43.11 ms with the DPP top-k: the fused block (8.4 µs) costs what the two launches did. Removed. | `b26`, `tr-p4` |
 | Shared-expert fork after the top-k / plan (direct roles) | **Rejected.** The trace showed the router GEMV at 36 µs beside the shared expert's gate/up (15.6 alone); forking later made verify 43.11 → 43.41 ms: the shared expert then competes with the routed gate/up instead. Removed. | `b26` |
+| `STRATA_PHOENIX_KQ_UNIFORM=1` (existing exact W1 switch) for the NextN's one-column GEMVs | **No gain.** Proposal (window − verify − commit) 2.14 → 2.09 ms, within noise. | `b27` |
+| Routed gate/up with two passes' rows in flight (`#pragma unroll 2` in `w2_role_lds_tile`, R&D branch `uma-gu`) | **Rejected.** Verify 43.05 → 43.20 ms: more registers, no more bandwidth; the IQ3 gate/up are ALU-bound. | `b28` |
 
 ### Qualified package 1 (`q1`)
 
@@ -201,6 +203,40 @@ before the release build: `STRATA_PHOENIX_PRE_Q8` is HIP-only.
 `b5746304bae293db3e659de597f44ca170dbad21259b61f03b191b8a1a672a9d`) through drop-in 95; rollback = point it at
 `qwen4-780m-decode-accel-f06a6139`. Live (`livepair4`, 32K counting request, 512 outputs, all 255 drafts accepted):
 package 3 41.0 / 41.6, package 4 **41.4 / 42.2 TG**; PP 403 / 398 → 396 / 396; smoke passed.
+
+## Status report (2026-12-09)
+
+**Baseline → now** (780M, original UD-IQ3_S, native W2, 200K Q4_0, direct PLE, low-power profile, same harness):
+
+| | baseline (main `1e7e9f53` / prod `ced92be7`) | now (prod `e73cf99a`, ELF `b5746304`) |
+|---|---:|---:|
+| 32,680 fresh, second request TG | 33.15 / 33.05 | 37.38 / 37.37 |
+| 32,680 fresh PP | 374 / 359–376 | 394–395 (package 3 lifted it to ~397) |
+| W2 window (verify + commit/emit + proposal) | 52.2 = 47.8 + 2.1 + 2.3 ms | 46.9 = 44.2 + 0.49 + 2.2 ms |
+| restored 32,680-cell holdouts, pooled TG | 34.50 | 37.96 / 38.11 |
+| live 32K counting request, 512 outputs | 37.6 TG (`ced92be7`) | 41.4 / 42.2 TG |
+
+Each package was qualified against the production of its day (ABBA on one host, IDs, drafts, STOP/retry,
+SAVE/RESTORE and session SAVE bytes identical throughout): package 1 +0.8 TG, package 2 +1.2, package 3 +1.3,
+package 4 +0.5 (32K fresh). These are steps from different baselines; the end-to-end figure is the table above, not their
+sum. The 40+ milestone holds for the live counting request; the CLI holdouts are at ~38.
+
+**Where a round goes now** (traced, package 4, ~1,380 graph dispatches): Q5_K GDN projections 8.6 ms at 77–83 GB/s;
+Q6_K 8.1 ms (head 4.9 ms at ~86 GB/s); routed gate/up ~6.6 ms (IQ4_XS at its read floor, IQ3 ~20 % above it,
+ALU-bound); routed downs ~4.0 ms (ALU-bound: 84–88 µs a call with L2-resident weights); Q8_0 HC pair 2.6 ms; HC
+up 1.8 ms; folded GDN step 1.4 ms (writes the state back one window in four); ~2.7 µs per graph node (~3.7 ms a
+round, a hardware floor no HIP knob moves); NextN proposal ~2.1 ms (eager, ~1.6 ms of it GPU kernels); commit 0.46 ms.
+Dense weight streams run at 80–86 GB/s against 84–89 GB/s measured for plain reads on this DDR5 system.
+
+**Remaining hypotheses, with bounds:**
+1. NextN proposal as a captured graph (device-side expert plan, positions already staged through mapped memory in
+   the QSA path, vocabulary gather outside the graph): at most the ~0.5 ms of eager launch gaps a window (~1 %).
+2. Batch the accepted row's NextN append with the next proposal: ~0.2 ms × acceptance (0.73).
+3. Combine folded into the next `hc_post_norm_q8` (40 nodes, ~5 µs each net); the PLE layers and the last layer read
+   `bo_` elsewhere.
+4. Lower-bit compact draft head (787 µs a round at roofline): changes drafts, so acceptance must be measured.
+None of these is larger than ~1 % of the window; the rest of the round is bandwidth or ALU bound in kernels that were
+already reworked.
 
 ## Live plan
 
