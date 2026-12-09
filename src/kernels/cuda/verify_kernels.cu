@@ -1044,6 +1044,50 @@ __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int 
     }
 }
 
+// Single-row multi-block argmax with explicit global IDs: ties go to the lowest global_ids[v].
+__global__ void argmax_rows_global_id_kernel(const float* __restrict__ logits, const int32_t* __restrict__ global_ids,
+                                             int n, int32_t fallback_id, int per_block, ArgRow* __restrict__ rows,
+                                             int32_t* out) {
+    constexpr int kNone = 0x7fffffff;
+    const int b = (int) blockIdx.x, nb = (int) gridDim.x;
+    unsigned* counter = &rows[0].counter;
+    float* pv = rows[0].v;
+    int* pi = rows[0].i;
+    const int lo = b * per_block, hi = min(n, lo + per_block);
+    const float neg_inf = __int_as_float(0xff800000);   // -inf
+    float bv = neg_inf;
+    int bi = kNone;
+    for (int v = lo + (int) threadIdx.x; v < hi; v += (int) blockDim.x) {
+        const float s = logits[v];
+        if (s > neg_inf) {
+            const int gid = (int) global_ids[v];
+            arg_take(s, gid, bv, bi);
+        }
+    }
+    arg_block(bv, bi, kNone);
+    __shared__ bool last;
+    if (threadIdx.x == 0) {
+        pv[b] = bv;
+        pi[b] = bi;
+        __threadfence();
+        last = atomicAdd(counter, 1u) == (unsigned) (nb - 1);
+    }
+    __syncthreads();
+    if (!last) return;
+    __threadfence();
+    bv = __int_as_float(0xff800000);
+    bi = kNone;
+    if ((int) threadIdx.x < nb) {
+        bv = ((volatile const float*) pv)[threadIdx.x];
+        bi = ((volatile const int*) pi)[threadIdx.x];
+    }
+    arg_block(bv, bi, kNone);
+    if (threadIdx.x == 0) {
+        out[0] = bi < kNone ? (int32_t) bi : fallback_id;
+        *counter = 0;
+    }
+}
+
 // a row's top-probability scratch: its counter, then its 32 warps' sums
 struct TopRow {
     unsigned counter;
@@ -1087,6 +1131,16 @@ void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t*
     argmax_rows_kernel<<<dim3((unsigned) nb, (unsigned) n_rows), kArgThreads, 0, (cudaStream_t) stream>>>(
         logits, n, per_block, (ArgRow*) scratch, out);
     check("argmax_rows");
+}
+
+void argmax_rows_global_id(const float* logits, const int32_t* global_ids, int n, int32_t fallback_id, void* scratch,
+                           int32_t* out, void* stream) {
+    if (n <= 0) return;
+    const int nb = std::min(kArgMaxBlocks, std::max(1, (n + 4095) / 4096));
+    const int per_block = (n + nb - 1) / nb;
+    argmax_rows_global_id_kernel<<<(unsigned) nb, kArgThreads, 0, (cudaStream_t) stream>>>(
+        logits, global_ids, n, fallback_id, per_block, (ArgRow*) scratch, out);
+    check("argmax_rows_global_id");
 }
 
 uint64_t row_top_prob_scratch_bytes(int n_rows) { return (uint64_t) n_rows * sizeof(TopRow); }

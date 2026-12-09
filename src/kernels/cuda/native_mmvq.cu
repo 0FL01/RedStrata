@@ -967,6 +967,46 @@ __global__ void native_q6_k_mmvq_kernel(const Q6KBlock* __restrict__ w,
     native_q6_k_mmvq_rows<SmallK>(w, x, y, n_in, n_out, int(blockIdx.x));
 }
 
+template<bool SmallK>
+__launch_bounds__(WARPS * WARP, 1)
+__global__ void native_q6_k_mmvq_indexed_kernel(const Q6KBlock* __restrict__ w,
+                                                 const Q81Block* __restrict__ x,
+                                                 float* __restrict__ y, const int32_t* __restrict__ row_ids,
+                                                 int n_in, int n_out) {
+    constexpr int ROWS = SmallK ? WARPS : 1;
+    constexpr int BLOCKS_PER_ITER = WARPS * WARP / 32;
+    const int tid = WARP * int(threadIdx.y) + int(threadIdx.x);
+    const int row0 = ROWS * int(blockIdx.x);
+    const int blocks_per_row = n_in / 256;
+    float tmp[ROWS] = {};
+    for (int kbx = tid / 32; kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
+        const int kby = kbx * 8;
+        const int kqs = tid % 32;
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+            if (row0 + i < n_out) {
+                const int src_row = int(row_ids[row0 + i]);
+                const std::size_t block = std::size_t(src_row) * blocks_per_row + kbx;
+                tmp[i] += q6_q8_dot(w + block, x + kby, kqs);
+            }
+        }
+    }
+    __shared__ float partial[WARPS - 1][ROWS][WARP];
+    if (threadIdx.y > 0) {
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) partial[threadIdx.y - 1][i][threadIdx.x] = tmp[i];
+    }
+    __syncthreads();
+    if (threadIdx.y > 0) return;
+#pragma unroll
+    for (int i = 0; i < ROWS; ++i) {
+#pragma unroll
+        for (int l = 0; l < WARPS - 1; ++l) tmp[i] += partial[l][i][threadIdx.x];
+        tmp[i] = warp_sum(tmp[i]);
+        if (threadIdx.x == i && row0 + i < n_out) y[row0 + i] = tmp[i];
+    }
+}
+
 // The four 32-element formats use native two-byte loads and VDR=2. The affine
 // Q4_0/Q5_0 correction consumes the original-input sum stored in Q8_1, exactly
 // as the pinned CUDA dot does; a signed-integer code substitution would differ.
@@ -1098,6 +1138,45 @@ __global__ void native_small_mmvq_kernel(const Weight* __restrict__ w,
                                          const Q81Block* __restrict__ x,
                                          float* __restrict__ y, int n_in, int n_out) {
     native_small_mmvq_rows<Weight, Qi, SmallK>(w, x, y, n_in, n_out, int(blockIdx.x));
+}
+
+template<typename Weight, int Qi, bool SmallK>
+__launch_bounds__(WARPS * WARP, 1)
+__global__ void native_small_mmvq_indexed_kernel(const Weight* __restrict__ w,
+                                                 const Q81Block* __restrict__ x,
+                                                 float* __restrict__ y, const int32_t* __restrict__ row_ids,
+                                                 int n_in, int n_out) {
+    constexpr int ROWS = SmallK ? WARPS : 1;
+    constexpr int BLOCKS_PER_ITER = 2 * WARPS * WARP / Qi;
+    const int tid = WARP * int(threadIdx.y) + int(threadIdx.x);
+    const int row0 = ROWS * int(blockIdx.x);
+    const int blocks_per_row = n_in / 32;
+    float tmp[ROWS] = {};
+    for (int kbx = tid / (Qi / 2); kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
+        const int kqs = 2 * (tid % (Qi / 2));
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+            if (row0 + i < n_out) {
+                const int src_row = int(row_ids[row0 + i]);
+                const std::size_t block = std::size_t(src_row) * blocks_per_row + kbx;
+                tmp[i] += small_q8_dot(w + block, x + kbx, kqs);
+            }
+        }
+    }
+    __shared__ float partial[WARPS - 1][ROWS][WARP];
+    if (threadIdx.y > 0) {
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) partial[threadIdx.y - 1][i][threadIdx.x] = tmp[i];
+    }
+    __syncthreads();
+    if (threadIdx.y > 0) return;
+#pragma unroll
+    for (int i = 0; i < ROWS; ++i) {
+#pragma unroll
+        for (int l = 0; l < WARPS - 1; ++l) tmp[i] += partial[l][i][threadIdx.x];
+        tmp[i] = warp_sum(tmp[i]);
+        if (threadIdx.x == i && row0 + i < n_out) y[row0 + i] = tmp[i];
+    }
 }
 
 // ============================ plan v0.3 P3: ncols = 2..8 (speculative verify, small batches) ============================
@@ -3308,6 +3387,45 @@ __global__ void segments_kernel(MmvqSegments s, int n_in) {
     if (lane == 0) y[row] = acc;
 }
 
+__launch_bounds__(32 * 8)
+__global__ void q6k_indexed_kernel(const uint8_t* __restrict__ w, const Q81Block* __restrict__ x,
+                                   float* __restrict__ y, const int32_t* __restrict__ row_ids,
+                                   int n_in, int n_out) {
+    const int lane = int(threadIdx.x) & 31;
+    const int row = int(blockIdx.x) * 8 + (int(threadIdx.x) >> 5);
+    if (row >= n_out) return;
+    const int src_row = int(row_ids[row]);
+    const int nsb = n_in / 256;
+    const int n = lane >> 4, qd = (lane >> 2) & 3, l = (lane & 3) * 8;
+    const int ql_off = n * 64 + (qd & 1) * 32 + l;
+    const int qh_off = 128 + n * 32 + l;
+    const int sc_off = 192 + n * 8 + (l >> 4) + 2 * qd;
+    const int xb = n * 4 + qd, xi = l >> 2;
+    const int hs = 2 * qd, ns = (qd >= 2) ? 4 : 0;
+    float acc = 0.0f;
+    const uint8_t* wr = w + std::size_t(src_row) * nsb * 210;
+#pragma unroll 4
+    for (int sb = 0; sb < nsb; ++sb) {
+        const uint8_t* b = wr + std::size_t(sb) * 210;
+        const uint32_t l0 = ld32u(b + ql_off), l1 = ld32u(b + ql_off + 4);
+        const uint32_t h0 = ld32u(b + qh_off), h1 = ld32u(b + qh_off + 4);
+        const int sc = int(static_cast<int8_t>(b[sc_off]));
+        const float d = __half2float(*reinterpret_cast<const __half*>(b + 208));
+        const uint32_t lo0 = (l0 >> ns) & 0x0f0f0f0fu, lo1 = (l1 >> ns) & 0x0f0f0f0fu;
+        const uint32_t hi0 = ((h0 >> hs) & 0x03030303u) << 4, hi1 = ((h1 >> hs) & 0x03030303u) << 4;
+        const int w0 = int((((lo0 | hi0) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const int w1 = int((((lo1 | hi1) | 0x80808080u) - 0x20202020u) ^ 0x80808080u);
+        const float ds = d * float(sc);
+        const Q81Block* xb8 = x + sb * 8 + xb;
+        const int* q = reinterpret_cast<const int*>(xb8->qs) + xi;
+        int s = STRATA_DP4A(w0, q[0], 0);
+        s = STRATA_DP4A(w1, q[1], s);
+        acc = fmaf(ds * __low2float(xb8->ds), float(s), acc);
+    }
+    const float v = wsum32(acc);
+    if (lane == 0) y[row] = v;
+}
+
 bool enabled() {
     static const bool off = [] {
         const char* v = std::getenv("STRATA_RDNA3_MMVQ");
@@ -4534,6 +4652,57 @@ void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* 
         iq_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     default: throw std::invalid_argument("unsupported native MMVQ GGML type");
     }
+}
+
+void native_mmvq_indexed(int ggml_type, const void* weights, const void* x_q8_1, float* y,
+                         int n_in, int n_out, const int32_t* row_ids, void* stream) {
+    if (n_out <= 0) return;
+    validate_pointer(weights);
+    validate_pointer(x_q8_1);
+    validate_pointer(y);
+    validate_pointer(row_ids);
+    validate_stream(stream);
+    const auto s = static_cast<cudaStream_t>(stream);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    if (ggml_type == 14) {
+        validate_shape(n_in, 1, 256);
+#if defined(__HIP_PLATFORM_AMD__)
+        if (rdna3_mmvq::enabled()) {
+            const unsigned blocks = unsigned((std::size_t(n_out) + 7) / 8);
+            rdna3_mmvq::q6k_indexed_kernel<<<blocks, 256, 0, s>>>(
+                static_cast<const uint8_t*>(weights), x, y, row_ids, n_in, n_out);
+            launch_check();
+            return;
+        }
+#endif
+        const auto* w = static_cast<const Q6KBlock*>(weights);
+        const dim3 threads(WARP, WARPS);
+        if (n_in / 256 < WARPS * WARP / 32) {
+            const unsigned blocks = unsigned((std::size_t(n_out) + WARPS - 1) / WARPS);
+            native_q6_k_mmvq_indexed_kernel<true><<<blocks, threads, 0, s>>>(w, x, y, row_ids, n_in, n_out);
+        } else {
+            native_q6_k_mmvq_indexed_kernel<false><<<unsigned(n_out), threads, 0, s>>>(w, x, y, row_ids, n_in, n_out);
+        }
+        launch_check();
+        return;
+    }
+    if (ggml_type == 8) {
+        validate_shape(n_in, 1, 32);
+        const auto* w = static_cast<const Q80Block*>(weights);
+        const dim3 threads(WARP, WARPS);
+        constexpr int Qi = 8;
+        if (n_in / 32 < 2 * WARPS * WARP / Qi) {
+            const unsigned blocks = unsigned((std::size_t(n_out) + WARPS - 1) / WARPS);
+            native_small_mmvq_indexed_kernel<Q80Block, Qi, true><<<blocks, threads, 0, s>>>(
+                w, x, y, row_ids, n_in, n_out);
+        } else {
+            native_small_mmvq_indexed_kernel<Q80Block, Qi, false><<<unsigned(n_out), threads, 0, s>>>(
+                w, x, y, row_ids, n_in, n_out);
+        }
+        launch_check();
+        return;
+    }
+    throw std::invalid_argument("native_mmvq_indexed supports Q6_K (14) and Q8_0 (8) only");
 }
 
 namespace {

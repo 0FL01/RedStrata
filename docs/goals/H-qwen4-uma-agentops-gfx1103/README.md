@@ -108,3 +108,18 @@
     - `T=2`: `103.7 → 91.0 ms` (−12.7 ms); `T=4`: `121.5 → 107.8 ms` (−13.7 ms); `T=8`: `137.8 → 123.7 ms` (−14.1 ms); `T=16`: `179.8 → 159.5 ms` (−20.3 ms); `T=32`: `241.6 → 219.9 ms` (−21.7 ms); `T=64`: `332.7 → 306.6 ms` (−26.1 ms); `T=128`: `486.2 → 463.8 ms` (−22.4 ms); `T=256`: `776.1 → 751.2 ms` (−24.9 ms).
   - **196K short appends (`qual-p1-def3`, 16/16 exact IDs at every `T`):**
     - `T=2`: `122.0 → 98.0 ms` (−24.0 ms, **1.24×**); `T=4`: `127.8 → 114.0 ms` (−13.8 ms); `T=8`: `159.0 → 129.4 ms` (−29.6 ms, **1.23×**); `T=16`: `222.8 → 172.1 ms` (**−50.7 ms, 1.29×**; TTFT `295.2 → 244.2 ms`); `T=32`: `272.8 → 244.5 ms` (−28.3 ms); `T=64`: `395.9 → 355.5 ms` (−40.4 ms); `T=128`: `594.4 → 551.2 ms` (−43.2 ms); `T=256`: `984.9 → 890.5 ms` (**−94.4 ms**; TTFT `1,057.1 → 952.6 ms`, **−104.5 ms**).
+  - **Cutover 2 (`5eceb75f`):** Deployed `qwen4-780m-agentops-5eceb75f-q8-engram` (ELF SHA-256 `dd8c4ea01f41b1194effbf237836cef69363e8733cd68cee72714c9703d36a36`) on `strata.service`, preserving `959ec59a` and `6e91abd5` rollback. Passed live HTTP `smoke.py` (text, vision, text-after-vision, tool call, tool follow-up).
+
+### Cycle 3 (P2-A) — Incremental `DraftVocabulary`, Indexed Overflow MMVQ & Lower-Bit Immutable Base Head
+
+- **Architectural fix (`src/core/native_nextn.cpp`, `src/kernels/cuda/native_mmvq.cu`, `src/kernels/cuda/verify_kernels.cu`):**
+  - Gather the immutable `40,525`-row base vocabulary ONCE at model load instead of copying all `40,525–48,717` rows (~164 MB R+W) on every turn and every newly generated rare token.
+  - Prefix-aware `begin_request()` with `O(|delta|)` reset and exact `decode_added` retention/pruning (preserves exact `{base} U {tokens}` set across continuations, stripped `<think>`, rewinds, and session switches).
+  - Exact global-ID tie-breaking `argmax_rows_global_id` (`(score, -global_id)`, never admitting `NaN` or `-inf`), eliminating the need to sort `row_ids` on every rebuild.
+  - Eliminated the `48,717`-row full-head cliff via `native_mmvq_indexed` (exact RDNA3 `q6k_indexed_kernel` + generic `Q6_K`/`Q8_0` indexed fallbacks), scoring request overflow rows `[48,717 .. 160,000)` straight from shared `head.weights()` with zero extra weight VRAM.
+  - Extended opt-in `STRATA_NEXTN_HEAD_QUANT=q4_k|q5_k` to requantize the immutable `40,525`-row base head once at load while keeping exact `Q6_K` for delta/overflow rows (−18.3 MiB VRAM for `q4_k`).
+- **Review (`@general` `d2be8fcc`):** PASS after fixing `-inf` scan admission and `tmp_dev` exception safety. Guarded RX 6700 XT harness passed 515/515 argmax launches (`n=1..248320`, `nb=1..128`) and 584/584 bitwise indexed MMVQ comparisons; host boundary tests passed across `base_rows = 376..160276` and all `capacity`/`160000` transitions.
+- **Measured (`bench-p2a-run2`, `phoenix-nxm` `gfx1103`, ROCm 10.2, `low-power`, guard `[]`, 100% exact target IDs across all arms):**
+  - **Exact `p2a_q6k_exact` vs Cutover 2 (`5eceb75f`):** 100% bit-identical target IDs AND exact draft `accept/offer` (`15/15`, `58/69`, `55/71`, `60/66`, `55/71`) on every prompt.
+  - **50,025-row overflow cliff (`40,525 base + 9,500 non-base > 48,717`):** Cutover 2 fell back to 248,320-row full head (`3,549.7 ms`, `36.06 TG`) vs `p2a_q6k_exact` (`3,309.4 ms`, **`38.68 TG`, +2.62 TG / +7.3%**, exact `55/71` drafts and 128/128 target IDs).
+  - **Opt-in `STRATA_NEXTN_HEAD_QUANT=q4_k` base (`−18.3 MiB` VRAM, 100% exact target IDs):** 196K `explain` `40.08 → 40.21 TG` (`58/69` = identical), `code` `38.41 → 39.57 TG` (`55/71 → 57/70`), `ru` `40.60 → 41.02 TG` (`60/66` = identical, `−0.48 ms/window`). Kept opt-in pending broader acceptance testing.

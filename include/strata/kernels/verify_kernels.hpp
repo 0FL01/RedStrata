@@ -222,6 +222,11 @@ void row_top_prob(const float* logits, int n_rows, int n_vocab, const int32_t* i
 /// so).  Graph-capturable.
 uint64_t argmax_rows_scratch_bytes(int n_rows);
 void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t* out, void* stream);
+/// Single-row argmax over `n` logits with explicit global token IDs `global_ids[0..n)`: breaks exact ties by the
+/// lowest `global_ids[v]` (matching sorted-ID argmax bit-for-bit) and writes the winning global ID directly to `*out`
+/// (`fallback_id` when no value is above -inf). `scratch`: argmax_rows_scratch_bytes(1), zero before first launch.
+void argmax_rows_global_id(const float* logits, const int32_t* global_ids, int n, int32_t fallback_id, void* scratch,
+                           int32_t* out, void* stream);
 /// row_top_prob over 8 blocks a row, each computing 4 of its 32 warps' sums, the row's last block adding the 32 in
 /// order: bitwise row_top_prob.  `scratch`: row_top_prob_scratch_bytes(n_rows), zero before the first launch.
 uint64_t row_top_prob_scratch_bytes(int n_rows);
