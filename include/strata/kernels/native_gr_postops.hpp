@@ -21,6 +21,10 @@ void native_gr_pre_gated(const float* xn, float* gate, float* mixed,
 
 void native_gr_pre_gated_multi(const float* xn, float* gate, float* mixed,
                                int n_embd, int hc, int n_tok, bool fused_layer, void* stream);
+/// native_gr_pre_gated_multi that also writes mixed's Q8_1 image (n_tok rows of n_embd / 32 blocks, the bytes
+/// native_quantize_q8_1 makes from mixed). False, nothing launched, when n_embd is not a multiple of 32.
+bool native_gr_pre_gated_multi_q8(const float* xn, float* gate, float* mixed, void* q8_1,
+                                  int n_embd, int hc, int n_tok, bool fused_layer, void* stream);
 
 // inject[hc] -> SCALE(1/hc), sigmoid, SCALE(2), identity DSV4_HC_POST.
 // residual/output contain [n_embd,hc], block_out has n_embd elements.

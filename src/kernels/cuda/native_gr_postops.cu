@@ -173,6 +173,31 @@ __global__ void hc_silu_q8(float* lo, HcQ81* __restrict__ q8, int count, float s
     lo[i] = v;
     hc_quant_q8_1(v, i, q8);
 }
+// pre_gated with mixed's Q8_1 image written beside it (STRATA_PHOENIX_PRE_Q8): the same mixed value, then
+// native_quantize_q8_1's warp max / sum, scale and rounding on it (n_embd is a multiple of 32: whole warps).
+template<bool Fused>
+__global__ void pre_gated_q8(const float* __restrict__ xn, float* __restrict__ gate, float* __restrict__ mixed,
+                             HcQ81* __restrict__ q8, int n_embd, int hc, float scale) {
+    const std::size_t d = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (d >= std::size_t(n_embd)) return;
+    const std::size_t t = blockIdx.y;
+    xn += t * std::size_t(n_embd) * hc;
+    gate += t * std::size_t(n_embd) * hc;
+    float sum = 0.0f;
+    for (int c = 0; c < hc; ++c) {
+        const std::size_t i = std::size_t(c) * n_embd + d;
+        const float x = xn[i], w = sigmoid(gate[i]);
+        const float product = __fmul_rn(x, w);
+        gate[i] = product;
+        if constexpr (Fused) sum = __fmaf_rn(x, w, sum);
+        else sum = c == 0 ? product : __fadd_rn(sum, product);
+    }
+    float m;
+    if constexpr (Fused) m = scale * sum;
+    else m = scale_zero_bias(sum, scale);
+    mixed[t * std::size_t(n_embd) + d] = m;
+    hc_quant_q8_1(m, t * std::size_t(n_embd) + d, q8);
+}
 void check_pointer(const void* p) {
     if (!p || reinterpret_cast<std::uintptr_t>(p) % alignof(float))
         throw std::invalid_argument("native GR postops require non-null four-byte aligned pointers");
@@ -211,6 +236,20 @@ void native_gr_pre_gated_multi(const float* xn, float* gate, float* mixed,
     else
         pre_gated<false><<<grid, THREADS, 0, static_cast<cudaStream_t>(stream)>>>(xn, gate, mixed, n_embd, hc, 1.0f / float(hc));
     check_launch();
+}
+bool native_gr_pre_gated_multi_q8(const float* xn, float* gate, float* mixed, void* q8_1,
+                                  int n_embd, int hc, int n_tok, bool fused_layer, void* stream) {
+    if (n_tok <= 0 || n_embd % 32 != 0) return false;
+    check_shape(n_embd, hc);
+    check_pointer(xn); check_pointer(gate); check_pointer(mixed); check_pointer(q8_1);
+    const dim3 grid{blocks(n_embd), unsigned(n_tok), 1u};
+    auto* q8 = static_cast<HcQ81*>(q8_1);
+    if (fused_layer)
+        pre_gated_q8<true><<<grid, THREADS, 0, static_cast<cudaStream_t>(stream)>>>(xn, gate, mixed, q8, n_embd, hc, 1.0f / float(hc));
+    else
+        pre_gated_q8<false><<<grid, THREADS, 0, static_cast<cudaStream_t>(stream)>>>(xn, gate, mixed, q8, n_embd, hc, 1.0f / float(hc));
+    check_launch();
+    return true;
 }
 void native_gr_post(const float* residual, const float* block_out, const float* inject,
                     float* output, int n_embd, int hc, void* stream) {

@@ -1400,18 +1400,25 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             pending = false;
         }
         bool hc_ok = true;
+        bool pre_q8_ffn = false;   // STRATA_PHOENIX_PRE_Q8: nat_xq_ was written by the FFN-side pre_gated launch
         auto gr_read_window = [&](int half, bool apply, float* inj_prev, float* inj_out) {
+            if (half == 1) pre_q8_ffn = false;
             if (wd[half]->native_data || wu[half]->native_data || wi[half]->native_data) {
                 try {
                     if (!wi[half]->native_data) throw std::invalid_argument("missing original HC injection rows");
                     if (T > 1 && native_hc_multi_on()) {   // the window's tokens in one launch set: weights read once
-                        gr_read_quantized_multi_post(Rt(0), bo_, inj_prev, apply, (const float*) wn[half]->data,
+                        // STRATA_PHOENIX_PRE_Q8=1: pre_gated also writes mixed's Q8_1 image where its consumer reads it
+                        // (xq_ for the mixer, nat_xq_ for the experts); true when it did
+                        void* mq8 = half == 0 ? (void*) xq_
+                                              : (strata::kernels::cpu::expert_layout().native ? (void*) nat_xq_ : nullptr);
+                        const bool wrote = gr_read_quantized_multi_post(Rt(0), bo_, inj_prev, apply, (const float*) wn[half]->data,
                                                 {wd[half]->native_data, wd[half]->native_type},
                                                 {wu[half]->native_data, wu[half]->native_type},
                                                 {wi[half]->native_data, wi[half]->native_type}, EPS, gs,
                                                 xn_, lo_, hcg_, hcq_,
-                                                mixed_, inj_out, T, cs);
-                        return false;
+                                                mixed_, inj_out, T, cs, mq8);
+                        if (wrote && half == 1) pre_q8_ffn = true;
+                        return wrote;
                     }
                     for (int t = 0; t < T; ++t) {
                         if (apply) gr_write(Rt(t), bo_ + t * N, inj_prev + t * HC, gs, Rt(t), cs);
@@ -2191,7 +2198,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             try {
                 shared_expert_multi(T, xm, sh_bf16_, nsw, (const uint16_t*) wgi->data, sh_gate_,
                                     sh_up_, sh_g_, shared_, N, g.n_ff, sh_stream,
-                                    qdedup ? (const void*) (nat_xq_) : nullptr,
+                                    (qdedup || pre_q8_ffn) ? (const void*) (nat_xq_) : nullptr,
                                     (sg_ready ? 1 : 0) | (lfuse_on(T) && g_lfuse_pair() ? 2 : 0));
                 sg_gated = sg_ready;
             } catch (const std::exception& e) {

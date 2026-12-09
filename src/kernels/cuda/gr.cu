@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstring>
 #include <stdexcept>
 
 namespace strata::kernels {
@@ -448,16 +449,16 @@ void gr_read_quantized_multi(const float* R, const float* w_norm, GrQuantizedPro
     native_gr_pre_gated_multi(xn, gated, mixed, n, hc, n_tok, injection.weights != nullptr, stream);
 }
 
-void gr_read_quantized_multi_post(float* R, const float* bo_prev, const float* inj_prev, bool apply, const float* w_norm,
+bool gr_read_quantized_multi_post(float* R, const float* bo_prev, const float* inj_prev, bool apply, const float* w_norm,
                                   GrQuantizedProjection down, GrQuantizedProjection up, GrQuantizedProjection injection,
                                   float eps, const GrShapes& s, float* xn, float* lo, float* gated, void* q8_1,
-                                  float* mixed, float* inject, int n_tok, void* stream) {
+                                  float* mixed, float* inject, int n_tok, void* stream, void* mixed_q8) {
     const int n = (int) s.n_embd, hc = (int) s.hc, rank = (int) s.hc_lr, width = n * hc;
     static const bool fuse = [] { const char* v = std::getenv("STRATA_HC_FUSE"); return v == nullptr || std::atoi(v) != 0; }();
     if (!fuse || !native_gr_post_norm_q8_multi(R, bo_prev, inj_prev, apply, w_norm, xn, q8_1, n, hc, n_tok, eps, stream)) {
         if (apply) native_gr_post_multi(R, bo_prev, inj_prev, R, n, hc, n_tok, stream);
         gr_read_quantized_multi(R, w_norm, down, up, injection, eps, s, xn, lo, gated, q8_1, mixed, inject, n_tok, stream);
-        return;
+        return false;
     }
     if (!R || !w_norm || !down.weights || !up.weights || !q8_1 || !mixed || !xn || !lo || !gated || n_tok <= 0 ||
         (injection.weights && !inject))
@@ -479,7 +480,19 @@ void gr_read_quantized_multi_post(float* R, const float* bo_prev, const float* i
         }
         native_mmvq(up.ggml_type, up.weights, q8_1, gated, rank, width, n_tok, stream);
     }
+    // STRATA_PHOENIX_PRE_Q8=1 (HIP: the CUDA build compiles native_gr_postops.cu with --use_fast_math, which would
+    // flush a subnormal block scale the consumer's quantizer keeps): mixed's Q8_1 image from the pre_gated launch itself
+    // (the bytes the consumer's native_quantize_q8_1 makes), one launch fewer per HC read
+#if defined(__HIP_PLATFORM_AMD__)
+    static const bool pre_q8 = [] { const char* v = std::getenv("STRATA_PHOENIX_PRE_Q8"); return v && std::strcmp(v, "1") == 0; }();
+#else
+    constexpr bool pre_q8 = false;
+#endif
+    if (pre_q8 && mixed_q8 != nullptr &&
+        native_gr_pre_gated_multi_q8(xn, gated, mixed, mixed_q8, n, hc, n_tok, injection.weights != nullptr, stream))
+        return true;
     native_gr_pre_gated_multi(xn, gated, mixed, n, hc, n_tok, injection.weights != nullptr, stream);
+    return false;
 }
 
 static bool no_multi_gr() {
