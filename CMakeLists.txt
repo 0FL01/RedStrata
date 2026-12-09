@@ -1603,7 +1603,7 @@ if(STRATA_NATIVE_EXPERTS)
       include(cmake/phoenix_role_mmq.cmake)
       strata_phoenix_role_mmq_donor("${_strata_gg}" _strata_role_mmq_donor_ok)
       if(_strata_role_mmq_donor_ok)
-        set_property(SOURCE src/prefill/prefill.cpp src/program/generate.cpp src/prefill/mmq_tiles.cu
+        set_property(SOURCE src/prefill/prefill.cpp src/prefill/gemm.cu src/program/generate.cpp src/prefill/mmq_tiles.cu
                      APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_ROLE_MMQ=1)
         set(_strata_mmq_tiles ON)
       endif()

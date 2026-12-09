@@ -93,6 +93,15 @@ struct TileLaunch {
 bool tiles_supported(int ggml_type, int64_t w_rows);
 /// false: J or the type has no tile kernel (nothing launched).
 bool run_tiles(const TileLaunch& launch, int J, const void* tiles, int n_tiles, void* stream);
+/// Opt-in (STRATA_PHOENIX_Q6K_MUL24=1): dense Q6_K [w_rows, w_cols] times `rows` Q8_1 rows using the narrowest
+/// matching J tile (16/32/48/64/96/128) and llama.cpp's WMMA tile with a 24-bit integer scale multiply (exact bits
+/// on gfx1103).  false: not launched.
+bool run_dense_q6k(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
+                   int64_t ld_dst, void* stream);
+/// Opt-in (STRATA_PHOENIX_Q8_NARROW=1): narrow Q8_0 [w_rows <= 16, w_cols] times `rows` Q8_1 rows with the MMQ
+/// tile's exact per-output arithmetic on gfx1103 without the 64/128-row fallback tile.  false: not launched.
+bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
+                   int64_t ld_dst, void* stream);
 
 /// The launch context (llama.cpp's MMQ keeps a small scratch pool for its stream-k fixup).  One per prompt path.
 class Context {

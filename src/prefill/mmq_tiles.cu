@@ -6,8 +6,12 @@
 #include "common.cuh"
 #include "mmq.cuh"
 
+#include <climits>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace strata::prefill::mmq {
 
@@ -59,6 +63,215 @@ __global__ void mmq_tiles_kernel(const char* __restrict__ x, const char* __restr
     mul_mat_q_process_tile<type, J, false, false>(xs, offset_x, y + offset_y, ids_dst_shared, ds + it * I, nullptr,
                                                   nullptr, stride_row_x, ncols_y, stride_col_dst,
                                                   nrows_x - it * I - 1, col_diff - 1, 0, blocks_per_ne00);
+}
+
+// Runtime gfx1103 wave32 gate (belt-and-suspenders alongside compile-time STRATA_PHOENIX_ROLE_MMQ).
+bool is_phoenix_gfx1103() {
+    static thread_local int cached = -1;
+    static thread_local bool ok = false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    if (dev != cached) {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, dev) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+        ok = std::strncmp(prop.gcnArchName, "gfx1103", 7) == 0 && prop.warpSize == 32;
+        cached = dev;
+    }
+    return ok;
+}
+
+// Opt-in dense Q6_K (STRATA_PHOENIX_Q6K_MUL24=1): llama.cpp's WMMA vec_dot with the integer scale product C * sc as a
+// 24-bit multiply.  For 16 Q6_K codes in [-32, 31] times Q8_1 codes in [-128, 127], C is in [-65024, 65536] and sc is
+// an int8 in [-128, 127]: both operands fit signed 24-bit, their product is in [-8388608, 8323072] (exact in int32 and
+// FP32), so v_mul_i32_i24 matches v_mul_lo_u32 bit-for-bit.  The float steps match llama.cpp's stock expression on the
+// qualified ROCm 10.2 build (convert to float, multiply by dA, then fused into sum with dB).
+template <int J>
+static __device__ __forceinline__ void vec_dot_q6_K_mul24(const int* __restrict__ x, const int* __restrict__ y,
+                                                          float* __restrict__ sum, const int k00) {
+#if defined(AMD_WMMA_AVAILABLE)
+    constexpr ggml_type type = GGML_TYPE_Q6_K;
+    constexpr bool fallback = false;
+    constexpr data_layout input_layout = get_input_data_layout();
+    typedef tile<16, 4, int, input_layout> tile_A;
+    typedef tile<16, 4, int, input_layout> tile_B;
+    typedef tile<16, 16, int, DATA_LAYOUT_J_MAJOR> tile_C;
+    constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback);
+    constexpr int rows_per_warp = ggml_cuda_mmq_get_rows_per_warp(type, J, fallback);
+    constexpr int ntx = rows_per_warp / tile_C::I;
+    y += (threadIdx.y % ntx) * (tile_C::J * MMQ_TILE_Y_K);
+    const int* x_qs = (const int*) x;
+    const float* x_df = (const float*) x_qs + MMQ_TILE_NE_K * 2;
+    const int* x_sc = (const int*) x_df + MMQ_TILE_NE_K / QI6_K;
+    const int* y_qs = (const int*) y + 4;
+    const float* y_df = (const float*) y;
+    const int i0 = (threadIdx.y / ntx) * rows_per_warp;
+    for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += 4) {
+        const int k0 = k00 + k01;
+        tile_A A[ntx];
+#pragma unroll
+        for (int n = 0; n < ntx; ++n) load_ldmatrix(A[n], x_qs + (i0 + n * tile_A::I) * sram_stride + k0, sram_stride);
+#pragma unroll
+        for (int j0 = 0; j0 < J; j0 += ntx * tile_C::J) {
+            tile_B B;
+            load_ldmatrix(B, y_qs + j0 * MMQ_TILE_Y_K + k01, MMQ_TILE_Y_K);
+            const int j = j0 + tile_C::get_j(0);
+            const float dB = y_df[j * MMQ_TILE_Y_K + k01 / QI8_1];
+#pragma unroll
+            for (int n = 0; n < ntx; ++n) {
+                tile_C C;
+                mma(C, A[n], B);
+#pragma unroll
+                for (int l = 0; l < tile_C::ne; ++l) {
+                    const int i = i0 + n * tile_C::I + tile_C::get_i(l);
+                    const int8_t* sc = (const int8_t*) (x_sc + i * sram_stride + k00 / 16);
+                    const float t = (float) __mul24(C.x[l], (int) sc[k01 / 4]) * x_df[i * sram_stride];
+                    float& s = sum[(j0 / tile_C::J + n) * tile_C::ne + l];
+                    s = __fmaf_rn(t, dB, s);
+                }
+            }
+        }
+    }
+#else
+    GGML_UNUSED_VARS(x, y, sum, k00);
+    NO_DEVICE_CODE;
+#endif
+}
+
+// mul_mat_q_process_tile with vec_dot_q6_K_mul24 (load_tiles and write_back are llama.cpp's).
+template <int J>
+static __device__ __forceinline__ void process_tile_q6k(const char* __restrict__ x, const int offset_x,
+                                                        const int* __restrict__ y, const int* __restrict__ ids_dst,
+                                                        float* __restrict__ dst, const int stride_row_x,
+                                                        const int ncols_y, const int stride_col_dst,
+                                                        const int tile_x_max_i, const int tile_y_max_j,
+                                                        const int kb0_stop) {
+    constexpr ggml_type type = GGML_TYPE_Q6_K;
+    constexpr bool fallback = false;
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    constexpr int nwarps = ggml_cuda_mmq_get_nthreads(type, J, fallback) / warp_size;
+    constexpr int qk = ggml_cuda_type_traits<type>::qk;
+    constexpr int I = ggml_cuda_mmq_get_I(type, J, fallback);
+    constexpr ggml_cuda_mmq_load_tiles_t load_tiles = ggml_cuda_mmq_get_load_tiles<type, J, fallback>();
+    constexpr ggml_cuda_mmq_write_back_t write_back = ggml_cuda_mmq_get_write_back<type, J, fallback>();
+    extern __shared__ int data_mul_mat_q[];
+    int* tile_y = data_mul_mat_q + J;
+    int* tile_x = tile_y + GGML_PAD(J * MMQ_TILE_Y_K, nwarps * warp_size);
+    constexpr int ne_block = QK8_1_MMQ;
+    constexpr int ITER_K = ggml_cuda_mmq_get_K_vram(type, J, fallback);
+    constexpr int blocks_per_iter = ITER_K / qk;
+    float sum[J * I / (nwarps * warp_size)] = {0.0f};
+    constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
+    for (int kb0 = 0; kb0 < kb0_stop; kb0 += blocks_per_iter) {
+        load_tiles(x, tile_x, offset_x + kb0, tile_x_max_i, stride_row_x);
+        {
+            const int* by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
+                const int l = l0 + threadIdx.y * warp_size + threadIdx.x;
+                tile_y[l] = by0[l];
+            }
+        }
+        __syncthreads();
+        vec_dot_q6_K_mul24<J>(tile_x, tile_y, sum, 0);
+        __syncthreads();
+        {
+            const int* by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
+                const int l = l0 + threadIdx.y * warp_size + threadIdx.x;
+                tile_y[l] = by0[l];
+            }
+        }
+        __syncthreads();
+        vec_dot_q6_K_mul24<J>(tile_x, tile_y, sum, MMQ_TILE_NE_K);
+        __syncthreads();
+    }
+    write_back(sum, ids_dst, dst, nullptr, stride_col_dst, tile_x_max_i, tile_y_max_j);
+}
+
+// One dense Q6_K matrix, columns [0, ncols): block (row tile it, column tile J).
+// Synthesizes identity destination indices col_low + j in LDS (no global ID table read or OOB precondition).
+template <int J>
+__launch_bounds__(ggml_cuda_mmq_get_nthreads(GGML_TYPE_Q6_K, J, false), ggml_cuda_mmq_get_occupancy(GGML_TYPE_Q6_K, J, false))
+__global__ void mmq_dense_q6k_kernel(const char* __restrict__ x, const int* __restrict__ y, float* __restrict__ dst,
+                                     int blocks_per_ne00, int nrows_x, int ncols, int stride_col_dst) {
+    if (ggml_cuda_mmq_get_config(GGML_TYPE_Q6_K, J, false).type == GGML_TYPE_COUNT) {
+        NO_DEVICE_CODE;
+        return;
+    }
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    constexpr int nwarps = ggml_cuda_mmq_get_nthreads(GGML_TYPE_Q6_K, J, false) / warp_size;
+    constexpr int I = ggml_cuda_mmq_get_I(GGML_TYPE_Q6_K, J, false);
+    constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
+    const int it = blockIdx.x, col_low = blockIdx.y * J;
+    extern __shared__ int ids_dst_shared[];
+#pragma unroll
+    for (int j0 = 0; j0 < J; j0 += nwarps * warp_size) {
+        const int j = j0 + threadIdx.y * warp_size + threadIdx.x;
+        if (j0 + nwarps * warp_size > J && j >= J) break;
+        ids_dst_shared[j] = col_low + j;
+    }
+    __syncthreads();
+    process_tile_q6k<J>(x, it * I * blocks_per_ne00, y + col_low * sz, ids_dst_shared, dst + it * I, blocks_per_ne00,
+                        ncols, stride_col_dst, nrows_x - it * I - 1, ncols - col_low - 1, blocks_per_ne00);
+}
+
+// Opt-in narrow Q8_0 (STRATA_PHOENIX_Q8_NARROW=1): w_rows <= 16 (e.g. HC inject's 4 rows) times `ncols` Q8_1 rows
+// without the 64/128-row fallback MMQ tile.  Matches vec_dot_q8_0_q8_1_mma (D4 layout) per-output arithmetic: exact
+// 32-value int dot C via gfx11 sudot4 in K-block order, then sum = fmaf((float) C * dA, dB, sum).
+template <int NR>
+__global__ void __launch_bounds__(256) q8_narrow_kernel(const block_q8_0* __restrict__ w, int n_rows, int bpr,
+                                                        const block_q8_1_mmq* __restrict__ y, int ncols,
+                                                        float* __restrict__ dst, int ld) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    static_assert(sizeof(block_q8_1_mmq) % 16 == 0 && offsetof(block_q8_1_mmq, qs) % 16 == 0);
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= ncols) return;
+    float sum[NR];
+#pragma unroll
+    for (int r = 0; r < NR; ++r) sum[r] = 0.0f;
+    for (int kb = 0; kb < bpr / 4; ++kb) {
+        const block_q8_1_mmq* b = y + (size_t) kb * ncols + j;
+        int yq[32];
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            int4 v;
+            __builtin_memcpy(&v, b->qs + 16 * i, sizeof(v));
+            yq[4 * i + 0] = v.x;
+            yq[4 * i + 1] = v.y;
+            yq[4 * i + 2] = v.z;
+            yq[4 * i + 3] = v.w;
+        }
+        float d4[4];
+#pragma unroll
+        for (int s4 = 0; s4 < 4; ++s4) d4[s4] = b->d4[s4];
+#pragma unroll
+        for (int s4 = 0; s4 < 4; ++s4) {
+#pragma unroll
+            for (int r = 0; r < NR; ++r) {
+                if (r >= n_rows) break;
+                const block_q8_0* wb = w + (size_t) r * bpr + kb * 4 + s4;
+                int C = 0;
+#pragma unroll
+                for (int e = 0; e < 8; ++e) {
+                    const uint32_t wu = (uint32_t) (uint8_t) wb->qs[4 * e] |
+                                        ((uint32_t) (uint8_t) wb->qs[4 * e + 1] << 8) |
+                                        ((uint32_t) (uint8_t) wb->qs[4 * e + 2] << 16) |
+                                        ((uint32_t) (uint8_t) wb->qs[4 * e + 3] << 24);
+                    C = __builtin_amdgcn_sudot4(true, __builtin_bit_cast(int, wu), true, yq[8 * s4 + e], C, false);
+                }
+                const float t = (float) C * __half2float(wb->d);
+                sum[r] = __fmaf_rn(t, d4[s4], sum[r]);
+            }
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < NR; ++r)
+        if (r < n_rows) dst[(size_t) j * ld + r] = sum[r];
+#else
+    GGML_UNUSED_VARS(w, n_rows, bpr, y, ncols, dst, ld);
+    NO_DEVICE_CODE;
+#endif
 }
 
 template <ggml_type type, int J>
@@ -140,9 +353,76 @@ bool run_tiles(const TileLaunch& L, int J, const void* tiles, int n, void* strea
     }
     return true;
 }
+
+template <int J>
+bool launch_dense_q6k(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
+                      int64_t ld_dst, cudaStream_t s) {
+    const int id = ggml_cuda_get_device();
+    const int cc = ggml_cuda_info().devices[id].cc;
+    const ggml_cuda_mmq_config c = ggml_cuda_mmq_get_config(GGML_TYPE_Q6_K, J, false, cc);
+    if (c.type == GGML_TYPE_COUNT || c.stream_k || c.I <= 0 || w_rows % c.I != 0) return false;
+    const size_t smem = mmq_get_nbytes_shared(c, cc);
+    if (smem > ggml_cuda_info().devices[id].smpbo) return false;
+    const int nbytes_shared = (int) smem;
+    CUDA_SET_SHARED_MEMORY_LIMIT((mmq_dense_q6k_kernel<J>), nbytes_shared);
+    const dim3 grid((unsigned) (w_rows / c.I), (unsigned) ((rows + J - 1) / J), 1);
+    const dim3 block(32, c.nthreads / 32, 1);
+    mmq_dense_q6k_kernel<J><<<grid, block, nbytes_shared, s>>>(
+        (const char*) w, (const int*) xq, dst, (int) (w_cols / ggml_blck_size(GGML_TYPE_Q6_K)), (int) w_rows,
+        (int) rows, (int) ld_dst);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "prefill mmq q6k: launch failed: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
+
+bool run_dense_q6k(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
+                   int64_t ld_dst, void* stream) {
+    if (!w || !xq || !dst || w_rows <= 0 || w_rows > INT_MAX || w_rows % 128 != 0 ||
+        w_cols <= 0 || w_cols > INT_MAX || w_cols % 256 != 0 || rows <= 0 || rows > INT_MAX ||
+        ld_dst < w_rows || ld_dst > INT_MAX || !is_phoenix_gfx1103()) return false;
+    const cudaStream_t s = (cudaStream_t) stream;
+    const int64_t min_tiles = (rows + 127) / 128;
+    int best_j = 128;
+    for (int j : {16, 32, 48, 64, 96, 128}) {
+        if ((rows + j - 1) / j == min_tiles) { best_j = j; break; }
+    }
+    switch (best_j) {
+        case 16: return launch_dense_q6k<16>(w, w_rows, w_cols, xq, rows, dst, ld_dst, s);
+        case 32: return launch_dense_q6k<32>(w, w_rows, w_cols, xq, rows, dst, ld_dst, s);
+        case 48: return launch_dense_q6k<48>(w, w_rows, w_cols, xq, rows, dst, ld_dst, s);
+        case 64: return launch_dense_q6k<64>(w, w_rows, w_cols, xq, rows, dst, ld_dst, s);
+        case 96: return launch_dense_q6k<96>(w, w_rows, w_cols, xq, rows, dst, ld_dst, s);
+        default: return launch_dense_q6k<128>(w, w_rows, w_cols, xq, rows, dst, ld_dst, s);
+    }
+}
+
+bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
+                   int64_t ld_dst, void* stream) {
+    if (!w || !xq || !dst || ((uintptr_t) xq & 15u) != 0 || w_rows <= 0 || w_rows > 16 ||
+        w_cols <= 0 || w_cols > INT_MAX || w_cols % 256 != 0 || rows <= 0 || rows > INT_MAX ||
+        ld_dst < w_rows || ld_dst > INT_MAX || !is_phoenix_gfx1103()) return false;
+    const dim3 grid((unsigned) ((rows + 255) / 256)), block(256);
+    const cudaStream_t s = (cudaStream_t) stream;
+    const auto* W = (const block_q8_0*) w;
+    const auto* Y = (const block_q8_1_mmq*) xq;
+    const int bpr = (int) (w_cols / 32), n = (int) w_rows, ncols = (int) rows, ld = (int) ld_dst;
+    if (n <= 4) q8_narrow_kernel<4><<<grid, block, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
+    else q8_narrow_kernel<16><<<grid, block, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "prefill q8 narrow: launch failed: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
 #else
 bool tiles_supported(int, int64_t) { return false; }
 bool run_tiles(const TileLaunch&, int, const void*, int, void*) { return false; }
+bool run_dense_q6k(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
+bool run_q8_narrow(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
 #endif
 
 }  // namespace strata::prefill::mmq

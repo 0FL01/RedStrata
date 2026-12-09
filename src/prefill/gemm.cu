@@ -1024,6 +1024,13 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
             (mmq::try_dense_q6_dual(W, type, N, K, rows, xq, Y, ldy, stream_) ||
              mmq::try_dense_q5_wide(W, type, N, K, rows, xq, Y, ldy, stream_))) continue;
 #endif
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+        // Opt-in gfx1103 dense MMQ leaves: Q6_K 24-bit scale multiply and narrow (N <= 16) Q8_0 product.
+        static const bool q6k_mul24 = [] { const char* e = std::getenv("STRATA_PHOENIX_Q6K_MUL24"); return e && e[0] == '1'; }();
+        if (q6k_mul24 && type == 14 && mmq::run_dense_q6k(W, N, K, xq, rows, Y + r0 * ldy, ldy, stream_)) continue;
+        static const bool q8_narrow = [] { const char* e = std::getenv("STRATA_PHOENIX_Q8_NARROW"); return e && e[0] == '1'; }();
+        if (q8_narrow && type == 8 && N <= 16 && mmq::run_q8_narrow(W, N, K, xq, rows, Y + r0 * ldy, ldy, stream_)) continue;
+#endif
         mmq::Product p;
         p.w = W;
         p.type = type;
