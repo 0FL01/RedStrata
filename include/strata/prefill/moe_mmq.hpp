@@ -70,6 +70,30 @@ struct Product {
     bool original_gguf_group = false;
 };
 
+/// A compact-grid routed product (gfx1103 mapped GGUF roles, opt-in STRATA_PHOENIX_MMQ_TILES): one launch per tile
+/// width J over a device list of int2 {expert, first row of that expert} tiles, each J rows of the expert's
+/// [bounds[e], bounds[e+1]) activation rows (absolute bounds, expert e's weights at w + e * expert_bytes).  Every tile
+/// runs llama.cpp's MMQ tile body, so each output element has the bits of the group launches (tiles_supported: all
+/// widths share I, the K tile and the SRAM layout, none stream-k).  `w_alt` (may be null): a second matrix whose rows
+/// follow w's in the grid and land `alt_dst` floats further along each destination row (gate then up).
+struct TileLaunch {
+    const void* w = nullptr;
+    const void* w_alt = nullptr;
+    int64_t alt_dst = 0;
+    int type = -1;
+    int64_t w_rows = 0, w_cols = 0;
+    size_t expert_bytes = 0;
+    const void* xq = nullptr;
+    const int32_t* bounds = nullptr;
+    const int32_t* ids = nullptr;
+    int64_t total_rows = 0;
+    float* dst = nullptr;
+    int64_t ld_dst = 0;
+};
+bool tiles_supported(int ggml_type, int64_t w_rows);
+/// false: J or the type has no tile kernel (nothing launched).
+bool run_tiles(const TileLaunch& launch, int J, const void* tiles, int n_tiles, void* stream);
+
 /// The launch context (llama.cpp's MMQ keeps a small scratch pool for its stream-k fixup).  One per prompt path.
 class Context {
 public:

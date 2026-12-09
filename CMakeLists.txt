@@ -1603,8 +1603,9 @@ if(STRATA_NATIVE_EXPERTS)
       include(cmake/phoenix_role_mmq.cmake)
       strata_phoenix_role_mmq_donor("${_strata_gg}" _strata_role_mmq_donor_ok)
       if(_strata_role_mmq_donor_ok)
-        set_property(SOURCE src/prefill/prefill.cpp src/program/generate.cpp
+        set_property(SOURCE src/prefill/prefill.cpp src/program/generate.cpp src/prefill/mmq_tiles.cu
                      APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_ROLE_MMQ=1)
+        set(_strata_mmq_tiles ON)
       endif()
     endif()
     # Aurora: moe_fused.cu's gfx11 and moe_fused_iq.cu's gfx11 WMMA kernels for the prompt experts (opt-in STRATA_PF_FUSED=1)
@@ -1615,6 +1616,10 @@ if(STRATA_NATIVE_EXPERTS)
       src/prefill/moe_f16_kq.cu
       src/prefill/ggml_cuda_host.cu
       "${_strata_mmq}/quantize.cu")
+    if(_strata_mmq_tiles)
+      # the compact-grid routed products (STRATA_PHOENIX_MMQ_TILES) on the mapped GGUF roles
+      list(APPEND _strata_mmq_sources src/prefill/mmq_tiles.cu)
+    endif()
     if(STRATA_MMQ_KQUANTS)
       # the same K-quant instances as the CUDA branch: on HIP they serve the dense GGUF projections
       # of Gemm::native (STRATA_DENSE_MMQ=1), the mixed-quant packs' attention/PLE tensors

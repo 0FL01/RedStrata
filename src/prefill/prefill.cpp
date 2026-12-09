@@ -983,6 +983,8 @@ struct Prefill::Impl {
         size_t gu_stride, down_stride;
     };
     std::vector<RoleLayer> role_mmq;
+    int2* mmq_tiles_dev = nullptr;   // STRATA_PHOENIX_MMQ_TILES: the layer's routed column tiles
+    size_t mmq_tiles_cap = 0;
 #endif
     // layer split: the device, and the hand-off to the next stage (two pinned chunk buffers, used in turn)
     int device = -1;
@@ -1075,6 +1077,9 @@ void Prefill::release() {
     if (impl_->kv_copy) cudaStreamDestroy(impl_->kv_copy);
     if (impl_->kv_released) cudaEventDestroy(impl_->kv_released);
     if (impl_->role_tiles_dev) { cudaFree(impl_->role_tiles_dev); impl_->role_tiles_dev = nullptr; impl_->role_tiles_cap = 0; }
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+    if (impl_->mmq_tiles_dev) { cudaFree(impl_->mmq_tiles_dev); impl_->mmq_tiles_dev = nullptr; impl_->mmq_tiles_cap = 0; }
+#endif
     if (impl_->kv_ready) cudaEventDestroy(impl_->kv_ready);
     if (impl_->grp_host) cudaFreeHost(impl_->grp_host);
     impl_->steps_up.release();
@@ -2217,6 +2222,14 @@ void Prefill::set_cpu_pool(kernels::cpu::ExpertPool* pool) { cpu_pool_ = pool; }
 void Prefill::set_gguf_gpu_roles(const kernels::NativeExpertRoles* roles) { gguf_gpu_roles_ = roles; }
 
 #if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+// STRATA_PHOENIX_MMQ_TILES=1: the mapped-role routed products over a compact grid of each expert's tiles
+static bool mmq_tiles_on() {
+    static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_MMQ_TILES"); return e && e[0] == '1' && !e[1]; }();
+    return on;
+}
+#endif
+
 bool Prefill::admit_gguf_role_mmq(const core::FileExpertSource& source, const std::function<bool()>& register_roles) {
 #if defined(STRATA_PHOENIX_ROLE_MMQ)
     auto& m = *impl_;
@@ -4232,12 +4245,77 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     }
                                 }
                             };
+                            // STRATA_PHOENIX_MMQ_TILES=1 (opt-in): the same tiles' arithmetic over a compact grid of each
+                            // expert's own column tiles - its full J=128 tiles and the remainder in the narrowest width
+                            // of 16/48/64/96/128 that holds it - all experts in one launch per width (mmq::run_tiles).
+                            // gfx1103 leaf: a J=32 tile costs more than a J=48 one on every routed format.
+                            static constexpr int kJ[5] = {128, 96, 64, 48, 16};
+                            const bool tiles = mmq_tiles_on() && mmq::tiles_supported(mmq_gt, kFF) &&
+                                               mmq::tiles_supported(mmq_dt, N);
+                            int tile_n[5] = {}, tile_at[5] = {};
+                            if (tiles) {
+                                std::vector<int2> lists[5];
+                                for (const int32_t e : order) {
+                                    const int32_t cnt = m.cnt[(size_t) e];
+                                    int32_t r = 0;
+                                    for (; cnt - r >= 128; r += 128) lists[0].push_back(make_int2(e, r));
+                                    if (r < cnt) {
+                                        int k = 0;
+                                        while (k + 1 < 5 && kJ[k + 1] >= cnt - r) ++k;
+                                        lists[k].push_back(make_int2(e, r));
+                                    }
+                                }
+                                std::vector<int2> all;
+                                for (int k = 0; k < 5; ++k) {
+                                    tile_at[k] = (int) all.size();
+                                    tile_n[k] = (int) lists[k].size();
+                                    all.insert(all.end(), lists[k].begin(), lists[k].end());
+                                }
+                                if (all.size() > m.mmq_tiles_cap) {
+                                    const size_t cap = std::max<size_t>(all.size(), 4096);
+                                    int2* dev = nullptr;
+                                    if (cudaMalloc((void**) &dev, cap * sizeof(int2)) != cudaSuccess) {
+                                        err = "prefill: could not allocate the MMQ tile list";
+                                        return false;
+                                    }
+                                    if (m.mmq_tiles_dev) cudaFree(m.mmq_tiles_dev);
+                                    m.mmq_tiles_dev = dev;
+                                    m.mmq_tiles_cap = cap;
+                                }
+                                if (!all.empty() && m.up_ring.h2d(m.mmq_tiles_dev, all.data(), all.size() * sizeof(int2), m.cs) != cudaSuccess) {
+                                    err = "prefill: the MMQ tile list upload failed";
+                                    return false;
+                                }
+                            }
+                            auto tile_products = [&](bool down) {
+                                mmq::TileLaunch L;
+                                L.type = down ? mmq_dt : mmq_gt;
+                                L.w = down ? role.base.down : role.base.gate;
+                                L.w_alt = down ? nullptr : role.base.up;
+                                L.alt_dst = down ? 0 : kFF;
+                                L.w_rows = down ? N : kFF;
+                                L.w_cols = down ? kFF : N;
+                                L.expert_bytes = down ? role.down_stride : role.gu_stride;
+                                L.xq = down ? m.Hq : m.Xq;
+                                L.bounds = m.bounds_dev;
+                                L.ids = m.ids_identity;
+                                L.total_rows = T * K;
+                                L.dst = down ? m.Dm : m.GU;
+                                L.ld_dst = down ? N : kFF2;
+                                for (int k = 0; k < 5; ++k)
+                                    if (tile_n[k] > 0 && !mmq::run_tiles(L, kJ[k], m.mmq_tiles_dev + tile_at[k], tile_n[k], m.cs)) {
+                                        std::fprintf(stderr, "prefill: MMQ tile width %d has no kernel\n", kJ[k]);
+                                        std::exit(1);
+                                    }
+                            };
                             pt.mark(kPfGemmGU, cs);
-                            products(false);
+                            if (tiles) tile_products(false);
+                            else products(false);
                             mmq::swiglu(m.GU, m.H, T * K, kFF, false, m.cs);
                             pt.mark(kPfGemmD, cs);
                             mmq::quantize(m.H, nullptr, m.Hq, mmq_dt, kFF, kFF, T * K, m.cs);
-                            products(true);
+                            if (tiles) tile_products(true);
+                            else products(true);
 #endif
                         } else {
                         pt.mark(kPfGather, cs);
