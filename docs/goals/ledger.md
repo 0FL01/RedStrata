@@ -1631,3 +1631,14 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
   86.1% is DDR5 weight/state streaming (`Dense_GEMV` 40.0%, `MoE_all` 26.5%, `GDN_all` 19.6%), `QSA_select_P1` 4.6%
   (`2.25 ms`), `QSA_attn_X1` 1.8% (`0.86 ms`), `Engram_NVMe_wait` 1.5% (`0.72 ms`).
 - **Evidence & live cutover:** [Goal report and Cutover 3 receipt](H-qwen4-uma-long-decode-gfx1103/README.md).
+
+## Phoenix Qwen4 AgentOps Performance (`gfx1103`, Dec 2026)
+
+Hardware/baseline: `phoenix-nxm` (Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB RAM / 4 GiB carve-out, Btrfs, ROCm 10.2, `low-power`), original split `UD-IQ3_S`, external `Q8_0` Engram, native W2, 200K physical `Q4_0` KV, `STRATA_QWEN4_GGUF_GPU_MIB=14900`, baseline `6e91abd5` (`4650af2b`).
+
+- **196K repeated `RESTORE` livelock root cause & 16 MiB streaming disk `RESTORE` (accepted):**
+  Non-streaming `session_file_read` materialized `1.58 GiB` of K/V into pageable `RssAnon` on top of `14.95 GiB` of HIP-registered GGUF `RssFile`, triggering Linux direct reclaim (`allocstall_movable=206`, `pgscan_kswapd=493,331`) and KFD MMU-notifier queue livelock (`61.2 s` read + hang in `SWAIT transfer 437`). Two-pass 16 MiB `O_DIRECT` streaming `RESTORE` (`session_file_read_streaming`, in-buffer `seek_aligned`, Pass-2 per-span digest verification, `STRATA_SESSION_STREAM_RESTORE=0` escape hatch) eliminates the livelock (`196K` × 3 restores at **`2,551 / 2,539 / 2,534 ms`**) and is faster with **−246 MiB** lower peak RAM at 32K (`618.2` vs `656.4 ms`, `VmHWM +103.6` vs `+353.6 MiB`, 64/64 exact IDs).
+- **P0 bounded in-memory native session park (`NativeParkCache`, opt-in `STRATA_NATIVE_PARK_MIB`, accepted):**
+  Replaces full-arena `qsa_state_zero()` eviction on unrelated auxiliary requests / session switches with COW prefix backup (`7,744 B/cell` page-aligned K/V + `idx_pooled`, hard `ConversationBuffer::allocation_peak` budget, safe UMA headroom `MemAvailable - registered_file_bytes >= min_free_bytes`, full-RAM LRU slots, 1-slot pre-faulted `recycled_ckpt_` pool). Cuts 32K aux-return TTFT from **`65.6 s` cold / `5.18 s` disk park → `377.8 ms`** (`17.35 ms` tail unpark; 64/64 exact IDs, byte-identical 322 MB `SAVE` SHA-256), 196K aux-return unpark to **`18.4–20.5 ms`** (TTFT `343–540 ms`, 64/64 exact IDs), repeat park to **`11.0 ms`** via checkpoint recycling, and preserves exact IDs + byte-identical `SAVE` SHA-256 across turn-rewind after aux, `STOP` mid-aux, and multi-session `A↔B↔Title↔A↔B`.
+- **196K short-append phase profile (`T=8/32/128`):** revealed `qsa select` consumes `23 ms` (13.7%) at `T=8`, `32 ms` (11.7%) at `T=32`, and **`125 ms` (22.7%)** at `T=128` because prefill reads FP32 `idx_pooled` instead of `Q8_4x32`.
+- **Evidence:** [Goal report](H-qwen4-uma-agentops-gfx1103/README.md).

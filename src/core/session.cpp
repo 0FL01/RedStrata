@@ -164,6 +164,23 @@ void session_zero(SessionState& s, const ModelGeometry& g, const float* R_init, 
     s.ple_token = -1;
 }
 
+void session_zero_recurrent(SessionState& s, const ModelGeometry& g, const float* R_init, void* stream) {
+    cudaStream_t cs = (cudaStream_t) stream;
+    if (R_init != nullptr) {
+        for (int64_t c = 0; c < g.hc; ++c)
+            cudaMemcpyAsync(s.block.R + (size_t) c * g.n_embd, R_init, (size_t) g.n_embd * 4,
+                            cudaMemcpyDeviceToDevice, cs);
+    } else {
+        cudaMemsetAsync(s.block.R, 0, (size_t) g.hc * g.n_embd * 4, cs);
+    }
+    cudaMemsetAsync(s.gdn_state, 0, (size_t) s.gdn_alloc * gdn_state_floats(g) * 4, cs);
+    for (int64_t j = 0; j < s.qsa_alloc; ++j) qsa_state_zero_recurrent(s.qsa_states[s.qsa_ord0 + j], g, stream);
+    cudaMemsetAsync(s.ple_hist, 0, (size_t) ple_hist_bytes(), cs);
+    s.ple_prev[0] = -1;
+    s.ple_prev[1] = -1;
+    s.ple_token = -1;
+}
+
 /// Sets `s.gdn.state`/`conv_state` for `layer`, which is what makes one layer's GDN state its own.  Shared by
 /// the direct and captured paths so the two cannot disagree about which slice a layer owns.
 void gdn_point_at(const ModelGeometry& g, int64_t layer, SessionState& s) {

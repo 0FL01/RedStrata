@@ -247,6 +247,32 @@ bool session_file_read(const std::string& path, const SessionFileIdentity& id, S
                        size_t& bytes, std::string& error, const SessionReadLimits& limits = {},
                        SessionStatus* status = nullptr, const SessionReadAlternative* alternate = nullptr);
 
+// Metadata header of one K/V layer inside a session file (without materializing the payload in host RAM).
+struct SessionKvMeta {
+    int format = 0;
+    int64_t cells = 0, heads = 0, head_dim = 0, page_size = 0, pooled_rows = 0, idx_dim = 0;
+    std::array<size_t, 5> sizes{};
+};
+
+// Streamed K/V target for low-RAM disk RESTORE: `write(part, offset, src, n)` transfers bytes [offset, offset+n)
+// of part 0..4 = k, v, k_scale, v_scale, pooled straight from the file's 16 MiB staging buffer to device memory.
+struct SessionKvSink {
+    std::function<bool(size_t part, size_t offset, const void* src, size_t n)> write;
+    std::function<std::string()> error;
+};
+
+// Two-pass low-RAM disk RESTORE: Pass 1 validates header, identity, bounds, metadata, and exact payload checksum
+// using only the single 16 MiB file buffer (no full-file host K/V allocation). Only after full validation passes,
+// `prepare_sinks(meta, kv_metas, sinks, err)` validates against the live device state and returns sinks (returning
+// false refuses before any GPU write); Pass 2 then streams each K/V part straight into `sinks` through the same
+// 16 MiB buffer. `transferred` is set to true once Pass 2 begins writing to a sink (fatal on error after that).
+bool session_file_read_streaming(
+    const std::string& path, const SessionFileIdentity& id, SavedConversation& meta,
+    size_t& bytes, std::string& error, const SessionReadLimits& limits,
+    const std::function<bool(const SavedConversation& meta, const std::vector<SessionKvMeta>& kv_metas,
+                             std::vector<SessionKvSink>& sinks, std::string& err)>& prepare_sinks,
+    bool& transferred, SessionStatus* status = nullptr);
+
 // The folder the free-space preflight asks about for `path`, by the rules of Windows or of POSIX (exposed so both can
 // be tested anywhere).  Windows: backslashes and a trailing backslash, as GetDiskFreeSpaceExW requires for a UNC
 // folder (\\server\share\dir\) and gives a drive root (C:\); empty for a bare file name (the current folder).

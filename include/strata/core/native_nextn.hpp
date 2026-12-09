@@ -25,6 +25,8 @@ public:
               const NativeHead& head, const QsaState& trunk_qsa, std::string& err,
               const std::string& draft_vocab = {});
     bool reset(std::string& err);
+    /// Zeroes only recurrent NextN state (tail, dead, block_pos, previous) without wiping K/V or idx_pooled.
+    bool reset_recurrent(std::string& err);
     /// Begin a ranked-draft request from its complete prompt, including any reused or restored prefix.
     void set_draft_context(const std::vector<int64_t>& tokens);
     /// Append the known token at `pos`. Non-null `proposal` requests the full layer and a greedy output.
@@ -60,6 +62,8 @@ public:
     bool snapshot_state_restore(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
     /// Restore running state at an earlier frontier whose K/V and completed pools are still resident.
     bool rewind(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
+    /// Restore running state and open pooled row (`idx_pooled[cells/idx_block] = idx_dead`) from any prior frontier.
+    bool restore_sealed_state(int64_t cells, const std::vector<uint8_t>& input, std::string& err);
     uint64_t bytes() const;
     /// Full digest of the NextN tensor views used by load(), for disk session identity.
     uint64_t weights_fingerprint() const;
@@ -72,6 +76,7 @@ private:
     bool load(const std::vector<std::string>&, const ModelGeometry&, const WeightTable&, const NativeHead&,
               const QsaState&, std::string&, const std::string& = {}) { return false; }
     bool reset(std::string&) { return false; }
+    bool reset_recurrent(std::string&) { return false; }
     void set_draft_context(const std::vector<int64_t>&) {}
     bool append(int32_t, int64_t, int32_t*, std::string&, const float* = nullptr) { return false; }
     bool seal(const float*, std::string&) { return false; }
@@ -91,6 +96,7 @@ private:
     bool snapshot_state_save(int64_t, std::vector<uint8_t>&, std::string&) const { return false; }
     bool snapshot_state_restore(int64_t, const std::vector<uint8_t>&, std::string&) { return false; }
     bool rewind(int64_t, const std::vector<uint8_t>&, std::string&) { return false; }
+    bool restore_sealed_state(int64_t, const std::vector<uint8_t>&, std::string&) { return false; }
     uint64_t bytes() const { return 0; }
 #endif
 };

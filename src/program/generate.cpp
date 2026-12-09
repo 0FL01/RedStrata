@@ -27,6 +27,7 @@
 #include "strata/core/conversation_file.hpp"
 #include "strata/core/session_save_reclaim.hpp"
 #include "strata/core/conversation_memory.hpp"
+#include "strata/core/native_session_park.hpp"
 #include "strata/core/coupled_draft.hpp"
 #include "strata/core/expert_source.hpp"
 #include "strata/core/foresight_swap.hpp"
@@ -8972,12 +8973,63 @@ int main(int argc, char** argv) {
         std::vector<int32_t> live;
         std::vector<ImgKey> live_imgs, req_imgs;
         bool live_ok = false;
+        bool live_image_request = false;
         // The target and draft K/V below this point still live in their original buffers.
         // Keep only their running state and invalidate the mark before overwriting that prefix.
         ConvCheckpoint native_turn;
         std::vector<uint8_t> native_turn_draft;
         bool native_turn_image = false;
         const bool native_cache_trace = std::getenv("STRATA_NATIVE_CACHE_TRACE") != nullptr;
+        strata::core::NativeParkCache native_park;
+        if (native_live_prefix && !multi_gpu && stages.empty() && o.batch == 0 && o.peer_device < 1 && !kvg.on &&
+            std::getenv("STRATA_IDX_FP16_CHECK") == nullptr) {
+            auto parse_env_u64 = [](const char* name, bool allow_zero, uint64_t max_val, uint64_t& out) -> bool {
+                const char* raw = std::getenv(name);
+                if (!raw || !*raw) return false;
+                char* end = nullptr;
+                errno = 0;
+                const long long v = std::strtoll(raw, &end, 10);
+                if (errno != 0 || !end || *end != '\0' || v < (allow_zero ? 0 : 1) || (uint64_t) v > max_val) {
+                    std::fprintf(stderr, "strata serve: ignoring invalid %s='%s'\n", name, raw);
+                    return false;
+                }
+                out = (uint64_t) v;
+                return true;
+            };
+            constexpr uint64_t kMaxMib = UINT64_MAX >> 20;
+            uint64_t park_mib = 0;
+            parse_env_u64("STRATA_NATIVE_PARK_MIB", true, kMaxMib, park_mib);
+            if (park_mib > 0) {
+                strata::core::NativeParkConfig pc{};
+                pc.budget_bytes = park_mib << 20;
+                uint64_t reg_mib = 0;
+                if (gguf_gpu_roles && parse_env_u64("STRATA_QWEN4_GGUF_GPU_MIB", true, kMaxMib, reg_mib)) {
+                    pc.registered_file_bytes = reg_mib << 20;
+                }
+                uint64_t mf_mib = 0;
+                if (parse_env_u64("STRATA_NATIVE_PARK_MIN_FREE_MIB", true, kMaxMib, mf_mib)) {
+                    pc.min_free_bytes = mf_mib << 20;
+                } else if (pc.registered_file_bytes > 0) {
+                    pc.min_free_bytes = 512ull << 20;
+                } else {
+                    pc.min_free_bytes = (uint64_t) o.conversation_cache_min_free_mib << 20;
+                }
+                uint64_t mt = 0;
+                if (parse_env_u64("STRATA_NATIVE_PARK_MIN_TOKENS", false, (uint64_t) INT64_MAX, mt)) {
+                    pc.min_park_tokens = (int64_t) mt;
+                }
+                uint64_t sl = 0;
+                if (parse_env_u64("STRATA_NATIVE_PARK_SLOTS", true, (uint64_t) SIZE_MAX, sl)) {
+                    pc.max_ram_slots = (size_t) sl;
+                }
+                pc.trace = native_cache_trace;
+                native_park.configure(pc);
+                std::fprintf(stderr, "strata serve: native session park ON (budget=%llu MiB, min_tokens=%lld, ram_slots=%zu, reg_file=%llu MiB, min_free=%llu MiB)\n",
+                             (unsigned long long) park_mib, (long long) pc.min_park_tokens, pc.max_ram_slots,
+                             (unsigned long long) (pc.registered_file_bytes >> 20),
+                             (unsigned long long) (pc.min_free_bytes >> 20));
+            }
+        }
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
         std::vector<ConvCheckpoint> checks;
@@ -9596,6 +9648,11 @@ int main(int argc, char** argv) {
         // runs there, on the Prefill that ran the chunk, instead of the drafter's own per-8-row pass.  The drafts' K/V
         // come from Q8_1 x Q8_0 MMQ rather than mmvq: drafts may differ, the target's tokens never.
         static const bool split_mtp_batch = strata::program::draft_kv::split_env_on(std::getenv("STRATA_SPLIT_MTP_BATCH"));
+        if (native_park.enabled()) {
+            sp.before_chunk = [&](int64_t T, int64_t p0, std::string& e) -> bool {
+                return native_park.reserve_gpu_prefix(p0 + T, ss, g, native_nextn.kv_state(), main_cs, e);
+            };
+        }
         sp.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
             if (o.native_mtp) {
                 const float* const* img = sp.embd_rows ? sp.embd_rows + p0 : nullptr;
@@ -11814,6 +11871,10 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (save) {
+                    if (gguf_gpu_roles && live_image_request && live_imgs.empty()) {
+                        refuse("cannot save a cancelled image request before its first image under mapped GGUF roles");
+                        continue;
+                    }
                     size_t bytes = 0, kept = 0;
                     double capture_ms = 0;
                     try {
@@ -11903,6 +11964,17 @@ int main(int argc, char** argv) {
                 } else {
                     strata::core::SavedConversation image;
                     size_t bytes = 0;
+                    double read_ms = 0.0;
+                    static const bool stream_restore_ok = [] {
+                        const char* v = std::getenv("STRATA_SESSION_STREAM_RESTORE");
+                        if (!v || !*v) return true;
+                        if (std::strcmp(v, "0") == 0) return false;
+                        if (std::strcmp(v, "1") == 0) return true;
+                        std::fprintf(stderr, "strata serve: ignoring invalid STRATA_SESSION_STREAM_RESTORE='%s'\n", v);
+                        return true;
+                    }();
+                    const bool use_streaming = stream_restore_ok && !kvg.on && stages.empty() && !multi_gpu;
+                    bool stream_transferred = false;
                     try {
                         // bounds this session can ever restore (geometry, layer range, tokens, checkpoints, every
                         // state and K/V part), checked as the file is parsed and before each array is allocated; the
@@ -11927,53 +11999,115 @@ int main(int argc, char** argv) {
                             continue;
                         }
                         strata::core::SessionStatus st;
-                        if (!strata::core::session_file_read(path, id, image, bytes, err, limits, &st)) {
-                            refuse(err, st.error);
-                            continue;
+                        if (use_streaming) {
+                            auto prepare_sinks = [&](const strata::core::SavedConversation& meta,
+                                                     const std::vector<strata::core::SessionKvMeta>& kv_metas,
+                                                     std::vector<strata::core::SessionKvSink>& sinks,
+                                                     std::string& perr) -> bool {
+                                read_ms = ms();
+                                uint64_t est = 0;
+                                for (const auto& km : kv_metas) for (size_t s : km.sizes) est += s;
+                                blocking("validate", est);
+                                if (!strata::core::conversation_snapshot_sinks(meta, kv_metas, sinks, ss, g, disk_draft, perr, o.native_mtp))
+                                    return false;
+                                if (o.native_mtp && std::any_of(meta.live.ids.begin(), meta.live.ids.end(),
+                                        [&](int32_t tok) { return tok < 0 || tok >= g.n_vocab; })) {
+                                    perr = "saved live prefix contains an ID outside the vocabulary";
+                                    return false;
+                                }
+                                const auto se = cudaDeviceSynchronize();
+                                if (se != cudaSuccess) {
+                                    perr = std::string("session restore sync: ") + cudaGetErrorString(se);
+                                    return false;
+                                }
+                                blocking("transfer", est);
+                                return true;
+                            };
+                            if (!strata::core::session_file_read_streaming(
+                                    path, id, image, bytes, err, limits, prepare_sinks, stream_transferred, &st)) {
+                                if (stream_transferred) {
+                                    std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n",
+                                                 path.c_str(), err.c_str());
+                                    std::printf("FATAL restoring the session file failed after the device state was changed: %s\n",
+                                                err.c_str());
+                                    std::fflush(stdout);
+                                    return 1;
+                                }
+                                refuse(err, st.error);
+                                continue;
+                            }
+                        } else {
+                            if (!strata::core::session_file_read(path, id, image, bytes, err, limits, &st)) {
+                                refuse(err, st.error);
+                                continue;
+                            }
+                            read_ms = ms();
                         }
                     } catch (const std::bad_alloc&) {
+                        if (stream_transferred) {
+                            std::printf("FATAL restoring the session file ran out of memory during device transfer\n");
+                            std::fflush(stdout);
+                            return 1;
+                        }
                         refuse("not enough RAM to read the session", strata::core::SessionError::memory);
                         continue;
                     }
-                    const double read_ms = ms();
-                    // the whole image against this engine, still without any device write
-                    blocking("validate", bytes);
-                    if (!strata::core::conversation_snapshot_validate(image, ss, g, disk_draft, err, o.native_mtp)) {
-                        refuse(err);
-                        continue;
-                    }
-                    if (o.native_mtp && std::any_of(image.live.ids.begin(), image.live.ids.end(),
-                            [&](int32_t id) { return id < 0 || id >= g.n_vocab; })) {
-                        refuse("saved live prefix contains an ID outside the vocabulary");
-                        continue;
-                    }
-                    // the elastic K/V (--kv-grow) maps only the cells it has grown to: make room for the file's cells
-                    if (!kvg_ensure((int64_t) image.live.ids.size() + 256, adapt_quiesce)) {
-                        refuse("the K/V cannot grow to the saved conversation: no VRAM is left", strata::core::SessionError::memory);
-                        continue;
-                    }
-                    conversations.take_reuse();   // retained K/V described the outgoing session
-                    live_ok = false;
-                    native_turn.ids.clear();   // disk RESTORE also replaces the mark's resident K/V
-                    // host -> device in synchronous copies of the whole state: one bounded allowance
-                    blocking("transfer", bytes);
-                    if (strata::core::conversation_snapshot_restore(image, ss, g, disk_draft, err, o.native_mtp) !=
-                            strata::core::ConversationRestore::restored ||
-                        (o.native_mtp && !native_nextn.snapshot_state_restore((int64_t) image.live.ids.size(), image.native_draft, err))) {
-                        // validated above: a failure here is a transfer failure, after device writes began - never
-                        // decode from a partial state; the server starts the engine again
-                        std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n", path.c_str(),
-                                     err.c_str());
-                        std::printf("FATAL restoring the session file failed after the device state was changed: %s\n",
-                                    err.c_str());
-                        std::fflush(stdout);
-                        return 1;
+                    if (use_streaming) {
+                        conversations.take_reuse();
+                        native_park.clear();
+                        live_ok = false;
+                        native_turn.ids.clear();
+                        if (!strata::core::conversation_snapshot_finish_streaming(image, ss, g, disk_draft, err, o.native_mtp) ||
+                            (o.native_mtp && !native_nextn.snapshot_state_restore((int64_t) image.live.ids.size(), image.native_draft, err))) {
+                            std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n", path.c_str(),
+                                         err.c_str());
+                            std::printf("FATAL restoring the session file failed after the device state was changed: %s\n",
+                                        err.c_str());
+                            std::fflush(stdout);
+                            return 1;
+                        }
+                    } else {
+                        // the whole image against this engine, still without any device write
+                        blocking("validate", bytes);
+                        if (!strata::core::conversation_snapshot_validate(image, ss, g, disk_draft, err, o.native_mtp)) {
+                            refuse(err);
+                            continue;
+                        }
+                        if (o.native_mtp && std::any_of(image.live.ids.begin(), image.live.ids.end(),
+                                [&](int32_t tok) { return tok < 0 || tok >= g.n_vocab; })) {
+                            refuse("saved live prefix contains an ID outside the vocabulary");
+                            continue;
+                        }
+                        // the elastic K/V (--kv-grow) maps only the cells it has grown to: make room for the file's cells
+                        if (!kvg_ensure((int64_t) image.live.ids.size() + 256, adapt_quiesce)) {
+                            refuse("the K/V cannot grow to the saved conversation: no VRAM is left", strata::core::SessionError::memory);
+                            continue;
+                        }
+                        conversations.take_reuse();   // retained K/V described the outgoing session
+                        native_park.clear();          // disk RESTORE replaces the GPU K/V directly
+                        live_ok = false;
+                        native_turn.ids.clear();   // disk RESTORE also replaces the mark's resident K/V
+                        // host -> device in synchronous copies of the whole state: one bounded allowance
+                        blocking("transfer", bytes);
+                        if (strata::core::conversation_snapshot_restore(image, ss, g, disk_draft, err, o.native_mtp) !=
+                                strata::core::ConversationRestore::restored ||
+                            (o.native_mtp && !native_nextn.snapshot_state_restore((int64_t) image.live.ids.size(), image.native_draft, err))) {
+                            // validated above: a failure here is a transfer failure, after device writes began - never
+                            // decode from a partial state; the server starts the engine again
+                            std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n", path.c_str(),
+                                         err.c_str());
+                            std::printf("FATAL restoring the session file failed after the device state was changed: %s\n",
+                                        err.c_str());
+                            std::fflush(stdout);
+                            return 1;
+                        }
                     }
                     live = std::move(image.live.ids);
                     live_imgs = std::move(image.live.imgs);
                     checks = std::move(image.checkpoints);
                     for (const ConvCheckpoint& c : checks) check_clock = std::max(check_clock, c.used);
                     cvec_cached = image.cvec;
+                    live_image_request = !live_imgs.empty();
                     live_ok = true;
                     if (nan_flush) {   // #879: the file replaced the poisoned session; the parked ones go (no slots here)
                         nan_flush = false;
@@ -12270,7 +12404,9 @@ int main(int argc, char** argv) {
                 nan_flush = false;
                 const size_t n_checks = checks.size();
                 live_ok = false;
+                live_image_request = false;
                 native_turn.ids.clear();
+                native_park.clear();
                 checks.clear();
                 tail_ckpt_len = -1;
                 const size_t n_parked = conversations.clear();
@@ -12303,21 +12439,34 @@ int main(int argc, char** argv) {
             // Don't extend text-only GPU state using the CPU/VRAM image graph (or vice versa). Installed live and
             // restored state both carry the original image keys, so this also holds across SAVE and RESTORE.
             if (native_live_prefix && live_ok && want_cvec == cvec_cached &&
-                (!gguf_gpu_roles || image_request == (!live_imgs.empty())) &&
+                (!gguf_gpu_roles || image_request == live_image_request) &&
                 native_nextn.sealed_at((int64_t) live.size()) && starts_with(live, live_imgs)) {
                 resume = (int64_t) live.size();
                 from_live = true;
             }
-            const bool from_native_turn = o.native_turn_cache && !from_live && want_cvec == cvec_cached &&
+            bool from_native_turn = o.native_turn_cache && !from_live && want_cvec == cvec_cached &&
                 (!gguf_gpu_roles || image_request == native_turn_image) && starts_with(native_turn.ids, native_turn.imgs);
             if (from_native_turn) resume = (int64_t) native_turn.ids.size();
+            strata::core::NativeParkMatch native_park_match{};
+            bool from_native_park = false;
+            if (native_park.enabled() && !from_live) {
+                native_park_match = native_park.find_match(ids, req_imgs, want_cvec, gguf_gpu_roles,
+                                                           image_request, o.native_turn_cache);
+                if (native_park_match.found && native_park_match.resume > resume) {
+                    from_native_park = true;
+                    from_native_turn = false;
+                    resume = native_park_match.resume;
+                }
+            }
             if (native_live_prefix && native_cache_trace) {
                 const size_t common = live_ok
                     ? (size_t) (std::mismatch(live.begin(), live.end(), ids.begin(), ids.end()).first - live.begin()) : 0;
-                std::fprintf(stderr, "strata native cache: %s reused=%lld live=%zu exact_tokens=%zu mark=%zu\n",
-                             from_live ? "append" : from_native_turn ? "rewind" : !live_ok ? "no_live" :
+                std::fprintf(stderr, "strata native cache: %s reused=%lld live=%zu exact_tokens=%zu mark=%zu parked=%zu\n",
+                             from_live ? "append" : from_native_park ? (native_park_match.from_turn ? "unpark_rewind" : "unpark") :
+                             from_native_turn ? "rewind" : !live_ok ? "no_live" :
                              common != live.size() ? "token_mismatch" : "state_or_request_mismatch",
-                             (long long) resume, live_ok ? live.size() : 0, common, native_turn.ids.size());
+                             (long long) resume, live_ok ? live.size() : 0, common, native_turn.ids.size(),
+                             native_park.slot_count());
             }
             if (o.prompt_cache > 0 && want_cvec == cvec_cached) {
                 if (live_ok && starts_with(live, live_imgs)) { resume = (int64_t) live.size(); from_live = true; }
@@ -12652,6 +12801,8 @@ int main(int argc, char** argv) {
                              std::chrono::duration<double, std::milli>(Clock::now() - t0).count(),
                              conversations.size(), conversations.bytes());
             }
+            const bool outgoing_live_ok_for_park = live_ok && o.native_mtp && native_nextn.sealed_at((int64_t) live.size());
+            const bool outgoing_cvec_for_park = cvec_cached;
             if (want_cvec != cvec_cached) {
                 live_ok = false;
                 checks.clear();
@@ -12667,7 +12818,8 @@ int main(int argc, char** argv) {
                 ckpt_pool.erase_if(checks, off_path);
             else
                 checks.erase(std::remove_if(checks.begin(), checks.end(), off_path), checks.end());
-            if ((int64_t) native_turn.ids.size() > resume) native_turn.ids.clear();
+            if (!from_native_park && !(resume == 0 && native_park.enabled()) && (int64_t) native_turn.ids.size() > resume)
+                native_turn.ids.clear();
             live_ok = false;   // until this request has finished, the session is in between
             // the elastic K/V: the outgoing session is parked and this request rewrites every cell from `resume` on,
             // so cells past this prompt's are no longer anyone's - far more than it needs go back to the cache
@@ -12682,19 +12834,54 @@ int main(int argc, char** argv) {
                 }
             }
             int64_t reread_to = -1;   // STRATA_CKPT_REREAD only: read [0, reread_to) again instead of restoring
-            if (resume == 0) {
-                strata::core::session_zero(ss, g, nullptr, main_cs);
-                if (o.native_mtp) for (int64_t j = 0; j < ss.qsa_alloc; ++j) {
-                    if (cudaMemsetAsync(ss.qsa_states[ss.qsa_ord0 + j].idx_block_pos, 0, sizeof(int32_t), main_stream) != cudaSuccess) {
-                        std::printf("ERR resetting Qwen4 index state\n");
+            if (from_native_park) {
+                if (!native_park.unpark_match(native_park_match, outgoing_live_ok_for_park, live, live_imgs,
+                                              outgoing_cvec_for_park, live_image_request, &native_turn,
+                                              &native_turn_draft, native_turn_image, ss, g, native_nextn, main_cs,
+                                              live, live_imgs, cvec_cached, live_image_request, native_turn,
+                                              native_turn_draft, native_turn_image, err)) {
+                    std::printf("ERR unparking native session failed: %s\n", err.c_str());
+                    return 1;
+                }
+            } else if (resume == 0) {
+                if (native_park.enabled() && outgoing_live_ok_for_park) {
+                    const auto psync = cudaDeviceSynchronize();
+                    if (psync != cudaSuccess) {
+                        std::printf("ERR synchronizing before native park: %s\n", cudaGetErrorString(psync));
+                        return 1;
+                    }
+                    std::string park_err;
+                    if (!native_park.park_live(live, live_imgs, outgoing_cvec_for_park, live_image_request,
+                                               &native_turn, &native_turn_draft, native_turn_image,
+                                               ss, g, native_nextn, park_err) && !park_err.empty()) {
+                        std::printf("ERR parking native session failed: %s\n", park_err.c_str());
                         return 1;
                     }
                 }
-                const auto zeroed = cudaStreamSynchronize(main_stream);
-                if (o.native_mtp) {
-                    if (zeroed != cudaSuccess || !native_nextn.reset(err)) {
+                native_turn.ids.clear();
+                native_turn_draft.clear();
+                if (native_park.has_tail()) {
+                    strata::core::session_zero_recurrent(ss, g, nullptr, main_cs);
+                    const auto zeroed = cudaStreamSynchronize(main_stream);
+                    if (zeroed != cudaSuccess || !native_nextn.reset_recurrent(err)) {
                         std::printf("ERR %s\n", zeroed != cudaSuccess ? cudaGetErrorString(zeroed) : err.c_str());
                         return 1;
+                    }
+                    native_park.begin_lazy_zero();
+                } else {
+                    strata::core::session_zero(ss, g, nullptr, main_cs);
+                    if (o.native_mtp) for (int64_t j = 0; j < ss.qsa_alloc; ++j) {
+                        if (cudaMemsetAsync(ss.qsa_states[ss.qsa_ord0 + j].idx_block_pos, 0, sizeof(int32_t), main_stream) != cudaSuccess) {
+                            std::printf("ERR resetting Qwen4 index state\n");
+                            return 1;
+                        }
+                    }
+                    const auto zeroed = cudaStreamSynchronize(main_stream);
+                    if (o.native_mtp) {
+                        if (zeroed != cudaSuccess || !native_nextn.reset(err)) {
+                            std::printf("ERR %s\n", zeroed != cudaSuccess ? cudaGetErrorString(zeroed) : err.c_str());
+                            return 1;
+                        }
                     }
                 }
                 for (auto& st : stages) {
@@ -12705,6 +12892,12 @@ int main(int argc, char** argv) {
                 checks.clear();
             } else if (from_native_turn) {
                 const auto t0 = Clock::now();
+                if (native_park.enabled() && native_park.needs_reserve(resume, ss, native_nextn.kv_state(), false)) {
+                    if (!native_park.reserve_gpu_prefix(resume, ss, g, native_nextn.kv_state(), main_cs, err, false)) {
+                        std::printf("ERR reserving native park before rewind: %s\n", err.c_str());
+                        return 1;
+                    }
+                }
                 if (!strata::core::conversation_checkpoint_restore(native_turn, ss, g, err) ||
                     !native_nextn.rewind(resume, native_turn_draft, err)) {
                     std::printf("ERR restoring native turn checkpoint: %s\n", err.c_str());
@@ -12966,6 +13159,12 @@ int main(int argc, char** argv) {
                     drive.d.layers = 0;
                     drive.d.experts = 0;
                     drive.d.failed = false;
+                    if (native_park.enabled() && native_park.needs_reserve(q + T, ss, native_nextn.kv_state())) {
+                        if (!ver.wait_commit(e) ||
+                            !native_park.reserve_gpu_prefix(q + T, ss, g, native_nextn.kv_state(), main_cs, e)) {
+                            return false;
+                        }
+                    }
                     if (!ver.run(T, win.data(), q, win_pool_fn, win_pool_user, outw.data(), e) || drive.d.failed) {
                         if (drive.d.failed && drive.d.fail) e = drive.d.fail;
                         return false;
@@ -14682,6 +14881,19 @@ int main(int argc, char** argv) {
                 // A greedy draft is only a guess. Verify samples the target as usual with Philox(seed, cell);
                 // accept only exact ID matches and discard the tentative sample after a rejected guess.
                 // Keep bias, penalties and a proposal-probability floor on the existing T1 control.
+                if (native_park.enabled()) {
+                    const int64_t max_attempt = p + std::max<int64_t>({(int64_t) S, (int64_t) S_mtp, (int64_t) T, (int64_t) 1});
+                    if (native_park.needs_reserve(max_attempt, ss, native_nextn.kv_state())) {
+                        const int64_t rem = std::max<int64_t>(1, max_new - produced_n);
+                        const int64_t step = std::min<int64_t>(rem, 128);
+                        const int64_t reserve_to = std::min<int64_t>(o.max_context, std::max(max_attempt, p + step + S));
+                        if (!ver.wait_commit(err) ||
+                            !native_park.reserve_gpu_prefix(reserve_to, ss, g, native_nextn.kv_state(), main_cs, err)) {
+                            std::printf("ERR %s\n", err.c_str());
+                            return 1;
+                        }
+                    }
+                }
                 if (o.native_mtp && !first_window && !native_retry_t1 && S_mtp > 1 && p + 2 <= o.max_context && produced_n + 2 <= max_new &&
                     !req_bias_present && hist_n == 0 && req_spec_min_p == 0.0) {
                     if (!native_nextn.append(x, p, &native_proposal, err)) {
@@ -14984,6 +15196,7 @@ int main(int argc, char** argv) {
                 // (the checkpoints taken while reading it are still good)
                 live.swap(consumed);
                 live_imgs = imgs_below(req_imgs, (int64_t) live.size());
+                live_image_request = image_request;
                 live_ok = o.prompt_cache > 0 && req_ckpt;   // ckpt=0: nothing to continue or park (#830)
                 if (native_live_prefix)
                     live_ok = req_ckpt && (o.native_turn_cache || std::strcmp(finish, "cancel") != 0) &&
@@ -14996,6 +15209,7 @@ int main(int argc, char** argv) {
                 // Without this a cancelled request that had restored a parked conversation dropped it.
                 live.assign(cur.begin(), cur.begin() + pp_reached);
                 live_imgs = imgs_below(req_imgs, pp_reached);
+                live_image_request = image_request;
                 live_ok = true;
                 std::fprintf(stderr, "strata serve: cancelled request keeps its conversation: %lld tokens live\n",
                              (long long) pp_reached);

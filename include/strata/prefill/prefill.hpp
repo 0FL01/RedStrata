@@ -189,6 +189,10 @@ public:
     /// chunks of up to init's `chunk` tokens.  Needs P2P between the two cards.
     bool set_peer(core::PeerExperts* peer, int64_t cap_rows, std::string& err);
 
+    /// Called BEFORE each chunk [pos0, pos0 + T) writes any K/V or indexer state (single-device native session
+    /// parking uses this to copy-on-write back up and zero the chunk's extent before kernels launch).
+    std::function<bool(int64_t T, int64_t pos0, std::string& err)> before_chunk;
+
     /// Plan v0.3 P6: called after every chunk with the chunk's final multi-stream residual rows (device,
     /// T x hc*n_embd, valid until the next chunk) and the chunk's first position; the MTP draft layer builds its
     /// K/V from them.  The prefill stream is synchronized before the call.

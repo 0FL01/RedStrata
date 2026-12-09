@@ -347,6 +347,37 @@ bool conversation_kv_source(SessionKvSource& out, const QsaState& st, const Mode
     return true;
 }
 
+bool conversation_kv_sink(SessionKvSink& out, const SessionKvMeta& meta, const QsaState& st, const ModelGeometry& g,
+                          int64_t upto, bool index, std::string& error) {
+    Layout l{};
+    if (!layout(st, g, upto, index, l, error) || !valid(st, l, upto, error)) return false;
+    const std::array<size_t, 5> sizes = {l.data, l.value_data, l.scales, l.value_scales, l.pooled};
+    if (meta.format != l.format || meta.cells != l.cells || meta.heads != g.n_head_kv ||
+        meta.head_dim != g.head_dim || meta.page_size != l.page_size || meta.pooled_rows != l.pooled_rows ||
+        meta.idx_dim != g.idx_key_dim || meta.sizes != sizes) {
+        error = "conversation snapshot: incompatible K/V geometry or payload size";
+        return false;
+    }
+    const auto dst = pools(st);
+    for (size_t i = 0; i < 5; ++i)
+        if (sizes[i] && !dst[i]) { error = "conversation snapshot: missing target state buffer"; return false; }
+    auto why = std::make_shared<std::string>();
+    SessionKvSink s;
+    s.write = [dst, sizes, why](size_t part, size_t offset, const void* src, size_t n) {
+        if (part >= 5 || offset > sizes[part] || n > sizes[part] - offset) { *why = "K/V write out of range"; return false; }
+        return transfer(dst[part] ? static_cast<uint8_t*>(dst[part]) + offset : nullptr, src, n, *why);
+    };
+    s.error = [why] { return *why; };
+    out = std::move(s);
+    return true;
+}
+
+bool conversation_kv_finish_streaming(const QsaState& st, const ModelGeometry& g, int64_t upto,
+                                      bool index, std::string& error) {
+    if (!rebuild_q8_proxy(st, g, upto, index, false, error)) return false;
+    return refresh_residency(st, g, upto, error);
+}
+
 bool conversation_kv_verify(const ConversationKv& image, const QsaState& st, const ModelGeometry& g,
                             int64_t upto, bool index, uint64_t& fingerprint, std::string& error) {
     if (!conversation_kv_validate(image, st, g, upto, index, error)) return false;

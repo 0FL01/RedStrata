@@ -960,6 +960,64 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     cudaMemsetAsync(st.idx_pooled, 0, (size_t) st.idx_pooled_rows * s.idx_dim * 4, cs);
 }
 
+void qsa_state_zero_recurrent(const QsaState& st, const ModelGeometry& g, void* stream) {
+    const QsaShapes s = qsa_shapes(g);
+    cudaStream_t cs = (cudaStream_t) stream;
+    if (st.kv_mode == 1) strata::kernels::kv_stream_reset(st.map, stream);
+    cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
+    cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * 4, cs);
+    if (st.idx_block_pos) cudaMemsetAsync(st.idx_block_pos, 0, sizeof(int32_t), cs);
+}
+
+int qsa_state_zero_range(const QsaState& st, const ModelGeometry& g, int64_t cell0, int64_t cell1,
+                         int64_t pool0, int64_t pool1, void* stream) {
+    const QsaShapes s = qsa_shapes(g);
+    cudaStream_t cs = (cudaStream_t) stream;
+    const int64_t live_slots = st.kv_elastic >= 0 ? pool_slots_mapped(*g_pools[(size_t) st.kv_elastic]) : st.n_slots;
+    const int64_t max_cells = live_slots * s.page_size;
+    const int64_t c0 = std::max<int64_t>(0, (cell0 / s.page_size) * s.page_size);
+    const int64_t c1 = std::min<int64_t>(max_cells, ((cell1 + s.page_size - 1) / s.page_size) * s.page_size);
+    auto z = [&](void* ptr, size_t n) -> cudaError_t {
+        if (!n) return cudaSuccess;
+        if (!ptr) return (cudaError_t) 1;
+        return cudaMemsetAsync(ptr, 0, n, cs);
+    };
+    cudaError_t e = cudaSuccess;
+    if (c1 > c0) {
+        const size_t row0 = (size_t) (c0 / s.page_size) * (size_t) s.n_head_kv * (size_t) s.page_size;
+        const size_t nrows = (size_t) ((c1 - c0) / s.page_size) * (size_t) s.n_head_kv * (size_t) s.page_size;
+        if (st.kv_hybrid) {
+            const size_t vb = (size_t) strata::kernels::kv_q4_bytes_per_head((int) s.head_dim);
+            const size_t sb = (size_t) (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2;
+            if ((e = z(st.k_q + row0 * (size_t) s.head_dim, nrows * (size_t) s.head_dim)) != cudaSuccess) return (int) e;
+            if ((e = z(static_cast<uint8_t*>(static_cast<void*>(st.k_scale)) + row0 * sb, nrows * sb)) != cudaSuccess) return (int) e;
+            if ((e = z(st.v_q4 + row0 * vb, nrows * vb)) != cudaSuccess) return (int) e;
+        } else if (st.kv_q4) {
+            const size_t qb = (size_t) strata::kernels::kv_q4_bytes_per_head((int) s.head_dim);
+            if ((e = z(st.k_q4 + row0 * qb, nrows * qb)) != cudaSuccess) return (int) e;
+            if ((e = z(st.v_q4 + row0 * qb, nrows * qb)) != cudaSuccess) return (int) e;
+        } else if (st.kv_int8) {
+            const size_t sb = (size_t) (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2;
+            if ((e = z(st.k_q + row0 * (size_t) s.head_dim, nrows * (size_t) s.head_dim)) != cudaSuccess) return (int) e;
+            if ((e = z(st.v_q + row0 * (size_t) s.head_dim, nrows * (size_t) s.head_dim)) != cudaSuccess) return (int) e;
+            if ((e = z(static_cast<uint8_t*>(static_cast<void*>(st.k_scale)) + row0 * sb, nrows * sb)) != cudaSuccess) return (int) e;
+            if ((e = z(static_cast<uint8_t*>(static_cast<void*>(st.v_scale)) + row0 * sb, nrows * sb)) != cudaSuccess) return (int) e;
+        } else {
+            if ((e = z(static_cast<uint8_t*>(static_cast<void*>(st.k_pool)) + row0 * (size_t) s.head_dim * 2,
+                       nrows * (size_t) s.head_dim * 2)) != cudaSuccess) return (int) e;
+            if ((e = z(static_cast<uint8_t*>(static_cast<void*>(st.v_pool)) + row0 * (size_t) s.head_dim * 2,
+                       nrows * (size_t) s.head_dim * 2)) != cudaSuccess) return (int) e;
+        }
+    }
+    const int64_t p0 = std::max<int64_t>(0, pool0);
+    const int64_t p1 = std::min<int64_t>(st.idx_pooled_rows, pool1);
+    if (p1 > p0 && st.idx_pooled) {
+        if ((e = z(st.idx_pooled + (size_t) p0 * (size_t) s.idx_dim,
+                   (size_t) (p1 - p0) * (size_t) s.idx_dim * sizeof(float))) != cudaSuccess) return (int) e;
+    }
+    return (int) cudaSuccess;
+}
+
 strata::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
     strata::kernels::QsaAttnPools pools;
     pools.page_table = st.page_table;

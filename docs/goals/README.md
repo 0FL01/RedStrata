@@ -5,6 +5,11 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
+## Phoenix Qwen4 AgentOps performance — active
+
+[AgentOps end-to-end performance of UD-IQ3_S on the 780M (`gfx1103`)](H-qwen4-uma-agentops-gfx1103/README.md):
+native session isolation, exact short-append acceleration (`1–512` fresh tokens), draft vocabulary & speculative yield, and post-structural decode/prefill R&D.
+
 ## Phoenix Qwen4 UMA long-context exact decode — active
 
 [Long-context exact decode of UD-IQ3_S on the 780M toward 40+ TG at 196K](H-qwen4-uma-long-decode-gfx1103/README.md):

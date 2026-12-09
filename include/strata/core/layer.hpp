@@ -339,6 +339,13 @@ void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* i
 /// Zeroes the pools AND the indexer, so a fresh sequence matches the reference's own `zeros()`.  The KV pool
 /// matters even for cells that are never attended, because `kv_gather` reads whatever the selection names.
 void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream);
+/// Zeroes only the small recurrent indexer fields (`idx_tail`, `idx_dead`, `idx_block_pos`) without touching the
+/// paged K/V or `idx_pooled` arrays (used by bounded copy-on-write native session parking).
+void qsa_state_zero_recurrent(const QsaState& st, const ModelGeometry& g, void* stream);
+/// Zeroes page-aligned K/V cells `[cell0, cell1)` and `idx_pooled` rows `[pool0, pool1)`.
+/// Both `cell0` and `cell1` must be multiples of `page_size` (4). Returns `0` (`cudaSuccess`) on success.
+int qsa_state_zero_range(const QsaState& st, const ModelGeometry& g, int64_t cell0, int64_t cell1,
+                         int64_t pool0, int64_t pool1, void* stream);
 
 // ================================ PER-STAGE TIMING, DEBUG ONLY ================================
 //

@@ -395,6 +395,38 @@ ConversationRestore conversation_snapshot_restore(const SavedConversation& image
     return ConversationRestore::restored;
 }
 
+bool conversation_snapshot_sinks(const SavedConversation& meta, const std::vector<SessionKvMeta>& kv_metas,
+                                 std::vector<SessionKvSink>& sinks, const SessionState& ss, const ModelGeometry& g,
+                                 const QsaState* draft, std::string& error, bool indexed_draft) {
+    if (!meta.live.stage_parts.empty())
+        return fail(error, "a running checkpoint's stage parts belong in the stage images, not in live.stage_parts");
+    if (meta.geometry != geometry_key(g)) return fail(error, "incompatible runtime geometry");
+    if (meta.layer_lo != ss.layer_lo || meta.layer_hi != ss.layer_hi)
+        return fail(error, "snapshot from another session layer range");
+    if (indexed_draft != !meta.native_draft.empty() || (indexed_draft && (!draft || !meta.checkpoints.empty())))
+        return fail(error, "incompatible draft running-state layout");
+    const ConversationView view{meta.live.ids, meta.live.imgs, meta.checkpoints, meta.cvec};
+    if (!view_validate(view, ss, g, error) || !conversation_checkpoint_validate(meta.live, ss, g, error)) return false;
+    const size_t layers = owned_qsa(ss);
+    if (kv_metas.size() != layers + (draft ? 1 : 0)) return fail(error, "invalid K/V layer count");
+    const int64_t upto = (int64_t) meta.live.ids.size();
+    std::vector<SessionKvSink> out(kv_metas.size());
+    for (size_t j = 0; j < layers; ++j)
+        if (!conversation_kv_sink(out[j], kv_metas[j], owned(ss, j), g, upto, true, error)) return false;
+    if (draft && !conversation_kv_sink(out.back(), kv_metas.back(), *draft, g, upto, indexed_draft, error)) return false;
+    sinks = std::move(out);
+    return true;
+}
+
+bool conversation_snapshot_finish_streaming(const SavedConversation& meta, SessionState& ss, const ModelGeometry& g,
+                                            const QsaState* draft, std::string& error, bool indexed_draft) {
+    const int64_t upto = (int64_t) meta.live.ids.size();
+    for (size_t j = 0; j < owned_qsa(ss); ++j)
+        if (!conversation_kv_finish_streaming(owned(ss, j), g, upto, true, error)) return false;
+    if (draft && !conversation_kv_finish_streaming(*draft, g, upto, indexed_draft, error)) return false;
+    return conversation_checkpoint_restore(meta.live, ss, g, error);
+}
+
 // the draft layer's K/V included (the stage that owns the draft head, or no layer split)
 bool conversation_snapshot_bytes(const ConversationView& view, const SessionState& ss, const ModelGeometry& g,
                                  const QsaState& draft, size_t& bytes, std::string& error) {

@@ -106,6 +106,8 @@ void session_release(SessionState& s);
 /// Zeroes every layer's state - the residual to `R_init`, everything else to zero, so a fresh sequence starts
 /// from the reference's own `zeros()`.
 void session_zero(SessionState& s, const ModelGeometry& g, const float* R_init, void* stream);
+/// Zeroes only recurrent state (residual, GDN, PLE, QSA idx_tail/dead/block_pos) without wiping K/V or idx_pooled.
+void session_zero_recurrent(SessionState& s, const ModelGeometry& g, const float* R_init, void* stream);
 
 /// One token: layers 0..47 in order, each a `block_layer`, and the residual is updated in place.
 ///

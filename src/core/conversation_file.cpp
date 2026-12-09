@@ -239,6 +239,13 @@ public:
         }
         return true;
     }
+    bool seek_to(uint64_t offset) {
+        LARGE_INTEGER at{};
+        at.QuadPart = (LONGLONG) offset;
+        if (SetFilePointerEx(h_, at, nullptr, FILE_BEGIN)) return true;
+        { const DWORD c_ = GetLastError(); kind_ = win_kind(c_); error_ = last_error(c_); }
+        return false;
+    }
     bool truncate(uint64_t n) {
         LARGE_INTEGER at{};
         at.QuadPart = (LONGLONG) n;
@@ -414,6 +421,12 @@ public:
             p += r; n -= (size_t) r; offset += (uint64_t) r;
         }
         return true;
+    }
+    bool seek_to(uint64_t offset) {
+        if (::lseek(fd_, (off_t) offset, SEEK_SET) != (off_t) -1) return true;
+        kind_ = errno_kind(errno);
+        error_ = std::strerror(errno);
+        return false;
     }
     bool truncate(uint64_t n) {
         if (::ftruncate(fd_, (off_t) n) == 0) return true;
@@ -599,6 +612,33 @@ public:
             const size_t c = std::min(n, have_ - at_);
             std::memcpy(d, buf_.get() + at_, c);
             at_ += c; d += c; n -= c;
+        }
+        return true;
+    }
+    uint64_t pos() const { return total_ - (uint64_t) (have_ - at_); }
+    bool seek_aligned(uint64_t offset) {
+        if (have_ > 0 && offset >= total_ - have_ && offset <= total_) {
+            at_ = (size_t) (offset - (total_ - have_));
+            return true;
+        }
+        const uint64_t aligned = (offset / kAlign) * kAlign;
+        if (!f_.seek_to(aligned)) return false;
+        at_ = have_ = 0;
+        total_ = aligned;
+        const size_t skip = (size_t) (offset - aligned);
+        if (skip) {
+            if (!fill() || have_ < skip) return false;
+            at_ = skip;
+        }
+        return true;
+    }
+    template<class Fn>
+    bool consume(size_t n, Fn&& fn) {
+        while (n) {
+            if (at_ == have_ && !fill()) return false;
+            const size_t c = std::min(n, have_ - at_);
+            if (!fn(buf_.get() + at_, c)) return false;
+            at_ += c; n -= c;
         }
         return true;
     }
@@ -1276,6 +1316,227 @@ bool session_file_read(const std::string& path, const SessionFileIdentity& id, S
     bool ok = false;
     try {
         ok = read_impl(path, id, image, bytes, error, limits, st, alternate);
+    } catch (const std::bad_alloc&) {
+        error = "session file: out of memory while reading " + path;
+        st.error = SessionError::memory;
+        ok = false;
+    }
+    if (status) *status = st;
+    return ok;
+}
+
+namespace {
+struct KvSpan {
+    size_t layer = 0;
+    size_t part = 0;
+    uint64_t file_offset = 0;
+    size_t size = 0;
+    uint64_t digest = 0;
+};
+
+bool get_payload_streaming(In& in, SavedConversation& s, std::vector<SessionKvMeta>& kv_metas,
+                           std::vector<KvSpan>& spans) {
+    for (auto& g : s.geometry) if (!in.i64(g)) return false;
+    if (in.limits.geometry && *in.limits.geometry != s.geometry)
+        return in.fail("saved with another model geometry than this runtime's");
+    uint64_t cvec = 0;
+    if (!in.i64(s.layer_lo) || !in.i64(s.layer_hi) || !in.u64(cvec)) return false;
+    if (in.limits.layer_range &&
+        (in.limits.layer_range->first != s.layer_lo || in.limits.layer_range->second != s.layer_hi))
+        return in.fail("saved with another layer range than this runtime's");
+    if (cvec > 1) return in.fail("invalid cvec flag");
+    s.cvec = cvec == 1;
+    if (!get_checkpoint(in, s.live)) return false;
+    uint64_t n = 0;
+    if (!in.count(n, 72, in.limits.max_checkpoints)) return false;
+    s.checkpoints.resize((size_t) n);
+    for (auto& c : s.checkpoints) if (!get_checkpoint(in, c)) return false;
+    if (!in.count(n, 96, in.limits.max_kv_layers)) return false;
+    kv_metas.resize((size_t) n);
+    spans.clear();
+    spans.reserve((size_t) n * 5);
+    for (size_t li = 0; li < kv_metas.size(); ++li) {
+        in.kv_layer = li;
+        auto& k = kv_metas[li];
+        int64_t format = 0;
+        if (!in.i64(format) || !in.i64(k.cells) || !in.i64(k.heads) || !in.i64(k.head_dim) ||
+            !in.i64(k.page_size) || !in.i64(k.pooled_rows) || !in.i64(k.idx_dim)) return false;
+        if (format < INT32_MIN || format > INT32_MAX) return in.fail("invalid K/V format");
+        k.format = (int) format;
+        for (size_t part = 0; part < 5; ++part) {
+            uint64_t sz = 0;
+            const uint64_t limit = li < in.limits.max_kv_bytes.size() ? in.limits.max_kv_bytes[li][part] : UINT64_MAX;
+            if (!in.count(sz, 1, limit)) return false;
+            k.sizes[part] = (size_t) sz;
+            const uint64_t off = in.f->pos();
+            if (sz > in.left) return in.fail("truncated session file");
+            in.left -= sz;
+            if (sz) {
+                SessionHasher span_hash(0);
+                if (!in.f->consume((size_t) sz, [&](const uint8_t* p, size_t c) {
+                        in.hash.update(p, c);
+                        span_hash.update(p, c);
+                        return true;
+                    })) {
+                    in.kind = in.f->kind();
+                    in.error = "session file: read error: " + in.f->error();
+                    return false;
+                }
+                spans.push_back({li, part, off, (size_t) sz, span_hash.digest()});
+            }
+        }
+    }
+    if (in.limits.native_draft_bytes) {
+        if (!in.vec(s.native_draft, in.limits.native_draft_bytes)) return false;
+        if (s.native_draft.size() != in.limits.native_draft_bytes) return in.fail("invalid native draft state size");
+    }
+    return true;
+}
+
+bool read_streaming_impl(
+    const std::string& path, const SessionFileIdentity& id, SavedConversation& meta,
+    size_t& bytes, std::string& error, const SessionReadLimits& limits,
+    const std::function<bool(const SavedConversation&, const std::vector<SessionKvMeta>&,
+                             std::vector<SessionKvSink>&, std::string&)>& prepare_sinks,
+    bool& transferred, SessionStatus& st) {
+    error.clear();
+    transferred = false;
+    st = {};
+    st.error = SessionError::invalid;
+    RawFile raw;
+    uint64_t size = 0;
+    if (!raw.open_session(path, size)) {
+        st.error = raw.refused() ? SessionError::invalid : raw.kind();
+        error = "session file: " + path + ": " + raw.error();
+        return false;
+    }
+    if (size < kHeader + kTrailer) { error = "session file: size " + std::to_string(size) + " is below the minimum"; return false; }
+    const uint64_t max_size = session_read_max_file_bytes(limits);
+    if (size > max_size || size > (uint64_t) std::numeric_limits<size_t>::max()) {
+        error = "session file: size " + std::to_string(size) + " exceeds this engine's limit";
+        return false;
+    }
+    FileSource f(raw);
+    if (!f.ok()) { st.error = SessionError::memory; error = "session file: " + f.error(); return false; }
+    if (limits.progress) f.progress.emplace(limits.progress);
+    f.expected = size;
+    uint8_t h[kHeader];
+    if (!f.read(h, kHeader)) { st.error = f.kind(); error = "session file: header read error: " + f.error(); return false; }
+    uint32_t version = 0, hsize = 0;
+    uint64_t model = 0, config = 0, payload = 0, r0 = 0, r1 = 0, hh = 0;
+    std::memcpy(&version, h + 8, 4); std::memcpy(&hsize, h + 12, 4);
+    std::memcpy(&model, h + 16, 8); std::memcpy(&config, h + 24, 8); std::memcpy(&payload, h + 32, 8);
+    std::memcpy(&r0, h + 40, 8); std::memcpy(&r1, h + 48, 8); std::memcpy(&hh, h + 56, 8);
+    if (std::memcmp(h, kMagic, 8) != 0) { error = "session file: not a Strata session file (magic)"; return false; }
+    if (hh != session_hash64(h, 56, 0)) { error = "session file: header checksum mismatch"; return false; }
+    if (version != kVersion && version != kNativeDraftVersion) {
+        error = "session file: unsupported version " + std::to_string(version); return false;
+    }
+    if (hsize != kHeader || r0 || r1) { error = "session file: invalid header fields"; return false; }
+    if (model != id.model) { error = "session file: saved with another model (model fingerprint differs)"; return false; }
+    if (config != id.config) { error = "session file: saved with another engine configuration (config fingerprint differs)"; return false; }
+    if ((version == kNativeDraftVersion) != (limits.native_draft_bytes != 0)) {
+        error = "session file: incompatible native draft layout"; return false;
+    }
+    if (payload > size || size - kHeader - kTrailer != payload) {
+        error = "session file: size does not match header"; return false;
+    }
+    // Streaming peak holds all non-KV metadata (live + up to max_checkpoints + native draft) plus the single
+    // 16 MiB file buffer, NOT the K/V payload. Compute a saturating upper bound capped by session_read_peak_bytes.
+    if (limits.admit) {
+        auto sat_mul = [](uint64_t a, uint64_t b) -> uint64_t {
+            return (a == 0 || b == 0) ? 0 : (a > UINT64_MAX / b ? UINT64_MAX : a * b);
+        };
+        uint64_t per_ckpt = 0;
+        for (uint64_t b : limits.max_state_bytes) per_ckpt = sat_add(per_ckpt, b);
+        per_ckpt = sat_add(per_ckpt, sat_mul(limits.max_tokens, sizeof(int32_t) + sizeof(ConversationImageKey)));
+        const uint64_t n_ckpts = limits.max_checkpoints == UINT64_MAX ? UINT64_MAX : sat_add(1, limits.max_checkpoints);
+        const uint64_t state_bound = sat_add(
+            kBlock, sat_add(sat_mul(n_ckpts, per_ckpt), sat_add(limits.native_draft_bytes, uint64_t(16) << 20)));
+        std::string why;
+        if (!limits.admit(std::min<uint64_t>(session_read_peak_bytes(size), state_bound), why)) {
+            st.error = SessionError::memory;
+            error = "session file: " + why;
+            return false;
+        }
+    }
+    SavedConversation parsed;
+    std::vector<SessionKvMeta> kv_metas;
+    std::vector<KvSpan> spans;
+    In in{&f, SessionHasher(0), payload, error, limits};
+    if (!get_payload_streaming(in, parsed, kv_metas, spans)) { st.error = in.kind; return false; }
+    if (in.left) { error = "session file: payload has " + std::to_string(in.left) + " unparsed bytes"; return false; }
+    uint8_t t[kTrailer];
+    if (!f.read(t, kTrailer)) { st.error = f.kind(); error = "session file: trailer read error: " + f.error(); return false; }
+    uint64_t ph = 0;
+    std::memcpy(&ph, t, 8);
+    if (ph != in.hash.digest()) { error = "session file: payload checksum mismatch"; return false; }
+    if (std::memcmp(t + 8, kEnd, 8) != 0) { error = "session file: bad end marker"; return false; }
+
+    // Pass 1 complete & verified with zero GPU writes. Now let caller validate against GPU and open sinks.
+    std::vector<SessionKvSink> sinks;
+    if (!prepare_sinks || !prepare_sinks(parsed, kv_metas, sinks, error)) {
+        st.error = SessionError::invalid;
+        return false;
+    }
+    if (sinks.size() != kv_metas.size()) {
+        error = "session file: sink count mismatch";
+        st.error = SessionError::invalid;
+        return false;
+    }
+
+    // Pass 2: stream K/V spans directly into device sinks through the same 16 MiB O_DIRECT buffer, re-hashing
+    // each span against its Pass-1 digest to detect any concurrent same-inode modification between passes.
+    f.progress.reset();
+    for (const KvSpan& sp : spans) {
+        if (f.pos() != sp.file_offset) {
+            if (!f.seek_aligned(sp.file_offset)) {
+                st.error = f.kind();
+                error = "session file: streaming seek failed: " + f.error();
+                return false;
+            }
+        }
+        size_t part_off = 0;
+        auto& sink = sinks[sp.layer];
+        SessionHasher pass2_hash(0);
+        const bool ok = f.consume(sp.size, [&](const uint8_t* ptr, size_t n) {
+            pass2_hash.update(ptr, n);
+            transferred = true;
+            if (!sink.write || !sink.write(sp.part, part_off, ptr, n)) {
+                error = sink.error ? sink.error() : std::string("K/V sink write failed");
+                return false;
+            }
+            part_off += n;
+            return true;
+        });
+        if (!ok) {
+            st.error = SessionError::io;
+            if (error.empty()) error = "session file: streaming read failed: " + f.error();
+            return false;
+        }
+        if (pass2_hash.digest() != sp.digest) {
+            st.error = SessionError::io;
+            error = "session file: K/V payload changed during streaming restore";
+            return false;
+        }
+    }
+    meta = std::move(parsed);
+    bytes = (size_t) size;
+    st.error = SessionError::none;
+    return true;
+}
+} // namespace
+
+bool session_file_read_streaming(
+    const std::string& path, const SessionFileIdentity& id, SavedConversation& meta,
+    size_t& bytes, std::string& error, const SessionReadLimits& limits,
+    const std::function<bool(const SavedConversation&, const std::vector<SessionKvMeta>&,
+                             std::vector<SessionKvSink>&, std::string&)>& prepare_sinks,
+    bool& transferred, SessionStatus* status) {
+    SessionStatus st;
+    bool ok = false;
+    try {
+        ok = read_streaming_impl(path, id, meta, bytes, error, limits, prepare_sinks, transferred, st);
     } catch (const std::bad_alloc&) {
         error = "session file: out of memory while reading " + path;
         st.error = SessionError::memory;

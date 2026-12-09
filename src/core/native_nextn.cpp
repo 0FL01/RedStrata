@@ -431,6 +431,19 @@ bool NativeNextn::reset(std::string& err) {
     } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
 }
 
+bool NativeNextn::reset_recurrent(std::string& err) {
+    auto& d = *p_;
+    try {
+        qsa_state_zero_recurrent(d.state, *d.g, d.cs);
+        checked(cudaMemsetAsync(d.previous, 0, HC * N * sizeof(float), d.cs), "resetting NextN hidden state");
+        checked(cudaStreamSynchronize(d.cs), "resetting NextN recurrent");
+        d.pending = false;
+        d.frontier = 0;
+        if (d.draft_vocab) d.draft_vocab->active = false;
+        return true;
+    } catch (const std::exception& e) { err = std::string("native NextN: ") + e.what(); return false; }
+}
+
 void NativeNextn::set_draft_context(const std::vector<int64_t>& tokens) {
     if (p_->draft_vocab) p_->draft_vocab->begin_request(tokens);
 }
@@ -656,16 +669,24 @@ bool NativeNextn::rewind(int64_t cells, const std::vector<uint8_t>& input, std::
         err = "native NextN: rewind requires a resident prefix of the sealed state";
         return false;
     }
+    return restore_sealed_state(cells, input, err);
+}
+
+bool NativeNextn::restore_sealed_state(int64_t cells, const std::vector<uint8_t>& input, std::string& err) {
+    if (!p_ || cells <= 0 || cells > p_->state.max_cells ||
+        cells / p_->g->idx_block >= p_->state.idx_pooled_rows) {
+        err = "native NextN: restore_sealed_state requires a valid cell count";
+        return false;
+    }
     if (!snapshot_state_restore(cells, input, err)) return false;
     auto& d = *p_;
-    // Later tokens may have completed the pool that was open at `cells`. Its
-    // row must again be the dead key, just as on a target checkpoint restore.
+    // Ensure the open pooled row at `cells / idx_block` holds the restored dead key.
     const int64_t row = cells / d.g->idx_block;
     const size_t key = (size_t) d.g->idx_key_dim;
     if (cudaMemcpyAsync(d.state.idx_pooled + row * key, d.state.idx_dead, key * sizeof(float),
                         cudaMemcpyDeviceToDevice, d.cs) != cudaSuccess || cudaStreamSynchronize(d.cs) != cudaSuccess) {
         d.frontier = -1;
-        err = "native NextN: restoring the rewind index's open row failed";
+        err = "native NextN: restoring the open pooled row failed";
         return false;
     }
     return true;

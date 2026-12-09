@@ -46,6 +46,12 @@ bool conversation_kv_verify(const ConversationKv& image, const QsaState& state, 
 // conversation_kv_save).  Caller synchronizes the device first and keeps the state untouched while it is read.
 bool conversation_kv_source(SessionKvSource& source, const QsaState& state, const ModelGeometry& g,
                             int64_t upto, bool include_index, std::string& error);
+// Validate a streamed K/V layer's metadata against `state` and build a direct-to-device sink (no GPU writes yet).
+bool conversation_kv_sink(SessionKvSink& sink, const SessionKvMeta& meta, const QsaState& state,
+                          const ModelGeometry& g, int64_t upto, bool include_index, std::string& error);
+// Rebuild derived Q8 proxy and refresh residency after streaming K/V into `state`.
+bool conversation_kv_finish_streaming(const QsaState& state, const ModelGeometry& g, int64_t upto,
+                                      bool include_index, std::string& error);
 // The bytes of each K/V part (k, v, k_scale, v_scale, pooled) a snapshot of `upto` tokens holds: no state read.
 bool conversation_kv_part_sizes(const QsaState& state, const ModelGeometry& g, int64_t upto, bool include_index,
                                 std::array<uint64_t, 5>& sizes, std::string& error);
@@ -138,6 +144,15 @@ bool conversation_snapshot_validate(const SavedConversation& image, const Sessio
 ConversationRestore conversation_snapshot_restore(const SavedConversation& image, SessionState& session,
                                                    const ModelGeometry& g, const QsaState* draft, std::string& error,
                                                    bool indexed_draft = false);
+// Streaming disk RESTORE: validate metadata + all K/V headers before any GPU write, build direct sinks,
+// then finalize derived Q8 proxy + residency + recurrent checkpoint after Pass 2 completes.
+bool conversation_snapshot_sinks(const SavedConversation& meta, const std::vector<SessionKvMeta>& kv_metas,
+                                 std::vector<SessionKvSink>& sinks, const SessionState& session,
+                                 const ModelGeometry& g, const QsaState* draft, std::string& error,
+                                 bool indexed_draft = false);
+bool conversation_snapshot_finish_streaming(const SavedConversation& meta, SessionState& session,
+                                            const ModelGeometry& g, const QsaState* draft, std::string& error,
+                                            bool indexed_draft = false);
 ConversationRestore conversation_snapshot_restore_prefix(const SavedConversation& image, int64_t upto,
                                                           SessionState& session, const ModelGeometry& g,
                                                           const QsaState* draft, std::string& error);
