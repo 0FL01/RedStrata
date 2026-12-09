@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -1147,7 +1148,10 @@ bool argmax_rows_wanted() {
             (void) cudaGetLastError();
             return false;
         }
-        return p.warpSize == 32 && gfx_arch_is_rdna2(p.gcnArchName);
+        // STRATA_MULTI_BLOCK_ARGMAX=1 also on the 780M (gfx1103, the one RDNA3 part measured): the verify window's
+        // two-row pick took 129 us in sampler_greedy_kernel there.
+        const bool phoenix = v != nullptr && std::strcmp(v, "1") == 0 && gfx_arch_is(p.gcnArchName, "gfx1103");
+        return p.warpSize == 32 && (gfx_arch_is_rdna2(p.gcnArchName) || phoenix);
     }();
     return want;
 #else
