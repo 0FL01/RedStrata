@@ -17,6 +17,22 @@ Both run locally on Linux with one Radeon GPU and can use system RAM for expert 
   [Inkling](tools/vision/INKLING.md) use system RAM instead of VRAM.
 - **Context:** both models have been tested with a configured limit of 200,000 tokens on specific setups.
 
+## Qwen4-35B-A3B production benchmark
+
+The active model is a local derivative of [Qwara Qwen4-35B-A3B UD-IQ3_S Abliterated](https://huggingface.co/Qwara/Qwen4-35B-A3B-Unsloth-abliterated-GGUF/blob/main/Qwen4-35B-A3B-UD-IQ3_S-abliterated-00001-of-00002.gguf). These numbers are for the running profile, not the unmodified download.
+
+Fedora · Radeon RX 6700 XT 12 GiB (`gfx1031`) · ROCm 10.2. The running `strata` build is `2585e5ad` (`f3c6ad26…`). Production settings: 350,000 KV cells, Q4_0 KV, c2560 expert cache, prefill chunks of 4,096, and IQ4_NL Engram read directly from SSD.
+
+Measured on 2026-12-09 through the running HTTP API, one streamed request at a time, greedy with thinking off. Each run used a fresh synthetic prompt and generated 256 tokens. PP and TG are engine prefill and decode rates; TTFT is the client's time to first streamed content. No prompt tokens were reused and no MTP drafts were proposed in these requests.
+
+| Input tokens | Runs | Prefill, tok/s | Decode, tok/s | TTFT |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,096 | 3 | 1,213.6 | 53.6 | 3.40 s |
+| 32,768 | 3 | 1,249.8 | 56.6 | 26.25 s |
+| 65,536 | 3 | 1,234.3 | 55.4 | 53.13 s |
+
+The table reports medians. The 350,000-cell setting is capacity, not the prompt length measured here. See the [350K deployment and coding-workload results](docs/goals/H-qwen4-decode-roofline/context-350k.md) for a separate, longer workload.
+
 ## What this fork works on
 
 - **Qwen4 prefill and decode:** active work targets the original Qwen4-35B-A3B weights, with native multi-token
@@ -43,9 +59,10 @@ and point the engine at the first one. See the
 [build and weight-loading notes](docs/goals/qwen4-gfx1031/intake.md#text-smoke-and-how-to-repeat-it) and
 the [server settings for the original tokenizer, native MTP and F16 vision projector](docs/goals/qwen4-gfx1031/vision.md).
 
-The tested 200,000-token profiles used Q8_0 KV on the [RX 6700 XT](docs/goals/qwen4-gfx1031/intake.md#near-limit-authenticated-serving-at-200000-cells)
-and Q4_0 KV on the [Radeon 780M](docs/goals/2026-12-05-qwen4-nxm.md), both with direct SSD reads for the model's
-PLE table. Follow the notes for your GPU rather than copying the other card's memory settings.
+The [current RX 6700 XT production benchmark](#qwen4-35b-a3b-production-benchmark) uses Q4_0 KV and 350,000
+allocated cells. The earlier 200,000-cell [RX 6700 XT profile](docs/goals/qwen4-gfx1031/intake.md#near-limit-authenticated-serving-at-200000-cells)
+used Q8_0 KV, while the [Radeon 780M profile](docs/goals/2026-12-05-qwen4-nxm.md) used Q4_0. Use the notes
+for your GPU rather than copying another card's memory settings.
 
 ## Inkling-2-Mini performance
 
