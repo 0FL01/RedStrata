@@ -1587,8 +1587,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 if (quant_ab) {
                     auto* a = gate;
                     auto* b = beta;
-                    mm(wa, a, (int) N, (int) HV);
-                    mm(wb, b, (int) N, (int) HV);
+                    // STRATA_PHOENIX_AB_PAIR=1: the Q8_0 alpha and beta rows in one launch (native_q8_0_mmvq_pair: each
+                    // row the multi-column kernel's row, so the same bits as the two calls)
+                    static const bool ab_pair = [] { const char* e = std::getenv("STRATA_PHOENIX_AB_PAIR"); return e && std::strcmp(e, "1") == 0; }();
+                    const bool ab_il = g_mmvq_il() && (strata::kernels::native_mmvq_il_supported(wa->native_type, T, (int) HV) ||
+                                                       strata::kernels::native_mmvq_il_supported(wb->native_type, T, (int) HV));
+                    if (!(ab_pair && T >= 2 && wa->native_type == 8 && wb->native_type == 8 && !ab_il &&
+                          strata::kernels::native_q8_0_mmvq_pair(wa->native_data, a, (int) HV, wb->native_data, b, (int) HV,
+                                                                 xq_, (int) N, T, cs))) {
+                        mm(wa, a, (int) N, (int) HV);
+                        mm(wb, b, (int) N, (int) HV);
+                    }
                     gdn_activate_ab(a, b, (const float*) wdt->data, (const float*) wsa->data, (int) HV, T, cs);
                 } else if (!fuse_ab && !sidem) {
                     gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
