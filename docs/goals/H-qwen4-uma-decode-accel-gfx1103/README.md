@@ -84,6 +84,20 @@ down 5.24, Q8_0 inject pair 2.90 (179 MB, ~62 GB/s), attention 3.2, BF16 GEMV 1.
 | GDN step over 4 blocks per head (existing `STRATA_GDN_SPLIT`) | **Rejected on gfx1103.** Step 1.24 → 2.12 ms per round plus 30 norm launches. | `tr-split` |
 | Routed gate/up two rows per pass (`STRATA_PHOENIX_GU_RP2`) | **Rejected.** +0.27 ms verify; the IQ gate/up gains from occupancy, not per-wave ILP. | `b11` |
 | Several rows a wave for the routed downs (`STRATA_PHOENIX_DOWN_ROWS`, `STRATA_PHOENIX_DOWN_HALF_ROWS`) | **Shipped** (`64728f15`). The downs ran at 48–62 GB/s with one K = 512 row a wave / half-warp. Four Q4_K rows a wave: verify 46.34 → 45.80 ms (2 rows 46.00, 8 no better); plus two IQ rows a half-warp: 45.38 (4 rows 45.52). IDs and state equal. | `b13`, `b14`, `st6` |
+| Early PLE prefetch again, on package 3 (`STRATA_PLE_EARLY`) | **Rejected again.** Window 46.36 → 46.29 ms, verify 43.69 → 43.53, although the traced round shows 1.09 ms in `wait_flag_ge`: untraced, the rows still arrive before layer 1 needs them. | `b20` |
+| Q5_K GDN projections (90 launches, 8.6 ms a round) | **No kernel lever.** Leaf on the 30 layers' real `attn_qkv_gate` / `ssm_out` (`q5/`): stock 83 / 80 / 77 GB/s (QKV 8192, gate 4096, out 2048 rows) from hipMalloc, 78 / 76 / 76 from registered file pages (the engine's 139.6 / 71.9 µs match the hipMalloc leaf). 1, 2 or 4 rows a wave, 64–256-thread blocks and full unrolling are all bit-identical and within ±2 % except one row a wave on `ssm_out` (77 → 81 GB/s, 3 µs a layer). The in-engine `ssm_out` is 74.6 µs, but 86.9 µs in the one window of four whose folded GDN step writes the state back (that step 46.5 → 67.7 µs): write-back traffic, not the kernel. | `q5-01..03-guard`, `tr-p3` |
+| Routed downs: memory or ALU? | **ALU/issue-bound.** Leaf with real downs from registered GGUF pages (`down/downleaf.cu`, 16 calls a type, 2 tokens × top-8 with 13 distinct experts): stock IQ3_S / IQ4_XS / Q4_K 118 / 116 / 120 µs a call; reading the same bytes with 16-byte loads 70 / 86 / 91 µs (84 GB/s); stock with every group on one L2-resident expert still 84 / 83 / 88 µs. hipMalloc copies make the stock 12 % faster. Weights staged in LDS (1, 2 or 4 groups a block), activations and the IQ3_S codebook in LDS, DPP half-warp sums alone, and 1 or 4 rows a half-warp: no gain or slower, all bit-identical. | `down-01..11-guard` |
+| Pipelined routed downs (`STRATA_PHOENIX_DOWN_PF`) | **Candidate (package 4).** Four block rows stride over the groups and load the next group's rows before this group's sums; DPP `row_xmask` half-warp sums (the same adds); two entries a pass. Leaf: IQ3_S 118 → 103, IQ4_XS 116 → 107 µs; Q4_K two groups a pass 120 → 115 µs; all bit-identical. Engine: verify 43.56 → 43.35 ms, IDs equal. | `down-11`, `b21` |
+| Multi-block argmax on gfx1103 (`STRATA_MULTI_BLOCK_ARGMAX=1`, existing RDNA2 kernel) | **Candidate (package 4).** The verify window's 2-row pick took 129 µs in `sampler_greedy_kernel` (one block a row). Engine: verify 43.56 → 43.48 ms, IDs equal. | `b21` |
+| Experts' Q8_1 before the shared-expert fork (`STRATA_EXPERTS_FIRST=1`, existing) | **Neutral.** Window 45.86 → 45.85 ms. | `b22` |
+| Per-node cost of the verify graph | **A hardware floor.** A graph of 1,500 dependent kernels costs 2.7 µs a node with a 64-block L2-resident read, 4.0 µs with a one-wave read-modify-write; `HIP_FORCE_DEV_KERNARG`, `DEBUG_CLR_AQL_BARRIER_OPT`, `DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING`, `DEBUG_HIP_GRAPH_BATCH_SIZE`, `ROC_USE_FGS_KERNARG`, `ROC_SKIP_KERNEL_ARG_COPY`, `DEBUG_CLR_ENABLE_KDQ` and the classic graph path change it by ≤ 5 %. Fewer nodes is the only lever. | `gap-env-01-guard` |
+| HC SiLU + Q8_1 in the down/inject pair's last block (atomic ticket) | **Rejected.** Exact by construction, one node fewer twice a layer, but the ticket, fences and the last block's serial 512-value tail cost more: verify +0.17 ms vs the same bundle without it. Removed. | `b23`, `b24` |
+| Q8_1 image of `mixed` from `pre_gated` (`STRATA_PHOENIX_PRE_Q8`, `1d59a277`) | **Shipped (package 4).** The mixer's quantize, the experts' quantize and the forked shared expert's own quantize read one image written by the HC read's last launch (native_quantize_q8_1's bytes). Under the fork the experts' quantize had taken ~11 µs beside the shared expert's gate/up. Attribution screen (10 steady requests a config): verify 43.42 → 43.25 ms. | `b23`, `b25` |
+| Alpha/beta Q8_0 projections in one launch (`STRATA_PHOENIX_AB_PAIR`, `e73cf99a`) | **Shipped (package 4).** `native_q8_0_mmvq_pair`, every row the multi-column kernel's row. In `b25` the switch did not fire (the gate excluded the interleave check wrongly; fixed); with it firing the package base ran 43.02 ms vs 43.18 without (`b26` vs `b25`, two runs, within ~0.1 ms noise). | `b26`, `tr-p4` |
+| Q8_1 from the folded GDN step (`gdn_q8_1_store` in the fold kernel) | **Rejected.** One quantize launch fewer per GDN layer, exact, but no measurable change (43.25 → 43.25, 43.41 → 43.37 ms). Removed. | `b25`, `b26` |
+| Router top-k exchanges as DPP / `permlanex16` moves | **Rejected.** Exact (the merge rule is order-free); 43.25 → 43.28 ms. Removed. | `b25` |
+| Top-k and the direct-role plan in one 128-thread launch | **Rejected.** 43.02 → 43.11 ms with the DPP top-k: the fused block (8.4 µs) costs what the two launches did. Removed. | `b26`, `tr-p4` |
+| Shared-expert fork after the top-k / plan (direct roles) | **Rejected.** The trace showed the router GEMV at 36 µs beside the shared expert's gate/up (15.6 alone); forking later made verify 43.11 → 43.41 ms: the shared expert then competes with the routed gate/up instead. Removed. | `b26` |
 
 ### Qualified package 1 (`q1`)
 
@@ -167,12 +181,31 @@ kernels) fixed before the release build; the release ELF reproduced the state ha
 `qwen4-780m-decode-accel-8543e094`. Live (`livepair3`, 32K counting request, 512 outputs): package 2 39.8 / 40.1,
 package 3 **41.2 / 41.6 TG**, PP 376–382 → 397; request wall 99 → 95 s; smoke passed.
 
+### Package 4 (`q5`) and production cutover 4
+
+Shipped switches (main `2a7cf5c2`, `c57b6b2a`, `1d59a277`, `e73cf99a`): `STRATA_PHOENIX_DOWN_PF`,
+`STRATA_MULTI_BLOCK_ARGMAX=1` (now also gfx1103), `STRATA_PHOENIX_PRE_Q8`, `STRATA_PHOENIX_AB_PAIR`. The traced round
+drops from 1,570 to ~1,380 dispatches (with the later-rejected switches too).
+
+The first qualification (`q4`, ELF `3b3d03ab…`) ran a candidate that carried only `STRATA_PHOENIX_DOWN_PF` (the
+other edits were not in the commit it was built from): 32,680 fresh 36.95 / 36.76 → 37.07 / 37.04 TG, holdout windows
+−0.3 ms, every ID, replay and SAVE hash equal. Qualification of the full package, production ELF `d6634dbb` + env vs
+`strata-cand4b` (main `e73cf99a`, SHA-256 `b5746304…`) + the four switches, ABBA: 32,680 fresh
+**36.92 / 36.81 → 37.38 / 37.37 TG** (window 47.49 / 47.64 → 46.91 / 46.92 ms), PP 399 / 393 → 395 / 394
+(unchanged); restored holdouts pooled 37.69 / 38.01 → 37.96 / 38.11 TG. All IDs, drafts, STOP/retry and
+SAVE/RESTORE replays equal; session SAVE files byte-identical to the unfolded main engine (`st10`). Review findings
+(an indeterminate prefetch copy on the last group; `--use_fast_math` in the CUDA build of the `pre_gated` TU) fixed
+before the release build: `STRATA_PHOENIX_PRE_Q8` is HIP-only.
+
+`strata.service` now loads `qwen4-780m-decode-accel-e73cf99a/` (ELF SHA-256
+`b5746304bae293db3e659de597f44ca170dbad21259b61f03b191b8a1a672a9d`) through drop-in 95; rollback = point it at
+`qwen4-780m-decode-accel-f06a6139`. Live (`livepair4`, 32K counting request, 512 outputs, all 255 drafts accepted):
+package 3 41.0 / 41.6, package 4 **41.4 / 42.2 TG**; PP 403 / 398 → 396 / 396; smoke passed.
+
 ## Live plan
 
-1. Count dispatches in the bundle trace; drop what does not fire on the direct-role path.
-2. Remove launches from the verify graph where the arithmetic stays bit-identical: `pre_gated` + Q8_1, top-k + plan,
-   combine folded into the next `hc_post_norm_q8`, the beta/alpha pair, the HC SiLU as the last wave of each Q8_1 group.
-3. NextN: device-side expert plan (no host round trip), then capture the proposal and the accepted-row appends.
-4. P0 chained GDN state: the commit is on the critical path (H1), so its 1.7 ms is a real target.
-5. P2: Q8_0 inject pair (62 GB/s), routed GU/down, page locality of the registered GGUF (fragment size of the GPU
-   mapping), PLE row latency before layer 1.
+1. NextN proposal (~2.2 ms a window, ~1.6 ms of it GPU kernels, the rest eager launches and two host syncs):
+   capture it in a graph (device-side expert plan and positions), and batch the accepted row's append with it.
+2. `STRATA_PHOENIX_KQ_UNIFORM` (existing exact W1 switch, off in production) for the NextN's one-column Q4_K GEMVs.
+3. Combine folded into the next `hc_post_norm_q8` (40 nodes; the PLE layers consume `bo_` elsewhere).
+4. Routed gate/up: IQ3_XXS / IQ3_S layers run ~20 % above their read floor (IQ4_XS is at it).

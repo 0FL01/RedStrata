@@ -472,6 +472,15 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, direc
   Check `.vgpr_count` in the code object whenever a kernel gains a phase.
 - **Package 3 (accepted, E2E):** lane-cell attention scores, branch-free attention values, forked shared expert, Q6_K
   gate+up pair and the fold bound: 32K 35.6 → 36.9 TG and 376 → 397 PP; live counting request 40.1 → 41.6 TG.
+- **Routed downs are ALU/issue-bound on gfx1103 (MICRO):** with every group on one L2-resident expert the stock downs
+  still take 84–88 µs a call vs a 70–91 µs read-only floor and 116–120 µs stock from DRAM; LDS staging of weights,
+  activations or codebook does not help. What paid: prefetching the next group across four block rows (−5..−13 %).
+- **Graph nodes cost ~2.7 µs each on the 780M and no HIP/ROCr knob changes that (MICRO).** Fusions that remove a node
+  pay only if the fused kernel adds less than that: the Q8_1 image written by `pre_gated` and the alpha/beta pair
+  paid; an atomic-ticket last-block SiLU, a fused top-k + plan launch, Q8_1 from the folded GDN step and DPP top-k
+  exchanges did not. Forking the shared expert after the top-k (to free the router) made verify 0.3 ms slower.
+- **Package 4 (accepted, E2E):** pipelined downs, multi-block argmax, `pre_gated` Q8_1, alpha/beta pair: 32K
+  36.9 → 37.4 TG (window −0.65 ms), PP unchanged, state byte-identical; live counting request 41.3 → 41.8 TG.
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
