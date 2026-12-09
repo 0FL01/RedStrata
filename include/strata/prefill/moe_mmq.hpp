@@ -30,6 +30,10 @@ size_t matrix_bytes(int ggml_type, int64_t rows, int64_t cols);
 /// Bytes of `rows` activation rows of `cols` values quantized for MMQ (the row padded to 512 values).
 size_t q8_bytes(int64_t rows, int64_t cols);
 
+/// Opt-in (STRATA_PHOENIX_SWIGLU_Q8=1): quantize(swiglu(gu)) for split gate/up rows [rows, 2 n_ff] without
+/// materializing FP32 H; produces the exact same Q8_1 bytes as swiglu + quantize.  false: not launched.
+bool swiglu_quantize(const float* gu, void* xq, int ggml_type, int64_t n_ff, int64_t rows, void* stream);
+
 /// q8_1 activations for MMQ against weights of `ggml_type`: row i of the output is row ids[i] of x (or row i when
 /// ids is null); `x` has `ld` floats per row.
 void quantize(const float* x, const int32_t* ids, void* xq, int ggml_type, int64_t cols, int64_t ld, int64_t rows,

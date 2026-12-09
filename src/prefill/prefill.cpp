@@ -83,6 +83,7 @@ bool supported(int) { return false; }
 bool fits(int, int64_t) { return false; }
 size_t matrix_bytes(int, int64_t, int64_t) { return 0; }
 size_t q8_bytes(int64_t, int64_t) { return 0; }
+bool swiglu_quantize(const float*, void*, int, int64_t, int64_t, void*) { return false; }
 void quantize(const float*, const int32_t*, void*, int, int64_t, int64_t, int64_t, void*) {}
 void quantize_scatter(const float*, const int32_t*, const int32_t*, void*, int, int64_t, int64_t, int64_t, int, void*) {}
 Context::Context() {}
@@ -4311,9 +4312,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             pt.mark(kPfGemmGU, cs);
                             if (tiles) tile_products(false);
                             else products(false);
-                            mmq::swiglu(m.GU, m.H, T * K, kFF, false, m.cs);
-                            pt.mark(kPfGemmD, cs);
-                            mmq::quantize(m.H, nullptr, m.Hq, mmq_dt, kFF, kFF, T * K, m.cs);
+                            static const bool swq = [] { const char* e = std::getenv("STRATA_PHOENIX_SWIGLU_Q8"); return e && e[0] == '1'; }();
+                            static const bool dbg_nan = std::getenv("STRATA_DBG_NAN") != nullptr;
+                            if (!dbg_nan && swq && mmq::swiglu_quantize(m.GU, m.Hq, mmq_dt, kFF, T * K, m.cs)) {
+                                pt.mark(kPfGemmD, cs);
+                            } else {
+                                mmq::swiglu(m.GU, m.H, T * K, kFF, false, m.cs);
+                                pt.mark(kPfGemmD, cs);
+                                mmq::quantize(m.H, nullptr, m.Hq, mmq_dt, kFF, kFF, T * K, m.cs);
+                            }
                             if (tiles) tile_products(true);
                             else products(true);
 #endif
