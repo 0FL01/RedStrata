@@ -16,6 +16,7 @@
 #include <cuda_runtime.h>
 
 #include <cfloat>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1139,12 +1140,54 @@ template <int I> __device__ __forceinline__ void score_all(const uint32_t (&row)
 }
 }  // namespace x8
 
+// The merge of one (query, KV head) by the last of its chunk blocks to finish (a caller-owned ticket per pair, reset
+// to 0 by that winning block): attn_merge_v2_kernel's exact arithmetic (merge_max_block / merge_sum_block over the
+// query's active chunks, acc / L) for the pair's G heads, thread t on dimension t.
+__device__ __forceinline__ void x8_merge_tail(const float* __restrict__ part_acc, const float* __restrict__ part_m,
+                                              const float* __restrict__ part_l, int n_chunks,
+                                              const int32_t* __restrict__ step, float* __restrict__ attn,
+                                              int32_t* __restrict__ tickets, int kvh, int t, int& last_block) {
+    // Producer release: fence this thread's partial stores, barrier across the workgroup, then leader publishes via
+    // an agent-scope acq_rel RMW so the winning block's leader acquires every prior block's release in modification order.
+    __builtin_amdgcn_fence(__ATOMIC_RELEASE, "agent");
+    __syncthreads();
+    int32_t* ticket = tickets + (size_t) blockIdx.z * gridDim.y + kvh;
+    if (t == 0) {
+        const int prev = __hip_atomic_fetch_add(ticket, 1, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT);
+        last_block = prev == (int) gridDim.x - 1;
+        if (last_block) __hip_atomic_store(ticket, 0, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_AGENT);
+    }
+    __syncthreads();
+    if (!last_block) return;
+    // Consumer acquire: every thread in the winning workgroup invalidates GL0/GL1 before loading other blocks' partials.
+    __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "agent");
+    constexpr int U = kMergeU;
+    const int width = __ldg(step + kStepWidth);
+    const int n_act = width > 0 ? min(n_chunks, (width - 1) / CHUNK + 1) : 0;
+    const int n_full = n_act - n_act % U;
+    for (int hl = 0; hl < G; ++hl) {
+        const size_t base = (size_t) kvh * (size_t) n_chunks * G + (size_t) hl;
+        const float* pm = part_m + base;
+        const float* pl = part_l + base;
+        const float* pa = part_acc + base * HD + (size_t) t;
+        float M = -FLT_MAX;
+        for (int c0 = 0; c0 < n_full; c0 += U) merge_max_block<U, false>(pm, c0, n_act, M);
+        if (n_full < n_act) merge_max_block<U, true>(pm, n_full, n_act, M);
+        float L = 0.0f, acc = 0.0f;
+        for (int c0 = 0; c0 < n_full; c0 += U) merge_sum_block<U, false>(pm, pl, pa, c0, n_act, M, L, acc);
+        if (n_full < n_act) merge_sum_block<U, true>(pm, pl, pa, n_full, n_act, M, L, acc);
+        attn[((size_t) blockIdx.z * gridDim.y * G + (size_t) kvh * G + hl) * HD + t] = L > 0.0f ? acc / L : 0.0f;
+    }
+}
+
+template <bool MERGE>
 __global__ void __launch_bounds__(THREADS) attn_chunk_x8_kernel(const float* __restrict__ q, QsaAttnPools p,
         const int32_t* __restrict__ ids, const int32_t* __restrict__ step, int n_kv_heads, int page_size, float scale,
         float* __restrict__ part_acc, float* __restrict__ part_m, float* __restrict__ part_l, int n_chunks, int cap,
-        long long scratch_stride) {
+        long long scratch_stride, float* __restrict__ attn, int32_t* __restrict__ tickets) {
     using namespace x8;
     static_assert(G == 8 && HD == 256 && THREADS == 256 && CHUNK == 64);
+    __shared__ int last_block;
     q += (size_t) blockIdx.z * (size_t) (n_kv_heads * G) * HD;
     ids += (size_t) blockIdx.z * (size_t) cap;
     step += (size_t) blockIdx.z * kStepCount;
@@ -1162,6 +1205,7 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_x8_kernel(const float* __r
             const int ch = cb + i / G;
             if (ch < n_chunks) { const int slot = kvh * n_chunks + ch; part_m[slot * G + i % G] = -FLT_MAX; part_l[slot * G + i % G] = 0.0f; }
         }
+        if constexpr (MERGE) x8_merge_tail(part_acc, part_m, part_l, n_chunks, step, attn, tickets, kvh, t, last_block);
         return;
     }
 #pragma unroll
@@ -1223,7 +1267,7 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_x8_kernel(const float* __r
     __syncthreads();
     const int k = t / TPC, d0 = DV * (t % TPC), ch = cb + k;
     const int n_here = ch < n_chunks ? min(CHUNK, n_ids - ch * CHUNK) : 0;
-    if (n_here <= 0) return;
+    if (n_here > 0) {
     const int slot = kvh * n_chunks + ch, base = k * CHUNK;
     const int b = d0 / QK4_0, rr = d0 % QK4_0, qoff = 18 * b + 2 + (rr & 15), shift = rr < 16 ? 0 : 4;
     float acc[DV][G];
@@ -1262,6 +1306,8 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_x8_kernel(const float* __r
         for (int e = 0; e < DV; e += 4)
             *reinterpret_cast<float4*>(&part_acc[((size_t) slot * G + h) * HD + d0 + e]) =
                 make_float4(acc[e][h], acc[e + 1][h], acc[e + 2][h], acc[e + 3][h]);
+    }
+    if constexpr (MERGE) x8_merge_tail(part_acc, part_m, part_l, n_chunks, step, attn, tickets, kvh, t, last_block);
 }
 
 // STRATA_PHOENIX_ATTN_X8=1 on a wave32 gfx1103 (measured there only)
@@ -1285,8 +1331,11 @@ bool attn_x8_on() {
 // qsa_decode_attn_batch's chunk pass: `n_q` queries' partials into `scratch` (one stride each).  `kernel` < 0 is the
 // environment's choice (lane cell, STRATA_ATTN_DAILY / PR #540); 0 is attn_chunk_kernel and 1 PR #540's
 // kernel where it is built (the parity harness: never the environment).
-void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                         int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, cudaStream_t st, int kernel, bool prefill = false) {
+// Returns true when the chunk kernel also merged into `attn_fused` (x8 with caller-owned tickets): no merge pass then.
+bool launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                         int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, cudaStream_t st, int kernel,
+                         bool prefill = false, float* attn_fused = nullptr, int32_t* tickets = nullptr,
+                         int64_t tickets_cap = 0) {
     const int kv_mode = pools.k_q4 != nullptr ? 2 : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3
                         : (pools.k_q != nullptr ? 1 : 0));
     const int n_chunks = (int) ((cap + CHUNK - 1) / CHUNK);
@@ -1308,7 +1357,7 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
             qsa_q8_pair_current_device()) {
             attn_chunk_kernel_pre75<1, 8, true, true><<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size,
                 scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
-            return;
+            return false;
         }
     }
 #endif
@@ -1316,10 +1365,23 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
     if (prefill && kernel < 0 && kv_mode == 2 && pools.v_q4 && G == 8 && HD == 256 &&
         ((uintptr_t) pools.k_q4 & 15) == 0 && attn_x8_on()) {
         const dim3 grid8((unsigned) ((n_chunks + x8::CPB - 1) / x8::CPB), (unsigned) s.n_head_kv, (unsigned) n_q);
-        attn_chunk_x8_kernel<<<grid8, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale,
-                                                        part_acc, part_m, part_l, n_chunks, (int) cap, stride);
-        return;
+        static const bool merge_on = [] {
+            const char* xv = std::getenv("STRATA_PHOENIX_ATTN_X8");
+            return xv && xv[0] == '1' && std::strchr(xv, 'm') != nullptr;
+        }();
+        const bool fuse_merge = merge_on && attn_fused != nullptr && tickets != nullptr &&
+                                tickets_cap >= n_q * s.n_head_kv;
+        if (fuse_merge) {
+            attn_chunk_x8_kernel<true><<<grid8, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
+                (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride, attn_fused, tickets);
+        } else {
+            attn_chunk_x8_kernel<false><<<grid8, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
+                (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride, nullptr, nullptr);
+        }
+        return fuse_merge;
     }
+#else
+    (void) attn_fused; (void) tickets; (void) tickets_cap;
 #endif
 #if defined(STRATA_PHOENIX_QSA_EXACT)
     // The Phoenix leaf and prompt checks covered the integrated wave32 GPU, both packed Q4_0 pools,
@@ -1333,7 +1395,7 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
         else if (qsa_prefill_phoenix_exact_policy(device)) {
             attn_chunk_q4_exact<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
                 (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
-            return;
+            return false;
         }
     }
 #else
@@ -1376,6 +1438,7 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
         STRATA_ATTN_CHUNK_SEL(0, pre)<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
                                                                 (int) s.page_size, scale, part_acc, part_m, part_l,
                                                                 n_chunks, (int) cap, stride);
+    return false;
 }
 
 // qsa_decode_attn_batch's merge pass over the partials launch_chunks_batch wrote; `v2` names the merge kernel
@@ -1720,22 +1783,23 @@ bool try_qsa_prefill_q4_wmma(const float* q, const QsaAttnPools& pools, const in
 
 static void run_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
-                           bool prefill) {
+                           bool prefill, int32_t* tickets = nullptr, int64_t tickets_cap = 0) {
     if (n_q <= 0) return;
-    if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
-        !pools.page_table || n_q > 65535) {
+    if (s.head_dim != HD || s.n_head_kv <= 0 || s.page_size <= 0 || s.n_head != (int64_t) G * s.n_head_kv ||
+        cap <= 0 || cap > INT_MAX || !scratch || !ids || !steps || !pools.page_table || n_q > 65535) {
         std::fprintf(stderr, "qsa_decode_attn_batch: unsupported geometry or missing buffers\n");
         std::exit(1);
     }
     cudaStream_t st = (cudaStream_t) stream;
-    launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, -1, prefill);
+    const bool merged = launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, -1, prefill, attn,
+                                            tickets, tickets_cap);
     int merge_v2 = attn_merge_v2();
 #if defined(STRATA_RDNA2_EXACT_PREFILL)
     if (prefill && strata::prefill::rdna2_exact::enabled() &&
         detail::qsa_q8_pair_admitted(true, -1, pre75_attn(), lane_cell_attn(), q, pools, cap, s, scratch, n_q) &&
         qsa_q8_pair_current_device()) merge_v2 = 1;
 #endif
-    launch_merge_batch(steps, cap, s, scratch, attn, n_q, merge_v2, st);
+    if (!merged) launch_merge_batch(steps, cap, s, scratch, attn, n_q, merge_v2, st);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "qsa_decode_attn_batch: %s\n", cudaGetErrorString(e));
@@ -1749,8 +1813,9 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
 }
 
 void qsa_prefill_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
-    run_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, true);
+                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
+                            int32_t* tickets, int64_t tickets_cap) {
+    run_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, true, tickets, tickets_cap);
 }
 
 bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const int32_t* ids, const int32_t* steps,

@@ -892,6 +892,8 @@ struct Prefill::Impl {
     float* sel_scores = nullptr;          // [sel_batch, max_blocks]
     int64_t sel_batch = 256, max_blocks = 0;
     float* attn_scratch = nullptr;
+    int32_t* attn_tickets = nullptr;
+    int64_t attn_tickets_cap = 0;
     int64_t attn_batch = 32, cap = 0;
     // MoE
     float *logits = nullptr, *w = nullptr, *GU = nullptr, *Dm = nullptr, *sgate = nullptr, *sup = nullptr,
@@ -1276,6 +1278,29 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         m.tok_host.resize((size_t) chunk);
         m.tok_up.init((size_t) chunk);
     }
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+    {
+        static const bool x8_merge = [] {
+            const char* e = std::getenv("STRATA_PHOENIX_ATTN_X8");
+            return e && e[0] == '1' && std::strchr(e, 'm') != nullptr;
+        }();
+        const int64_t want = m.attn_batch * (int64_t) g.n_head_kv;
+        if (x8_merge && want > 0 && m.attn_tickets == nullptr) {
+            if (const cudaError_t e = cudaMalloc((void**) &m.attn_tickets, (size_t) want * sizeof(int32_t));
+                e != cudaSuccess) {
+                err = std::string("prefill: the x8 attention ticket buffer (") + cudaGetErrorString(e) + ")";
+                return false;
+            }
+            m.owned.push_back(m.attn_tickets);
+            if (const cudaError_t e = cudaMemsetAsync(m.attn_tickets, 0, (size_t) want * sizeof(int32_t), m.cs);
+                e != cudaSuccess) {
+                err = std::string("prefill: zeroing the x8 attention ticket buffer (") + cudaGetErrorString(e) + ")";
+                return false;
+            }
+            m.attn_tickets_cap = want;
+        }
+    }
+#endif
     if (cudaStreamCreateWithFlags(&m.copy, cudaStreamNonBlocking) != cudaSuccess) { err = "prefill: copy stream"; return false; }
     const size_t T = (size_t) chunk;
     m.T_max = chunk;
@@ -2682,6 +2707,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     // the MMQ row table lives in the borrowed cache slots, which the refill after a prompt overwrites with experts:
     // write it again for every prompt (a layout is reused as long as the chunk and the slots are the same)
     if (m.ids_identity != nullptr) mmq::iota(m.ids_identity, m.T * K + MMQ_ID_PAD, m.cs);
+#if defined(STRATA_PHOENIX_QSA_EXACT)
+    if (m.attn_tickets != nullptr && m.attn_tickets_cap > 0) {
+        if (const cudaError_t e = cudaMemsetAsync(m.attn_tickets, 0, (size_t) m.attn_tickets_cap * sizeof(int32_t), m.cs);
+            e != cudaSuccess) {
+            err = std::string("prefill: zeroing x8 attention tickets (") + cudaGetErrorString(e) + ")";
+            return false;
+        }
+    }
+#endif
     // The PLE rows of a chunk are read from the model file on the host (an SSD read per missed row): the chunk
     // after this one is read on a thread while the GPU runs this one, into the other of two buffers.  The rows
     // depend only on the tokens (the two before a position name its n-grams), so this is the same data.
@@ -3600,22 +3634,42 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (!strata::kernels::try_qsa_prefill_q4_wmma(m.q, pools, m.sel_ids, m.steps_dev, m.cap,
                                                                       s, m.attn, T, m.cs)) {
 #if defined(STRATA_PHOENIX_QSA_EXACT)
-                            const auto chunked_attn = old_attn ? strata::kernels::qsa_decode_attn_batch
-                                                              : strata::kernels::qsa_prefill_attn_batch;
-#elif defined(STRATA_RDNA2_EXACT_PREFILL)
+                            for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
+                                const int64_t nb = std::min(m.attn_batch, T - t0);
+                                if (old_attn) {
+                                    strata::kernels::qsa_decode_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+                                                                           m.steps_dev + t0 * strata::kernels::kStepCount,
+                                                                           m.cap, s, m.attn_scratch, m.attn + t0 * ZV,
+                                                                           nb, m.cs);
+                                } else {
+                                    strata::kernels::qsa_prefill_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+                                                                            m.steps_dev + t0 * strata::kernels::kStepCount,
+                                                                            m.cap, s, m.attn_scratch, m.attn + t0 * ZV,
+                                                                            nb, m.cs, m.attn_tickets, m.attn_tickets_cap);
+                                }
+                            }
+#else
+#if defined(STRATA_RDNA2_EXACT_PREFILL)
                             const bool exact_prefill = !old_attn && exact_trunk &&
                                 rdna2_exact::enabled();
-                            const auto chunked_attn = exact_prefill ? strata::kernels::qsa_prefill_attn_batch
-                                                                   : strata::kernels::qsa_decode_attn_batch;
 #else
-                            constexpr auto chunked_attn = strata::kernels::qsa_decode_attn_batch;
+                            constexpr bool exact_prefill = false;
 #endif
                             for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
                                 const int64_t nb = std::min(m.attn_batch, T - t0);
-                                chunked_attn(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
-                                             m.steps_dev + t0 * strata::kernels::kStepCount, m.cap,
-                                             s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
+                                if (exact_prefill) {
+                                    strata::kernels::qsa_prefill_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+                                                                            m.steps_dev + t0 * strata::kernels::kStepCount,
+                                                                            m.cap, s, m.attn_scratch, m.attn + t0 * ZV,
+                                                                            nb, m.cs);
+                                } else {
+                                    strata::kernels::qsa_decode_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+                                                                           m.steps_dev + t0 * strata::kernels::kStepCount,
+                                                                           m.cap, s, m.attn_scratch, m.attn + t0 * ZV,
+                                                                           nb, m.cs);
+                                }
                             }
+#endif
                         }
                     }
                     if (st.kv_rot || st.kv_hybrid) strata::kernels::fwht256_inplace_cuda(m.attn, T * kNHead, m.cs);

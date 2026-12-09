@@ -51,10 +51,13 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream);
 
 /// Chunked prompt fallback, with the same scratch layout and merge setting as qsa_decode_attn_batch.
-/// On qualified Phoenix builds it uses an exact-order Q4_0 chunk when WMMA and other chunk overrides are off.
+/// On qualified Phoenix builds it uses an exact-order Q4_0 chunk when WMMA and other chunk overrides are off;
+/// with STRATA_PHOENIX_ATTN_X8=1m and a caller-owned zeroed `tickets` array of at least `n_q * s.n_head_kv` ints,
+/// the last chunk block per (query, KV head) runs the exact merge in-kernel and resets its ticket to zero.
 /// On RDNA2 q4_lite builds it can opt in to paired Q8 chunks with STRATA_HIP_RDNA2_EXACT_PREFILL=1.
 void qsa_prefill_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream);
+                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
+                            int32_t* tickets = nullptr, int64_t tickets_cap = 0);
 
 /// Opt-in (STRATA_ATTN_Q4_WMMA=1) single-pass gfx11 WMMA prefill attention over Q4_0 KV pools (no scratch needed).
 /// Returns true if launched, false if unavailable/ineligible (caller must fall back to chunked attention).
