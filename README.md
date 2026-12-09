@@ -23,7 +23,20 @@ The active model is a local derivative of [Qwara Qwen4-35B-A3B UD-IQ3_S Ablitera
 
 Fedora · Radeon RX 6700 XT 12 GiB (`gfx1031`) · ROCm 10.2. The running `strata` build is `2585e5ad` (`f3c6ad26…`). Production settings: 350,000 KV cells, Q4_0 KV, c2560 expert cache, prefill chunks of 4,096, and IQ4_NL Engram read directly from SSD.
 
-Measured on 2026-12-09 through the running HTTP API, one streamed request at a time, greedy with thinking off. Each run used a fresh synthetic prompt and generated 256 tokens. PP and TG are engine prefill and decode rates; TTFT is the client's time to first streamed content. No prompt tokens were reused. This is the **non-speculative instruct baseline**, not agent-mode decode: this deployment's thinking-off preset applies `presence_penalty=1.5`, and the engine uses single-token verification with penalties active.
+### Native MTP: 89.13 decode tok/s on AgentOps
+
+The [350K/c2560 AgentOps run](docs/goals/H-qwen4-decode-roofline/context-350k.md#paid-agentops-control)
+measured **1,201.45 prefill tok/s** and **89.13 decode tok/s** on this RX 6700 XT profile.
+These are aggregate engine rates across three coding-agent turns with 54,601, 81,055 and 136,886
+input tokens. Native W2 accepted 170 of 199 drafts. The 350,000 cells are allocated capacity,
+not the number of tokens prefed in each turn.
+
+### Non-speculative instruct baseline
+
+These synthetic HTTP runs use greedy decoding with thinking off. The deployed instruct preset
+adds `presence_penalty=1.5`, which selects single-token verification and offers no MTP drafts.
+The table reports medians of three fresh requests per size (256 output tokens each, no reused
+prefix). PP and TG are engine rates; TTFT is the client's time to first streamed content.
 
 | Input tokens | Runs | Prefill, tok/s | Decode, tok/s | TTFT |
 | ---: | ---: | ---: | ---: | ---: |
@@ -31,7 +44,10 @@ Measured on 2026-12-09 through the running HTTP API, one streamed request at a t
 | 32,768 | 3 | 1,249.8 | 56.6 | 26.25 s |
 | 65,536 | 3 | 1,234.3 | 55.4 | 53.13 s |
 
-The table reports medians. On the same server, a separate 80-token prompt with 79 tokens reused and a 256-token output measured 59.5 tok/s with the default penalty and 89.6–94.0 tok/s in two requests with only `presence_penalty=0` overridden. The override enabled native MTP while thinking stayed off. Penalties change the generated tokens, so this is a dispatch check, not a matched-token speedup. The 350,000-cell setting is capacity, not the prompt length measured here. See the [350K deployment and coding-workload results](docs/goals/H-qwen4-decode-roofline/context-350k.md) for a separate, longer workload.
+Thinking itself is not required for native MTP. With 79 of 80 prompt tokens reused and
+256 output tokens, the same thinking-off prompt ran at 59.5 tok/s with the default penalty
+and 89.6–94.0 tok/s with the request override `presence_penalty=0`. That check confirms
+MTP dispatch, not a matched-token speedup.
 
 ## What this fork works on
 
