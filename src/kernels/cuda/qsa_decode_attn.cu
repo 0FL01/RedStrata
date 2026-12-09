@@ -1310,10 +1310,131 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_x8_kernel(const float* __r
     if constexpr (MERGE) x8_merge_tail(part_acc, part_m, part_l, n_chunks, step, attn, tickets, kvh, t, last_block);
 }
 
-// STRATA_PHOENIX_ATTN_X8=1 on a wave32 gfx1103 (measured there only)
-bool attn_x8_on() {
-    static const bool env = [] { const char* v = std::getenv("STRATA_PHOENIX_ATTN_X8"); return v && v[0] == '1'; }();
-    if (!env) return false;
+// gfx1103 decode attention (opt-in STRATA_PHOENIX_ATTN_DECODE=1; same qualified q4_lite exact contraction as
+// attn_chunk_x8_kernel, 1 chunk of 64 cells per 64-thread block with z-fastest grid ordering so W2 sibling queries
+// share L2 KV lines, and exact FP16-perm + fmaf(-0.0f) V dequantization).  Bit-identical to attn_chunk_kernel<2, *, true> (NOMASK).
+__global__ void __launch_bounds__(64) attn_chunk_decode_x1_kernel(
+        const float* __restrict__ q, QsaAttnPools p,
+        const int32_t* __restrict__ ids, const int32_t* __restrict__ step,
+        int n_kv_heads, int page_size, float scale,
+        float* __restrict__ part_acc, float* __restrict__ part_m, float* __restrict__ part_l,
+        int n_chunks, int cap, long long scratch_stride) {
+    using namespace x8;
+    constexpr int TH = 64;
+    constexpr int DWARPS = TH / 32;
+    static_assert(G == 8 && HD == 256 && CHUNK == 64 && TH == CHUNK && HD / TH == 4);
+    const int z = (int) blockIdx.x;
+    const int kvh = (int) blockIdx.y;
+    const int ch = (int) blockIdx.z;
+    q += (size_t) z * (size_t) (n_kv_heads * G) * HD;
+    ids += (size_t) z * (size_t) cap;
+    step += (size_t) z * kStepCount;
+    part_acc += (size_t) z * (size_t) scratch_stride;
+    part_m += (size_t) z * (size_t) scratch_stride;
+    part_l += (size_t) z * (size_t) scratch_stride;
+    __shared__ __align__(16) float sp[CHUNK][G];
+    __shared__ long long srow[CHUNK];
+    const int n_ids = __ldg(step + kStepWidth);
+    const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
+    const int c0 = ch * CHUNK;
+    const size_t slot = (size_t) kvh * (size_t) n_chunks + (size_t) ch;
+    if (c0 >= n_ids) {
+        if (t < G) {
+            part_m[slot * G + t] = -FLT_MAX;
+            part_l[slot * G + t] = 0.0f;
+        }
+        return;
+    }
+    const int n_here = min(CHUNK, n_ids - c0);
+    {
+        long long r = -1;
+        if (t < n_here) {
+            const int cell = ids[c0 + t];
+            const long long page = p.page_table[cell / page_size];
+            if (page >= 0) r = (page * (long long) n_kv_heads + kvh) * (long long) page_size + (cell % page_size);
+        }
+        srow[t] = r;
+    }
+    __syncthreads();
+    const float* qg = q + (size_t) (kvh * G) * HD;
+    {
+        const long long r = srow[t];
+        float fin[G];
+        if (r >= 0) {
+            uint32_t row[36];
+            const uint4* src = reinterpret_cast<const uint4*>(p.k_q4 + (size_t) r * ROWB);
+#pragma unroll
+            for (int i = 0; i < 9; ++i) {
+                const uint4 w = src[i];
+                row[4 * i] = w.x;
+                row[4 * i + 1] = w.y;
+                row[4 * i + 2] = w.z;
+                row[4 * i + 3] = w.w;
+            }
+            float st[5][G];
+            score_all<0>(row, qg, st, fin);
+#pragma unroll
+            for (int h = 0; h < G; ++h) fin[h] = fin[h] * scale;
+        } else {
+#pragma unroll
+            for (int h = 0; h < G; ++h) fin[h] = -FLT_MAX;
+        }
+        float4* d4 = reinterpret_cast<float4*>(&sp[t][0]);
+        d4[0] = make_float4(fin[0], fin[1], fin[2], fin[3]);
+        d4[1] = make_float4(fin[4], fin[5], fin[6], fin[7]);
+    }
+    __syncthreads();
+    for (int h = warp; h < G; h += DWARPS) {
+        const float a = sp[lane][h], b = sp[lane + 32][h];
+        const float m = warp_max(fmaxf(a, b));
+        const float ea = (lane < n_here && srow[lane] >= 0) ? __expf(a - m) : 0.0f;
+        const float eb = (lane + 32 < n_here && srow[lane + 32] >= 0) ? __expf(b - m) : 0.0f;
+        sp[lane][h] = ea;
+        sp[lane + 32][h] = eb;
+        const float l = warp_sum(ea + eb);
+        if (lane == 0) { part_m[slot * G + h] = m; part_l[slot * G + h] = l; }
+    }
+    __syncthreads();
+    const int d0 = 4 * t;
+    const int b = d0 / QK4_0, rr = d0 % QK4_0, qoff = 18 * b + 2 + (rr & 15), shift = rr < 16 ? 0 : 4;
+    float acc[4][G];
+#pragma unroll
+    for (int e = 0; e < 4; ++e)
+#pragma unroll
+        for (int h = 0; h < G; ++h) acc[e][h] = 0.0f;
+    typedef _Float16 h2 __attribute__((ext_vector_type(2)));
+    const h2 bias = {(_Float16) -1032.0f, (_Float16) -1032.0f};
+#pragma unroll 8
+    for (int c = 0; c < n_here; ++c) {
+        // a masked cell (page -1) reads row 0 with v = 0 and weight +0: same FMA chain as attn_chunk_kernel NOMASK
+        const long long sr = srow[c];
+        const uint8_t* rowp = p.v_q4 + (size_t) (sr < 0 ? 0 : sr) * ROWB;
+        const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(rowp + 18 * b)));
+        const uint32_t wv = (uint32_t) *reinterpret_cast<const uint16_t*>(rowp + qoff) |
+                            ((uint32_t) *reinterpret_cast<const uint16_t*>(rowp + qoff + 2) << 16);
+        const uint32_t x = shift ? ((wv >> 4) & 0x0F0F0F0Fu) : (wv & 0x0F0F0F0Fu);
+        const h2 a = __builtin_bit_cast(h2, __builtin_amdgcn_perm(0x64646464u, x, 0x07010700u)) + bias;
+        const h2 c2 = __builtin_bit_cast(h2, __builtin_amdgcn_perm(0x64646464u, x, 0x07030702u)) + bias;
+        float v[4];
+        v[0] = sr < 0 ? 0.0f : __fmaf_rn((float) a.x, d, -0.0f);
+        v[1] = sr < 0 ? 0.0f : __fmaf_rn((float) a.y, d, -0.0f);
+        v[2] = sr < 0 ? 0.0f : __fmaf_rn((float) c2.x, d, -0.0f);
+        v[3] = sr < 0 ? 0.0f : __fmaf_rn((float) c2.y, d, -0.0f);
+        const float4 p0 = *reinterpret_cast<const float4*>(&sp[c][0]);
+        const float4 p1 = *reinterpret_cast<const float4*>(&sp[c][4]);
+        const float pr[G] = {p0.x, p0.y, p0.z, p0.w, p1.x, p1.y, p1.z, p1.w};
+#pragma unroll
+        for (int e = 0; e < 4; ++e)
+#pragma unroll
+            for (int h = 0; h < G; ++h) acc[e][h] = fmaf(pr[h], v[e], acc[e][h]);
+    }
+#pragma unroll
+    for (int h = 0; h < G; ++h)
+        *reinterpret_cast<float4*>(&part_acc[(slot * G + h) * HD + d0]) =
+            make_float4(acc[0][h], acc[1][h], acc[2][h], acc[3][h]);
+}
+
+bool attn_phoenix_gfx1103() {
     static thread_local int cached = -1;
     static thread_local bool ok = false;
     int device = -1;
@@ -1325,6 +1446,18 @@ bool attn_x8_on() {
         cached = device;
     }
     return ok;
+}
+
+// STRATA_PHOENIX_ATTN_X8=1 on a wave32 gfx1103 (measured there only)
+bool attn_x8_on() {
+    static const bool env = [] { const char* v = std::getenv("STRATA_PHOENIX_ATTN_X8"); return v && v[0] == '1'; }();
+    return env && attn_phoenix_gfx1103();
+}
+
+// STRATA_PHOENIX_ATTN_DECODE=1 on a wave32 gfx1103 (measured there only)
+bool attn_decode_x1_on() {
+    static const bool env = [] { const char* v = std::getenv("STRATA_PHOENIX_ATTN_DECODE"); return v && v[0] == '1'; }();
+    return env && attn_phoenix_gfx1103();
 }
 #endif
 
@@ -1379,6 +1512,15 @@ bool launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
                 (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride, nullptr, nullptr);
         }
         return fuse_merge;
+    }
+    if (!prefill && kernel < 0 && kv_mode == 2 && pools.v_q4 && G == 8 && HD == 256 &&
+        s.page_size > 0 && s.n_head_kv > 0 && s.n_head_kv <= 65535 && n_chunks > 0 && n_chunks <= 65535 &&
+        ((uintptr_t) pools.k_q4 & 15) == 0 && ((uintptr_t) pools.v_q4 & 1) == 0 &&
+        ((uintptr_t) part_acc & 15) == 0 && (stride & 3) == 0 && attn_decode_x1_on()) {
+        const dim3 gx((unsigned) n_q, (unsigned) s.n_head_kv, (unsigned) n_chunks);
+        attn_chunk_decode_x1_kernel<<<gx, 64, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv,
+            (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+        return false;
     }
 #else
     (void) attn_fused; (void) tickets; (void) tickets_cap;
@@ -1951,6 +2093,16 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
         attn_chunk_q8_v3_kernel<<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
                                                           scale, part_acc, part_m, part_l, n_chunks, 0, 0);
     else
+#endif
+#if defined(__HIPCC__) && defined(STRATA_PHOENIX_QSA_EXACT)
+    if (kv_mode == 2 && pools.v_q4 && G == 8 && HD == 256 &&
+        s.page_size > 0 && s.n_head_kv > 0 && s.n_head_kv <= 65535 && n_chunks > 0 && n_chunks <= 65535 &&
+        ((uintptr_t) pools.k_q4 & 15) == 0 && ((uintptr_t) pools.v_q4 & 1) == 0 &&
+        ((uintptr_t) part_acc & 15) == 0 && attn_decode_x1_on()) {
+        const dim3 gx(1u, (unsigned) s.n_head_kv, (unsigned) n_chunks);
+        attn_chunk_decode_x1_kernel<<<gx, 64, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv,
+            (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, 0, 0);
+    } else
 #endif
     if (kv_mode == 3)
         STRATA_ATTN_CHUNK(3)<<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
