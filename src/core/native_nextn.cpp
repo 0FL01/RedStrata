@@ -37,7 +37,7 @@ constexpr int kVocabSize = 248320;
 
 using namespace strata::kernels;
 constexpr int N = 2048, HC = 4, FF = 512, K = 8, NE = 256;
-constexpr int Q4_K = 12, BF16 = 30, F32 = 0;
+constexpr int BF16 = 30, F32 = 0, NVFP4 = 40;
 
 void checked(cudaError_t status, const char* step) {
     if (status != cudaSuccess) throw std::runtime_error(std::string(step) + ": " + cudaGetErrorString(status));
@@ -204,10 +204,10 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                        const std::string& draft_vocab) {
     if (p_ || g.n_layers != 40 || g.n_mtp_layers != 1 || g.n_embd != N || g.hc != HC || g.hc_lr != 256 ||
         g.n_expert != NE || g.n_expert_used != K || g.n_ff != FF || g.n_ff_shexp != FF || !head.loaded() ||
-        (head.type() != 14 && head.type() != 8) || !native_expert_supported(Q4_K, Q4_K, N, FF)) {
+        (head.type() != 14 && head.type() != 8)) {
         // the head is read through native_mmvq by its own type and row size: the original Q6_K head, or a Q8_0 one
         // (a merged-adapter head, e.g. the Abliterated Multilingual v2 file)
-        err = "native NextN requires the original Qwen4-35B-A3B Q4_K tail and a Q6_K or Q8_0 head";
+        err = "native NextN requires a Qwen4-35B-A3B tail and a Q6_K or Q8_0 head";
         return false;
     }
     try {
@@ -233,19 +233,39 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
         d->scratch = d->alloc(native_q8_1_bytes(N * HC)); // one HC read, separate from the four [e | h] columns
         auto* eh_scratch = d->alloc(native_q8_1_bytes(2 * N, HC));
 
-        d->expert_layout = native_expert_layout(Q4_K, Q4_K, N, FF);
+        const TensorInfo* t_gate = model.find(d->prefix + "ffn_gate_exps.weight");
+        const TensorInfo* t_up = model.find(d->prefix + "ffn_up_exps.weight");
+        const TensorInfo* t_down = model.find(d->prefix + "ffn_down_exps.weight");
+        if (!t_gate || !t_up || !t_down)
+            throw std::runtime_error("missing NextN routed expert tensors");
+        const int gu_type = (int) t_gate->type, d_type = (int) t_down->type;
+        if ((int) t_up->type != gu_type || gu_type == NVFP4 || d_type == NVFP4 ||
+            !native_expert_supported(gu_type, d_type, N, FF))
+            throw std::runtime_error("unsupported NextN expert storage types (gate=" + std::to_string(gu_type) +
+                                     ", up=" + std::to_string(t_up->type) + ", down=" + std::to_string(d_type) + ")");
+        d->expert_layout = native_expert_layout(gu_type, d_type, N, FF);
         d->experts = d->alloc(NE * d->expert_layout.bytes);
         d->weights_fingerprint = visit_native_nextn_weights(model, g, [&](const TensorWant& want,
             const std::string& name, const TensorInfo& tensor, const uint8_t* raw, size_t bytes) {
             const auto* t = &tensor;
             if (t->shape.size() == 3) {
-                if (t->type != Q4_K) throw std::runtime_error("expected Q4_K expert rows: " + name);
-                size_t offset = 0;
-                if (want.name == "ffn_up_exps.weight") offset = d->expert_layout.up_off;
-                else if (want.name == "ffn_down_exps.weight") offset = d->expert_layout.down_off;
-                else if (want.name != "ffn_gate_exps.weight") throw std::runtime_error("unknown NextN expert tensor " + name);
+                size_t offset = 0, slot_bytes = 0;
+                int expected_type = gu_type;
+                if (want.name == "ffn_gate_exps.weight") {
+                    offset = 0;
+                    slot_bytes = d->expert_layout.up_off;
+                } else if (want.name == "ffn_up_exps.weight") {
+                    offset = d->expert_layout.up_off;
+                    slot_bytes = d->expert_layout.down_off - d->expert_layout.up_off;
+                } else if (want.name == "ffn_down_exps.weight") {
+                    offset = d->expert_layout.down_off;
+                    slot_bytes = d->expert_layout.bytes - d->expert_layout.down_off;
+                    expected_type = d_type;
+                } else throw std::runtime_error("unknown NextN expert tensor " + name);
+                if ((int) t->type != expected_type || bytes != (size_t) NE * slot_bytes)
+                    throw std::runtime_error("unexpected NextN expert layout: " + name);
                 for (int e = 0; e < NE; ++e)
-                    d->upload(d->experts + e * d->expert_layout.bytes + offset, raw + e * (bytes / NE), bytes / NE);
+                    d->upload(d->experts + e * d->expert_layout.bytes + offset, raw + e * slot_bytes, slot_bytes);
                 return;
             }
 
@@ -255,8 +275,21 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
             const bool router = want.name == "ffn_gate_inp.weight" || want.name == "ffn_gate_inp_shexp.weight";
             const bool norm = want.name.ends_with("norm.weight");
             const bool index = want.name.starts_with("indexer.") && want.name.ends_with("proj.weight");
-            const int type = router || norm ? F32 : index ? BF16 : Q4_K;
-            if ((int) t->type != type) throw std::runtime_error("unexpected NextN storage type for " + name);
+            const int type = (int) t->type;
+            const bool quantized = !router && !norm && !index;
+            if (router || norm) {
+                if (type != F32) throw std::runtime_error("unexpected NextN storage type for " + name);
+            } else if (index) {
+                if (type != BF16) throw std::runtime_error("unexpected NextN storage type for " + name);
+            } else {
+                // Decode reads quantized projections through native_mmvq and batched prompt append
+                // (Prefill::nextn_prompt) reads them through Gemm::native / dequant_f16 (iq_supported).
+                // NVFP4 is excluded because it requires external per-tensor scales.
+                if (type == NVFP4 || !native_mmvq_supported(type) || !iq_supported(type))
+                    throw std::runtime_error("unsupported NextN projection storage type for " + name);
+                if (bytes != native_mmvq_weight_bytes(type, (int) ref.ne0, (int) ref.ne1))
+                    throw std::runtime_error("unexpected NextN projection payload size for " + name);
+            }
             if (router) {
                 // Every F32 coefficient of the model's routers must fit BF16 without any rounding.
                 std::vector<uint16_t> exact(bytes / 4);
@@ -273,7 +306,7 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
             } else {
                 auto* ptr = d->alloc(bytes);
                 d->upload(ptr, raw, bytes);
-                if (type == Q4_K) {
+                if (quantized) {
                     ref.native_type = type;
                     ref.native_data = ptr;
                     ref.native_q8_1 = want.name == "nextn.eh_proj.weight" ? eh_scratch : d->scratch;
@@ -460,9 +493,11 @@ bool NativeNextn::append(int32_t token, int64_t pos, int32_t* proposal, std::str
                               d.shape, d.gr, d.scratch, d.mixed, d.inject, cs);
             if (!moe_route(d.table, g, g.n_layers, K, d.moe, d.mixed, cs, err)) return false;
             native_quantize_q8_1(d.mixed, d.routed_q8, N, 1, cs);
-            const NativeSharedWeights sw{Q4_K, Q4_K, Q4_K, d.projection("ffn_gate_shexp.weight").weights,
-                                         d.projection("ffn_up_shexp.weight").weights, d.projection("ffn_down_shexp.weight").weights,
-                                         d.scratch, nullptr};
+            const auto sh_gate = d.projection("ffn_gate_shexp.weight");
+            const auto sh_up = d.projection("ffn_up_shexp.weight");
+            const auto sh_down = d.projection("ffn_down_shexp.weight");
+            const NativeSharedWeights sw{sh_gate.ggml_type, sh_up.ggml_type, sh_down.ggml_type,
+                                         sh_gate.weights, sh_up.weights, sh_down.weights, d.scratch, nullptr};
             f32_to_bf16_bulk(d.mixed, d.moe.x_bf16, N, cs);
             shared_expert_multi(1, d.mixed, d.moe.x_bf16, sw, (const uint16_t*) d.w("ffn_gate_inp_shexp.weight").data,
                                 d.moe.sh_scratch, d.moe.sh_scratch + FF, d.moe.sh_scratch + 2 * FF, d.moe.shared,
