@@ -65,6 +65,188 @@ __global__ void mmq_tiles_kernel(const char* __restrict__ x, const char* __restr
                                                   nrows_x - it * I - 1, col_diff - 1, 0, blocks_per_ne00);
 }
 
+// Direct-register narrow-r routed MMQ (active by default under STRATA_PHOENIX_MMQ_TILES=1 on gfx1103;
+// STRATA_PHOENIX_MMQ_NARROW_R=0 disables) for 1..4 rows/expert on IQ3_S, IQ3_XXS, IQ4_XS, and Q4_K.
+// 8 lanes per output row (sub = 0..7) read each 256-value super-block coalesced, unpack directly into registers
+// with llama.cpp's exact codebook/scale formulas, dot against RMAX <= 4 active Q8_1 rows held in LDS via sudot4,
+// and accumulate in exact sub=0..7 FP32 FMA order (bit-identical to J=16 MMQ).
+template <ggml_type type, int RMAX>
+__launch_bounds__(128)
+__global__ void mmq_narrow_r_kernel(const char* __restrict__ x, const char* __restrict__ x_alt, int nty, int alt_dst,
+                                    const block_q8_1_mmq* __restrict__ y, const int32_t* __restrict__ ids_dst,
+                                    const int32_t* __restrict__ bounds, float* __restrict__ dst,
+                                    const int2* __restrict__ tiles, int blocks_per_ne00, int stride_row_x,
+                                    int ncols_y, int stride_col_dst, int stride_channel_x) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    static_assert(sizeof(block_q8_1_mmq) == 144 && sizeof(block_q8_1_mmq) % 16 == 0);
+    const int2 t = tiles[blockIdx.y];
+    const int col_low = bounds[t.x] + t.y;
+    const int col_diff = min(RMAX, bounds[t.x + 1] - col_low);
+    if (col_diff <= 0) return;
+
+    int it = (int) blockIdx.x;
+    const char* xs = x;
+    float* ds = dst;
+    if (it >= nty) {
+        it -= nty;
+        xs = x_alt;
+        ds = dst + alt_dst;
+    }
+
+    const int tid = (int) threadIdx.x;
+    const int lane = tid & 31;
+    const int wave = tid >> 5;
+    const int row_in_wave = lane >> 3;
+    const int sub = lane & 7;
+    const int r = it * 16 + wave * 4 + row_in_wave;
+    const int half = sub >> 2;
+    const int s4 = sub & 3;
+
+    alignas(16) __shared__ block_q8_1_mmq s_y[2][RMAX];
+    float sum[RMAX];
+#pragma unroll
+    for (int jj = 0; jj < RMAX; ++jj) sum[jj] = 0.0f;
+
+    const size_t row_block_off = (size_t) t.x * (size_t) stride_channel_x + (size_t) r * (size_t) stride_row_x;
+    const int n_vec4_half = col_diff * (int) (sizeof(block_q8_1_mmq) / 16);
+    const int n_vec4_tot = 2 * n_vec4_half;
+
+    for (int kb = 0; kb < blocks_per_ne00; ++kb) {
+        const uint4* src0 = reinterpret_cast<const uint4*>(y + (size_t) (2 * kb + 0) * ncols_y + col_low);
+        const uint4* src1 = reinterpret_cast<const uint4*>(y + (size_t) (2 * kb + 1) * ncols_y + col_low);
+        uint4* dst0 = reinterpret_cast<uint4*>(s_y[0]);
+        uint4* dst1 = reinterpret_cast<uint4*>(s_y[1]);
+        for (int idx = tid; idx < n_vec4_tot; idx += 128) {
+            if (idx < n_vec4_half) dst0[idx] = src0[idx];
+            else dst1[idx - n_vec4_half] = src1[idx - n_vec4_half];
+        }
+        __syncthreads();
+
+        int w_qs[8];
+        float dA = 0.0f;
+        float2 dmA_q4k = make_float2(0.0f, 0.0f);
+        if constexpr (type == GGML_TYPE_IQ3_S) {
+            const block_iq3_s* bxi = reinterpret_cast<const block_iq3_s*>(xs) + row_block_off + kb;
+            const int2 qs_packed = make_int2(get_int_b2(bxi->qs, 2 * sub + 0), get_int_b2(bxi->qs, 2 * sub + 1));
+            const uint8_t* qs = reinterpret_cast<const uint8_t*>(&qs_packed);
+            const int qh = bxi->qh[sub];
+            const int signs_packed_32 = get_int_b2(bxi->signs, sub);
+            const uint8_t* signs_packed_8 = reinterpret_cast<const uint8_t*>(&signs_packed_32);
+#pragma unroll
+            for (int l = 0; l < QR3_S; ++l) {
+                const int2 grid_pos = make_int2(
+                    iq3s_grid[qs[2 * l + 0] | ((qh << (8 - 2 * l)) & 0x100)],
+                    iq3s_grid[qs[2 * l + 1] | ((qh << (7 - 2 * l)) & 0x100)]);
+                const int signs0 = __vcmpne4(((signs_packed_8[l] & 0x03) << 7) | ((signs_packed_8[l] & 0x0C) << 21), 0);
+                const int signs1 = __vcmpne4(((signs_packed_8[l] & 0x30) << 3) | ((signs_packed_8[l] & 0xC0) << 17), 0);
+                w_qs[2 * l + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+                w_qs[2 * l + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            }
+            const int ls = 1 + 2 * ((bxi->scales[sub / 2] >> (((2 * sub) << 1) & 0x04)) & 0x0F);
+            const float d = bxi->d;
+            dA = ls * d;
+        } else if constexpr (type == GGML_TYPE_IQ3_XXS) {
+            const block_iq3_xxs* bxi = reinterpret_cast<const block_iq3_xxs*>(xs) + row_block_off + kb;
+            const int2 q3_packed = make_int2(get_int_b2(bxi->qs, 2 * sub + 0), get_int_b2(bxi->qs, 2 * sub + 1));
+            const uint8_t* q3 = reinterpret_cast<const uint8_t*>(&q3_packed);
+            const uint32_t aux32 = get_int_b2(bxi->qs, QK_K / 16 + sub);
+#pragma unroll
+            for (int l = 0; l < QR3_XXS; ++l) {
+                const int2 grid_pos = make_int2(iq3xxs_grid[q3[2 * l + 0]], iq3xxs_grid[q3[2 * l + 1]]);
+                const uint32_t signs = unpack_ksigns(aux32 >> (7 * l));
+                const int signs0 = __vcmpne4(signs & 0x08040201, 0);
+                const int signs1 = __vcmpne4(signs & 0x80402010, 0);
+                w_qs[2 * l + 0] = __vsub4(grid_pos.x ^ signs0, signs0);
+                w_qs[2 * l + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
+            }
+            const int ls = aux32 >> 28;
+            const float d = bxi->d;
+            dA = (ls * d + d / 2) / 2;
+        } else if constexpr (type == GGML_TYPE_IQ4_XS) {
+            const block_iq4_xs* bxi = reinterpret_cast<const block_iq4_xs*>(xs) + row_block_off + kb;
+#pragma unroll
+            for (int l = 0; l < 4; ++l) {
+                const int aux_q4 = get_int_b4(bxi->qs, 4 * sub + l);
+                const int2 v = get_int_from_table_16(aux_q4, kvalues_iq4nl);
+                w_qs[l + 0] = v.x;
+                w_qs[l + 4] = v.y;
+            }
+            const float d = __half2float(bxi->d);
+            const int ls = ((bxi->scales_l[sub / 2] >> (4 * (sub & 1))) & 0x0F) |
+                           (((bxi->scales_h >> (2 * sub)) & 0x03) << 4);
+            dA = d * (ls - 32);
+        } else if constexpr (type == GGML_TYPE_Q4_K) {
+            const block_q4_K* bxi = reinterpret_cast<const block_q4_K*>(xs) + row_block_off + kb;
+            const int qs_base = 8 * (sub >> 1);
+            const int sh = 4 * (sub & 1);
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                w_qs[e] = (get_int_b4(bxi->qs, qs_base + e) >> sh) & 0x0F0F0F0F;
+            }
+            const int* scales = reinterpret_cast<const int*>(bxi->scales);
+            const int ksc = sub >> 2;
+            const int sc32 = unpack_scales_q45_K(scales, ksc + 0);
+            const int m32 = unpack_scales_q45_K(scales, ksc + 2);
+            const uint8_t sc_u = reinterpret_cast<const uint8_t*>(&sc32)[sub & 3];
+            const uint8_t m_u = reinterpret_cast<const uint8_t*>(&m32)[sub & 3];
+            const half2 dm = bxi->dm * make_half2(1.0f, -1.0f);
+            dmA_q4k = __half22float2(dm * make_half2(sc_u, m_u));
+        }
+
+#pragma unroll
+        for (int jj = 0; jj < RMAX; ++jj) {
+            if (jj >= col_diff) break;
+            const block_q8_1_mmq& yb = s_y[half][jj];
+            int C = 0;
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                int yv;
+                __builtin_memcpy(&yv, yb.qs + 32 * s4 + 4 * e, 4);
+                C = __builtin_amdgcn_sudot4(true, w_qs[e], true, yv, C, false);
+            }
+            if constexpr (type == GGML_TYPE_Q4_K) {
+                const float2 dsB = __half22float2(yb.ds4[s4]);
+                const float d_term = dmA_q4k.x * dsB.x;
+                const float m_term = dmA_q4k.y;
+                const float Cf = (float) C;
+#pragma unroll
+                for (int s = 0; s < 8; ++s) {
+                    const float dts = __shfl(d_term, s, 8);
+                    const float Cfs = __shfl(Cf, s, 8);
+                    const float mts = __shfl(m_term, s, 8);
+                    if (sub == 0) {
+                        const float2 dsBs = __half22float2(s_y[s >> 2][jj].ds4[s & 3]);
+                        sum[jj] = __fmaf_rn(dts, Cfs, sum[jj]);
+                        sum[jj] = __fmaf_rn(mts, dsBs.y, sum[jj]);
+                    }
+                }
+            } else {
+                const float t = (float) C * dA;
+#pragma unroll
+                for (int s = 0; s < 8; ++s) {
+                    const float ts = __shfl(t, s, 8);
+                    if (sub == 0) {
+                        sum[jj] = __fmaf_rn(ts, s_y[s >> 2][jj].d4[s & 3], sum[jj]);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    if (sub == 0) {
+#pragma unroll
+        for (int jj = 0; jj < RMAX; ++jj) {
+            if (jj < col_diff) ds[(size_t) ids_dst[col_low + jj] * (size_t) stride_col_dst + r] = sum[jj];
+        }
+    }
+#else
+    GGML_UNUSED_VARS(x, x_alt, nty, alt_dst, y, ids_dst, bounds, dst, tiles, blocks_per_ne00, stride_row_x, ncols_y,
+                     stride_col_dst, stride_channel_x);
+    NO_DEVICE_CODE;
+#endif
+}
+
 // Runtime gfx1103 wave32 gate (belt-and-suspenders alongside compile-time STRATA_PHOENIX_ROLE_MMQ).
 bool is_phoenix_gfx1103() {
     static thread_local int cached = -1;
@@ -274,6 +456,53 @@ __global__ void __launch_bounds__(256) q8_narrow_kernel(const block_q8_0* __rest
 #endif
 }
 
+// Parallel-row scalar-broadcast Q8_0 D4 kernel for narrow matrices (N <= 16, e.g. HC inject N=4, K=8192):
+// Each wave computes one output row r = blockIdx.y across 32 tokens j = blockIdx.x*32 + lane, so every
+// block_q8_0 is wave-uniform (scalar broadcast) with 4x..12x higher CU occupancy at T<=256 and zero shuffles.
+// Bit-identical to q8_narrow_kernel and MMQ Q8_0 (same sudot4 + fmaf((float)C*dA, dB, sum) in exact K order).
+__global__ void __launch_bounds__(32) q8_narrow_row_kernel(const block_q8_0* __restrict__ w, int n_rows, int bpr,
+                                                           const block_q8_1_mmq* __restrict__ y, int ncols,
+                                                           float* __restrict__ dst, int ld) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+    static_assert(sizeof(block_q8_1_mmq) % 16 == 0 && offsetof(block_q8_1_mmq, qs) % 16 == 0);
+    const int r = (int) blockIdx.y;
+    const int j = (int) blockIdx.x * 32 + (int) threadIdx.x;
+    if (r >= n_rows || j >= ncols) return;
+    float sum = 0.0f;
+    const block_q8_0* wr = w + (size_t) r * bpr;
+    for (int kb = 0; kb < bpr / 4; ++kb) {
+        const block_q8_1_mmq* b = y + (size_t) kb * ncols + j;
+        int yq[32];
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            int4 v;
+            __builtin_memcpy(&v, b->qs + 16 * i, sizeof(v));
+            yq[4 * i + 0] = v.x;
+            yq[4 * i + 1] = v.y;
+            yq[4 * i + 2] = v.z;
+            yq[4 * i + 3] = v.w;
+        }
+#pragma unroll
+        for (int s4 = 0; s4 < 4; ++s4) {
+            const block_q8_0* wb = wr + kb * 4 + s4;
+            int C = 0;
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                uint32_t wu;
+                __builtin_memcpy(&wu, wb->qs + 4 * e, 4);
+                C = __builtin_amdgcn_sudot4(true, __builtin_bit_cast(int, wu), true, yq[8 * s4 + e], C, false);
+            }
+            const float t = (float) C * __half2float(wb->d);
+            sum = __fmaf_rn(t, b->d4[s4], sum);
+        }
+    }
+    dst[(size_t) j * ld + r] = sum;
+#else
+    GGML_UNUSED_VARS(w, n_rows, bpr, y, ncols, dst, ld);
+    NO_DEVICE_CODE;
+#endif
+}
+
 namespace p3 {
 __device__ __forceinline__ float warp_sum(float v) {
 #pragma unroll
@@ -423,7 +652,67 @@ bool launch_type(const TileLaunch& L, int J, const int2* tiles, int n, cudaStrea
     }
 }
 
+template <ggml_type type, int RMAX>
+void launch_narrow_r(const TileLaunch& L, const int2* tiles, int n, cudaStream_t s) {
+    const int nty = (int) (L.w_rows / 16);
+    const int qk = ggml_blck_size(type);
+    const dim3 grid((unsigned) (L.w_alt ? 2 * nty : nty), (unsigned) n, 1);
+    mmq_narrow_r_kernel<type, RMAX><<<grid, 128, 0, s>>>(
+        (const char*) L.w, (const char*) L.w_alt, nty, (int) L.alt_dst, (const block_q8_1_mmq*) L.xq, L.ids, L.bounds,
+        L.dst, tiles, (int) (L.w_cols / qk), (int) (L.w_cols / qk), (int) L.total_rows, (int) L.ld_dst,
+        (int) (L.expert_bytes / ggml_type_size(type)));
+}
+
+template <ggml_type type>
+bool launch_narrow_r_type(const TileLaunch& L, int rmax, const int2* tiles, int n, cudaStream_t s) {
+    switch (rmax) {
+        case 1: launch_narrow_r<type, 1>(L, tiles, n, s); return true;
+        case 2: launch_narrow_r<type, 2>(L, tiles, n, s); return true;
+        case 4: launch_narrow_r<type, 4>(L, tiles, n, s); return true;
+        default: return false;
+    }
+}
+
 }  // namespace
+
+bool tiles_narrow_r_supported(int t, int64_t w_rows) {
+    if (w_rows <= 0 || w_rows % 16 != 0 || !is_phoenix_gfx1103()) return false;
+    switch ((ggml_type) t) {
+        case GGML_TYPE_IQ3_XXS:
+        case GGML_TYPE_IQ3_S:
+        case GGML_TYPE_IQ4_XS:
+#if defined(STRATA_MMQ_KQUANTS) && !defined(STRATA_KQ_DSO)
+        case GGML_TYPE_Q4_K:
+#endif
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool run_tiles_narrow_r(const TileLaunch& L, int rmax, const void* tiles, int n, void* stream) {
+    if (n <= 0) return true;
+    if (!tiles_narrow_r_supported(L.type, L.w_rows) || ((uintptr_t) L.xq & 15u) != 0) return false;
+    const cudaStream_t s = (cudaStream_t) stream;
+    const int2* tl = (const int2*) tiles;
+    bool ok = false;
+    switch ((ggml_type) L.type) {
+        case GGML_TYPE_IQ3_XXS: ok = launch_narrow_r_type<GGML_TYPE_IQ3_XXS>(L, rmax, tl, n, s); break;
+        case GGML_TYPE_IQ3_S: ok = launch_narrow_r_type<GGML_TYPE_IQ3_S>(L, rmax, tl, n, s); break;
+        case GGML_TYPE_IQ4_XS: ok = launch_narrow_r_type<GGML_TYPE_IQ4_XS>(L, rmax, tl, n, s); break;
+#if defined(STRATA_MMQ_KQUANTS) && !defined(STRATA_KQ_DSO)
+        case GGML_TYPE_Q4_K: ok = launch_narrow_r_type<GGML_TYPE_Q4_K>(L, rmax, tl, n, s); break;
+#endif
+        default: break;
+    }
+    if (!ok) return false;
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "prefill mmq narrow_r: launch failed: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
 
 bool tiles_supported(int t, int64_t w_rows) {
     if (w_rows % 128 != 0) return false;
@@ -523,13 +812,22 @@ bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq
     if (!w || !xq || !dst || ((uintptr_t) xq & 15u) != 0 || w_rows <= 0 || w_rows > 16 ||
         w_cols <= 0 || w_cols > INT_MAX || w_cols % 256 != 0 || rows <= 0 || rows > INT_MAX ||
         ld_dst < w_rows || ld_dst > INT_MAX || !is_phoenix_gfx1103()) return false;
-    const dim3 grid((unsigned) ((rows + 255) / 256)), block(256);
     const cudaStream_t s = (cudaStream_t) stream;
     const auto* W = (const block_q8_0*) w;
     const auto* Y = (const block_q8_1_mmq*) xq;
     const int bpr = (int) (w_cols / 32), n = (int) w_rows, ncols = (int) rows, ld = (int) ld_dst;
-    if (n <= 4) q8_narrow_kernel<4><<<grid, block, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
-    else q8_narrow_kernel<16><<<grid, block, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
+    static const bool narrow_row = [] {
+        const char* e = std::getenv("STRATA_PHOENIX_Q8_NARROW_ROW");
+        return e == nullptr || e[0] != '0';
+    }();
+    if (narrow_row && ncols <= 256) {
+        const dim3 grid((unsigned) ((ncols + 31) / 32), (unsigned) n);
+        q8_narrow_row_kernel<<<grid, 32, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
+    } else {
+        const dim3 grid((unsigned) ((rows + 255) / 256)), block(256);
+        if (n <= 4) q8_narrow_kernel<4><<<grid, block, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
+        else q8_narrow_kernel<16><<<grid, block, 0, s>>>(W, n, bpr, Y, ncols, dst, ld);
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "prefill q8 narrow: launch failed: %s\n", cudaGetErrorString(e));
@@ -565,6 +863,8 @@ bool gr_silu_d4(const float* lo, void* xq, int64_t T, int64_t LR, int64_t HC, vo
 #else
 bool tiles_supported(int, int64_t) { return false; }
 bool run_tiles(const TileLaunch&, int, const void*, int, void*) { return false; }
+bool tiles_narrow_r_supported(int, int64_t) { return false; }
+bool run_tiles_narrow_r(const TileLaunch&, int, const void*, int, void*) { return false; }
 bool run_dense_q6k(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
 bool run_q8_narrow(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
 bool gr_write_norm_rs_d4(float*, const float*, const float*, int64_t, const float*, float, float*, void*, int64_t,

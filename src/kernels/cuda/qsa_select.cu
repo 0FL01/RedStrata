@@ -3105,7 +3105,7 @@ __global__ void __launch_bounds__(256) p1_sample_select_kernel(
     const int ns = meta[qi].ns;
     __shared__ int hist[8][256], s_scan[9], s_digit, s_above;
     uint32_t reg_k[7];
-    const uint32_t* src = sk_g + qi * P1_MAXS;
+    const uint32_t* src = sk_g + (size_t) qi * P1_MAXS;
     const int nslots = (ns + 255) >> 8;
 #pragma unroll
     for (int j = 0; j < 7; ++j) {
@@ -3145,7 +3145,7 @@ __global__ void __launch_bounds__(256) p1_sample_select_kernel(
             if (wtail > 0 && meta[qi].dead_score >= L) {
                 meta[qi].cert_cells = wtail;
                 meta[qi].n_cand = 1;
-                cand[qi * P1_CAP + 0] = {order_key(meta[qi].dead_score), bid};
+                cand[(size_t) qi * P1_CAP + 0] = {order_key(meta[qi].dead_score), bid};
             }
         }
     }
@@ -3257,7 +3257,7 @@ __global__ void __launch_bounds__(128) p1_rescore_kernel(
 #pragma unroll
     for (int h = 0; h < 4; ++h) qr[h] = src[h * 32 + lane];
     for (int j = j0; j < n; j += (int) gridDim.x * 4) {
-        P1Candidate* c = cand + qi * P1_CAP + j;
+        P1Candidate* c = cand + (size_t) qi * P1_CAP + j;
         const int b = c->b;
         const float4 k = reinterpret_cast<const float4*>(b == bid ? dead : pooled + (size_t) b * IDX_DIM)[lane];
         float s = phoenix_score(k, qr, lane);
@@ -3306,7 +3306,7 @@ __global__ void __launch_bounds__(256) p1_refine_kernel(
     const int nslots = (n + 255) >> 8;
     for (int j = 0; j < nslots; ++j) {
         const int i = t + j * 256;
-        const P1Candidate c = i < n ? cand[qi * P1_CAP + i] : P1Candidate{0u, -1};
+        const P1Candidate c = i < n ? cand[(size_t) qi * P1_CAP + i] : P1Candidate{0u, -1};
         keys[j] = c.key;
         bi[j] = c.b;
     }
@@ -3550,6 +3550,351 @@ __global__ void __launch_bounds__(TK_T) p1_topk_wide_fallback_kernel(
     }
 }
 
+__global__ void __launch_bounds__(256) p1_sample_prep_score_batch_kernel(
+        const int8_t* __restrict__ qdata, const QsaQ8Meta* __restrict__ qmeta,
+        const float* __restrict__ dead, const float* __restrict__ q_idx,
+        const int32_t* __restrict__ steps, int nq, int64_t max_blocks, int64_t cap,
+        P1QMeta* __restrict__ meta, uint32_t* __restrict__ sk) {
+    const int lane = threadIdx.x & 31;
+    const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
+    const int q0 = (int) blockIdx.y * 4;
+    const int qn = min(4, nq - q0);
+    if (qn <= 0) return;
+    const bool is_init_wave = (blockIdx.x == 0 && wave == 0);
+
+    int nkv[4], bid[4], wd[4], ns[4], active[4];
+    int top_ns = 0, any = 0;
+#pragma unroll
+    for (int qi = 0; qi < 4; ++qi) {
+        if (qi < qn) {
+            const int gq = q0 + qi;
+            nkv[qi] = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepNKv]);
+            bid[qi] = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepNBid]);
+            wd[qi] = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepWidth]);
+            const bool tuple_ok = p1_step_valid(nkv[qi], bid[qi], wd[qi], max_blocks, cap);
+            const int full = bid[qi] > 0 ? (bid[qi] / 128) : 0;
+            const int rem = bid[qi] > 0 ? (bid[qi] - full * 128) : 0;
+            const int nsi = full * 4 + (rem < 4 ? rem : 4);
+            ns[qi] = nsi;
+            const bool ok_shape = tuple_ok && (nkv[qi] > wd[qi]) && (bid[qi] < P1_MAXB) &&
+                                  (nsi > 0) && (nsi <= P1_MAXS);
+            active[qi] = ok_shape ? 1 : 0;
+            if (active[qi]) { any = 1; if (nsi > top_ns) top_ns = nsi; }
+        } else {
+            nkv[qi] = bid[qi] = wd[qi] = ns[qi] = active[qi] = 0;
+        }
+    }
+
+    if (!any) {
+        if (is_init_wave && lane == 0) {
+#pragma unroll
+            for (int qi = 0; qi < 4; ++qi) {
+                if (qi >= qn) break;
+                const int gq = q0 + qi;
+                meta[gq].n_cand = 0; meta[gq].cert_cells = 0; meta[gq].L = 0.0f;
+                meta[gq].dead_score = 0.0f; meta[gq].ns = 0;
+                meta[gq].invalid = 1; meta[gq].scan_invalid = 0; meta[gq].fail = 1;
+            }
+        }
+        return;
+    }
+
+    const int i0 = (int) blockIdx.x * 8 + wave;
+    if (!is_init_wave && i0 >= top_ns) return;
+
+    float4 qr01[2][4], qr23[2][4];
+    float q2[4][4];
+#pragma unroll
+    for (int p = 0; p < 2; ++p)
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            qr01[p][h] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+            qr23[p][h] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+#pragma unroll
+    for (int qi = 0; qi < 4; ++qi)
+#pragma unroll
+        for (int h = 0; h < 4; ++h) q2[qi][h] = 0.0f;
+
+    float4 kd;
+    if (is_init_wave) kd = reinterpret_cast<const float4*>(dead)[lane];
+
+    any = 0;
+    top_ns = 0;
+#pragma unroll
+    for (int qi = 0; qi < 4; ++qi) {
+        if (qi >= qn) break;
+        const int gq = q0 + qi;
+        if (!active[qi]) {
+            if (is_init_wave && lane == 0) {
+                meta[gq].n_cand = 0; meta[gq].cert_cells = 0; meta[gq].L = 0.0f;
+                meta[gq].dead_score = 0.0f; meta[gq].ns = 0;
+                meta[gq].invalid = 1; meta[gq].scan_invalid = 0; meta[gq].fail = 1;
+            }
+            continue;
+        }
+        float4 (&qreg)[4] = qi < 2 ? qr01[qi] : qr23[qi - 2];
+        const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) gq * 512);
+#pragma unroll
+        for (int h = 0; h < 4; ++h) qreg[h] = src[h * 32 + lane];
+        const bool qok = p1_compute_q2_reg(qreg, q2[qi]);
+        if (is_init_wave) {
+            float ds = phoenix_score(kd, qreg, lane);
+            if (lane == 0) {
+                if (nkv[qi] % R != 0) ds += 1e9f;
+                const int wtail = nkv[qi] - R * bid[qi];
+                const bool dok = (wtail == 0) || isfinite(ds);
+                meta[gq].n_cand = 0;
+                meta[gq].cert_cells = 0;
+                meta[gq].L = 0.0f;
+                meta[gq].dead_score = ds;
+                meta[gq].ns = ns[qi];
+                meta[gq].invalid = (qok && dok) ? 0 : 1;
+                meta[gq].scan_invalid = 0;
+                meta[gq].fail = 1;
+#pragma unroll
+                for (int h = 0; h < 4; ++h) meta[gq].q2[h] = q2[qi][h];
+            }
+        }
+        if (!qok) active[qi] = 0;
+        if (active[qi]) { any = 1; if (ns[qi] > top_ns) top_ns = ns[qi]; }
+    }
+    if (!any || i0 >= top_ns) return;
+
+    const bool has_p0 = (active[0] | active[1]) != 0;
+    const bool has_p1 = (active[2] | active[3]) != 0;
+    const int wstride = (int) gridDim.x * 8;
+    for (int i = i0; i < top_ns; i += wstride) {
+        const int b = (i >> 2) * 128 + (i & 3);
+        const QsaQ8Meta m = qmeta[b];
+        const uint32_t packed = reinterpret_cast<const uint32_t*>(qdata + (size_t) b * IDX_DIM)[lane];
+        const float4 kp = p1_decode_q8_k4(packed, m.s01, m.s23, lane);
+        if (has_p0) {
+            float h0, h1, h2, h3;
+            p1_proxy_head_dots2(kp, qr01, lane, h0, h1, h2, h3);
+            if ((lane & 15) == 0) {
+                const int qi = lane >> 4;
+                if (active[qi] && i < ns[qi]) {
+                    float lb, ub; bool ok;
+                    p1_eval_bounds(h0, h1, h2, h3, m.c_b, q2[qi][0], q2[qi][1], q2[qi][2], q2[qi][3], lb, ub, ok);
+                    sk[(size_t) (q0 + qi) * P1_MAXS + i] = ok ? order_key(lb) : 0u;
+                }
+            }
+        }
+        if (has_p1) {
+            float h0, h1, h2, h3;
+            p1_proxy_head_dots2(kp, qr23, lane, h0, h1, h2, h3);
+            if ((lane & 15) == 0) {
+                const int qi = 2 + (lane >> 4);
+                if (active[qi] && i < ns[qi]) {
+                    float lb, ub; bool ok;
+                    p1_eval_bounds(h0, h1, h2, h3, m.c_b, q2[qi][0], q2[qi][1], q2[qi][2], q2[qi][3], lb, ub, ok);
+                    sk[(size_t) (q0 + qi) * P1_MAXS + i] = ok ? order_key(lb) : 0u;
+                }
+            }
+        }
+    }
+}
+
+__global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel(
+        const int8_t* __restrict__ qdata, const QsaQ8Meta* __restrict__ qmeta,
+        const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
+        int nq, int64_t max_blocks, P1QMeta* __restrict__ meta, P1Candidate* __restrict__ cand) {
+    const int lane = threadIdx.x & 31;
+    const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
+    const int q0 = (int) blockIdx.y * 4;
+    const int qn = min(4, nq - q0);
+    if (qn <= 0) return;
+
+    int bid[4], active[4];
+    float L[4], q2[4][4];
+    int top = 0, any_active = 0;
+#pragma unroll
+    for (int qi = 0; qi < 4; ++qi) {
+        L[qi] = 0.0f;
+#pragma unroll
+        for (int h = 0; h < 4; ++h) q2[qi][h] = 0.0f;
+        if (qi < qn) {
+            const int gq = q0 + qi;
+            bid[qi] = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepNBid]);
+            const int nkv = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepNKv]);
+            const int wd = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepWidth]);
+            const int inv = __builtin_amdgcn_readfirstlane(meta[gq].invalid);
+            active[qi] = (nkv > wd && inv == 0) ? 1 : 0;
+            if (active[qi]) {
+                any_active = 1;
+                if (bid[qi] > top) top = bid[qi];
+                L[qi] = meta[gq].L;
+#pragma unroll
+                for (int h = 0; h < 4; ++h) q2[qi][h] = meta[gq].q2[h];
+            }
+        } else {
+            bid[qi] = 0;
+            active[qi] = 0;
+        }
+    }
+    if (!any_active) return;
+    if (top > (int) max_blocks) top = (int) max_blocks;
+    const int b0 = (int) blockIdx.x * SCORE_WARPS + wave;
+    if (b0 >= top) return;
+
+    float4 qr01[2][4], qr23[2][4];
+#pragma unroll
+    for (int p = 0; p < 2; ++p) {
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            qr01[p][h] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+            qr23[p][h] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        if (active[p]) {
+            const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) (q0 + p) * 512);
+#pragma unroll
+            for (int h = 0; h < 4; ++h) qr01[p][h] = src[h * 32 + lane];
+        }
+        if (active[2 + p]) {
+            const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) (q0 + 2 + p) * 512);
+#pragma unroll
+            for (int h = 0; h < 4; ++h) qr23[p][h] = src[h * 32 + lane];
+        }
+    }
+
+    const int wstride = (int) gridDim.x * SCORE_WARPS;
+    const int half_qi = lane >> 4;
+    const bool is_owner = (lane & 15) == 0;
+    const bool has_p0 = (active[0] | active[1]) != 0;
+    const bool has_p1 = (active[2] | active[3]) != 0;
+
+    const int gq01 = q0 + half_qi;
+    const float L01 = half_qi ? L[1] : L[0];
+    const float q01_0 = half_qi ? q2[1][0] : q2[0][0];
+    const float q01_1 = half_qi ? q2[1][1] : q2[0][1];
+    const float q01_2 = half_qi ? q2[1][2] : q2[0][2];
+    const float q01_3 = half_qi ? q2[1][3] : q2[0][3];
+    const int bid01 = half_qi ? bid[1] : bid[0];
+    const int act01 = half_qi ? active[1] : active[0];
+
+    const int gq23 = q0 + 2 + half_qi;
+    const float L23 = half_qi ? L[3] : L[2];
+    const float q23_0 = half_qi ? q2[3][0] : q2[2][0];
+    const float q23_1 = half_qi ? q2[3][1] : q2[2][1];
+    const float q23_2 = half_qi ? q2[3][2] : q2[2][2];
+    const float q23_3 = half_qi ? q2[3][3] : q2[2][3];
+    const int bid23 = half_qi ? bid[3] : bid[2];
+    const int act23 = half_qi ? active[3] : active[2];
+
+    int loc_cert0 = 0, loc_cert1 = 0;
+    QsaQ8Meta cur_m = qmeta[b0];
+    uint32_t cur_p = reinterpret_cast<const uint32_t*>(qdata + (size_t) b0 * IDX_DIM)[lane];
+    for (int b = b0; b < top; b += wstride) {
+        const int nb = b + wstride;
+        QsaQ8Meta nxt_m{};
+        uint32_t nxt_p = 0;
+        if (nb < top) {
+            nxt_m = qmeta[nb];
+            nxt_p = reinterpret_cast<const uint32_t*>(qdata + (size_t) nb * IDX_DIM)[lane];
+        }
+        const float4 kp = p1_decode_q8_k4(cur_p, cur_m.s01, cur_m.s23, lane);
+        if (has_p0) {
+            float h0, h1, h2, h3;
+            p1_proxy_head_dots2(kp, qr01, lane, h0, h1, h2, h3);
+            if (is_owner && act01 && b < bid01) {
+                float lb, ub; bool ok;
+                p1_eval_bounds(h0, h1, h2, h3, cur_m.c_b, q01_0, q01_1, q01_2, q01_3, lb, ub, ok);
+                if (!ok) {
+                    atomicOr(&meta[gq01].scan_invalid, 1);
+                } else {
+                    if (lb >= L01) loc_cert0 += R;
+                    if (ub >= L01) {
+                        const int pos = atomicAdd(&meta[gq01].n_cand, 1);
+                        if (pos < P1_CAP) cand[(size_t) gq01 * P1_CAP + pos] = {0u, b};
+                    }
+                }
+            }
+        }
+        if (has_p1) {
+            float h0, h1, h2, h3;
+            p1_proxy_head_dots2(kp, qr23, lane, h0, h1, h2, h3);
+            if (is_owner && act23 && b < bid23) {
+                float lb, ub; bool ok;
+                p1_eval_bounds(h0, h1, h2, h3, cur_m.c_b, q23_0, q23_1, q23_2, q23_3, lb, ub, ok);
+                if (!ok) {
+                    atomicOr(&meta[gq23].scan_invalid, 1);
+                } else {
+                    if (lb >= L23) loc_cert1 += R;
+                    if (ub >= L23) {
+                        const int pos = atomicAdd(&meta[gq23].n_cand, 1);
+                        if (pos < P1_CAP) cand[(size_t) gq23 * P1_CAP + pos] = {0u, b};
+                    }
+                }
+            }
+        }
+        cur_m = nxt_m;
+        cur_p = nxt_p;
+    }
+    if (is_owner && loc_cert0) atomicAdd(&meta[gq01].cert_cells, loc_cert0);
+    if (has_p1 && is_owner && loc_cert1) atomicAdd(&meta[gq23].cert_cells, loc_cert1);
+}
+
+__global__ void __launch_bounds__(SCORE_WARPS * 32) p1_qreg_fallback_batch_kernel(
+        const float* __restrict__ pooled, const float* __restrict__ dead,
+        const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
+        int nq, int64_t max_blocks, int64_t cap, const P1QMeta* __restrict__ meta, float* __restrict__ out) {
+    const int q0 = (int) blockIdx.y * 2;
+    const int qn = min(2, nq - q0);
+    if (qn <= 0) return;
+    int n_kv[2], n_bid[2], active[2];
+    int top = 0, any = 0;
+#pragma unroll
+    for (int qi = 0; qi < 2; ++qi) {
+        if (qi < qn) {
+            const int gq = q0 + qi;
+            const int f = __builtin_amdgcn_readfirstlane(meta[gq].fail);
+            n_kv[qi] = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepNKv]);
+            n_bid[qi] = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepNBid]);
+            const int wd = __builtin_amdgcn_readfirstlane(steps[gq * kStepCount + kStepWidth]);
+            const bool ok = (f != 0) && p1_step_valid(n_kv[qi], n_bid[qi], wd, max_blocks, cap) &&
+                            (n_kv[qi] > wd) && (wd > 0);
+            active[qi] = ok ? 1 : 0;
+            if (active[qi]) { any = 1; if (n_bid[qi] + 1 > top) top = n_bid[qi] + 1; }
+        } else {
+            n_kv[qi] = n_bid[qi] = active[qi] = 0;
+        }
+    }
+    if (!any) return;
+    if (top > (int) max_blocks) top = (int) max_blocks;
+    const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
+    const int b0 = (int) blockIdx.x * SCORE_WARPS + wave;
+    if (b0 >= top) return;
+    const int lane = threadIdx.x & 31;
+    float4 qr[2][4];
+#pragma unroll
+    for (int qi = 0; qi < 2; ++qi) {
+        if (!active[qi]) continue;
+        const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) (q0 + qi) * 512);
+#pragma unroll
+        for (int h = 0; h < 4; ++h) qr[qi][h] = src[h * 32 + lane];
+    }
+    const int stride = (int) gridDim.x * SCORE_WARPS;
+    for (int b = b0; b < top; b += stride) {
+        float4 kp = make_float4(0.f, 0.f, 0.f, 0.f);
+        bool have_p = false;
+        for (int qi = 0; qi < 2; ++qi) {
+            if (!active[qi] || b > n_bid[qi]) continue;
+            float4 k;
+            if (b == n_bid[qi]) k = reinterpret_cast<const float4*>(dead)[lane];
+            else {
+                if (!have_p) { kp = reinterpret_cast<const float4*>(pooled + (size_t) b * IDX_DIM)[lane]; have_p = true; }
+                k = kp;
+            }
+            float s = phoenix_score(k, qr[qi], lane);
+            if (lane == 0) {
+                if (b == n_bid[qi] && n_kv[qi] % R != 0) s += 1e9f;
+                out[(size_t) (q0 + qi) * (size_t) max_blocks + b] = s;
+            }
+        }
+    }
+}
+
 #endif
 
 }  // namespace
@@ -3631,6 +3976,103 @@ bool qsa_select_phoenix_q8_bound(const float* pooled, const int8_t* q8_data, con
 #else
     (void) pooled; (void) q8_data; (void) q8_meta; (void) q8_scratch; (void) dead; (void) q_idx; (void) steps;
     (void) nq; (void) max_blocks; (void) cap; (void) s; (void) scores; (void) ids; (void) stream;
+    return false;
+#endif
+}
+
+bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_data, const void* q8_meta,
+                                       void* q8_scratch, const float* dead, const float* q_idx, const int32_t* steps,
+                                       int64_t nq, int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores,
+                                       int64_t scores_rows, int32_t* ids, void* stream, int64_t active_blocks) {
+#if defined(__HIPCC__) && defined(STRATA_PHOENIX_QSA_EXACT)
+    static const bool prefill_p1_on = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_PREFILL");
+        return v == nullptr || v[0] != '0';
+    }();
+    static const int64_t min_blocks = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_PREFILL_MIN_BLOCKS");
+        if (v && *v) {
+            const long long m = std::atoll(v);
+            if (m > 0) return (int64_t) m;
+        }
+        return (int64_t) 16384;  // 64K+ cells (measured crossover vs FP32 grouped on gfx1103)
+    }();
+    if (!prefill_p1_on || !qsa_phoenix_q8_bound_requested() || !native_qsa_indexer_enabled() || !scores_multi_on()) {
+        return false;
+    }
+    static const bool diag_off = [] {
+        const char* r = std::getenv("STRATA_QSA_ROWS");
+        return std::getenv("STRATA_SELECT_OLD") != nullptr || std::getenv("STRATA_TOPK_OLD") != nullptr ||
+               std::getenv("STRATA_SELECT_SIMT") != nullptr || (r != nullptr && r[0] == '1');
+    }();
+    if (diag_off) return false;
+    if (nq < 1 || nq > 128 || active_blocks < min_blocks || active_blocks > P1_MAXB || active_blocks > max_blocks) {
+        return false;
+    }
+    if (nq <= P1_MAX_NQ) {
+        return qsa_select_phoenix_q8_bound(pooled, q8_data, q8_meta, q8_scratch, dead, q_idx, steps, nq, max_blocks,
+                                           cap, s, scores, ids, stream);
+    }
+    if (!pooled || !q8_data || !q8_meta || !dead || !q_idx || !steps || !scores || !ids || scores_rows <= nq ||
+        s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R ||
+        cap < qsa_selection_width(kTopkMaxCells, s) || max_blocks < 1 || max_blocks > INT_MAX) {
+        return false;
+    }
+    auto aligned16 = [](const void* p) { return (reinterpret_cast<std::uintptr_t>(p) & 15u) == 0u; };
+    if (!aligned16(pooled) || !aligned16(q8_data) || !aligned16(q8_meta) || !aligned16(dead) || !aligned16(q_idx)) {
+        return false;
+    }
+    // Carve temporary scratch from the unused upper rows [nq, scores_rows) of `scores`, completely disjoint from
+    // fallback rows [0, nq).
+    const uint64_t meta_bytes = (((uint64_t) nq * sizeof(P1QMeta) + 127ull) & ~127ull);
+    const uint64_t cand_bytes = (uint64_t) nq * P1_CAP * sizeof(P1Candidate);
+    const uint64_t sk_bytes = (uint64_t) nq * P1_MAXS * sizeof(uint32_t);
+    const uint64_t need_bytes = meta_bytes + cand_bytes + sk_bytes + 128ull;
+    const uint64_t free_rows = (uint64_t) (scores_rows - nq);
+    const uint64_t row_bytes = (uint64_t) max_blocks * sizeof(float);
+    if (row_bytes == 0 || free_rows < (need_bytes + row_bytes - 1ull) / row_bytes) return false;
+
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || !qsa_prefill_phoenix_exact_policy(device)) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    const std::uintptr_t raw_addr = reinterpret_cast<std::uintptr_t>(scores + (size_t) nq * (size_t) max_blocks);
+    const std::uintptr_t aligned_addr = (raw_addr + 127u) & ~std::uintptr_t(127u);
+    auto* base = reinterpret_cast<uint8_t*>(aligned_addr);
+    auto* meta = reinterpret_cast<P1QMeta*>(base);
+    auto* cand = reinterpret_cast<P1Candidate*>(base + meta_bytes);
+    auto* sk = reinterpret_cast<uint32_t*>(base + meta_bytes + cand_bytes);
+    const auto* qm = static_cast<const QsaQ8Meta*>(q8_meta);
+    const auto st = static_cast<cudaStream_t>(stream);
+
+    const int n_groups4 = (int) ((nq + 3) / 4);
+    const int n_groups2 = (int) ((nq + 1) / 2);
+    const int scan_blocks = std::max(32, std::min(128, 256 / n_groups4));
+    const int rescore_blocks = nq <= 4 ? 128 : (nq <= 16 ? 64 : 32);
+
+    p1_sample_prep_score_batch_kernel<<<dim3(32, (unsigned) n_groups4), 256, 0, st>>>(
+        q8_data, qm, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, sk);
+    p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
+    p1_scan_collect_batch_kernel<<<dim3((unsigned) scan_blocks, (unsigned) n_groups4), SCORE_WARPS * 32, 0, st>>>(
+        q8_data, qm, q_idx, steps, (int) nq, max_blocks, meta, cand);
+    p1_rescore_kernel<<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
+        pooled, dead, q_idx, steps, meta, cand);
+    p1_refine_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, max_blocks, cap, meta, cand, ids);
+    p1_qreg_fallback_batch_kernel<<<dim3(64, (unsigned) n_groups2), SCORE_WARPS * 32, 0, st>>>(
+        pooled, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, scores);
+    p1_topk_wide_fallback_kernel<<<(unsigned) nq, TK_T, 0, st>>>(scores, steps, max_blocks, cap, meta, ids);
+
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "qsa_select_phoenix_q8_bound_batch: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+#else
+    (void) pooled; (void) q8_data; (void) q8_meta; (void) q8_scratch; (void) dead; (void) q_idx; (void) steps;
+    (void) nq; (void) max_blocks; (void) cap; (void) s; (void) scores; (void) scores_rows; (void) ids;
+    (void) stream; (void) active_blocks;
     return false;
 #endif
 }

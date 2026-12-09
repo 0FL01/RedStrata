@@ -3556,13 +3556,47 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                                 strata::kernels::kStepNBid)] + 1;
                         // The prompt scorer includes the exact-order gfx1103 path; STRATA_SELECT_OLD uses the reference entry.
                         static const bool old_sel = std::getenv("STRATA_SELECT_OLD") != nullptr;
-                        if (old_sel || !strata::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512,
-                                                                             steps0, nb, m.max_blocks, s, m.sel_scores,
-                                                                             m.cs, active))
-                            strata::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512, steps0, nb,
-                                                              m.max_blocks, s, m.sel_scores, m.cs, active);
-                        strata::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
-                                                        m.sel_ids + t0 * m.cap, m.cs, active);
+                        bool p1_done = false;
+                        if (!old_sel && st.idx_q8_data && st.idx_q8_meta) {
+                            const int64_t sub = std::min<int64_t>(128, nb);
+                            p1_done = true;
+                            for (int64_t s0 = 0; s0 < nb; s0 += sub) {
+                                const int64_t sn = std::min(sub, nb - s0);
+                                const int64_t s_act = (int64_t) m.steps_host[(size_t) ((t0 + s0 + sn - 1) * strata::kernels::kStepCount +
+                                                                                       strata::kernels::kStepNBid)] + 1;
+                                if (!strata::kernels::qsa_select_phoenix_q8_bound_batch(
+                                        st.idx_pooled, st.idx_q8_data, st.idx_q8_meta, st.idx_q8_scratch, st.idx_dead,
+                                        m.q_idx + (t0 + s0) * 512, m.steps_dev + (t0 + s0) * strata::kernels::kStepCount,
+                                        sn, m.max_blocks, m.cap, s, m.sel_scores, m.sel_batch,
+                                        m.sel_ids + (t0 + s0) * m.cap, m.cs, s_act)) {
+                                    // If sub-batch s0 > 0 failed after earlier sub-batches succeeded, run stock for the rest.
+                                    if (s0 > 0) {
+                                        const int64_t rem = nb - s0;
+                                        const int32_t* rsteps = m.steps_dev + (t0 + s0) * strata::kernels::kStepCount;
+                                        if (!strata::kernels::qsa_block_scores_tc(
+                                                st.idx_pooled, st.idx_dead, m.q_idx + (t0 + s0) * 512, rsteps, rem,
+                                                m.max_blocks, s, m.sel_scores, m.cs, active))
+                                            strata::kernels::qsa_block_scores(
+                                                st.idx_pooled, st.idx_dead, m.q_idx + (t0 + s0) * 512, rsteps, rem,
+                                                m.max_blocks, s, m.sel_scores, m.cs, active);
+                                        strata::kernels::qsa_block_topk(m.sel_scores, rsteps, rem, m.max_blocks, m.cap, s,
+                                                                        m.sel_ids + (t0 + s0) * m.cap, m.cs, active);
+                                    } else {
+                                        p1_done = false;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        if (!p1_done) {
+                            if (old_sel || !strata::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512,
+                                                                                 steps0, nb, m.max_blocks, s, m.sel_scores,
+                                                                                 m.cs, active))
+                                strata::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512, steps0, nb,
+                                                                  m.max_blocks, s, m.sel_scores, m.cs, active);
+                            strata::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
+                                                            m.sel_ids + t0 * m.cap, m.cs, active);
+                        }
                     }
                     // STRATA_SEL_OVERLAP (debug, D-1's question): how much do neighbouring queries' selections share?
                     // Per tile of 16 queries: the union of their selected cells against the sum of their widths.
@@ -4341,27 +4375,50 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // of 16/48/64/96/128 that holds it - all experts in one launch per width (mmq::run_tiles).
                             // gfx1103 leaf: a J=32 tile costs more than a J=48 one on every routed format.
                             static constexpr int kJ[5] = {128, 96, 64, 48, 16};
+                            static constexpr int kNR[3] = {1, 2, 4};
+                            static const int narrow_r_max = [] {
+                                const char* e = std::getenv("STRATA_PHOENIX_MMQ_NARROW_R");
+                                if (!e || !*e) return 4;  // default on gfx1103 mapped-role tiles; =0 disables
+                                const int v = std::atoi(e);
+                                return v <= 0 ? 0 : std::min(v, 4);
+                            }();
                             const bool tiles = mmq_tiles_on() && mmq::tiles_supported(mmq_gt, kFF) &&
                                                mmq::tiles_supported(mmq_dt, N);
                             int tile_n[5] = {}, tile_at[5] = {};
+                            int nr_n[3] = {}, nr_at[3] = {};
                             if (tiles) {
                                 std::vector<int2> lists[5];
+                                std::vector<int2> nr_lists[3];
                                 for (const int32_t e : order) {
                                     const int32_t cnt = m.cnt[(size_t) e];
                                     int32_t r = 0;
                                     for (; cnt - r >= 128; r += 128) lists[0].push_back(make_int2(e, r));
                                     if (r < cnt) {
-                                        int k = 0;
-                                        while (k + 1 < 5 && kJ[k + 1] >= cnt - r) ++k;
-                                        lists[k].push_back(make_int2(e, r));
+                                        const int32_t rem = cnt - r;
+                                        if (narrow_r_max > 0 && rem <= narrow_r_max) {
+                                            const int nb = rem == 1 ? 0 : (rem == 2 ? 1 : 2);
+                                            nr_lists[nb].push_back(make_int2(e, r));
+                                        } else {
+                                            int k = 0;
+                                            while (k + 1 < 5 && kJ[k + 1] >= rem) ++k;
+                                            lists[k].push_back(make_int2(e, r));
+                                        }
                                     }
                                 }
                                 std::vector<int2> all;
-                                for (int k = 0; k < 5; ++k) {
+                                for (int k = 0; k < 4; ++k) {
                                     tile_at[k] = (int) all.size();
                                     tile_n[k] = (int) lists[k].size();
                                     all.insert(all.end(), lists[k].begin(), lists[k].end());
                                 }
+                                for (int b = 0; b < 3; ++b) {
+                                    nr_at[b] = (int) all.size();
+                                    nr_n[b] = (int) nr_lists[b].size();
+                                    all.insert(all.end(), nr_lists[b].begin(), nr_lists[b].end());
+                                }
+                                tile_at[4] = (int) all.size();
+                                tile_n[4] = (int) lists[4].size();
+                                all.insert(all.end(), lists[4].begin(), lists[4].end());
                                 if (all.size() > m.mmq_tiles_cap) {
                                     const size_t cap = std::max<size_t>(all.size(), 4096);
                                     int2* dev = nullptr;
@@ -4393,11 +4450,28 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 L.total_rows = T * K;
                                 L.dst = down ? m.Dm : m.GU;
                                 L.ld_dst = down ? N : kFF2;
-                                for (int k = 0; k < 5; ++k)
+                                for (int k = 0; k < 4; ++k)
                                     if (tile_n[k] > 0 && !mmq::run_tiles(L, kJ[k], m.mmq_tiles_dev + tile_at[k], tile_n[k], m.cs)) {
                                         std::fprintf(stderr, "prefill: MMQ tile width %d has no kernel\n", kJ[k]);
                                         std::exit(1);
                                     }
+                                const int nr_tot = nr_n[0] + nr_n[1] + nr_n[2];
+                                if (nr_tot > 0 && mmq::tiles_narrow_r_supported(L.type, L.w_rows)) {
+                                    for (int b = 0; b < 3; ++b)
+                                        if (nr_n[b] > 0 && !mmq::run_tiles_narrow_r(L, kNR[b], m.mmq_tiles_dev + nr_at[b], nr_n[b], m.cs)) {
+                                            std::fprintf(stderr, "prefill: MMQ narrow_r %d failed\n", kNR[b]);
+                                            std::exit(1);
+                                        }
+                                    if (tile_n[4] > 0 && !mmq::run_tiles(L, 16, m.mmq_tiles_dev + tile_at[4], tile_n[4], m.cs)) {
+                                        std::fprintf(stderr, "prefill: MMQ tile width 16 has no kernel\n");
+                                        std::exit(1);
+                                    }
+                                } else if (nr_tot + tile_n[4] > 0) {
+                                    if (!mmq::run_tiles(L, 16, m.mmq_tiles_dev + nr_at[0], nr_tot + tile_n[4], m.cs)) {
+                                        std::fprintf(stderr, "prefill: MMQ tile width 16 has no kernel\n");
+                                        std::exit(1);
+                                    }
+                                }
                             };
                             pt.mark(kPfGemmGU, cs);
                             if (tiles) tile_products(false);

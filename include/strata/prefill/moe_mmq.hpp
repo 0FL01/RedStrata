@@ -99,6 +99,11 @@ struct TileLaunch {
 bool tiles_supported(int ggml_type, int64_t w_rows);
 /// false: J or the type has no tile kernel (nothing launched).
 bool run_tiles(const TileLaunch& launch, int J, const void* tiles, int n_tiles, void* stream);
+/// Direct-register routed MMQ for experts with 1..4 active rows (`rmax` in {1, 2, 4}) on IQ3_S / IQ3_XXS / IQ4_XS /
+/// Q4_K (active by default under STRATA_PHOENIX_MMQ_TILES=1 on gfx1103; STRATA_PHOENIX_MMQ_NARROW_R=0 disables).
+/// Preserves exact per-32-val sub-block FP32 FMA order of J=16 MMQ.
+bool tiles_narrow_r_supported(int ggml_type, int64_t w_rows);
+bool run_tiles_narrow_r(const TileLaunch& launch, int rmax, const void* tiles, int n_tiles, void* stream);
 /// Opt-in (STRATA_PHOENIX_Q6K_MUL24=1): dense Q6_K [w_rows, w_cols] times `rows` Q8_1 rows using the narrowest
 /// matching J tile (16/32/48/64/96/128) and llama.cpp's WMMA tile with a 24-bit integer scale multiply (exact bits
 /// on gfx1103).  false: not launched.
