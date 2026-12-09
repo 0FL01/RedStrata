@@ -29,7 +29,20 @@ The [350K/c2560 AgentOps run](docs/goals/H-qwen4-decode-roofline/context-350k.md
 measured **1,201.45 prefill tok/s** and **89.13 decode tok/s** on this RX 6700 XT profile.
 These are aggregate engine rates across three coding-agent turns with 54,601, 81,055 and 136,886
 input tokens. Native W2 accepted 170 of 199 drafts. The 350,000 cells are allocated capacity,
-not the number of tokens prefed in each turn.
+not the number of input tokens processed in each turn.
+
+### Native MTP at 4K, 32K and 64K
+
+Fresh production HTTP measurements on 2026-12-09: a coding-design prompt after synthetic context,
+high reasoning, greedy sampling with neutral penalties, 512 output tokens per request, and no prefix
+reuse. Each row is the median of two runs; draft counts are summed. Prefill and decode come from the
+engine, and TTFT is measured by the streaming client. This is separate from the AgentOps run above.
+
+| Input tokens | Runs | Prefill, tok/s | Decode, tok/s | TTFT | MTP drafts accepted |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4,125 | 2 | 1,163.15 | 90.75 | 3.43 s | 406/575 |
+| 32,797 | 2 | 1,257.25 | 90.00 | 25.99 s | 404/576 |
+| 65,565 | 2 | 1,254.30 | 90.30 | 52.19 s | 426/556 |
 
 ## What this fork works on
 
