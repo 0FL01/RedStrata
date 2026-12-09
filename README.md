@@ -31,24 +31,6 @@ These are aggregate engine rates across three coding-agent turns with 54,601, 81
 input tokens. Native W2 accepted 170 of 199 drafts. The 350,000 cells are allocated capacity,
 not the number of tokens prefed in each turn.
 
-### Non-speculative instruct baseline
-
-These synthetic HTTP runs use greedy decoding with thinking off. The deployed instruct preset
-adds `presence_penalty=1.5`, which selects single-token verification and offers no MTP drafts.
-The table reports medians of three fresh requests per size (256 output tokens each, no reused
-prefix). PP and TG are engine rates; TTFT is the client's time to first streamed content.
-
-| Input tokens | Runs | Prefill, tok/s | Decode, tok/s | TTFT |
-| ---: | ---: | ---: | ---: | ---: |
-| 4,096 | 3 | 1,213.6 | 53.6 | 3.40 s |
-| 32,768 | 3 | 1,249.8 | 56.6 | 26.25 s |
-| 65,536 | 3 | 1,234.3 | 55.4 | 53.13 s |
-
-Thinking itself is not required for native MTP. With 79 of 80 prompt tokens reused and
-256 output tokens, the same thinking-off prompt ran at 59.5 tok/s with the default penalty
-and 89.6–94.0 tok/s with the request override `presence_penalty=0`. That check confirms
-MTP dispatch, not a matched-token speedup.
-
 ## What this fork works on
 
 - **Qwen4 prefill and decode:** active work targets the original Qwen4-35B-A3B weights, with native multi-token
