@@ -565,6 +565,49 @@ __global__ void __launch_bounds__(PHOENIX_SCORE_WAVES * 32) block_scores_phoenix
         }
     }
 }
+
+// Exact register-resident decode scorer for W1/W2 on qualified gfx1103 LLVM 24 builds.
+// Holds query vectors in registers, reads each pooled key once across NQ queries, and uses
+// phoenix_score's explicit FP32 contractions and exact reduce-scatter to match
+// block_scores_multi_kernel bit for bit (including dead-key and partial-block +1e9f semantics).
+template <int NQ>
+__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_phoenix_qreg_kernel(
+        const float* __restrict__ pooled, const float* __restrict__ dead, const float* __restrict__ q_idx,
+        const int32_t* __restrict__ steps, int64_t max_blocks, float* __restrict__ out) {
+    const int lane = threadIdx.x & 31;
+    const int wave = threadIdx.x >> 5;
+    int64_t bid[NQ], nkv[NQ];
+    int64_t top = -1;
+#pragma unroll
+    for (int qi = 0; qi < NQ; ++qi) {
+        bid[qi] = steps[qi * kStepCount + kStepNBid];
+        nkv[qi] = steps[qi * kStepCount + kStepNKv];
+        if (bid[qi] > top) top = bid[qi];
+    }
+    const int64_t b0 = (int64_t) blockIdx.x * SCORE_WARPS + wave;
+    if (b0 > top || b0 >= max_blocks) return;
+    float4 qr[NQ][IDX_HEADS];
+#pragma unroll
+    for (int qi = 0; qi < NQ; ++qi) {
+        const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) qi * IDX_HEADS * IDX_DIM);
+#pragma unroll
+        for (int h = 0; h < IDX_HEADS; ++h) qr[qi][h] = src[h * (IDX_DIM / 4) + lane];
+    }
+    const float4 kd = reinterpret_cast<const float4*>(dead)[lane];
+    const int64_t wstride = (int64_t) gridDim.x * SCORE_WARPS;
+    for (int64_t b = b0; b <= top && b < max_blocks; b += wstride) {
+        const float4 kp = b < top ? reinterpret_cast<const float4*>(pooled + (size_t) b * IDX_DIM)[lane] : kd;
+#pragma unroll
+        for (int qi = 0; qi < NQ; ++qi) {
+            if (b > bid[qi]) continue;
+            float score = phoenix_score(b == bid[qi] ? kd : kp, qr[qi], lane);
+            if (lane == 0) {
+                if (b == bid[qi] && nkv[qi] % R != 0) score += 1e9f;
+                out[(size_t) qi * max_blocks + b] = score;
+            }
+        }
+    }
+}
 #endif
 
 // ---- the block scores as an FP32 tiled GEMM for cards without a matrix-core scorer (CUDA below sm_80; HIP, opt-in):
@@ -1790,6 +1833,34 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
         // QSAROWS: STRATA_QSA_ROWS=1 (exactly) takes block_scores_rows_kernel for calls of up to 4 queries - the same bits
         static const bool rows_env = [] { const char* v = std::getenv("STRATA_QSA_ROWS"); return v != nullptr && v[0] == '1' && v[1] == '\0'; }();
         if (rows_env && qsa_block_scores_rows(pooled, dead, q_idx, steps, nq, max_blocks, s, scores, stream)) return;
+#ifdef STRATA_PHOENIX_QSA_EXACT
+        // Opt-in exact register-resident W1/W2 decode scorer on qualified gfx1103 LLVM 24 builds.
+        static const bool phoenix_qreg_env = [] {
+            const char* v = std::getenv("STRATA_PHOENIX_QSA_QREG");
+            return v != nullptr && v[0] == '1' && v[1] == '\0';
+        }();
+        if (phoenix_qreg_env && (nq == 1 || nq == 2) &&
+            ((reinterpret_cast<uintptr_t>(pooled) | reinterpret_cast<uintptr_t>(dead) |
+              reinterpret_cast<uintptr_t>(q_idx)) & 15u) == 0) {
+            int device = -1;
+            if (cudaGetDevice(&device) == cudaSuccess && qsa_prefill_phoenix_exact_policy(device)) {
+                const cudaStream_t st = (cudaStream_t) stream;
+                if (nq == 1)
+                    block_scores_phoenix_qreg_kernel<1><<<256, SCORE_WARPS * 32, 0, st>>>(
+                        pooled, dead, q_idx, steps, max_blocks, scores);
+                else
+                    block_scores_phoenix_qreg_kernel<2><<<256, SCORE_WARPS * 32, 0, st>>>(
+                        pooled, dead, q_idx, steps, max_blocks, scores);
+                const cudaError_t e = cudaGetLastError();
+                if (e != cudaSuccess) {
+                    std::fprintf(stderr, "qsa_block_scores phoenix_qreg: %s\n", cudaGetErrorString(e));
+                    std::exit(1);
+                }
+                return;
+            }
+            (void) cudaGetLastError();
+        }
+#endif
         if (scores_halve_on()) {   // Turing: block_scores_halve_kernel, the same bits
             const cudaStream_t st = (cudaStream_t) stream;
             if (nq <= 1) block_scores_halve_kernel<4><<<256, SCORE_WARPS * 32, 0, st>>>(pooled, dead, q_idx, steps, (int) nq, max_blocks, scores);
