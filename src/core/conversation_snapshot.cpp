@@ -1,6 +1,7 @@
 #include "strata/core/conversation_snapshot.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
+#include "strata/kernels/native_qsa_indexer.hpp"
 #include "conversation_checked.hpp"
 #include "conversation_copy.hpp"
 #include <cuda_runtime.h>
@@ -203,6 +204,36 @@ bool conversation_kv_validate(const ConversationKv& image, const QsaState& st, c
 }
 
 namespace {
+// Rebuild derived Q8_4x32 proxy rows [0, floor(upto / idx_block)) on the SAME private non-blocking stream
+// that transferred canonical `idx_pooled`, so copy -> rebuild is strictly ordered even for `queued` copies
+// and non-queued restores synchronize the rebuild before returning to any trunk or NextN non-blocking stream.
+bool rebuild_q8_proxy(const QsaState& st, const ModelGeometry& g, int64_t upto, bool index, bool queued,
+                      std::string& error) {
+    if (!index || !st.idx_q8_data || !st.idx_q8_meta) return true;
+    const int64_t n_blocks = upto / strata::kernels::qsa_real_shapes().idx_block;
+    if (n_blocks <= 0) return true;
+    cudaStream_t ps = nullptr;
+    const cudaError_t se = conversation_detail::private_stream(ps);
+    if (se != cudaSuccess) {
+        error = std::string("conversation snapshot q8 proxy stream: ") + cudaGetErrorString(se);
+        return false;
+    }
+    try {
+        strata::kernels::native_qsa_indexer_rebuild_proxy(st.idx_pooled, st.idx_q8_data, st.idx_q8_meta, n_blocks, ps);
+    } catch (const std::exception& ex) {
+        error = std::string("conversation snapshot q8 proxy rebuild: ") + ex.what();
+        return false;
+    }
+    if (!queued) {
+        const cudaError_t e = cudaStreamSynchronize(ps);
+        if (e != cudaSuccess) {
+            error = std::string("conversation snapshot q8 proxy sync: ") + cudaGetErrorString(e);
+            return false;
+        }
+    }
+    return true;
+}
+
 // After the authoritative pools were rewritten: the VRAM slots of a streamed state still hold the outgoing
 // conversation, so resolve must refill them before any attention reads (shared by restore and direct copy).
 bool refresh_residency(const QsaState& st, const ModelGeometry& g, int64_t upto, std::string& error) {
@@ -245,6 +276,7 @@ bool conversation_kv_copy(const QsaState& from, const QsaState& to, const ModelG
         const cudaError_t e = conversation_detail::copy_nonblocking(dst[i], src[i], sizes[i], queued);
         if (e != cudaSuccess) { error = std::string("conversation snapshot direct copy: ") + cudaGetErrorString(e); return false; }
     }
+    if (!rebuild_q8_proxy(to, g, upto, index, queued, error)) return false;
     if (queued && to.kv_mode != 0) {
         const cudaError_t e = conversation_detail::order_after_queued();
         if (e != cudaSuccess) { error = std::string("conversation snapshot direct copy: ") + cudaGetErrorString(e); return false; }
@@ -261,6 +293,7 @@ bool conversation_kv_restore(const ConversationKv& image, const QsaState& st, co
         if (!src[i]->visit(0, src[i]->size(), [&](const uint8_t* p, size_t n, size_t at) {
                 return transfer(static_cast<uint8_t*>(dst[i]) + at, p, n, error);
             })) return false;
+    if (!rebuild_q8_proxy(st, g, upto, index, false, error)) return false;
     return refresh_residency(st, g, upto, error);
 }
 
@@ -282,6 +315,7 @@ bool conversation_kv_restore_prefix(const ConversationKv& image, const QsaState&
         if (!src[i]->visit(0, sizes[i], [&](const uint8_t* p, size_t n, size_t at) {
                 return transfer(static_cast<uint8_t*>(dst[i]) + at, p, n, error);
             })) return false;
+    if (!rebuild_q8_proxy(st, g, upto, index, false, error)) return false;
     return refresh_residency(st, g, upto, error);
 }
 

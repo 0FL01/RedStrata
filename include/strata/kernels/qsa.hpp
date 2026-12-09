@@ -220,6 +220,8 @@ struct QsaIndexerBuffers {
     float* dead = nullptr;
     float* pooled = nullptr;
     int32_t* block_pos = nullptr;
+    int8_t* q8_data = nullptr;  ///< optional derived Q8_4x32 codes [max_blocks, 128]; null unless P1 proxy is enabled
+    void* q8_meta = nullptr;    ///< optional derived QsaQ8Meta [max_blocks] (16 B each); null iff q8_data is null
 };
 
 /// Append one raw indexer key (IDX_DIM wide, fp32, NEVER normed and NEVER rotated - `ref/qsa.py` L201-210) and

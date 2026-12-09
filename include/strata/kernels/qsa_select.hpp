@@ -85,4 +85,17 @@ bool qsa_block_topk_cluster(const float* scores, const int32_t* steps, int64_t n
 void qsa_block_topk_ref(const float* scores, const int32_t* steps, int64_t nq, int64_t max_blocks, int64_t cap,
                         const QsaShapes& s, int32_t* ids, void* stream);
 
+/// Opt-in bound-certified Q8_4x32 QSA selector (STRATA_PHOENIX_QSA_Q8_BOUND=1 on qualified Phoenix builds).
+/// Capability and sizing helpers do not query the current device so cross-device arena sizing stays deterministic.
+bool qsa_phoenix_q8_bound_compiled();
+bool qsa_phoenix_q8_bound_requested();
+uint64_t qsa_phoenix_q8_scratch_bytes();
+
+/// Run the bound-certified Q8_4x32 selector (exact selected IDs, with exact Phoenix fallback on any failed certificate).
+/// Returns false without launching if disabled, unqualified, or geometry/alignment/nq does not match.
+bool qsa_select_phoenix_q8_bound(const float* pooled, const int8_t* q8_data, const void* q8_meta, void* q8_scratch,
+                                 const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
+                                 int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores, int32_t* ids,
+                                 void* stream);
+
 }  // namespace strata::kernels

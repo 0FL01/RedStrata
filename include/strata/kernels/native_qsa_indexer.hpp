@@ -60,11 +60,17 @@ struct QsaIndexerLayers {
     float* dead[kMax] = {};
     float* pooled[kMax] = {};
     int32_t* block_pos[kMax] = {};
+    int8_t* q8_data[kMax] = {};
+    void* q8_meta[kMax] = {};
 };
 void native_qsa_indexer_append_steps_layers(const float* raw0, int64_t raw_stride, const int32_t* relative_pos_device,
                                             int pos_stride, int n_steps, int32_t pos_base, float epsilon,
                                             const QsaIndexerLayers& layers, int n_layers, const QsaShapes& shapes,
                                             int64_t max_cells, const RopeScaling& scaling, void* stream);
+
+/// Rebuild derived Q8_4x32 proxy rows [0, n_blocks) from canonical FP32 `pooled` (after snapshot restore / copy).
+void native_qsa_indexer_rebuild_proxy(const float* pooled, int8_t* q8_data, void* q8_meta, int64_t n_blocks,
+                                      void* stream);
 
 /// A rejected row completed a pool beyond the committed frontier. Recreate the spare and its cursor after
 /// replaying the kept rows. Copies only one key per layer, never the committed pools or the raw tail.

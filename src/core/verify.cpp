@@ -1772,14 +1772,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 };
                 auto idx_append = [&](cudaStream_t ns) {
                     if (dec_batch && !g_no_batch_kv && !batch_rec_) {
-                        const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
+                        const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos,
+                                                   st.idx_q8_data, st.idx_q8_meta};
                         native_qsa_indexer_append_steps(idx_raw, step_ + kStepPos, kStepCount,
                                                         T, 0, (const float*) wikn->data, EPS, ib, s, st.max_cells,
                                                         rope_scaling(), ns);
                     } else {
                         for (int t = 0; t < T; ++t) {
                             const QsaState& sx = slot_ss(t).qsa_states[qi];
-                            const QsaIndexerBuffers ib{sx.idx_tail, sx.idx_dead, sx.idx_pooled, sx.idx_block_pos};
+                            const QsaIndexerBuffers ib{sx.idx_tail, sx.idx_dead, sx.idx_pooled, sx.idx_block_pos,
+                                                       sx.idx_q8_data, sx.idx_q8_meta};
                             native_qsa_indexer_append(idx_raw + t * ID, step_ + t * kStepCount + kStepPos, 0,
                                                       (const float*) wikn->data, EPS, ib, s, sx.max_cells,
                                                       rope_scaling(), ns);
@@ -1799,10 +1801,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                         }
                 };
                 auto idx_select = [&](cudaStream_t ns) {
-                    qsa_block_scores(st.idx_pooled, st.idx_dead, qidx_, step_, T, max_blocks_,
-                                     s, scores_, ns);
-                    qsa_block_topk(scores_, step_, T, max_blocks_, cap_, s,
-                                   sel_, ns);
+                    if (!qsa_select_phoenix_q8_bound(st.idx_pooled, st.idx_q8_data, st.idx_q8_meta, st.idx_q8_scratch,
+                                                     st.idx_dead, qidx_, step_, T, max_blocks_, cap_, s, scores_,
+                                                     sel_, ns)) {
+                        qsa_block_scores(st.idx_pooled, st.idx_dead, qidx_, step_, T, max_blocks_,
+                                         s, scores_, ns);
+                        qsa_block_topk(scores_, step_, T, max_blocks_, cap_, s,
+                                       sel_, ns);
+                    }
                 };
                 // the attention's queries: the projection (mm on cs, which may read F4's interleaved copy; on a branch
                 // F4's kernel too, its copy written on cs before the fork - bitwise the same), the q/gate
@@ -2877,6 +2883,7 @@ bool Verifier::capture_commit(std::string& err, bool save_gdn) {
                 il.tail_src[nq] = tail_snap_ + (size_t) qi * TS;
                 il.tail[nq] = st.idx_tail; il.dead[nq] = st.idx_dead; il.pooled[nq] = st.idx_pooled;
                 il.block_pos[nq] = st.idx_block_pos;
+                il.q8_data[nq] = st.idx_q8_data; il.q8_meta[nq] = st.idx_q8_meta;
                 ++nq;
                 ++qi;
             }
@@ -2909,7 +2916,8 @@ bool Verifier::capture_commit(std::string& err, bool save_gdn) {
                 const WeightRef* wikn = need(v, "indexer.k_norm.weight", err);
                 if (!wikn) { ok = false; break; }
                 copy_from_mapped(st.idx_tail, tail_snap_ + (size_t) qsa_index * TS, TS, cs_);
-                const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
+                const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos,
+                                           st.idx_q8_data, st.idx_q8_meta};
                 if (!g_no_batch_kv) {
                     native_qsa_indexer_append_steps(idx_raw_L_ + (size_t) qsa_index * MT * ID, commit_ + 2, 1, (int) MT, 0,
                                                     (const float*) wikn->data, EPS, ib, s, st.max_cells, rope_scaling(), cs_);
@@ -3806,7 +3814,8 @@ bool Verifier::capture_commit_batch(const int* rows, int S, int hbase, std::stri
                     const QsaState& st = slots_[(size_t) rows[first]]->qsa_states[qsa_index];
                     copy_from_mapped(st.idx_tail, tail_snap_b_ + ((size_t) rows[first] * nQ + qsa_index) * TS,
                                      TS, cs_);
-                    const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
+                    const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos,
+                                               st.idx_q8_data, st.idx_q8_meta};
                     for (int u = first; u < t; ++u)
                         native_qsa_indexer_append(idx_raw_L_ + (size_t) (qsa_index * MT + u) * ID,
                                                   commitb_ + (size_t) rows[first] * CB + 2 + (u - first),
