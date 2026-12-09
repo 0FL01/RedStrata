@@ -482,6 +482,30 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, direc
 - **Package 4 (accepted, E2E):** pipelined downs, multi-block argmax, `pre_gated` Q8_1, alpha/beta pair: 32K
   36.9 → 37.4 TG (window −0.65 ms), PP unchanged, state byte-identical; live counting request 41.3 → 41.8 TG.
 
+### H-qwen4-uma-exact-prefill — exact prefill on the 780M: tile waste, LDS-bound attention, VALU around WMMA
+
+Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, T4096, mapped GGUF roles, low-power.
+[Goal](H-qwen4-uma-exact-prefill-gfx1103/README.md).
+
+- **Roofline (MICRO, warm clocks):** INT8 WMMA 14.5–15.7 TOPS, FP16 WMMA 14.4 TFLOPS, FP32 FMA 5.7–5.8 TFLOPS. A cold
+  first pass gives 5.6 TOPS INT8, which is where the earlier "5.78 TOPS" roof came from. Exact production prefill:
+  dense MMQ ~45% of the INT8 roof, routed MMQ ~30%, attention ~10% of the FP32 roof.
+- **Routed MMQ tile waste (accepted, E2E):** 16-expert group launches sized by the largest expert computed ~38% padding
+  columns at T4096. A compact grid of each expert's J=128 tiles plus the remainder in the narrowest of 16/48/64/96/128
+  (one launch per width) cut the routed phases 26%. J=32 tiles cost more than J=48 on every routed format here; a
+  compact grid alone (J=128 only) gained nothing, all-J=64 only 14.5%.
+- **Exact attention is LDS-bound, not gather-bound (accepted, E2E):** thread per cell for all 8 heads alone gave 1.08×
+  (one 16-byte LDS broadcast per 4 FMAs); queries through scalar loads, eight chunks a block and an 8-dimension value
+  loop gave 2.0× in the leaf and 20.9 → 11.9 s at 32K, bit-exact. The 8-dimension partial's contraction must be
+  written out (`fma(k0, q0, k1 * q1)` + 7 fused): a restructure left to the compiler changed which product it fused.
+  The 32 partials summed in bit-reversed order reproduce the butterfly with a 5-deep stack.
+- **Package 1 (accepted, E2E):** tiles + x8 attention + existing merge v2 vs production ELF: 4,352 IDs 404/419 →
+  494/491 PP, 32,680 401/395 → 477/473, 65,280 378/379 → 455/454; held TG 38.5/38.0 → 38.6/38.3; all raw IDs, drafts,
+  STOP/retry, replay and SAVE SHA-256 equal.
+- **Q6_K MMQ is VALU-bound around each WMMA (TRACE, ISA):** per 16-K step each lane does 8 quarter-rate
+  `v_mul_lo_u32` (int code-dot × int8 scale), 8 converts, 8 multiplies and 8 FMAs for one 32-cycle WMMA; the product
+  fits 24 bits, so `v_mul_i32_i24` gives the same int.
+
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 
 ### H-loopcd-adaptive — exact opt-in mode, no measured quality or speed gain at T 0.8
