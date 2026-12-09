@@ -29,6 +29,8 @@ Nvfp4Mode nvfp4_mode();
 size_t matrix_bytes(int ggml_type, int64_t rows, int64_t cols);
 /// Bytes of `rows` activation rows of `cols` values quantized for MMQ (the row padded to 512 values).
 size_t q8_bytes(int64_t rows, int64_t cols);
+/// Quantized Q8_1 activation DS layout ID for weight `ggml_type` (two types with the same layout share Q8_1 bytes).
+int q8_layout(int ggml_type);
 
 /// Opt-in (STRATA_PHOENIX_SWIGLU_Q8=1): quantize(swiglu(gu)) for split gate/up rows [rows, 2 n_ff] without
 /// materializing FP32 H; produces the exact same Q8_1 bytes as swiglu + quantize.  false: not launched.
@@ -106,6 +108,13 @@ bool run_dense_q6k(const void* w, int64_t w_rows, int64_t w_cols, const void* xq
 /// tile's exact per-output arithmetic on gfx1103 without the 64/128-row fallback tile.  false: not launched.
 bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
                    int64_t ld_dst, void* stream);
+/// Opt-in (STRATA_PHOENIX_HC_WRITE_Q8=1): gr_write_norm_rs (f16img=2) straight into D4 Q8_1 activation blocks for
+/// the next half's Q8_0 HC down/inject without writing or reading xn16.  Exact bits on gfx1103.  false: not launched.
+bool gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm, float eps,
+                         float* rs_out, void* xq, int64_t T, int64_t N, int64_t HC, void* stream);
+/// Opt-in (STRATA_PHOENIX_HC_SILU_Q8=1): gr_silu_f16 straight into D4 Q8_1 activation blocks for HC up (Q6_K, K=256)
+/// without writing or reading lo16.  Exact bits on gfx1103.  false: not launched.
+bool gr_silu_d4(const float* lo, void* xq, int64_t T, int64_t LR, int64_t HC, void* stream);
 
 /// The launch context (llama.cpp's MMQ keeps a small scratch pool for its stream-k fixup).  One per prompt path.
 class Context {

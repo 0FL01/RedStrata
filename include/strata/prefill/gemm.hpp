@@ -57,6 +57,18 @@ public:
 
     /// Resolve the per-instance dense-MMQ backing using the same allocator as the lazy path. Zero means no MMQ.
     int64_t admit_dense_mmq(const uint16_t* X);
+    /// Drop cached quantized activation state (call after overwriting an FP16 activation buffer in place).
+    void invalidate_mmq_cache() { mmq_last_x_ = nullptr; }
+    /// Opt-in (STRATA_PHOENIX_HC_WRITE_Q8=1): gr_write_norm_rs straight into the dense-MMQ D4 workspace for the next
+    /// half's Q8_0 HC down/inject (`xn16` is used only as cache key, never written).  false: nothing launched.
+    bool try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm,
+                                 float eps, float* rs_out, const uint16_t* xn16, int64_t T, int64_t N, int64_t HC,
+                                 int next_down_type, int64_t next_down_n, int64_t next_down_k,
+                                 int next_inj_type, int64_t next_inj_n, int64_t next_inj_k);
+    /// Opt-in (STRATA_PHOENIX_HC_SILU_Q8=1): gr_silu_f16 straight into the dense-MMQ D4 workspace for HC up Q6_K
+    /// (`lo16` is used only as cache key, never written).  false: nothing launched.
+    bool try_gr_silu_d4(const float* lo, const uint16_t* lo16, int64_t T, int64_t LR, int64_t HC, int up_type,
+                        int64_t up_n, int64_t up_k);
     /// Call only after the released native HC norm path admits the device and runtime mode.
     bool try_native_hc_norm_d4(const float* R, const float* norm, float eps, float* xn, const uint16_t* xn16,
                                int64_t T, int down_type, const void* down, int64_t down_n, int64_t down_k, float* lo,

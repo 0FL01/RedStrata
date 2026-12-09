@@ -248,7 +248,7 @@ __global__ void gr_mix_r_kernel(const float* __restrict__ R, const float* __rest
         s = fmaf(x, sigm(g[j]), s);
     }
     s /= (float) HC;
-    mixed[i] = s;
+    if (mixed) mixed[i] = s;
     if (mixed16) {
         const uint16_t h = act16(s);
         mixed16[i] = h;
@@ -388,7 +388,7 @@ __global__ void gr_mix_kernel(const float* __restrict__ xn, const float* __restr
         s = fmaf(xn[j], sigm(g[j]), s);
     }
     s /= (float) HC;
-    mixed[i] = s;
+    if (mixed) mixed[i] = s;
     if (mixed16) {
         const uint16_t h = act16(s);
         mixed16[i] = h;

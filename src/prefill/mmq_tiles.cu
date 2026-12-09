@@ -274,6 +274,125 @@ __global__ void __launch_bounds__(256) q8_narrow_kernel(const block_q8_0* __rest
 #endif
 }
 
+namespace p3 {
+__device__ __forceinline__ float warp_sum(float v) {
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o, WARP_SIZE);
+    return v;
+}
+__device__ __forceinline__ float block_sum(float v, float* sh) {
+    const int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+    v = warp_sum(v);
+    __syncthreads();
+    if (lane == 0) sh[w] = v;
+    __syncthreads();
+    const int nw = (blockDim.x + 31) >> 5;
+    float t = (threadIdx.x < nw) ? sh[threadIdx.x] : 0.0f;
+    if (w == 0) t = warp_sum(t);
+    if (threadIdx.x == 0) sh[0] = t;
+    __syncthreads();
+    return sh[0];
+}
+__device__ __forceinline__ float sigm(float x) { return 1.0f / (1.0f + __expf(-x)); }
+__device__ __forceinline__ uint16_t hf(float f) { return __half_as_ushort(__float2half_rn(f)); }
+__device__ __forceinline__ uint16_t hf_sat(float f) {
+    return hf(isnan(f) ? f : fminf(fmaxf(f, -65504.0f), 65504.0f));
+}
+// Exact quantize_mmq_q8_1_f16_kernel<MMQ_Q8_1_DS_LAYOUT_D4> body for 4 contiguous elements in a 32-value scale group.
+__device__ __forceinline__ void quant_d4_4(float4 xi, block_q8_1_mmq* y, int64_t ib, int iqs) {
+    float amax = fabsf(xi.x);
+    amax = fmaxf(amax, fabsf(xi.y));
+    amax = fmaxf(amax, fabsf(xi.z));
+    amax = fmaxf(amax, fabsf(xi.w));
+#pragma unroll
+    for (int offset = 4; offset > 0; offset >>= 1) {
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, WARP_SIZE));
+    }
+    const float d_inv = amax == 0.0f ? 0.0f : (127.0f / amax);
+    char4 q;
+    q.x = (int8_t) roundf(xi.x * d_inv);
+    q.y = (int8_t) roundf(xi.y * d_inv);
+    q.z = (int8_t) roundf(xi.z * d_inv);
+    q.w = (int8_t) roundf(xi.w * d_inv);
+    const float d = amax == 0.0f ? 0.0f : (1.0f / d_inv);
+    char4* yqs4 = (char4*) y[ib].qs;
+    yqs4[iqs / 4] = q;
+    if (iqs % 32 == 0) y[ib].d4[iqs / 32] = d;
+}
+}  // namespace p3
+
+// Opt-in (STRATA_PHOENIX_HC_WRITE_Q8=1): exact gr_write_norm_rs_kernel (N=2048, HC=4, f16img=2) fused with
+// quantize_mmq_q8_1_f16_kernel<D4> through a 4 KiB LDS FP16 stage, eliminating the 67 MB/call xn16 write+read.
+__global__ void __launch_bounds__(256) gr_write_norm_rs_d4_kernel(float* __restrict__ R, const float* __restrict__ bo,
+                                                                  const float* __restrict__ inj, int64_t inj_ld,
+                                                                  const float* __restrict__ w, float eps,
+                                                                  float* __restrict__ rs_out,
+                                                                  block_q8_1_mmq* __restrict__ y, int ne1) {
+    constexpr int kN = 2048, kHC = 4, kPer = kN / 256;
+    __shared__ float sh[32];
+    __shared__ uint16_t s_f16[kN];
+    const int64_t row = blockIdx.x;
+    const int64_t t = row / kHC;
+    const int c = (int) (row % kHC);
+    float* r = R + row * kN;
+    const float sc = 2.0f * p3::sigm(inj[t * inj_ld + c] / (float) kHC);
+    float v[kPer];
+    float ss = 0.0f;
+    int k = 0;
+#pragma unroll
+    for (int d = threadIdx.x; d < kN; d += 256, ++k) {
+        const float x = fmaf(bo[t * kN + d], sc, r[d]);
+        r[d] = x;
+        v[k] = x;
+        // Match gr_write_norm_rs_kernel under STRATA_PHOENIX_HC_ORDERED_RMS=1: round each square into ss in order.
+        ss = __fmaf_rn(x, x, ss);
+    }
+    const float rs = rsqrtf(p3::block_sum(ss, sh) / (float) kN + eps);
+    if (threadIdx.x == 0) rs_out[row] = rs;
+    k = 0;
+#pragma unroll
+    for (int d = threadIdx.x; d < kN; d += 256, ++k) {
+        float x = v[k] * rs * w[c * kN + d];
+        // Prevent clang from contracting (v*rs)*w + fp16 convert into single-rounded v_fma_mixlo_f16,
+        // matching stock gr_write_norm_rs_kernel's separate v_mul_f32 + v_cvt_f16_f32 double rounding.
+        asm("" : "+v"(x));
+        s_f16[d] = p3::hf(x);
+    }
+    __syncthreads();
+#pragma unroll
+    for (int p = 0; p < 2; ++p) {
+        const int i0 = (p * 256 + threadIdx.x) * 4;
+        const float4 xi = make_float4(__half2float(__ushort_as_half(s_f16[i0 + 0])),
+                                      __half2float(__ushort_as_half(s_f16[i0 + 1])),
+                                      __half2float(__ushort_as_half(s_f16[i0 + 2])),
+                                      __half2float(__ushort_as_half(s_f16[i0 + 3])));
+        const int64_t k_block = (int64_t) c * (kN / QK8_1_MMQ) + (i0 / QK8_1_MMQ);
+        const int iqs = i0 % QK8_1_MMQ;
+        p3::quant_d4_4(xi, y, k_block * ne1 + t, iqs);
+    }
+}
+
+// Opt-in (STRATA_PHOENIX_HC_SILU_Q8=1): exact gr_silu_f16 (LR=256, HC=4) fused with quantize_mmq_q8_1_f16_kernel<D4>
+// in registers (64 threads = 2 wave32s per token, 4 values per thread = 256 values = 2 Q8_1 blocks).
+__global__ void __launch_bounds__(64) gr_silu_d4_kernel(const float* __restrict__ lo, block_q8_1_mmq* __restrict__ y,
+                                                        int ne1) {
+    constexpr int kLR = 256, kHC = 4;
+    const int64_t t = blockIdx.x;
+    const int i0 = threadIdx.x * 4;
+    const float* row = lo + t * kLR + i0;
+    float f[4];
+#pragma unroll
+    for (int e = 0; e < 4; ++e) {
+        const float x = row[e] / (float) kHC;
+        const float v = x / (1.0f + __expf(-x));
+        f[e] = __half2float(__ushort_as_half(p3::hf_sat(v)));
+    }
+    const float4 xi = make_float4(f[0], f[1], f[2], f[3]);
+    const int64_t k_block = i0 / QK8_1_MMQ;
+    const int iqs = i0 % QK8_1_MMQ;
+    p3::quant_d4_4(xi, y, k_block * ne1 + t, iqs);
+}
+
 template <ggml_type type, int J>
 void launch_tiles(const TileLaunch& L, const int2* tiles, int n, cudaStream_t s) {
     const int id = ggml_cuda_get_device();
@@ -418,11 +537,39 @@ bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq
     }
     return true;
 }
+
+bool gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm, float eps,
+                         float* rs_out, void* xq, int64_t T, int64_t N, int64_t HC, void* stream) {
+    if (!R || !bo || !inj || !w_norm || !rs_out || !xq || N != 2048 || HC != 4 || T <= 0 || T > INT_MAX / 4 ||
+        inj_ld < HC || !is_phoenix_gfx1103()) return false;
+    gr_write_norm_rs_d4_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(
+        R, bo, inj, inj_ld, w_norm, eps, rs_out, (block_q8_1_mmq*) xq, (int) T);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "prefill gr_write_norm_rs_d4: launch failed: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
+
+bool gr_silu_d4(const float* lo, void* xq, int64_t T, int64_t LR, int64_t HC, void* stream) {
+    if (!lo || !xq || LR != 256 || HC != 4 || T <= 0 || T > INT_MAX || !is_phoenix_gfx1103()) return false;
+    gr_silu_d4_kernel<<<(unsigned) T, 64, 0, (cudaStream_t) stream>>>(lo, (block_q8_1_mmq*) xq, (int) T);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "prefill gr_silu_d4: launch failed: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
 #else
 bool tiles_supported(int, int64_t) { return false; }
 bool run_tiles(const TileLaunch&, int, const void*, int, void*) { return false; }
 bool run_dense_q6k(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
 bool run_q8_narrow(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
+bool gr_write_norm_rs_d4(float*, const float*, const float*, int64_t, const float*, float, float*, void*, int64_t,
+                         int64_t, int64_t, void*) { return false; }
+bool gr_silu_d4(const float*, void*, int64_t, int64_t, int64_t, void*) { return false; }
 #endif
 
 }  // namespace strata::prefill::mmq

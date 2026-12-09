@@ -454,6 +454,10 @@ size_t q8_bytes(int64_t rows, int64_t cols) {
     return (size_t) rows * (size_t) pad512(cols) * sizeof(block_q8_1_mmq) / (4 * QK8_1) + 128 * sizeof(block_q8_1_mmq);
 }
 
+int q8_layout(int t) {
+    return (int) mmq_get_q8_1_ds_layout(activation_layout_type(t));
+}
+
 namespace {
 __global__ void scale_gu_rows_kernel(float* __restrict__ gu, int64_t ld, int64_t n_ff, const int32_t* __restrict__ bounds,
                                      int n, const float* __restrict__ tails, int64_t row0) {

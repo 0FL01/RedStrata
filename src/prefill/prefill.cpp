@@ -83,6 +83,7 @@ bool supported(int) { return false; }
 bool fits(int, int64_t) { return false; }
 size_t matrix_bytes(int, int64_t, int64_t) { return 0; }
 size_t q8_bytes(int64_t, int64_t) { return 0; }
+int q8_layout(int) { return -1; }
 bool swiglu_quantize(const float*, void*, int, int64_t, int64_t, void*) { return false; }
 void quantize(const float*, const int32_t*, void*, int, int64_t, int64_t, int64_t, void*) {}
 void quantize_scatter(const float*, const int32_t*, const int32_t*, void*, int, int64_t, int64_t, int64_t, int, void*) {}
@@ -3153,6 +3154,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         host_setup_ms += ms_since(tsetup);
         bool normed = false;       // F-2: the previous half's write already normed R for this half (grs, xn16)
         bool normed_f16 = false;   // STRATA_HC_FUSE_F16: xn16 holds IEEE FP16 (f16img == 2) for native HC projections
+        bool normed_q8 = false;    // STRATA_PHOENIX_HC_WRITE_Q8: dense-MMQ D4 workspace already holds quantized xn16
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+        static const bool q8_reuse = [] { const char* e = std::getenv("STRATA_PHOENIX_Q8_REUSE"); return e && e[0] == '1'; }();
+#else
+        constexpr bool q8_reuse = false;
+#endif
         // #579 #613 (opt-in diagnosis, STRATA_PF_STEP_SYNC=1): the compute and copy streams are waited for after each
         // step named below, a step that took over 250 ms is logged, and a stall's report names the step it is in.
         // Slower (a sync per step); the bytes are the same.
@@ -3248,11 +3255,35 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }();
                     if (hc_fuse_f16 && m.grs) {
                         if (!normed_f16) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, nullptr, 0, 2);
-                        if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err) ||
+                        if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err, 0, 0, normed_q8) ||
                             !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
-                        gr_silu_f16(m.lo, m.lo16, T, m.cs);
-                        if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
-                        gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
+                        const bool silu_q8 = wu->native_data &&
+                                             m.gemm.try_gr_silu_d4(m.lo, m.lo16, T, LR, HC, wu->native_type, wu->ne1, wu->ne0);
+                        if (!silu_q8) gr_silu_f16(m.lo, m.lo16, T, m.cs);
+                        if (!native_proj(m.gemm, wu, m.lo16, m.gated, T, su, err, 0, 0, silu_q8)) return false;
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+                        static const bool gr_mix_trim = [] {
+                            const char* e = std::getenv("STRATA_PHOENIX_GR_MIX_TRIM");
+                            return e && e[0] == '1';
+                        }();
+#else
+                        constexpr bool gr_mix_trim = false;
+#endif
+                        float* mix_out = m.mixed;
+                        uint16_t* mix_bf = m.mixed_bf;
+                        uint16_t* mix_bf_lo = m.mixed_bf_lo;
+                        if (gr_mix_trim && half == 0) {
+                            mix_out = nullptr;   // neither GDN nor QSA consumes FP32 m.mixed
+                            if (!core::is_qsa_layer(g, l)) {
+                                const core::WeightRef *wa_c = v.get("ssm_alpha.weight"), *wb_c = v.get("ssm_beta.weight");
+                                if (wa_c && wb_c && (wa_c->native_data || wb_c->native_data)) {
+                                    mix_bf = nullptr;
+                                    mix_bf_lo = nullptr;
+                                }
+                            }
+                        }
+                        gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, mix_out, mix_bf, T, m.cs, m.mixed_h, mix_bf_lo);
+                        m.gemm.invalidate_mmq_cache();
                     } else {
                         bool norm_d4 = false;
 #if defined(STRATA_RDNA2_EXACT_PREFILL)
@@ -3295,6 +3326,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }
                     normed = false;
                     normed_f16 = false;
+                    normed_q8 = false;
                 } else {
                 // STRATA_HC_Q8 without a bf16 copy: this path's GEMMs read bf16, so the matrices are dequantized per half
                 core::WeightRef wd_q8, wu_q8;
@@ -3309,6 +3341,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx);
                 normed = false;
                 normed_f16 = false;
+                normed_q8 = false;
                 bool hcd = false;
                 // These padded HC shortcuts require BF16 activations and weights.
                 const bool bf16_hc_pad = !m.f16_io && wd->q8_scale == nullptr && ldx != D;
@@ -3378,11 +3411,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     float* state = ss.gdn_state + (size_t) (gdn_index - ss.gdn_ord0) * gdn_floats;
                     float* conv = state + (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size;
                     if (!native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err)) return false;
-                    if (!native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err)) return false;
+                    if (!native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, q8_reuse)) return false;
                     if (wa->native_data || wb->native_data) {
                         // The file is [beta | alpha], but gdn_gates consumes [alpha | beta] per token.
-                        if (!native_proj(m.gemm, wa, m.mixed_h, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV) ||
-                            !native_proj(m.gemm, wb, m.mixed_h, m.ab + HV, T, v.name("ssm_beta.weight"), err, 2 * HV)) return false;
+                        if (!native_proj(m.gemm, wa, m.mixed_h, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV, 0, q8_reuse) ||
+                            !native_proj(m.gemm, wb, m.mixed_h, m.ab + HV, T, v.name("ssm_beta.weight"), err, 2 * HV, 0, q8_reuse)) return false;
                     } else {
                         if (!bf16_proj(m.gemm, wa, m.mixed_bf, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
                         if (!bf16_proj(m.gemm, wb, m.mixed_bf, m.ab + HV, T, v.name("ssm_beta.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
@@ -3411,16 +3444,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     pt.mark(kPfQsa, cs);
                     // GSQ-RCO keeps K/V projections in BF16. Read the packed weights with the same BF16
                     // activations as the indexer; the quantized Q/O and the cache format do not change.
-                    auto kv_proj = [&](const core::WeightRef* w, float* out, const char* name) {
-                        if (!w->packed_bf16()) return native_proj(m.gemm, w, m.mixed_h, out, T, v.name(name), err);
+                    auto kv_proj = [&](const core::WeightRef* w, float* out, const char* name, bool reuse) {
+                        if (!w->packed_bf16()) return native_proj(m.gemm, w, m.mixed_h, out, T, v.name(name), err, 0, 0, reuse);
                         if (!w->matrix_shape(g.n_embd, g.n_head_kv * g.head_dim)) {
                             err = "prefill: " + v.name(name) + " has the wrong BF16 K/V shape";
                             return false;
                         }
                         return bf16_proj(m.gemm, w, m.mixed_bf, out, T, v.name(name), err, 0, m.mixed_bf_lo);
                     };
-                    if (!kv_proj(wk, m.Kc, "attn_k.weight") || !kv_proj(wv, m.Vc, "attn_v.weight")) return false;
-                    if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err)) return false;
+                    if (!kv_proj(wk, m.Kc, "attn_k.weight", false) || !kv_proj(wv, m.Vc, "attn_v.weight", q8_reuse)) return false;
+                    if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err, 0, 0, q8_reuse)) return false;
                     if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                     if (!bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                     rms_rows(m.Kc, (const float*) wkn->data, T * 2, 256, 256, EPS, m.cs);
@@ -3753,7 +3786,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // the shared expert and its scalar gate
                     auto shared_expert = [&]() -> bool {
                         if (!native_proj(m.gemm, wsg, m.mixed_h, m.sgate, T, v.name("ffn_gate_shexp.weight"), err)) return false;
-                        if (!native_proj(m.gemm, wsu, m.mixed_h, m.sup, T, v.name("ffn_up_shexp.weight"), err)) return false;
+                        if (!native_proj(m.gemm, wsu, m.mixed_h, m.sup, T, v.name("ffn_up_shexp.weight"), err, 0, 0, q8_reuse)) return false;
                         swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs);
                         if (!native_proj(m.gemm, wsd, m.sh_h, m.shared, T, v.name("ffn_down_shexp.weight"), err)) return false;
                         if (wgi->kind != core::WeightKind::Bf16InF32) { err = "prefill: shared gate is not BF16"; return false; }
@@ -5094,13 +5127,33 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                           T, m.cs, m.xn16_lo, ldx);
                     normed = true;
                     normed_f16 = false;
+                    normed_q8 = false;
                 } else if (wnn) {
-                    gr_write_norm_rs(m.R, m.bo, m.inj, HC, (const float*) wnn->data, EPS, m.grs, m.xn16, T, m.cs,
-                                     fuse_f16 ? nullptr : m.xn16_lo, fuse_f16 ? 0 : ldx, fuse_f16 ? 2 : 0);
-                    normed = !fuse_f16;
-                    normed_f16 = fuse_f16;
+                    const core::WeightRef *wdn = nullptr, *win = nullptr;
+                    if (fuse_f16) {
+                        const core::LayerView vn(*m.wt, nl);
+                        wdn = vn.get(half == 0 ? "hc_ffn_down.weight" : "hc_attn_down.weight");
+                        win = vn.get(half == 0 ? "hc_ffn_inject.weight" : "hc_attn_inject.weight");
+                    }
+                    if (fuse_f16 && wdn && wdn->native_data && win && win->native_data &&
+                        m.gemm.try_gr_write_norm_rs_d4(m.R, m.bo, m.inj, HC, (const float*) wnn->data, EPS, m.grs,
+                                                       m.xn16, T, N, HC, wdn->native_type, wdn->ne1, wdn->ne0,
+                                                       win->native_type, win->ne1, win->ne0)) {
+                        normed = false;
+                        normed_f16 = true;
+                        normed_q8 = true;
+                    } else {
+                        gr_write_norm_rs(m.R, m.bo, m.inj, HC, (const float*) wnn->data, EPS, m.grs, m.xn16, T, m.cs,
+                                         fuse_f16 ? nullptr : m.xn16_lo, fuse_f16 ? 0 : ldx, fuse_f16 ? 2 : 0);
+                        normed = !fuse_f16;
+                        normed_f16 = fuse_f16;
+                        normed_q8 = false;
+                    }
                 } else {
                     gr_write(m.R, m.bo, m.inj, HC, T, m.cs);
+                    normed = false;
+                    normed_f16 = false;
+                    normed_q8 = false;
                 }
                 if (steered && !cv_fused)   // --control-vector-scaled
                     strata::kernels::cvec_apply(m.R, l, T, D, nullptr, 0, nullptr, 0, false, m.cs);

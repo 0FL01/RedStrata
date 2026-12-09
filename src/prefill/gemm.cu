@@ -878,7 +878,7 @@ bool dense_mmq_direct(const uint16_t* X) {
     return direct_f16 && (reinterpret_cast<uintptr_t>(X) & 7u) == 0;
 }
 
-#if defined(STRATA_RDNA2_EXACT_PREFILL)
+#if defined(STRATA_RDNA2_EXACT_PREFILL) || defined(STRATA_PHOENIX_ROLE_MMQ)
 bool padded_fp16_gemm_requested() {
     static const bool requested = [] {
         const char* pad = std::getenv("STRATA_PF_PAD");
@@ -1003,7 +1003,18 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     float* xf = (float*) scratch_;
     auto* ctx = static_cast<mmq::Context*>(mmq_ctx_);
 
-    const bool can_reuse = reuse_xq && T <= R && mmq_last_x_ == X && mmq_last_type_ == type &&
+#if defined(STRATA_PHOENIX_ROLE_MMQ)
+    static const bool q8_reuse_layout = [] {
+        const char* e = std::getenv("STRATA_PHOENIX_Q8_REUSE");
+        return e && e[0] == '1';
+    }();
+    const bool same_layout = mmq_last_type_ == type ||
+                             (q8_reuse_layout && mmq_last_type_ >= 0 &&
+                              mmq::q8_layout(mmq_last_type_) == mmq::q8_layout(type));
+#else
+    const bool same_layout = mmq_last_type_ == type;
+#endif
+    const bool can_reuse = reuse_xq && T <= R && mmq_last_x_ == X && same_layout &&
                            mmq_last_t_ == T && mmq_last_k_ == K;
     if (!can_reuse) mmq_last_x_ = nullptr;
 
@@ -1086,6 +1097,63 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
     }
 #else
     (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy; (void) ldx;
+#endif
+}
+
+bool Gemm::try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm,
+                                   float eps, float* rs_out, const uint16_t* xn16, int64_t T, int64_t N, int64_t HC,
+                                   int next_down_type, int64_t next_down_n, int64_t next_down_k,
+                                   int next_inj_type, int64_t next_inj_n, int64_t next_inj_k) {
+#if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+    static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_HC_WRITE_Q8"); return e && e[0] == '1'; }();
+    constexpr int kQ8_0 = 8;
+    if (!on || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !xn16 ||
+        next_down_type != kQ8_0 || next_down_k != N * HC || next_down_k > kDenseMmqMaxK || next_down_k % 256 != 0 ||
+        next_inj_type != kQ8_0 || next_inj_k != N * HC || T <= 0 || mmq_failed_ || !dense_mmq_enabled() ||
+        !dense_mmq_direct(xn16) || !mmq::fits(next_down_type, next_down_n) || !mmq::fits(next_inj_type, next_inj_n))
+        return false;
+    if (!mmq_buf_ && admit_dense_mmq(xn16) == 0) return false;
+    if (T > mmq_cap_rows_) return false;
+    mmq_last_x_ = nullptr;
+    if (!mmq::gr_write_norm_rs_d4(R, bo, inj, inj_ld, w_norm, eps, rs_out, mmq_buf_, T, N, HC, stream_)) return false;
+    auto* bounds = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(mmq_buf_) + dense_mmq_bounds(mmq_cap_rows_));
+    mmq::set_bounds(bounds, static_cast<int32_t>(T), stream_);
+    mmq_last_type_ = next_down_type;
+    mmq_last_t_ = T;
+    mmq_last_k_ = next_down_k;
+    mmq_last_x_ = xn16;
+    return true;
+#else
+    (void) R; (void) bo; (void) inj; (void) inj_ld; (void) w_norm; (void) eps; (void) rs_out; (void) xn16;
+    (void) T; (void) N; (void) HC; (void) next_down_type; (void) next_down_n; (void) next_down_k;
+    (void) next_inj_type; (void) next_inj_n; (void) next_inj_k;
+    return false;
+#endif
+}
+
+bool Gemm::try_gr_silu_d4(const float* lo, const uint16_t* lo16, int64_t T, int64_t LR, int64_t HC, int up_type,
+                          int64_t up_n, int64_t up_k) {
+#if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+    static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_HC_SILU_Q8"); return e && e[0] == '1'; }();
+    constexpr int kQ6_K = 14;
+    if (!on || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !lo16 ||
+        up_type != kQ6_K || up_k != LR || up_k > kDenseMmqMaxK || up_k % 256 != 0 || T <= 0 || mmq_failed_ ||
+        !dense_mmq_enabled() || !dense_mmq_direct(lo16) || !mmq::fits(up_type, up_n))
+        return false;
+    if (!mmq_buf_ && admit_dense_mmq(lo16) == 0) return false;
+    if (T > mmq_cap_rows_) return false;
+    mmq_last_x_ = nullptr;
+    if (!mmq::gr_silu_d4(lo, mmq_buf_, T, LR, HC, stream_)) return false;
+    auto* bounds = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(mmq_buf_) + dense_mmq_bounds(mmq_cap_rows_));
+    mmq::set_bounds(bounds, static_cast<int32_t>(T), stream_);
+    mmq_last_type_ = up_type;
+    mmq_last_t_ = T;
+    mmq_last_k_ = up_k;
+    mmq_last_x_ = lo16;
+    return true;
+#else
+    (void) lo; (void) lo16; (void) T; (void) LR; (void) HC; (void) up_type; (void) up_n; (void) up_k;
+    return false;
 #endif
 }
 
