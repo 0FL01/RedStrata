@@ -514,6 +514,13 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, T4096
   487.6/480.0 → **501.9/509.7 PP**, 32,680 466.6/471.1 → **495.5/492.0**, 24,491 retry 467.0/462.5 → **485.7/483.6**,
   65,280 452.2/452.4 → **469.7/471.4**; live 32K counting 477.2/471.4 → **493.1/493.4 PP** (395 → 493 total from
   `e73cf99a`); TG, drafts, holdout appends, smoke (vision/tool) and every raw ID + SAVE SHA-256 equal.
+- **Package 3 (accepted, E2E, 2026-12-09):** `50566505` (`Q8_REUSE` layout-keyed activation reuse + `GR_MIX_TRIM` dead
+  `m.mixed`/`m.mixed_bf` skip + `HC_WRITE_Q8` fused `gr_write_norm_rs` → LDS FP16 → `D4` Q8_1 with explicit `__fmaf_rn`
+  and `asm("" : "+v"(x))` blocking `v_fma_mixlo_f16` single-rounding contraction + `HC_SILU_Q8` fused `gr_silu_f16` →
+  `D4` Q8_1) vs Package 2 (`facb5d91`): 4,352 IDs 519.5/514.6 → **531.8/527.1 PP**, 32,680 493.8/490.5 → **503.9/503.6**,
+  24,491 retry 485.6/479.1 → **489.7/494.7**, 65,280 470.9/470.3 → **479.6/481.8**; holdout appends 2–3 ms faster;
+  live 32K counting 493.8/492.2 → **502.1/504.2 PP** (395 → **504** total from `e73cf99a`, +27.3%, crossing 500+ PP);
+  TG, drafts, smoke (vision/tool), `STRATA_PF_PAD=1 STRATA_PF_GEMM=1` negative control and every raw ID + SAVE SHA-256 equal.
 - **Rejected exact directions (MICRO/E2E):** fused HC up + `gr_mix_r` (14 vs 8 ms even with LDS transpose), x8 V dequant
   via f16-perm (1,056 vs 795 µs), Q8 narrow at `N=64` (beta/alpha), Q5_K at `J=96/64`, 260-row down+inject fallback
   (3.95 vs 3.31 ms). rocBLAS BF16 GEMM (router/PLE/indexer, ~3.1 s at 32K) is not a sequential FMA chain (70% outputs
