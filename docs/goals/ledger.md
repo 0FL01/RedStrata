@@ -1588,3 +1588,46 @@ See also [Phoenix context-shrink qualification](2026-12-02-rdna2-ports-phoenix.m
   depth), at most 81 fresh IDs. On RX 6700 XT, the matched edited 65,779-ID turn reached first ID in 62.27 → 0.384 s,
   all 16 IDs equal across the two matched turns. This is not a multi-session or post-compaction result.
 - **Decision:** deployed `82c46a25` with `--native-turn-cache` on both hosts. [Conditions, receipts and rollback](2026-12-06-qwen4-long-horizon.md#long-replay-and-rollout).
+
+### H-qwen4-uma-long-decode-gfx1103 — exact long-context QSA selector & decode attention on 780M
+
+- **Conditions:** Radeon 780M (`gfx1103`, Ryzen 7 7840HS, UMA DDR5, ROCm 10.2, `low-power`), original UD-IQ3_S,
+  native W2, physical 200K Q4_0 KV, mapped GGUF roles, T4096 exact prefill, direct SSD external Q8_0 Engram
+  (`--ple-gguf .../Qwen4-35B-A3B-ngram-Q8_0.gguf`). Same-day baseline (`50566505`): 32K PP 495.9, `explain` (63/63)
+  41.62 / 40.57 / 38.66 / 36.99 TG at 32K/64K/128K/196K (W2 window `48.05 → 54.06 ms`, `+6.01 ms`).
+- **P0 exact register-resident scorer (`STRATA_PHOENIX_QSA_QREG=1`, accepted `9f6ad273`):** `block_scores_phoenix_qreg_kernel<NQ>`
+  eliminates query re-loads while matching `block_scores_multi_kernel`'s LLVM 24 FP32 contraction bit-for-bit.
+  E2E 4K–196K sweep: 196K `explain` **36.99 → 38.92 TG** (`−2.64 ms/win`, −34.5% depth growth), 0/9,216 ABBA diffs
+  and 0/1,280 sweep diffs.
+- **P0/P2 rejected (`STRATA_PHOENIX_TOPK_REG66=1`):** regressed 128K/196K live E2E by **+0.31/+0.34 ms/win** despite
+  isolated leaf wins. Mechanism: LLVM 24 compiles `block_topk_reg_kernel<66>` with **680 B/thread private-segment
+  scratch spills** (~1.4 MB/layer), evicting live L2 inside the 40-layer model. Removed from `main`.
+- **P1 bound-certified `Q8_4x32` compressed indexer (`STRATA_PHOENIX_QSA_Q8_BOUND=1`, accepted `fd5ff579`):**
+  derived GPU-only `144 B/block` INT8 proxy (four 32-dim sub-vectors + FP32 scales) with strict RN/FTZ/DAZ error
+  certificate (`v_sqrt_f32_e32` FP32 norm upper bound + exact FP32 fallback on non-finite/overflow/`CAP=4096`),
+  fused sample-select → 2-stage scan-collect → exact FP32 rescore → parallel descending radix refine (`0` scratch spills).
+  Subsumes P2 for all decode depths `> 2,051`. Canonical FP32 `idx_pooled` and SAVE remain byte-identical.
+  E2E 4K–196K sweep: 196K `explain` **38.92 → 40.54 TG** (+3.55 TG vs baseline; 32K→196K window growth cut −69.1% to
+  `+1.86 ms`), 196K `code` **42.41 TG**, 196K `agentops` **36.40 TG**; 0/4,608 ABBA diffs, 0/1,280 sweep diffs,
+  0/18 production GPU regression failures (`p1_regress`). Rejected compressed formats on real-capture leaf: `Q4_4x32`,
+  `INT8_1s`, and `SDOT4` (looser error bounds expanded candidate lists and slowed rescore).
+- **P3-B exact z-fastest `X1` Q4_0 decode attention (`STRATA_PHOENIX_ATTN_DECODE=1`, accepted `6e91abd5`):**
+  `attn_chunk_decode_x1_kernel` (64 threads, 1 chunk/CTA, 2,560 B LDS, `0` spills) reuses `x8::score_all<0>` (`9 × uint4`
+  K loads, scalar-cache Q broadcast), dispatches `z`-fastest `(n_q, n_head_kv, n_chunks)` so W2 sibling queries share
+  ~94% overlapping KV lines while hot in L2, and uses exact FP16-perm + `__fmaf_rn(..., -0.0f)` V dequant with 64-bit
+  row indexing. Bit-identical to `attn_chunk_kernel<2, *, true>` (0/204,800 words in `p3b_parity` vs both `LANECELL=1`
+  and `LANECELL=0`, incl. HIP graph, masked NaN row 0, ±0/subnormal scales). E2E 4K–196K sweep: **4K 38.50**,
+  **32K 42.81** (PP **503.6**), **64K 42.23**, **128K 41.63** (exceeds original 32K baseline `41.62`), **196K 41.11 TG**
+  (+4.11 TG vs baseline; 196K `code` **43.08**, `agentops` **36.84 TG**; 0/6,144 ABBA diffs, 0/1,280 sweep diffs,
+  100% byte-identical SAVE/RESTORE/STOP). Rejected P3-B sub-variants: fused ticket merge `X1m` (`180.9` vs `113.5 µs`,
+  atomic contention + single-CU merge) and `sched_barrier` inside `score_all<0>` (`248 B/thread` spills).
+- **P3-A & P3-C rejected on `gfx1103`:**
+  - `STRATA_NEXTN_GRAPH=1` (NextN HIP graph + device `ExpertPlan`): 0.00 ms steady-state speedup (`2.02/2.19 ms`
+    both eager and captured) plus recapture spikes on `DraftVocabulary` growth; `rocprofv3`'s `0.88 ms` eager gaps on
+    `stream=2` were profiler launch-interception overhead, not unprofiled CPU stalls. Reverted from `main`.
+  - RDNA2 trunk fusion flags (`STRATA_ROUTE_DOORBELL` + `STRATA_FUSE_HITS` + `STRATA_FUSE_WAIT` ± `HEAD_MIX_MULTI` /
+    `ONE_TOKEN_COMMIT`): −0.04 to −0.24 TG at 196K on `gfx1103`. Do not enable on Phoenix.
+- **Remaining roofline (`rocprofv3`, Cutover 3 `6e91abd5`, 196K):** `48.35 ms` busy / `49.12 ms` wall (98.4% GPU busy);
+  86.1% is DDR5 weight/state streaming (`Dense_GEMV` 40.0%, `MoE_all` 26.5%, `GDN_all` 19.6%), `QSA_select_P1` 4.6%
+  (`2.25 ms`), `QSA_attn_X1` 1.8% (`0.86 ms`), `Engram_NVMe_wait` 1.5% (`0.72 ms`).
+- **Evidence & live cutover:** [Goal report and Cutover 3 receipt](H-qwen4-uma-long-decode-gfx1103/README.md).
