@@ -503,8 +503,21 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, T4096
   494/491 PP, 32,680 401/395 → 477/473, 65,280 378/379 → 455/454; held TG 38.5/38.0 → 38.6/38.3; all raw IDs, drafts,
   STOP/retry, replay and SAVE SHA-256 equal.
 - **Q6_K MMQ is VALU-bound around each WMMA (TRACE, ISA):** per 16-K step each lane does 8 quarter-rate
-  `v_mul_lo_u32` (int code-dot × int8 scale), 8 converts, 8 multiplies and 8 FMAs for one 32-cycle WMMA; the product
-  fits 24 bits, so `v_mul_i32_i24` gives the same int.
+  `v_mul_lo_u32` (int code-dot × int8 scale), 8 converts, 8 multiplies and 8 FMAs for one 32-cycle WMMA; WMMA and VALU
+  do not overlap on gfx1103 (`leaf/overlap`). Since the 16-product code dot fits signed 24 bits (`[-65024, 65536]`) and
+  the int8 scale fits signed 8 bits, `__mul24` (`v_mul_i32_i24`) gives the exact int product. Fixed `J=128` regressed
+  small appends (`append13` 185 → 216 ms); matching llama.cpp's narrowest `J ∈ {16,32,48,64,96,128}` removed the
+  regression.
+- **Package 2 (accepted, E2E, 2026-12-09):** `9913df06` (`Q6K_MUL24` multi-J + `Q8_NARROW` N≤16 via `sudot4`) +
+  `ef9d08fb` (`SWIGLU_Q8` with `#pragma clang fp contract(off)`) + `facb5d91` (`ATTN_X8=1m` last-block fused merge with
+  caller-owned `Prefill` tickets and agent-scope release/acquire fences) vs Package 1 (`e7637fd1`): 4,352 IDs
+  487.6/480.0 → **501.9/509.7 PP**, 32,680 466.6/471.1 → **495.5/492.0**, 24,491 retry 467.0/462.5 → **485.7/483.6**,
+  65,280 452.2/452.4 → **469.7/471.4**; live 32K counting 477.2/471.4 → **493.1/493.4 PP** (395 → 493 total from
+  `e73cf99a`); TG, drafts, holdout appends, smoke (vision/tool) and every raw ID + SAVE SHA-256 equal.
+- **Rejected exact directions (MICRO/E2E):** fused HC up + `gr_mix_r` (14 vs 8 ms even with LDS transpose), x8 V dequant
+  via f16-perm (1,056 vs 795 µs), Q8 narrow at `N=64` (beta/alpha), Q5_K at `J=96/64`, 260-row down+inject fallback
+  (3.95 vs 3.31 ms). rocBLAS BF16 GEMM (router/PLE/indexer, ~3.1 s at 32K) is not a sequential FMA chain (70% outputs
+  differ vs sequential FP32 FMA).
 
 ## LoopCD — native adaptive reference coda (goal stopped 2026-12-05, opt-in flag shipped)
 

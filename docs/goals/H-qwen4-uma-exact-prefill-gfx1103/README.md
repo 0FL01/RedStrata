@@ -30,7 +30,14 @@ Q6_K 9.0 s — the K=256 HC up projections at ~2.9 TOPS — and Q8_0 2.6 s, of w
 
 `leaf/wmmapeak.hip`: INT8 WMMA 14.5–15.7 TOPS, FP16 WMMA 14.4 TFLOPS, FP32 FMA 5.7–5.8 TFLOPS (dual issue). The first
 cold pass measured 5.6 TOPS INT8: the earlier "5.78 TOPS" roof in the prefill roofline goal was a cold-clock number.
-Dense MMQ runs at ~45% of the INT8 roof, routed MMQ at ~27–33%, the exact attention at ~10% of the FP32 roof.
+`leaf/overlap.hip`: **WMMA and VALU do not overlap on gfx1103** (times strictly add). Exact MMQ is therefore bounded
+by WMMA time plus the VALU epilogue fixed by the reference arithmetic (Q5_K: 4 VALU ops per element per K32, vec_dot
+is ~97% of Q5_K time in `leaf/q5kprobe`; Q6_K: 3 float ops plus `mul24`). Dense MMQ runs at ~45% of the INT8 roof,
+routed MMQ at ~27–33%, exact attention at ~10% of the FP32 roof.
+
+Atom trace at 32K (`tr2`, package 1 + `Q6K_MUL24`, kernel sum 67.7 s): routed `mmq_tiles` 12.0 s, dense Q5_K 10.2 s,
+attn x8 9.2 s, dense Q6_K 7.4 s, `gdn_rec` 3.2 s, BF16 Cijk (router/PLE/indexer) 3.1 s, `gr_write_norm_rs` 2.95 s,
+`gr_mix_r` 2.6 s, merge 2.3 s (fused in package 2), `block_scores` 2.1 s, `quantize_f16` 1.8 s.
 
 ## Results
 
@@ -38,6 +45,10 @@ Dense MMQ runs at ~45% of the INT8 roof, routed MMQ at ~27–33%, the exact atte
 |---|---|---|---|---|
 | P0 | `STRATA_PHOENIX_MMQ_TILES=1`: compact-grid routed MMQ, each expert's J=128 tiles plus the remainder in the narrowest of 16/48/64/96/128 | per-tile cost by width (J=32 costs more than J=48 on every routed format) | routed MMQ phases −26% at T4096; 32K gate/up+down 16.5 → 12.1 s | SAVE SHAs equal |
 | A1 | `STRATA_PHOENIX_ATTN_X8=1`: eight chunks a block, thread per cell for all 8 heads, scalar-loaded queries, bit-reversed partial sums | 1,640 → 804 µs per 32-query 32K batch | 32K qsa attn 20.9 → 11.9 s; 32K 420 → 465 PP | bit-exact on 5 captured fixtures + synthetic 8K/32K; SAVE SHAs equal |
+| P2a | `STRATA_PHOENIX_Q6K_MUL24=1`: dense Q6_K `run_dense_q6k` across J∈{16,32,48,64,96,128} (min `ceil(rows/J)`, smallest J tie), `v_mul_lo_u32` → `__mul24` (`v_mul_i32_i24`) | 1.19–1.68× (`leaf/densecmp`) | ~−1.3 s at 32K; small-J dispatch eliminates small-append regression | bit-exact in leaf; SAVE SHAs equal |
+| A2 | `STRATA_PHOENIX_ATTN_X8=1m`: last chunk block per `(query, kvh)` runs `x8_merge_tail` (caller-owned `Prefill` tickets, agent-scope release/acquire fences + `gl1`/`gl0` inv) | — | 32K qsa attn 11.86 → 11.49 s (~−0.37 s, `t7`) | SAVE SHAs & raw IDs equal |
+| M1 | `STRATA_PHOENIX_SWIGLU_Q8=1`: `mmq::swiglu_quantize` (D4/DS4, `#pragma clang fp contract(off)`) straight into down `m.Hq` without FP32 `m.H` round trip | bit-exact (`leaf/swqcmp`) | 32K gate/up+down −0.45 s (`t7`) | bit-exact in leaf; SAVE SHAs equal |
+| P2b | `STRATA_PHOENIX_Q8_NARROW=1`: narrow exact Q8_0 (`w_rows <= 16`, `NR=4/16`, gfx11 `sudot4`) for 4-row HC inject without 64/128-row fallback tile | 2.27 → 0.57 ms/call | 32K hc read 8,470/8,502 → 7,959/7,995 ms (−509 ms, `t8`) | bit-exact in leaf; SAVE SHAs equal |
 
 ## Package 1 qualification and cutover (2026-12-09)
 
@@ -65,6 +76,42 @@ PP 394.6 / 395.8 → **474.5 / 475.3**, TG 41.9 / 42.2 → 41.2 / 42.2, both ans
 vision (green), text after vision, named tool call + follow-up (FERN-29). Rollback: point drop-in 95 at
 `qwen4-780m-decode-accel-e73cf99a`, daemon-reload, restart.
 
+## Package 2 qualification and cutover (2026-12-09)
+
+Main `9913df06` (`Q6K_MUL24` + `Q8_NARROW`) + `ef9d08fb` (`SWIGLU_Q8`) + `facb5d91` (`ATTN_X8=1m`), reviewed via
+`@general` across both `gfx1103` and `gfx1031` `q4_lite` Release builds and ISA inspection. Note: an initial fixed-`J=128`
+`run_dense_q6k` (`pq2_2`) regressed small appends (`append13` 185 → 216 ms, holdouts `chunk=36..42` 293 → 310 ms);
+adding narrow-`J` dispatch (`J ∈ {16, 32, 48, 64, 96, 128}`) eliminated the holdout append regression before cutover.
+
+Candidate ELF `e883e908…` (built from `facb5d91`) with Package 1 + 2 env vs production Package 1 ELF `1bb6f12c…`
+(`e7637fd1`) with Package 1 env, fresh worker per arm, run dir `qwen4-uma-prefill-exact-20261209/` (`pq2b_1` statetest
+ABBA, `pq2b_2` cold + held ABBA via `qual2b.sh`, `pq2b_3` 64K ABBA, `cmpids.py`, all `stop-reasons.json == []`):
+
+| Check | Package 1 (`e7637fd1`) | Package 2 (`facb5d91`) |
+|---|---:|---:|
+| fresh 4,352 IDs, PP | 487.6 / 480.0 | **501.9 / 509.7** |
+| fresh 32,680 IDs, PP | 466.6 / 471.1 | **495.5 / 492.0** |
+| 24,491 retry fresh IDs (on 8K prefix), PP | 467.0 / 462.5 | **485.7 / 483.6** |
+| fresh 65,280 code IDs, PP | 452.2 / 452.4 | **469.7 / 471.4** |
+| restored 32K holdout appends (`chunk=38/36/42`), ms | 292–295 / 289–299 / 307 | 294–295 / 294* / 304 |
+| 32,680 TG (128 IDs) | 37.53 / 37.35 | 37.45 / 37.40 |
+| restored 32K holdouts, pooled TG (3 × 192) | 37.67 / 38.59 | 38.55 / 38.48 |
+
+\* One single-prompt OS/clock spike (507 ms) on `pq2b_2-held-6-P` prompt 2; all other holdout appends were 294–304 ms.
+
+Identical in every arm and matching original `e73cf99a` (`pq1`/`pq2`/`pq3`): statetest 359 IDs and SAVE SHA-256 A/B/C
+(`1a9ee1b0…`, `632add7a…`, `4099f5f3…`), cold 321 IDs at 4,352 / 32,680 / STOP-retry / SAVE-RESTORE replay, 576 holdout
+IDs and drafts (`85/105`, `85/105`, `82/109`), and 64K output + SAVE SHA-256 (`307aba37ef897453…`).
+
+Cutover: `~/.local/share/strata-deployments/qwen4-780m-prefill-exact-facb5d91/` via drop-in 95 (ELF SHA-256
+`e883e908488e13683d7cb1f7c80b9efb96375ba011a782d4fe2fd8a82566fe06`), env `e7637fd1` + `STRATA_PHOENIX_ATTN_X8=1m
+STRATA_PHOENIX_Q6K_MUL24=1 STRATA_PHOENIX_SWIGLU_Q8=1 STRATA_PHOENIX_Q8_NARROW=1`. Live 32,722–32,723-ID counting
+(`livepair2.sh pk2-cutover`, two each): PP 477.2 / 471.4 → **493.1 / 493.4** (394.6 / 395.8 → 493.1 / 493.4 total from
+`e73cf99a`, +24.8%), TG 41.3 / 42.2 → 41.3 / 41.3 (`255/255` drafts accepted), all answered 323. Smoke passed: text
+(`323`), vision (`green`), text after vision (`323`), named tool call (`read_rollout_label`) + follow-up (`FERN-29`).
+Rollback: point drop-in 95 at `qwen4-780m-prefill-exact-e7637fd1` (or `qwen4-780m-decode-accel-e73cf99a`),
+`daemon-reload`, restart.
+
 ## Rejected / negative
 
 - Compact grid with J=128 only (no remainder tiles): no gain (the early-exit blocks of the group launches cost little).
@@ -73,12 +120,21 @@ vision (green), text after vision, named tool call + follow-up (FERN-29). Rollba
   a thread the register file spills (256 VGPRs + scratch), 0.43×.
 - Attention dot products left to the compiler's contraction: a harmless-looking restructure changed which product
   is fused and broke parity; the kernel writes the chain out (`fma(k0, q0, k1 * q1)`, then seven fused steps).
+- Fused HC up + `gr_mix_r` (`STRATA_PHOENIX_HC_UPMIX_Q6K`): exact, but 14 ms vs 8 ms for MMQ + `gr_mix_r` even with an
+  LDS transpose in the epilogue. Removed from code.
+- Fast V dequant via f16-perm (`STRATA_PHOENIX_ATTN_X8=1v`): exact, but 1,056 vs 795 µs. Removed from code.
+- Q8 narrow for `N = 64` (GDN beta/alpha): exact, but slower than stock MMQ; capped at `N <= 16`.
+- Dense Q5_K at `J = 96/64` (`STRATA_PHOENIX_DENSE_J`): slower than `J = 128`. Removed from code.
+- HC down + inject in one 260-row fallback tile: exact, 3.95 vs 3.31 ms.
+- rocBLAS BF16 GEMM (router, PLE, indexer; ~3.1 s at 32K): not a sequential FMA chain (70% of outputs differ vs
+  sequential FP32 FMA, likely StaggerU or dot2); exact replacement requires reverse-engineering Tensile `MT64x32x8`.
 
 ## Live plan
 
 1. ~~Qualify P0 + A1 (+ exact merge v2) as package 1, cutover~~ — done, 32K 400 → 475 PP.
-2. HC read: fuse the K=256 Q6_K up projection with `gr_mix_r` (saves the 128 MB `gated` write + read per call,
-   ~3–4 s at 32K); cheaper first: tile width / occupancy of the K=256 product.
-3. Dense K-quant MMQ (P2): per-element scale work on the VALU around each WMMA (Q6_K: int multiply, convert, two
-   multiplies, add per 16-K step); exact rewrites of that epilogue.
-4. 4-row HC inject: exact narrow product instead of the 64-row fallback tile (~0.5 s).
+2. ~~Qualify `Q6K_MUL24` (multi-J) + `ATTN_X8=1m` + `SWIGLU_Q8` + `Q8_NARROW` (N≤16) as package 2, cutover~~ — done,
+   32K 475 → **493–496 PP** (64K 452 → **470–471 PP**, 4K 484 → **502–510 PP**).
+3. Producer-fused `quantize_mmq_q8_1_f16` + HC traffic elimination (`gr_write_norm_rs` → direct D4 Q8_1 skipping `m.xn16`
+   86 GB/32K round trip; `gr_mix_r` dead `m.mixed`/`m.mixed_bf` write elimination on GDN/QSA + direct DS4 Q8_1;
+   `gate_attn`/`gdn_out_norm`/`gr_silu_f16` → Q8_1): target **~1.5–2.0 s** at 32K (toward **505–510+ PP**).
+4. Faster `load_tiles` for IQ formats (~−1 s), exact BF16 GEMM replacement (~−2 s), `block_scores` and `gdn_rec`.
