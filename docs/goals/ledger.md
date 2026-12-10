@@ -2027,3 +2027,17 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   tune on this dev family's observed answers or attribute the changed behavior
   to BF16 staging alone without an arithmetic ablation.
 - **Evidence:** [Live archive tool appends](H-qwen4-uma-agentops-gfx1103/README.md#live-archive-tool-appends--higher-pp-did-not-lower-paired-ttcc).
+
+### H-phoenix-k3-device-grouping — existing host overlap leaves little exposed work
+
+- **Verdict:** defer the unbuilt stable device sort; no paid A/B result.
+- **Conditions:** gfx1103 pinned native BF16 `c0d57332…`, all-mapped K3,
+  append GPU rows 2047/4095, both B legs at retained 32K–196K.
+- **Result:** `host grouping` rounds to **3 ms per pass**. The separate
+  post-chunk draft/progress work is **40/85 ms**, not route packing. A
+  bounded schedule would add roughly 98–100K empty workgroups per pass on
+  the earlier R2 196K counts; neither that overhead nor the sort was timed.
+- **Revisit:** show a removable queue gap not covered by the phase buckets,
+  or a shape where the host path is on the critical path. Price stable
+  packing and padded launches separately before promotion.
+- **Evidence:** [Device-side route packing](H-qwen4-uma-agentops-gfx1103/README.md#device-side-k3-route-packing--not-enough-exposed-work-in-the-trace).

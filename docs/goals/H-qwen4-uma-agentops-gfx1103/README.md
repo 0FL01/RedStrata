@@ -910,6 +910,24 @@ not ascribe the extra time to occupancy alone without dynamic evidence.
 Keep the existing FP16 upmix and FP32 residual bridge.
 Receipt: `agentops-k123-qual-20261210/hc-resident-paid-v1-guard`.
 
+### Device-side K3 route packing — not enough exposed work in the trace
+
+The all-mapped paired path can reproduce the host order with a stable sort
+of expert IDs and original flat slots. The shared expert does not need
+those IDs, but the incumbent already runs it while the host groups routes.
+On the pinned native BF16 ABBA, both B workers report **3 ms total host
+grouping** (rounded) per 2047/4095-row pass at 32K–196K. The separate
+post-chunk draft/progress bucket is **40/85 ms** in the second B worker;
+that is not route grouping. The phase trace is not a full accounting of
+submission bubbles, but it does not support a 50 ms routing opportunity.
+
+The source-only stable-sort leaf is not built or timed. On the existing R2
+196K counts, a bounded tile grid would add about **98–100K empty CTAs**
+across gate/up and down over 40 layers. Do not spend a GPU lease here
+without a measured missing submission gap or a different condition
+(e.g. a short path where host wait is exposed) that changes the cost.
+Trace: `agentops-k123-qual-20261210/native-long-qual-bf16-v1/{1-B,2-B}/worker.log`.
+
 ### Live tool-result accounting: keep the evidence levels separate
 
 A guarded C7 pilot on the deployed frontend joined all five HTTP requests
