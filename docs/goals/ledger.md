@@ -1827,6 +1827,20 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   both short cases finished faster, but tool generation also got shorter.
 - **Evidence:** [Live paired tool result](H-qwen4-uma-agentops-gfx1103/README.md#real-tool-results-faster-prefill-does-not-always-improve-ttcc).
 
+### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
+
+- **Verdict:** descriptive only. On 28 paired high-effort dev attempts, C7
+  passed 11 and native BF16 passed 13. Three candidate-only and one C7-only
+  success, all structured. Both passed 8/8 tool loops but 0/8 raw diff and
+  0/4 retrieval; the fixed sample does not qualify a release.
+- **Conditions:** pinned C7 / native `c0d57332…`, production replay frontend
+  `e5109b54`, locked V4 budget and four seeds per dev family, gfx1103 low-power.
+  Neither arm exhausted the calibrated caps; no holdout was used.
+- **Result:** mean tool-loop PP 364.4 → 444.8, mean correct completion time
+  18.90 → 18.92 s. Record task correctness and generation length alongside
+  prefill; more PP alone is not a service-quality win.
+- **Evidence:** [Locked V4 dev pair](H-qwen4-uma-agentops-gfx1103/README.md#locked-v4-dev-pair-c7-and-native-bf16).
+
 ### H-phoenix-qsa-iu8-cheap-tier — conservative one-digit error bound costs more than it saves
 
 - **Verdict:** rejected on captured 32K and 196K appends; keep certified split-INT8.

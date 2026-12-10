@@ -639,6 +639,35 @@ pilot and candidate runs to precision. Freeze V4's effective limits, then
 use fresh paired C7 and candidate receipts with the same frontend. No
 holdout was run. Receipt: `agentops-k123-qual-20261210/c7-cal-confirm-v4{-guard}`.
 
+### Locked V4 dev pair: C7 and native BF16
+
+A fresh paired run on the deployed frontend `e5109b54`, exact C7 and pinned
+native `c0d57332…` with BF16 routed down staging. The locked V4 budget digest
+is `186d8139…`; high effort, seeds 0/42/1337/2026, seven dev families. All
+28 attempts per arm were retained, with no length, deadline, token-budget,
+turn-budget, transport, or accounting failure. The exact-fit Track 3 check
+reported no errors. No holdout ran.
+
+| Dev group | C7 | Native BF16 |
+|---|---:|---:|
+| Raw code repair diffs | 0/8 | 0/8 |
+| Tool loops | 8/8 | 8/8 |
+| 32K retrieval | 0/4 | 0/4 |
+| Structured / reasoning | 3/8 | 5/8 |
+| Total | 11/28 | 13/28 |
+
+Both passed 4/7 at seed 0. Across all seeds, candidate-only successes were
+three structured attempts and one structured attempt passed only on C7.
+Both arms emitted valid schema on every tool call (46 C7, 48 candidate).
+On the eight correct tool pairs, mean TTCC was **18.90 → 18.92 s**, paired
+median delta **−0.35 s**, despite mean PP **364.4 → 444.8**. Over the ten
+pairs correct in both arms the mean TTCC delta was **+0.21 s**. An all-task
+penalty score with failures charged at deadlines is not observed TTCC.
+The seven fixed dev families, including two tracks where both arms failed
+every attempt, do not establish noninferiority or qualify deployment.
+Receipt: `agentops-k123-qual-20261210/c7-locked-v4-paired-native-bf16-v1{-guard}`
+(`recipe.json`, `paired.json`, `track3-observed-errors.json`).
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
