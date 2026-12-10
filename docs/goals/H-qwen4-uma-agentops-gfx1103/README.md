@@ -786,6 +786,22 @@ Receipts: `agentops-k123-qual-20261210/native-real-archive-wide-v1{-guard}`
 no guard stop reasons. Counts document usage and warm-reuse telemetry, not
 exact pipe/commit evidence.
 
+Across **all scheduled attempts**, what was the time without a correct
+answer within the existing 130 s deadline? Count RESTORE plus time to the
+first correct completion, capped at 130 s; count 130 s for an unsuccessful
+attempt, even if it returned a wrong answer earlier. No simulated retry.
+This is a capped score, not measured runtime on failures.
+
+| Dev matrix | Correct by deadline, C7 / native BF16 | Mean capped time, C7 → native | Paired mean difference |
+|---|---:|---:|---:|
+| 32K/196K (10 attempts) | 9 / 8 | 25.81 → 37.82 s | +12.01 s |
+| 64K/128K/193K (14 attempts) | 14 / 10 | 21.54 → 49.80 s | +28.26 s |
+
+Both matrices used the same family. All non-completions here were model
+failures, not guard stops or HTTP errors. In the wider matrix a report
+restricted to joint successes gives the opposite impression. Reproduce
+from the two uninstrumented receipts above with `archive-capped.py`.
+
 ### Native BF16 lifecycle on the pinned long-append binary
 
 The separate guard on `c0d57332…` passed. C7 and the native stack reject
@@ -1076,6 +1092,26 @@ actual cached and fresh lengths, and keep a reduced-history near-cap case
 separate from a nominal 196K short result. Repeated depths and seeds of this
 one dev archive are not an independent release sample. Exact tool-result
 admission needs a separate wire and terminal-frontier join.
+
+That join passed on one **196,608-token archive, one-line result, seed 0**
+with the deployed C7 ELF and `c0d57332…` native **FP32 Dm**. Both workers
+answered correctly. The same 22-token tool payload (source line 518) was
+entirely in the 34 fresh input IDs. These are counts from the pinned worker’s
+GEN pipe and terminal DONE, not estimates from decoded chat text:
+
+| Worker | GEN calls for warm-up / query / result | Return reused + read | Tool payload token interval (half-open) |
+|---|---:|---:|---:|
+| C7 | 1 / 2 / 1 | 197521 + 34 | [197526, 197548) |
+| Native FP32 Dm | 1 / 1 / 1 | 197377 + 34 | [197382, 197404) |
+
+All three HTTP requests per arm joined with their GEN/DONE receipts; no
+orphan request IDs. C7 took two GENs on the query and still reused its live
+prefix for the tool return. The two arms have different prefix tapes, so
+this proves delivery and warm admission on each trajectory, not identical
+model state, rollback behavior, or a timing improvement. Guard clean.
+Receipt: `agentops-k123-qual-20261210/native-real-archive-wire-196k-v1`,
+per-arm `joined.json`, `wire-summary.json`, and matching payload SHA-256
+`b96087d982a89fd1eca8f873a94d9a7c0b527b8f22ab06ce038a768810025d32`.
 
 ## Original Operator Request & Contract (historical)
 

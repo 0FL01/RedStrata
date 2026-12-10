@@ -2067,6 +2067,14 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   failure, one bad 131,072 final answer after warm return). Native conditional
   median TTCC **−3.41 s** on ten joint successes. This does not qualify
   native or contradict the 32K/196K median: trajectories and success sets differ.
+- **Including failures:** using the existing 130 s deadline as the cap for
+  time without a correct answer, mean C7/native is **25.81/37.82 s** on
+  the first schedule and **21.54/49.80 s** on the wider one. This includes
+  all scheduled wrong answers, not measured 130 s runtimes or retries.
+- **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
+  C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
+  (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.
+  [Pipe and DONE evidence](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
 - **Revisit:** use distinct sealed families and report correct completion,
   cached/fresh, retrieval evidence and generated work, not only PP. Do not
   tune on this dev family's observed answers or attribute the changed behavior
