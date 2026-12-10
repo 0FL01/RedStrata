@@ -2071,6 +2071,12 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   time without a correct answer, mean C7/native is **25.81/37.82 s** on
   the first schedule and **21.54/49.80 s** on the wider one. This includes
   all scheduled wrong answers, not measured 130 s runtimes or retries.
+- **FP32 Dm ablation:** disabling BF16 only on the same native ELF, including
+  prefix creation, did not recover C7's 14/14. FP32 and BF16 each solved
+  **10/14**, with six shared successes and four unique to each. In 12/14
+  attempts the first query request already differed. Do not locate the cause
+  at the final return or treat the three widths after a failed first action as
+  independent quality losses. [Full-schedule ablation](H-qwen4-uma-agentops-gfx1103/README.md#does-disabling-bf16-routed-storage-recover-the-wider-archive-tasks).
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.

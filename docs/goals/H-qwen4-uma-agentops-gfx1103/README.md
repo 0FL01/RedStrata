@@ -802,6 +802,29 @@ failures, not guard stops or HTTP errors. In the wider matrix a report
 restricted to joint successes gives the opposite impression. Reproduce
 from the two uninstrumented receipts above with `archive-capped.py`.
 
+### Does disabling BF16 routed storage recover the wider archive tasks?
+
+No on the complete dev schedule. We repeated all 14 native attempts on the
+same `c0d57332…` ELF, frontend, model, budgets and seeds. Only the private
+routed-down storage policy changed to FP32, including during prefix creation.
+Each native policy solved **10/14**, against **14/14** for the earlier deployed
+C7 control. Six attempts passed under both policies, four only with FP32 and
+four only with BF16. Each native arm had eleven warm tool returns. The mean
+130 s capped time including RESTORE was **51.89 s** with FP32, **49.80 s**
+with BF16 and **21.54 s** for C7. These were separate runs, not a timing ABBA.
+
+At 65,536 the FP32 first turn failed before the return on seed 0 at all
+three widths; BF16 failed on seed 42 instead. At 131,072 each missed one
+final answer after a warm return, on different attempts. Both solved both
+193,000 cases. Warm ingress matched at all three depths, but the first query
+request objects already differed between policies in 12/14 attempts, including
+all eight with discordant grades. This comparison tests the *whole trajectory*,
+not the effect of a BF16 cast on one fixed tool return. Reverting that cast
+alone is not a quality fix. The repeats are still one archive family.
+
+Receipt: `agentops-k123-qual-20261210/native-real-archive-wide-fp32-v2`,
+`paired-dm.json`, `history-pair.json`; guard `[]`. No deployment change.
+
 ### Native BF16 lifecycle on the pinned long-append binary
 
 The separate guard on `c0d57332…` passed. C7 and the native stack reject
