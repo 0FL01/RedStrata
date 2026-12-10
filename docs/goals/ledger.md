@@ -1803,7 +1803,8 @@ A replay receipt must also still be current **under the generation FIFO**.
 The old frontend could select it before queuing and send a stale 238-ID tape
 instead of the canonical 216-ID prompt after an intervening DONE. Commit
 `2a1468a6` fixes that scheduling gap and covers disconnect and late context
-refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
+refusal in deterministic HTTP tests. Deployed on December 11, with the original C7 ELF,
+200K health, text/vision/tools smoke and a restart check. No wrong-state native reuse was observed.
 
 ### H-phoenix-native-routed-shape-split — real counts support distinct short and bulk dataflows
 
@@ -2088,7 +2089,9 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 - **Actual short admissions:** combined K1/HC/U1 opt-ins on all-panel BF16 restore
   full-vs-split SAVE payload and generation at r=16,63. At r=1,15 the four operator
   witnesses fire but K/V still differs from cell 2049. Do not equate admission with
-  equivalence; localize the residual sub-16 boundary before changing dispatch.
+  equivalence. Direct sub-16 BF16 GEMM admission also **fails** at r=1,15
+  (`de5692df`); first differing committed K/V remains 2049 despite actual launches.
+  Keep separate the test of *where* to cut a long GEN without creating tiny tails.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
@@ -2126,6 +2129,8 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 - **Retained vs empty, FP32:** same 65,849-ID initial query wire, same public warm
   history. Live and freshly restored 65,738-ID frontiers both chose the wrong tool;
   the earlier zero-resume replay passed. RESTORE is not necessary for this miss.
+  A subsequent same-wire capture differs at raw output index 1 (6171 vs 1156),
+  but only the empty worker received STOP. Not a controlled no-STOP segmentation test.
   Separately, on two [long repair workflows](H-qwen4-uma-agentops-gfx1103/README.md#two-long-context-repair-workflows-with-real-tool-returns),
   native BF16 passed both vs one for C7. Keep workflow grades and exposure separate.
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,

@@ -381,13 +381,18 @@ is untouched; remove `zz-tool-replay-e5109b54.conf` from `strata.service.d`, rel
 systemd and restart `strata` to roll it back. Receipts under
 `agentops-k123-qual-20261210/{c7-wrap-replay-fixed,frontend-e5109b54-deploy}`.
 
-A separate CPU-verified frontend follow-up (`2a1468a6`, not deployed) closes a
+The deployed frontend follow-up (`2a1468a6`, December 11) closes a
 queue race: another request could publish its DONE between receipt selection
 and acquiring the FIFO. The regression reproduces a stale 238-ID splice where
 216 canonical IDs should be sent. The follow-up chooses canonical input under
 the FIFO if the receipt went stale, recomputes context and usage, and sends no
 GEN after a known disconnect or a context refusal. The native matcher remains
-unchanged. This is a correctness fix, not a measured PP or TTCC gain.
+unchanged. The guarded production rollout checked the live C7 ELF SHA, 200K context,
+health and text/vision/tools smoke, then checked health again after restart. To return to
+`e5109b54`, remove only `zz-tool-replay-next-2a1468a6.conf` from `strata.service.d`, reload
+the user systemd configuration and restart `strata`. Receipt:
+`agentops-k123-qual-20261210/frontend-2a1468a6-deploy/{identity,smoke,restarted}.json`.
+This is a correctness fix, not a measured PP or TTCC gain.
 
 ### Combined projection integration — cold screen, not long qualification
 
@@ -850,6 +855,14 @@ the correct +241 return from the empty replay is not evidence that the natural w
 works. This compares one trajectory; the first generated ID that differs was not captured
 in these receipts. `archive-live-root-64k-v1/{report.json,live,restored}`, clean guard.
 
+A separate raw replay matched the complete initial wire, including `GEN 512 top_k=20
+turn_at=65845`. In the warm and empty FP32 arms, output ID index **1** was respectively
+**6171 and 1156**. The warm worker emitted 512 IDs with no STOP write; the empty worker
+emitted 220 and received one STOP. The first difference is observed, but these are not
+matched uninterrupted generations. Do not attribute the full trajectory difference to
+segmentation alone. Receipt: `agentops-k123-qual-20261210/archive-matched-tape-raw-v2/`
+`{report,warm-root,empty-root}.json`; guard `[]`.
+
 ### Two long-context repair workflows with real tool returns
 
 Cold upstream source packets followed by actual edits, visible tests and hidden grading;
@@ -1022,6 +1035,17 @@ input. Turning generic WMMA **off for the whole worker** does not fix either cas
 and breaks payload equality even at r=16. This is not a direct test of admitting
 one sub-16 BF16 GEMM, nor a full-precision hidden-state comparison.
 `native-sub16-router-v1/{report,runs}.json`, clean guard.
+
+**Direct BF16 admission was not sufficient.** On isolated ELF `de5692df…`, enable
+only the generic BF16 GEMM for real sub-16 panels, in addition to the existing K1/HC/U1
+tail mask. Launches were witnessed at r=1,15; off reproduced the previous ELF and both
+cross-key RESTORE refusals passed. Versus the unsplit panel, the first unequal committed
+K/V cell remained **2049** at both sizes. First unequal generated ID: **4** at r=1 and
+**5** at r=15. At r=0 and 16 no new launch occurred and the SAVE payload and generation
+matched the unsplit reference. Do not promote this gate or assume BF16 GEMM is the only
+source of drift. A different test is to move the internal cut without adding any rows or
+changing GEN/verifier boundaries. No PP or task-quality result here. Receipt:
+`gfx1103-subwave-bf16-qual-v1/{BUILD.sha256,guard,replay/report.json}`.
 
 ### Routed work and router membership on fixed inputs
 
