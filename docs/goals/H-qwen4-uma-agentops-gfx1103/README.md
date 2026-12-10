@@ -863,6 +863,23 @@ matched uninterrupted generations. Do not attribute the full trajectory differen
 segmentation alone. Receipt: `agentops-k123-qual-20261210/archive-matched-tape-raw-v2/`
 `{report,warm-root,empty-root}.json`; guard `[]`.
 
+**No-STOP control on the actual saved parent.** On gfx1103 the same C0 FP32 worker
+read exactly the same 65,849-ID GEN either from empty or after restoring the real
+65,738-ID warm state. Empty produced 220 IDs (W2 104/115); each restored repeat
+produced 512 (236/274), matching the original uninterrupted live warm generation in
+full. Both start with `760`; the next ID is `1156` from empty and `6171` after
+RESTORE. No worker received STOP. Thus the warm state versus rereading its exact
+ID prefix suffices to change this query. This does **not** locate the difference in
+the target or draft, or grade the resulting full text.
+
+A different experiment primed the first 65,738 query IDs with a one-output GEN
+instead of using that saved conversation. Against one cold GEN, the first different
+output was index 0 on authentic C7 (`760` vs `9764`) and index 1 on C0 (`1156` vs
+`6171`). Forced C0 matched the first two natural warm IDs but not its full trajectory
+(the forced split ended with `stop`). Do not substitute artificial priming for the
+saved parent. Receipts: `archive-gen-seam-control-v3`, `archive-real-parent-no-stop-v2`;
+both guards `[]`.
+
 ### Which switch changes the natural 64K archive outcome?
 
 On the same 65,536-token dev archive, changing **U1 sparse attention** changed the
@@ -1484,6 +1501,23 @@ pooled keys per 16-query group gives only **52/50/57 ms gross** at 196K before
 histogram, endpoint packing or wave imbalance. Keep this separate from the scan
 itself and from the provisional FP16 certificate. `qsa-interval-price-v2`, six
 original R2 captures; no selector or certified contract change.
+
+**Device result.** On the 780M, the complete selector was faster on all six original
+tapes. Same ELF, 128 queries, eight repetitions per leg of ABBA and BAAB. Each
+entry is the mean in milliseconds, stock → interval, including collection, pruning,
+rescoring and any fallback:
+
+| Capture | L0 | L5 | L9 |
+|---|---:|---:|---:|
+| 32K | 1.020 → 0.944 | 1.199 → 1.113 | 1.222 → 1.117 |
+| 196K | 3.299 → 3.118 | 3.967 → 3.675 | 3.199 → 3.007 |
+
+All 768 real ordered lists matched the reference. At 196K/L5 both arms sent the
+same one of 128 rows to FP32 fallback. Random, equal-score, zero, excessive lower
+bound, flat and poisoned fixtures also matched. This pays for the histogram and
+remaining sparse work, **not** a model append. Test the integrated selector without
+changing attention precision or the target head. `qsa-interval-device-v1/report.json`
+and its guard log, `[]`.
 
 ### Paying for rank-band sharing in sparse QK
 

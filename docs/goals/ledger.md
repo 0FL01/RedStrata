@@ -2031,11 +2031,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 
 ### H-phoenix-two-sided-rescore — fewer exact scores need not remove whole waves
 
-- **CPU screen only:** full split-IU8 admissions unchanged. On three deep R2
+- **CPU screen:** full split-IU8 admissions unchanged. On three deep R2
   tapes, weighted ordered thresholds remove 44–52% of exact-score visits but
-  leave at most about 50–57 ms gross in a group-16 unique-key cost model. No
-  measured GPU savings; charge histogram, endpoint packing and sparse wave
-  occupancy before considering a rollout. [Six tapes and controls](H-qwen4-uma-agentops-gfx1103/README.md#how-much-exact-qsa-rescoring-can-a-two-sided-interval-avoid).
+  leave at most about 50–57 ms gross in a group-16 unique-key cost model.
+- **Paid selector:** all 768 real ordered lists equal. At 196K the full 128-query
+  selector took 3.299→3.118, 3.967→3.675 and 3.199→3.007 ms (L0/5/9); 32K also
+  improved. One real L5 row fell back in both arms. Integrate for an append
+  comparison; do not convert the operator savings directly to PP. [Six tapes and controls](H-qwen4-uma-agentops-gfx1103/README.md#how-much-exact-qsa-rescoring-can-a-two-sided-interval-avoid).
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
 
@@ -2168,7 +2170,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   history. Live and freshly restored 65,738-ID frontiers both chose the wrong tool;
   the earlier zero-resume replay passed. RESTORE is not necessary for this miss.
   A subsequent same-wire capture differs at raw output index 1 (6171 vs 1156),
-  but only the empty worker received STOP. Not a controlled no-STOP segmentation test.
+  but only the empty worker received STOP. A separate **no-STOP** test now
+  reproduces that difference: both independent restores of the real parent produce
+  all 512 live warm IDs with W2 236/274; the empty run produces 220 with W2
+  104/115. A forced one-output priming GEN also changes the first two outputs
+  versus empty on C7 and C0, but does not reproduce the full warm C0 generation.
   Separately, on two [long repair workflows](H-qwen4-uma-agentops-gfx1103/README.md#two-long-context-repair-workflows-with-real-tool-returns),
   native BF16 passed both vs one for C7. Keep workflow grades and exposure separate.
 - **One natural 64K trajectory, full factorial:** all four native FP32 Dm settings
