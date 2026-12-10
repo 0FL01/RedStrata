@@ -1937,3 +1937,38 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   the extra BF16 quality burden. Don't add aggregate leaf percentages or
   infer a long-context quality win from cold landmarks.
 - **Evidence:** [Native landmarks](H-qwen4-uma-agentops-gfx1103/README.md#native-stack-landmarks--repeatable-still-below-700-pp).
+
+### H-phoenix-u1-rank-reuse — matched rank tiles are rare on warm appends
+
+- **Verdict:** no production multi-query reuse path warranted on these captures.
+- **Result:** 32K/196K T512/T4096, all ten layers, two adjacent pair phases:
+  exact rank-aligned K16 reuse **0.08–0.16%**; optimistic rank-64 QK-only union
+  **9.2–12.4%** of K16 panels (not wall). Cold6144 has **11.1%/26.0%**;
+  don't extrapolate it to warm appends. U4's numerical problem is independent.
+- **Revisit:** substantially different real workload, or a cache/dataflow
+  able to reuse shared data across unequal rank panels without the union/PV
+  penalty. Do not select keys by similarity of the current probe outputs.
+- **Evidence:** [Rank capture](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
+
+### H-phoenix-qprep-fused — preserve the two precise RoPE orders
+
+- **Verdict:** paid original-weight leaf winner; integration open.
+- **Result:** corrected RMS square rounding and separate analytic/table
+  RoPE contractions give zero output bit differences across checked modes.
+  At pos196000 original Q6_K K1 projection plus Q prep **12.885→10.194 ms**
+  T2048 and **25.997→20.580 ms** T4096. Keep gates, selector and KV contract.
+- **Revisit:** compare with the current Q6 K128 producer and prove active
+  integration, output/SAVE equality and full long-append cost.
+- **Evidence:** [Exact Q prep](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
+
+### H-phoenix-hc-wave-owned-upmix — resident Q6 planes lose at compact HC rank
+
+- **Verdict:** reject the tested 64×32 wave-owned mix tile on gfx1103.
+- **Result:** true original attention/FFN Q6_K weights and norms, seeded
+  activations, all four packed images and guards exact. FFN T2047/T4095
+  **2.386→3.095 / 4.626→5.784 ms**; same sign without the FP32 store.
+  Shared gate exchange and operand ownership replace part of the old cost.
+- **Revisit:** keep worker residency and avoid both extra gate exchange and
+  repeated A access, or show materially more exposed HC write/read traffic
+  before changing residual precision. Static byte counts alone didn't win.
+- **Evidence:** [HC leaf](H-qwen4-uma-agentops-gfx1103/README.md#hc-upmix-wave-local-weights-did-not-repay-the-gate-exchange).

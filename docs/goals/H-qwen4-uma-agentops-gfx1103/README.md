@@ -619,6 +619,14 @@ the entire observed no-wrap output. Verify naturally stopped pagination on C7
 dev before a whole-profile confirmation; do not treat this sensitivity as
 candidate/holdout evidence or change the grade.
 
+C7 V4 pagination sensitivity passed the **budget** check, not the task:
+all four seeds stopped naturally at **5,656–9,119 / 12,288** charged IDs in
+**137.8–224.4 s** (360 s limit), with no answer-room closure. All four raw
+patches still failed the unchanged grader. The caps now permit this dev
+fixture to finish, without implying better coding accuracy. Confirm the
+whole four-track, four-seed C7 dev profile before freezing it. Receipt:
+`agentops-k123-qual-20261210/c7-cal-v4-paging-v1{-guard}`.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
@@ -689,6 +697,43 @@ pair off. Avoid a 4K win claim: the A pair spans 438 ms, greater than the
 mean difference. Long-context work should attack routed traffic, sparse
 QSA attention/selection and HC read rather than count these leaf wins twice.
 Receipts: `agentops-k123-qual-20261210/native-epilogues-abba-v1{-guard}`.
+
+### Sparse attention rank capture and exact Q prep
+
+Captured actual sorted selector IDs and per-query steps on R2, all ten QSA
+layers, T512/T4096 at 32K/196K and cold 6144. Matching K16 panels at identical
+rank offsets between neighboring queries could remove only **0.08–0.16%** of
+QK panels on warm appends (both pair phases); an equal 64-slot prefix is
+rarer. A per-rank-64 QK-only union has an optimistic panel-count saving of
+**9.2–12.4%** before merging, masking and row exchange. That is not a reduction
+in PV or total attention time. Cold has **11.1%** equal panels and a **26.0%**
+union ceiling because many early queries have contiguous tapes. Don't tune
+an extra union path as a long-context priority based on cold results.
+
+The corrected single-wave Q epilogue keeps the original rounded RMS-square
+and analytic/table RoPE FMA orders, then applies the same FWHT. GPU oracle:
+zero FP32 differences and intact guards for all tested corners (including
+NaN gate poison), T128/512/2048/4096 and original layer-3 Q6_K weights with
+seeded X. K1 Q projection **plus** prep at position 196,000 measured
+**12.885 → 10.194 ms** T2048 and **25.997 → 20.580 ms** T4096. Position 123
+T4096 was **26.072 → 20.517 ms**. Both widths are exact; select a one-wave
+experiment first. The leaf uses stock K1 rather than integrated Q6 K128;
+price that producer and actual Q consumption (including selector inputs)
+in end-to-end testing before booking a gain.
+Receipts: `agentops-k123-qual-20261210/{u1-ranks-qprep-v1-guard,r2-u1-ranks/rank-overlap.tsv}`.
+
+### HC upmix: wave-local weights did not repay the gate exchange
+
+Original Q6_K layer-0 attention and FFN `hc_*_up.weight`, real norm, seeded
+inputs, identical four-image (and no-FP32-image) output masks. The gfx1103
+resident-wave tile avoids LDS expansion of weights but writes a 32 KiB gate
+tile, with changed token/dimension ownership and direct A traffic. All live
+images, disabled stores and tested signed-zero/tail cases match. Paid FFN
+T2047/T4095 (all images) **2.386 → 3.095 / 4.626 → 5.784 ms**; attention
+T4095 **4.655 → 5.777 ms**. Omitting FP32 still loses; no integration. Do
+not ascribe the extra time to occupancy alone without dynamic evidence.
+Keep the existing FP16 upmix and FP32 residual bridge.
+Receipt: `agentops-k123-qual-20261210/hc-resident-paid-v1-guard`.
 
 ## Original Operator Request & Contract (historical)
 
