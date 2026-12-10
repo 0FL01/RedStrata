@@ -819,6 +819,42 @@ price that producer and actual Q consumption (including selector inputs)
 in end-to-end testing before booking a gain.
 Receipts: `agentops-k123-qual-20261210/{u1-ranks-qprep-v1-guard,r2-u1-ranks/rank-overlap.tsv}`.
 
+### Integrated QSA query preparation — exact on the measured tapes
+
+Guarded gfx1103 ABBA on `6d6c5ba1…`: native Q6 K128 producer, VOPD, and
+large BF16 routed staging in both arms. Only W1 Q preparation changes.
+The deployed analytic RoPE/FWHT mode (witness `mode=2`) was active in both
+candidate workers. Admission uses GPU-prefill rows: +1792 fresh gives
+1791 GPU rows (not admitted); +1793 gives 1792 (admitted).
+
+| Fixed tape | QSA projection, off → on (two legs, ms) | Prefill wall, off → on (two legs, ms) |
+|---|---:|---:|
+| 32K/+2048 | 263/261 → 232/232 | 3121/3091 → 3090/3077 |
+| 32K/+4096 | 525/525 → 468/468 | 6496/6207 → 6197/6194 |
+| 196K/+2048 | 259/258 → 230/229 | 3465/3447 → 3439/3434 |
+| 196K/+4096 | 521/515 → 460/462 | 6958/6782 → 6740/6751 |
+
+QSA projection consistently saves about **29–58 ms**. End-to-end means at
++4096 are **644.9 → 661.2 PP** at 32K and **596.2 → 607.2 PP** at 196K;
+these include a slower off leg at both depths. Compare the faster off
+legs as well: about **10–13 ms** and **32–42 ms** saved, respectively.
+Cold timing was noisy (other phases changed too); do not infer a 56 PP
+cold improvement. +34/+512 are below admission and do not show a win.
+The 32K edit tape is also below admission; one on leg was slow (1044 vs
+854–860 ms across the other legs) without a corresponding QSA change.
+
+All **592 generated IDs** per arm across the 17 jobs matched, including
+sampled requests; W2 counts and finishes agreed. Four output SAVE bodies
+and both independently prepared warm-prefix bodies matched. The on/off
+session keys differ; both rejected the other key without altering state.
+The flag-off 32K/+2048 check also matched the earlier native build's IDs,
+W2, finish and admitted counts. This demonstrates a bounded phase gain,
+not global rechunking invariance, live TTCC, or release eligibility.
+Receipts: `agentops-k123-qual-20261210/qprep-native-long-bf16-v1{-guard}`
+(`report.json`, lane dispatch and rejection receipts); guard stop reasons
+empty. The pinned real HTTP comparison still uses `c0d57332…` to avoid
+changing the recipe used in the earlier quality comparison.
+
 ### HC upmix: wave-local weights did not repay the gate exchange
 
 Original Q6_K layer-0 attention and FFN `hc_*_up.weight`, real norm, seeded

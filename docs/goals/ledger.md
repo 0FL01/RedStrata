@@ -1983,14 +1983,21 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
 
-- **Verdict:** paid original-weight leaf winner; integration open.
+- **Verdict:** paid leaf and integrated QSA phase win; still opt-in, not
+  qualified for cutover.
 - **Result:** corrected RMS square rounding and separate analytic/table
   RoPE contractions give zero output bit differences across checked modes.
   At pos196000 original Q6_K K1 projection plus Q prep **12.885→10.194 ms**
   T2048 and **25.997→20.580 ms** T4096. Keep gates, selector and KV contract.
-- **Revisit:** compare with the current Q6 K128 producer and prove active
-  integration, output/SAVE equality and full long-append cost.
-- **Evidence:** [Exact Q prep](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
+- **Integrated:** with Q6 K128 and BF16 routed staging, same-ELF guarded
+  32K/196K ABBA saves **29–58 ms** QSA projection at +2048/+4096;
+  wall savings are smaller than the best cold or off/on means suggest.
+  592 IDs per arm and six SAVE bodies match, W2/finish match and key
+  rejection preserves active state. No short-append gain below admission.
+- **Revisit:** qprep-specific lifecycle and actual tool-result repeats before
+  promotion. The optimizer is not a path to 900 PP by itself.
+- **Evidence:** [Exact Q prep leaf](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep)
+  and [integrated ABBA](H-qwen4-uma-agentops-gfx1103/README.md#integrated-qsa-query-preparation--exact-on-the-measured-tapes).
 
 ### H-phoenix-hc-wave-owned-upmix — resident Q6 planes lose at compact HC rank
 
