@@ -1901,16 +1901,24 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 
 ### H-phoenix-shared-gu-consumer — keep the two shared projections private
 
-- **Verdict:** positive short/bulk point leaf, not integrated.
+- **Verdict:** positive original-weight leaf; combined end-to-end admission did
+  not demonstrate a useful long-append gain. Keep it off.
 - **Result:** paired original Q6_K GU → half SwiGLU with identical down charged
   **0.438→0.392 ms** T127 and **4.556→4.110 ms** T4095 (medians of two
   ABBA quartets). H/down same bits, FP64 and guards pass. T511/T2047 noisy.
   Keep stock arithmetic and do not infer a 40-layer aggregate from this leaf.
+- **Stack check:** as a pair with Q5 S128 GDN output, 32K/T4096 **657.9→658.7
+  PP** despite **17.5 ms** less router+shared and **9 ms** less GDN output.
+  Cold 6144 **701.9→686.4 PP**; the apparent 4096-cold advantage is inside
+  control-worker spread. IDs, W2 and checked committed payloads match.
+- **Revisit:** isolate only one epilogue on a workload with substantial phase
+  share; do not promote the pair off point-leaf improvements.
 - **Evidence:** [Follow-up native leaves](H-qwen4-uma-agentops-gfx1103/README.md#follow-up-native-leaves-and-c7-budget-confirmation).
 
 ### H-phoenix-native-gdn-bf16-stack — phase wins outpace total cold gains
 
-- **Verdict:** native opt-in stage, not a cutover or 700 PP.
+- **Verdict:** native opt-in stage; crosses 700 PP on one repeated cold
+  screening series, not sustained on every run and not a cutover.
 - **Conditions:** same gfx1103 pinned ELF, dense stack on both sides; enable
   resident VOPD, exact-half norm and explicit large-routed BF16 Dm together.
 - **Result:** 32K/T4096 **636→652 PP**, recurrence **491.5→407.5 ms** and combine
@@ -1921,6 +1929,10 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   recurrence **505.5→410.5 ms**, identical IDs, W2 and committed payloads.
   Cold 6144 is **664.1→666.8 PP** despite **126.5 ms** less in the recurrence
   bucket. Separate SAVE keys reject safely in both directions.
+- **Follow-up:** same planned native recipe (both epilogues off) measured
+  **701.9 PP** at fresh 6144, individual **699.6/704.2**, and **657.9 PP**
+  at 32K/T4096 in a later laptop guard. The distinction matters: different
+  ELF and run series; no 196K qualification or paired model quality yet.
 - **Revisit:** test 196K and the exact-control C7 route independently; weigh
   the extra BF16 quality burden. Don't add aggregate leaf percentages or
   infer a long-context quality win from cold landmarks.

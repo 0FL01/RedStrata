@@ -660,6 +660,36 @@ This supports a same-order GDN route without rounding Dm; it does not qualify
 production, long-context performance or 700 PP.
 Receipts: `agentops-k123-qual-20261210/native-stack-gdn-exact-v1{-guard}`.
 
+### Native cold screening reaches 702 PP; paired epilogues stay off
+
+Guarded laptop ABBA (`05b93112…`, pinned clang24) with the dense stack,
+VOPD, half-only GDN norm and large K3 BF16 Dm enabled in **both** arms. B
+also enables Q5 S128 GDN out and paired shared Q6_K gate/up → half SwiGLU.
+Both new dispatch witnesses fired only in B. All 24 jobs (48 output IDs
+apiece), W2 and finish outcomes repeat; across dispatch arms IDs and the
+three saved committed payloads agree. Whole SAVEs repeat within an arm
+and the two keys reject cross-restore without replacing state.
+
+| Prefix / new IDs | Native base PP | With two epilogues PP | PP time (ms), both workers per arm |
+|---|---:|---:|---|
+| Fresh 6,144 | 701.9 | 686.4 | 8782.4 / 8724.9 vs 9053.4 / 8848.6 |
+| Fresh 4,096 | 655.3 | 681.5 | 6469.2 / 6031.6 vs 5911.4 / 6110.0 |
+| 32K / 34 | 133.0 | 129.9 | 256.5 / 254.7 vs 260.5 / 262.9 |
+| 32K / 2,048 | 611.8 | 611.5 | 3352.1 / 3342.8 vs 3353.7 / 3344.4 |
+| 32K / 4,096 | 657.9 | 658.7 | 6236.2 / 6215.4 vs 6230.1 / 6206.5 |
+| 32K / sampled 512 | 495.9 | 492.4 | 1025.2 / 1039.6 vs 1039.5 / 1040.3 |
+
+**Cold screening only:** the native control averaged 701.9 PP, with
+individual results 699.6 and 704.2, versus the previous 671.3 cold result
+under the same intended native recipe. Neither sustained 700+ PP nor a real
+long-context tool speedup is established by this campaign point. At
+32K/T4096 B lowers router+shared by **17.5 ms** and GDN out by **9 ms**
+in the averaged phase profile; other phases offset that saving. Leave the
+pair off. Avoid a 4K win claim: the A pair spans 438 ms, greater than the
+mean difference. Long-context work should attack routed traffic, sparse
+QSA attention/selection and HC read rather than count these leaf wins twice.
+Receipts: `agentops-k123-qual-20261210/native-epilogues-abba-v1{-guard}`.
+
 ## Original Operator Request & Contract (historical)
 
 The mixed-precision contract above supersedes the exact arithmetic requirement for new prefill work.
