@@ -535,9 +535,11 @@ __global__ void __launch_bounds__(PHOENIX_SCORE_WAVES * 32) block_scores_phoenix
         const float* __restrict__ pooled, const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
         int nq, int64_t max_blocks, int64_t reach, float* __restrict__ out) {
     const int lane = threadIdx.x & 31;
-    const int q0 = blockIdx.y * PHOENIX_SCORE_QUERIES;
+    // Query tiles are the fast grid index (x), key tiles the slow one (y): CTAs resident together read the same keys,
+    // which L2 then serves to every query tile. gfx1103 32K, 2,048-token append: QSA select 407/363 -> 250/273 ms.
+    const int q0 = blockIdx.x * PHOENIX_SCORE_QUERIES;
     const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
-    const int64_t b0 = (int64_t) blockIdx.x * PHOENIX_SCORE_KEYS + wave;
+    const int64_t b0 = (int64_t) blockIdx.y * PHOENIX_SCORE_KEYS + wave;
     int bid[PHOENIX_SCORE_QUERIES];
     int64_t stop = b0;
 #pragma unroll
@@ -2025,8 +2027,8 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
         if ((scores_thread_mode() == 1 && qsa_long_thread_score_shape(nq, active_blocks)) ||
             nq < 16 || nq > 256 || active_blocks < 1024 || active_blocks > max_blocks ||
             max_blocks > qualified_max_blocks) return false;
-        const dim3 grid((unsigned) ((active_blocks + PHOENIX_SCORE_KEYS - 1) / PHOENIX_SCORE_KEYS),
-                        (unsigned) ((nq + PHOENIX_SCORE_QUERIES - 1) / PHOENIX_SCORE_QUERIES));
+        const dim3 grid((unsigned) ((nq + PHOENIX_SCORE_QUERIES - 1) / PHOENIX_SCORE_QUERIES),
+                        (unsigned) ((active_blocks + PHOENIX_SCORE_KEYS - 1) / PHOENIX_SCORE_KEYS));
         const auto st = (cudaStream_t) stream;
         block_scores_phoenix_grouped_kernel<<<grid, PHOENIX_SCORE_WAVES * 32, 0, st>>>(pooled, q_idx, steps, (int) nq,
                                                                                       max_blocks, active_blocks, scores);
@@ -3702,7 +3704,10 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
         int nq, int64_t max_blocks, P1QMeta* __restrict__ meta, P1Candidate* __restrict__ cand) {
     const int lane = threadIdx.x & 31;
     const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
-    const int q0 = (int) blockIdx.y * 4;
+    // The query group is the fast grid index (x) and the key chunk the slow one (y): the CTAs resident together scan
+    // the same key chunk and share it through L2 instead of every group streaming all keys from DRAM. On gfx1103 at
+    // 196K this cut a 2,048-token append's QSA select 1,568 -> 1,416 ms; the arithmetic is unchanged.
+    const int q0 = (int) blockIdx.x * 4;
     const int qn = min(4, nq - q0);
     if (qn <= 0) return;
 
@@ -3735,7 +3740,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
     }
     if (!any_active) return;
     if (top > (int) max_blocks) top = (int) max_blocks;
-    const int b0 = (int) blockIdx.x * SCORE_WARPS + wave;
+    const int b0 = (int) blockIdx.y * SCORE_WARPS + wave;
     if (b0 >= top) return;
 
     float4 qr01[2][4], qr23[2][4];
@@ -3758,7 +3763,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
         }
     }
 
-    const int wstride = (int) gridDim.x * SCORE_WARPS;
+    const int wstride = (int) gridDim.y * SCORE_WARPS;
     const int half_qi = lane >> 4;
     const bool is_owner = (lane & 15) == 0;
     const bool has_p0 = (active[0] | active[1]) != 0;
@@ -4054,7 +4059,7 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
     p1_sample_prep_score_batch_kernel<<<dim3(32, (unsigned) n_groups4), 256, 0, st>>>(
         q8_data, qm, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, sk);
     p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
-    p1_scan_collect_batch_kernel<<<dim3((unsigned) scan_blocks, (unsigned) n_groups4), SCORE_WARPS * 32, 0, st>>>(
+    p1_scan_collect_batch_kernel<<<dim3((unsigned) n_groups4, (unsigned) scan_blocks), SCORE_WARPS * 32, 0, st>>>(
         q8_data, qm, q_idx, steps, (int) nq, max_blocks, meta, cand);
     p1_rescore_kernel<<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
         pooled, dead, q_idx, steps, meta, cand);
