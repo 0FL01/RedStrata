@@ -2011,6 +2011,24 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   before changing residual precision. Static byte counts alone didn't win.
 - **Evidence:** [HC leaf](H-qwen4-uma-agentops-gfx1103/README.md#hc-upmix-wave-local-weights-did-not-repay-the-gate-exchange).
 
+### H-phoenix-native-gen-seam — boot policy keys do not make histories interchangeable
+
+- **Verdict:** exact repeat on a fixed GEN schedule; different GEN cuts not
+  equivalent on either current Dm policy.
+- **Conditions:** same 512-ID committed prefix payload, fixed ID tape, pinned
+  native `c0d57332…` on gfx1103, one traced `fresh−1` target panel per GEN.
+- **Result:** FP32 Dm same-policy ABBA repeats match; one vs two GENs first
+  changes real committed K/V at the extra verifier row (1535 for +2048,
+  2559 for +4096). Final output differs from ID 0 on +4096. BF16 Dm changes
+  K/V from cell 512 when admitted; FP32/BF16 agree below the gate on two
+  +1024 GENs. Keys distinguish Dm, not the in-band GEN schedule. This is
+  different from dormant serialized bytes and does not by itself diagnose
+  any model-quality failure.
+- **Revisit:** separately test one GEN with distinct internal panel sizes
+  and no inserted verifier; treat a cross-GEN fix as a defined, versioned
+  verifier/prefill policy change rather than shuffling dispatch thresholds.
+- **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates).
+
 ### H-phoenix-archive-pp-ttcc — faster live prefill does not imply faster completion
 
 - **Verdict:** native BF16 wins warm tool-result PP for +241/+3487 on this
@@ -2023,7 +2041,7 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   failures cite a wrong line. Seven joint successes have median paired TTCC
   **+1.83 s**; the native first turn emits about twice as many IDs at 32K.
 - **Wider follow-up:** 65,536, 131,072 and a fit-limited 193,000 precursor.
-  Native +3487 paired PP rises **24.8–29.0%** on the five warm pairs, but
+  Native +3487 paired PP rises **24.5–29.4%** on the five warm pairs, but
   C7/native solve **14/14 vs 10/14** (three repeats of a 65,536 seed tool
   failure, one bad 131,072 final answer after warm return). Native conditional
   median TTCC **−3.41 s** on ten joint successes. This does not qualify

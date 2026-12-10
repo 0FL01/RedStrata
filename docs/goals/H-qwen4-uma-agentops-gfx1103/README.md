@@ -805,6 +805,40 @@ checks passed 8/8 for the private input-span metrology and 15/15 for the
 synthetic release loader and typed HTTP result recorder. Neither verifies
 worker-side consumption or grades a release sample.
 
+### Different GEN boundaries are not equivalent, even with FP32 routed intermediates
+
+Guarded common-root probe, native `c0d57332…`, native W2 on gfx1103. Both
+Dm policies restored a separately prepared 512-ID SAVE with identical
+payload and distinct policy keys. Replay one fixed prompt tape with +2048
+or +4096 total fresh IDs as one GEN or two equal GENs. Every GEN had one
+traced target prefill panel of `fresh−1` rows; the last input ID went through
+verification. The first call's output in the two-GEN schedule is not
+appended to the tape. Do not equate this with splitting the internal prefill
+panels of one GEN: the two-GEN run verifies an extra intermediate input row.
+
+ABBA repeats matched IDs and SAVE payload within each schedule and policy.
+In **FP32 Dm**, one GEN vs two first changed committed K/V at **1535** for
++2048 or **2559** for +4096 (zero-based). In each case that is the intermediate
+verifier row; the restored prefix and preceding appended K/V agreed. This
+is not the previous dormant SAVE discrepancy. Live GDN, PLE, pooled QSA,
+and NextN fields differ at the final frontier. Final generated IDs match in
+the +2048 case; the first final ID differs in +4096 even without BF16.
+
+**BF16 Dm** additionally changes both full-panel cases from the first
+appended K/V cell (**512**) versus FP32 Dm. For two +1024 GENs both panels
+are below the compact Dm gate and the FP32/BF16 SAVE payloads and IDs match
+(the keys still differ). For +4096 BF16 also differs across the two GEN
+histories, first at the same **2559** verifier seam in its committed K/V.
+A policy-level restore key protects the selected arithmetic, not arbitrary
+GEN-cut equivalence. Preserve the exact request history for deterministic
+reproduction; test internal panel sizes separately before claiming that
+changing boot chunk size preserves the state. This probe uses one tape and
+one final greedy ID per leg, not a quality or TTCC comparison.
+
+Receipts: `agentops-k123-qual-20261210/native-chunk-boundary-v4-bf16-v1{-guard}`
+(`report.json`, `cross-policy.json`, retained divergent SAVEs, worker traces,
+`chunk-classify.py` with parsed committed cell positions); guard clean.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
