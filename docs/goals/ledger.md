@@ -2010,3 +2010,20 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   repeated A access, or show materially more exposed HC write/read traffic
   before changing residual precision. Static byte counts alone didn't win.
 - **Evidence:** [HC leaf](H-qwen4-uma-agentops-gfx1103/README.md#hc-upmix-wave-local-weights-did-not-repay-the-gate-exchange).
+
+### H-phoenix-archive-pp-ttcc — faster live prefill does not imply faster completion
+
+- **Verdict:** native BF16 wins warm tool-result PP for +241/+3487 on this
+  paired dev archive; not sufficient for TTCC or quality qualification.
+- **Conditions:** one reused archive family, C7 vs native `c0d57332…`, same
+  frontend, high effort, two seeds, low-power Radeon 780M, RESTORE charged.
+  The result bytes match whenever both calls execute; generation can differ.
+- **Result:** 10/10 warm returns each; at 32K/+3487 PP **478.8/495.9 →
+  609.4/632.9**, +34 generally near neutral. Correct **9/10 vs 8/10**; all
+  failures cite a wrong line. Seven joint successes have median paired TTCC
+  **+1.83 s**; the native first turn emits about twice as many IDs at 32K.
+- **Revisit:** use distinct sealed families and report correct completion,
+  cached/fresh, retrieval evidence and generated work, not only PP. Do not
+  tune on this dev family's observed answers or attribute the changed behavior
+  to BF16 staging alone without an arithmetic ablation.
+- **Evidence:** [Live archive tool appends](H-qwen4-uma-agentops-gfx1103/README.md#live-archive-tool-appends--higher-pp-did-not-lower-paired-ttcc).

@@ -705,6 +705,48 @@ Receipts: `agentops-k123-qual-20261210/native-long-qual-bf16-v1{-guard}`
 (`recipe.json`, four arm JSON files, `prefixes.json`, `report.json`,
 `summarize-native-long.py`). Guard stop reasons empty. No production cutover.
 
+### Live archive tool appends — higher PP did not lower paired TTCC
+
+Actual deployed C7 ELF `7c225332…` and native BF16 `c0d57332…`, same
+`e5109b54` frontend, high effort, low-power gfx1103. Restore the warm archive
+before each tool workflow and charge that time to TTCC. The two arms use the
+same archive text and, after a valid source read, the same source span and
+tool payload bytes. They can generate different reasoning. This is one reused
+development family, not an independent release sample. Arm order was C7 then
+native, not ABBA.
+
+| Prepared prefix | Actual fresh tool return | C7 PP (seeds 0 / 42) | Native PP (seeds 0 / 42) |
+|---|---:|---:|---:|
+| 32K | 34 | 155.9 / 155.4 | 155.7 / 164.2 |
+| 32K | 241 | 313.3 / 325.2 | 381.0 / 398.1 |
+| 32K | 3487 | 478.8 / 495.9 | 609.4 / 632.9 |
+| 196K | 34 | 124.0 / 125.8 | 130.5 / 134.5 |
+| 196K | 241 | 291.3 / 292.1 | 352.0 / 353.2 |
+
+All ten tool reads per arm passed the call schema; all ten returns had warm
+cache/fresh telemetry consistent with their payload. These are HTTP receipts
+and engine counters, not a byte-level worker pipe proof. At 32K/+3487 the
+return's TTFT dropped **7.362/7.109 → 5.802/5.587 s**. Across the ten scheduled
+pairs C7 completed correctly on **9**, native BF16 on **8**. All three
+failures were incorrect evidence line numbers, not bad calls, transport
+failures or time-outs. Both native failures were seed 0 at 196K; the C7
+failure was seed 42 on the large 32K return. Count both rather than dropping
+failures whose warm telemetry is valid.
+
+Among the seven jointly correct cases, the paired median native minus C7
+TTCC including RESTORE was **+1.83 s**. The first 32K turn emitted **84/175 →
+179/337 IDs** by seed, with similar TG (about 40–44). This added enough work
+that even the jointly correct 32K/+3487 case took **13.59 → 14.98 s**. The two
+jointly correct 196K cases moved in opposite directions. A single family's
+paired medians neither establish a general slowdown nor support a cutover.
+Keep the recipe and grader frozen for the wider-depth check; report generated
+work and correctness separately from PP. Diagnose BF16 admission and
+fixed-history logits independently rather than tuning to these wrong lines.
+
+Receipts: `agentops-k123-qual-20261210/native-real-archive-matrix-v1{-guard}`
+(`schedule.json`, per-arm `report.json`, raw events, worker/ELF receipts,
+`archive-attribution.py`); guard stop reasons empty.
+
 ### Native BF16 lifecycle on the pinned long-append binary
 
 The separate guard on `c0d57332…` passed. C7 and the native stack reject
