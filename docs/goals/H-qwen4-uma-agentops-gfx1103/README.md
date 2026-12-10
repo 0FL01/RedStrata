@@ -747,6 +747,45 @@ Receipts: `agentops-k123-qual-20261210/native-real-archive-matrix-v1{-guard}`
 (`schedule.json`, per-arm `report.json`, raw events, worker/ELF receipts,
 `archive-attribution.py`); guard stop reasons empty.
 
+### Wider live archive matrix — large returns faster; four candidate-only failures
+
+Same pinned C7/native BF16 ELFs and frontend as above, native first this time,
+high effort on low-power Radeon 780M. Two seeds × three widths at retained
+65,536 and 131,072, plus two substantial returns at 193,000. The last is a
+**reduced precursor**, not a 196,608-token archive: a +3487 return and the
+conversation must still fit the physical 200K context. No format, context
+capacity, or weight change. Every executed tool call used the planned bytes.
+
+| Prepared prefix | Actual fresh tool return | C7 return PP, seeds 0 / 42 | Native return PP, seeds 0 / 42 |
+|---|---:|---:|---:|
+| 65,536 | 34 | 138.7 / 137.3 | 146.2 / — |
+| 65,536 | 241 | 308.4 / 310.7 | 368.1 / — |
+| 65,536 | 3487 | 458.8 / 471.4 | 591.8 / — |
+| 131,072 | 34 | 126.1 / 125.8 | 115.9 / 136.4 |
+| 131,072 | 241 | 298.5 / 297.5 | 275.8 / 364.3 |
+| 131,072 | 3487 | 439.6 / 452.8 | 561.2 / 586.1 |
+| 193,000 | 3487 | 421.6 / 439.7 | 524.8 / 550.6 |
+
+C7 solved **14/14**, native **10/14**. At 65,536 seed 42 the native first
+turn failed the tool check on all three width attempts, before a tool result
+could be submitted (three workload attempts, not three independent task
+families). At 131,072/+3487 seed 42 the fast append ran but the final symbol
+and evidence were wrong. Warm return telemetry was present in **14/14 vs
+11/14**. Both +3487 arms at 193,000 completed correctly; return TTFT fell
+**8.466/8.093 → 6.810/6.296 s**. TTCC including RESTORE fell **28.61 →
+19.76 s** on seed 0, but only **29.61 → 29.34 s** on seed 42: on the latter,
+native emitted 130 vs 561 query IDs and then 606 vs 164 result-turn IDs.
+The median **−3.41 s** TTCC on the ten joint successes is conditional on
+passing and does not offset the four misses in the scheduled denominator.
+Short returns are mixed. Do not select or tune a numerical policy from these
+answers. This is the same dev family as the earlier matrix, not a population
+quality estimate; the paired result does not isolate BF16 from K1/U1/K3.
+
+Receipts: `agentops-k123-qual-20261210/native-real-archive-wide-v1{-guard}`
+(`schedule.json`, per-arm raw events and reports, `archive-attribution-v2.py`);
+no guard stop reasons. Counts document usage and warm-reuse telemetry, not
+exact pipe/commit evidence.
+
 ### Native BF16 lifecycle on the pinned long-append binary
 
 The separate guard on `c0d57332…` passed. C7 and the native stack reject

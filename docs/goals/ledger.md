@@ -2022,11 +2022,18 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   609.4/632.9**, +34 generally near neutral. Correct **9/10 vs 8/10**; all
   failures cite a wrong line. Seven joint successes have median paired TTCC
   **+1.83 s**; the native first turn emits about twice as many IDs at 32K.
+- **Wider follow-up:** 65,536, 131,072 and a fit-limited 193,000 precursor.
+  Native +3487 paired PP rises **24.8–29.0%** on the five warm pairs, but
+  C7/native solve **14/14 vs 10/14** (three repeats of a 65,536 seed tool
+  failure, one bad 131,072 final answer after warm return). Native conditional
+  median TTCC **−3.41 s** on ten joint successes. This does not qualify
+  native or contradict the 32K/196K median: trajectories and success sets differ.
 - **Revisit:** use distinct sealed families and report correct completion,
   cached/fresh, retrieval evidence and generated work, not only PP. Do not
   tune on this dev family's observed answers or attribute the changed behavior
   to BF16 staging alone without an arithmetic ablation.
 - **Evidence:** [Live archive tool appends](H-qwen4-uma-agentops-gfx1103/README.md#live-archive-tool-appends--higher-pp-did-not-lower-paired-ttcc).
+  [Wider live matrix](H-qwen4-uma-agentops-gfx1103/README.md#wider-live-archive-matrix--large-returns-faster-four-candidate-only-failures).
 
 ### H-phoenix-k3-device-grouping — existing host overlap leaves little exposed work
 
