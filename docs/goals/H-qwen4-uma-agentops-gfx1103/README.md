@@ -534,6 +534,132 @@ a global intermediate did not repay the smaller CTA grid and added exchange
 for this shape. Test integrated half-only output; don't promote full-head fusion.
 Receipt: `agentops-k123-qual-20261210/r4-native-norm-v1-guard/command.log`.
 
+### Integrated dense stack lifecycle — verified at sealed retry points
+
+Guarded gfx1103 `r4-stack-life-v2{-guard}`, same `90d6e11b…` ELF and retained
+append state. C7/R4 and R2/stack config mismatches reject without replacing
+live state; exact-off matches C7 IDs, W2 counts and whole SAVE. Buffered
+RESTORE with implicit U1/K1 matches streamed explicit-on output and SAVE.
+Greedy and sampled STOP/retry/title/unpark match the uninterrupted continuations
+from 195,880 cached + 2,048 fresh. A 4,096-token fresh append fits the near-cap
+performance case but not with both the additional edit and generation reserve.
+At 32,976 cached, STOP after 8,192 fresh and retry with 25 or 2,048 fresh matches
+all 48 IDs and whole SAVE in both tested prompt plans. This is not a proof of
+arbitrary rechunking or of quality compatibility with C7.
+
+### Follow-up native leaves and C7 budget confirmation
+
+Guarded Radeon 780M/ROCm 10.2, original split weights, low-power:
+
+- **Deep-K Q5_K GDN out:** S128 vs A128 **4.468 → 4.206 / 9.463 → 9.089 ms**
+  at T2048/T4096; BN64 is slower there. At T257, matched A128 versus A64
+  **0.788 → 0.739 ms**, and A128 versus S64 **0.788 → 0.684 ms**.
+  All widths/arms matched FP32 bits and guards. T128 timing is noisy.
+  `agentops-k123-qual-20261210/r4-native-proj-v2-guard/command.log`.
+- **Standalone QSA prep:** first fused split/RMS/RoPE/FWHT leaf stopped on
+  bit parity (no GPU fault, FP64 tolerance and canaries passed). ISA showed
+  an RMS square contracted where stock rounds both, plus different analytic
+  versus table RoPE contraction. Fix and preserve the original baseline before
+  paying the corrected leaf. That guard did not reach the shared expert.
+- **Shared-expert fused Q6_K gate/up → SwiGLU:** original layer-0 K2048×N512,
+  compare against two BN64 K1 projections, identical down paid. H and down
+  bits/guards match; FP64 samples and signed-zero probes pass. T127 arm medians
+  **0.438 → 0.392 ms** and T4095 **4.556 → 4.110 ms**. T511 and T2047
+  have substantial run-order noise; price warm ABBA/BAAB before dispatching.
+  `agentops-k123-qual-20261210/r4-native-shared-v1-guard/command.log`.
+- **Wide K3:** actual 196K/T4096 layer-0 input and routes (4095 grouped
+  tokens, 32760 live rows). BN128 GU with stock down **31.187 → 29.840 ms**,
+  wide GU/down **31.240 → 29.630 ms**; activation-stream variants save less.
+  All H/Dm bits and guards match, including synthetic expert counts across
+  64/128 boundaries. This prices the full routed leaf, not a trunk speedup.
+  **Reject four-chain GDN dots:** fixed-order FP32/FP64 and split oracle passed,
+  but T4097 recurrence+norm **13.624 → 13.608 ms** and recurrence alone
+  **10.786 → 10.960 ms** against VOPD, despite fewer ISA delay slots.
+  `agentops-k123-qual-20261210/r4-native-dataflow-v1-guard/command.log`.
+- **Certified QSA aggregate upper + exact weighted cut:** all six real tapes
+  produce exact ordered lists. At 196K layer 5 aggregate candidate mean
+  **2958 → 3379** and FP32 cap fallback **1 → 12 / 128 queries**. The first
+  control time is much higher than the last in the aggregate series, so no
+  robust aggregate gain; do not promote on these receipts. The hybrid keeps
+  original candidates and saves about **2.5–5.2%** in the later, more stable
+  196K quartets; retest whole selector with warm, reversed-order pricing.
+  `agentops-k123-qual-20261210/r4-native-selector-v1-guard/command.log`.
+
+C7 expanded high-effort V2 confirmation (`c7-cal-confirm-v2{-guard}`) scored
+**11/28**: coding 0/8, tool 8/8, 32K retrieval 0/4, structured 3/8. All 28
+finished without a terminal length/deadline/turn/accounting failure. All four
+pagination seeds reached automatic answer-room wrap and stopped with invalid
+raw patches, charging **4163–4440/4864** IDs. Retrieval actually received 32877
+prompt IDs on all four seeds. Other completed tasks had more headroom. Keep the
+C7-only cap sensitivity diagnostic separate. V3 proposes 6656/300 s for tracks
+1 and 4 and leaves tracks 2/3 fixed; no candidate or holdout guided the change.
+Do not treat low baseline scores, answer-room intervention, or a wider cap as
+proof of no quality regression.
+
+C7 V3 targeted sensitivity (`c7-cal-v3-sensitive{-guard}`, two dev pagination
+and two dependency-schedule attempts) passed 1/4, with no length or transport
+errors. The frontend raised the natural-thinking gate from 3,648 to 4,992 IDs,
+but **both** pagination seeds still hit it and produced invalid patches
+(5,470 and 5,407 charged IDs). Appending just a final LF as a diagnostic did
+not repair either patch. In V2 it made one of four pagination and all four
+interval-merge responses syntactically applicable; their official grades were
+not changed. Repeated 12-word sequences account for about 7–12% of the pagination
+reasoning here, so the trace alone does not establish a tight repeat loop or
+that another cap increase will help. Before freezing a production-settings
+profile, separate the effect of forced closure from natural completion with a
+C7-only no-wrap probe. It is not a matched service-quality arm and does not
+open the holdout. The seed-0 probe (`c7-cal-nowrap-v1{-guard}`) stopped
+naturally at **7,127/8,192** charged IDs in **166.05 s**. It still failed the
+unchanged grader: the visible response had a valid hunk only after adding a
+terminal LF. Natural completion is measurable, but the normal frontend's V3
+thinking limit is below that observation. V4 proposes **12,288/360 s** for
+tracks 1 and 4, with the original answer-room policy restored (9,216 thinking
+IDs) and other limits fixed. The proposed thinking cap is at least 25% above
+the entire observed no-wrap output. Verify naturally stopped pagination on C7
+dev before a whole-profile confirmation; do not treat this sensitivity as
+candidate/holdout evidence or change the grade.
+
+### Native stack landmarks — repeatable, still below 700 PP
+
+Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
+VOPD quad2c, half-only wave GDN norm and large K3 BF16 Dm together. The
+first build had mapped prefill not compiled and failed admission before
+running a job; the measured revision uses `STRATA_PREFILL_MMQ=ON` for the
+required mapped HIP plumbing, not as the arithmetic target.
+
+| Prefix / new IDs | Dense PP | Native PP | PP time (ms), both workers per arm |
+|---|---:|---:|---|
+| Fresh 6,144 | 666.7 | 671.3 | 8915.8 / 9515.3 vs 9227.4 / 9077.6 |
+| Fresh 4,096 | 662.9 | 678.0 | 6099.9 / 6257.5 vs 6079.2 / 6003.1 |
+| 32K / 34 | 126.0 | 134.4 | 282.7 / 257.2 vs 254.7 / 251.1 |
+| 32K / 2,048 | 593.6 | 606.9 | 3420.9 / 3478.8 vs 3383.1 / 3365.6 |
+| 32K / 4,096 | 636.0 | 651.7 | 6375.5 / 6504.6 vs 6300.5 / 6269.3 |
+| 32K / sampled 512 | 488.6 | 489.8 | 1033.6 / 1062.0 vs 1050.9 / 1039.9 |
+
+32K/T4096 GDN recurrence averages **491.5 → 407.5 ms** and combine
+**515.5 → 449.0 ms**. Cold PLE and projection drift is larger than the
+wall gain; neither cold candidate arm crossed 700 PP. All six jobs repeat
+with equal IDs, finish, W2 counts and three full SAVE hashes per arm. Both
+cross-policy restores reject without changing the resident state; cold 6144
+first cross difference is ID index 4, 32K/T4096 index 0. Sampled T512 IDs and
+W2 agree across policies although its prepared committed payload differs.
+No quality grade or 196K performance claim from this run. Price GDN alone
+before choosing whether BF16 is worth a separate quality burden.
+Receipts: `agentops-k123-qual-20261210/native-stack-landmarks-v2{-guard}`.
+
+The GDN-only ablation used the same ELF and stack, leaving routed Dm FP32.
+All six jobs retained every generated ID, W2 count and finish reason between
+arms; all three saved committed payloads and the prepared prefix matched.
+Repeated whole SAVEs are identical within each policy; both cross-policy
+loads reject and leave state unchanged. Recurrence plus its half-only normalizer
+cost **505.5 → 410.5 ms** in the 32K/T4096 timeline; PP **629.5 → 639.0**
+and T2048 **588.1 → 594.8**. Cold 6,144 is **664.1 → 666.8 PP**, with the
+**126.5 ms** recurrence phase saving offset by movement in other buckets.
+T34 was unchanged, and the sampled T512 control had a separate HC read spike.
+This supports a same-order GDN route without rounding Dm; it does not qualify
+production, long-context performance or 700 PP.
+Receipts: `agentops-k123-qual-20261210/native-stack-gdn-exact-v1{-guard}`.
+
 ## Original Operator Request & Contract (historical)
 
 The mixed-precision contract above supersedes the exact arithmetic requirement for new prefill work.

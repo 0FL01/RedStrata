@@ -1769,7 +1769,10 @@ Hardware/baseline: `phoenix-nxm` (Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB
 - **Result:** same-bit Q5_K QKV/Z **13.762→12.523 / 27.516→25.146 ms** at T2048/T4096;
   Q6_K Q **9.379→8.601 / 19.017→17.507**, QSA out **5.548→5.201 / 11.099→10.402 ms**.
   Q6_K Q loses at T128/257, QSA out not a stable short win. No global repack or extra
-  launch. Integrate and price whole appends before selecting dispatch.
+  launch. Follow-up original Q5_K GDN out K4096/N2048: S128 **4.468→4.206 /
+  9.463→9.089 ms** at T2048/T4096, BN64 slower there. At T257 A128→S64
+  **0.788→0.684 ms**. Same bits across all widths. Integrate and price whole
+  appends before selecting dispatch.
 - **Evidence:** [Paid dense leaves](H-qwen4-uma-agentops-gfx1103/README.md#paid-register-held-dense-leaves-and-a-real-tool-return-miss).
 
 ### H-phoenix-tool-replay-budget-wrap — a real high-effort call can lose all prefix reuse
@@ -1797,7 +1800,7 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 ### H-phoenix-native-routed-shape-split — real counts support distinct short and bulk dataflows
 
 - **Verdict:** favorable BN16 leaf for short batched prefill; raster reorder near neutral.
-  Wide resident weight decode remains open.
+  Initial wide resident weight decode is positive on the real layer-0 tape only.
 - **Conditions:** pinned native R2, split UD-IQ3_S, 40 trunk layers, top-8 routes,
   original 64-row stock K3 tiles, 32K/196K matched-prefix appends.
 - **Result:** at 196K/T128, 87.7% of tiles and 52.1% of rows are in tiles of no more
@@ -1805,6 +1808,9 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   78.7% of T4096 tiles belong to experts with multiple tiles; a cap-four grouping
   can eliminate up to 53.7% of repeated per-tile weight visits if the dataflow
   truly reuses weights (40.8% at T2048). This does not measure cache reuse or traffic.
+  Paid T4095 L0 capture: wide GU + stock down **31.187→29.840 ms**, wide GU/down
+  **31.240→29.630 ms** with identical H/Dm and guards. Streaming activation variants
+  were closer to stock. Full-app and mixed-layer crossover remain open.
 - **Revisit:** use actual route counts and captured activations to price narrow tile
   dispatch, wider accumulator capacity, and cache raster separately. Keep K3 FP16
   operands and FP32 accumulation fixed in those experiments.
@@ -1869,3 +1875,53 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   recurrence+projection. Don't retry full-head fusion without materially different work
   ownership that preserves resident concurrency.
 - **Evidence:** [GDN norm leaves](H-qwen4-uma-agentops-gfx1103/README.md#gdn-norm-output-ownership-matters-more-than-fusion).
+
+### H-phoenix-gdn-split-dot-chains — fewer ISA stalls did not pay
+
+- **Verdict:** rejected at long T on gfx1103 with the current schedule.
+- **Conditions:** pinned clang24, VOPD resident quad2c + stock norm, fixed four
+  contiguous FP32 FMA chains, no change to state layout or recurrence formula.
+- **Result:** split-window/canaries/FP64 PASS within the new arithmetic, but
+  T4097 full **13.624→13.608 ms**, recurrence-only **10.786→10.960 ms**;
+  T1025 full ~0.7% faster. Do not trade state arithmetic for this result.
+- **Evidence:** [Follow-up native leaves](H-qwen4-uma-agentops-gfx1103/README.md#follow-up-native-leaves-and-c7-budget-confirmation).
+
+### H-phoenix-qsa-certificate-aggregate — cheaper envelope can flood the exact cutoff
+
+- **Verdict:** pure aggregate upper not qualified for promotion; exact hybrid
+  modestly promising only in warmed 196K tapes. Keep C7 certified selector.
+- **Result:** ordered exact lists on all six original 32K/196K query tapes. At
+  196K layer 5 pure aggregate raises cap fallbacks **1→12/128** and candidate
+  mean **2958→3379**; strong run-order drift obscures its paid timing. Hybrid
+  retains candidate set and saves **2.5–5.2%** in stabilized 196K quartets.
+- **Revisit:** charge full selector with warmed opposing orders and targeted
+  cap/tie/masked-poison tests, then price integrated long appends. Do not relax
+  certified bound, weighted cutoff or tie order to recover a proxy win.
+- **Evidence:** [Follow-up native leaves](H-qwen4-uma-agentops-gfx1103/README.md#follow-up-native-leaves-and-c7-budget-confirmation).
+
+### H-phoenix-shared-gu-consumer — keep the two shared projections private
+
+- **Verdict:** positive short/bulk point leaf, not integrated.
+- **Result:** paired original Q6_K GU → half SwiGLU with identical down charged
+  **0.438→0.392 ms** T127 and **4.556→4.110 ms** T4095 (medians of two
+  ABBA quartets). H/down same bits, FP64 and guards pass. T511/T2047 noisy.
+  Keep stock arithmetic and do not infer a 40-layer aggregate from this leaf.
+- **Evidence:** [Follow-up native leaves](H-qwen4-uma-agentops-gfx1103/README.md#follow-up-native-leaves-and-c7-budget-confirmation).
+
+### H-phoenix-native-gdn-bf16-stack — phase wins outpace total cold gains
+
+- **Verdict:** native opt-in stage, not a cutover or 700 PP.
+- **Conditions:** same gfx1103 pinned ELF, dense stack on both sides; enable
+  resident VOPD, exact-half norm and explicit large-routed BF16 Dm together.
+- **Result:** 32K/T4096 **636→652 PP**, recurrence **491.5→407.5 ms** and combine
+  **515.5→449.0 ms**; cold 6144 **667→671 PP** with more control spread than gain.
+  Same-policy IDs, W2 and SAVE repeat; changed numerical recipe has distinct
+  SAVE identity, some IDs and committed payloads. Cross-restore rejects as expected.
+- **Ablation:** keeping Dm FP32 gives **629.5→639.0 PP** on 32K/T4096 with
+  recurrence **505.5→410.5 ms**, identical IDs, W2 and committed payloads.
+  Cold 6144 is **664.1→666.8 PP** despite **126.5 ms** less in the recurrence
+  bucket. Separate SAVE keys reject safely in both directions.
+- **Revisit:** test 196K and the exact-control C7 route independently; weigh
+  the extra BF16 quality burden. Don't add aggregate leaf percentages or
+  infer a long-context quality win from cold landmarks.
+- **Evidence:** [Native landmarks](H-qwen4-uma-agentops-gfx1103/README.md#native-stack-landmarks--repeatable-still-below-700-pp).
