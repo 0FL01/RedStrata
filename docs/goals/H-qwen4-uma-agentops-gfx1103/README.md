@@ -965,6 +965,32 @@ price that producer and actual Q consumption (including selector inputs)
 in end-to-end testing before booking a gain.
 Receipts: `agentops-k123-qual-20261210/{u1-ranks-qprep-v1-guard,r2-u1-ranks/rank-overlap.tsv}`.
 
+### FP16 QSA certificate screen — paid leaf win, proof still missing
+
+Keep selection exact: this experimental scanner changes only the initial
+candidate bound. It expands the original pooled Q8 image to FP16, uses eight
+FP16→FP32 WMMAs per head instead of sixteen split INT8 WMMAs, then runs the
+stock exact rescore and fallback. The transient key image is 12,936,792 B
+at 49,003 pooled rows; conversion alone costs 0.370 ms. It does not replace
+Q4 KV or the original pooled keys.
+
+Guarded low-power gfx1103 replay, 128 actual R2 queries at 196K in layer 5:
+all ordered IDs and checked intervals matched, as did payload canaries for
+RNE, flush-to-zero, raw Q8 scales and row-local nonfinite/overflow handling.
+Mean candidate count rose **2957.8 → 3029.8**; cap fallbacks **1 → 4/128**.
+With raw preparation charged each call, steady BAAB was **3.911 → 3.613
+ms** (8 reps per leg; ABBA first control was a cold 8.105 ms outlier).
+Without a refresh, both orders yielded about **3.92 → 3.29 ms**. Neither
+number is an inference or general selector gain.
+
+The provisional device interval uses an assumed WMMA error envelope, not
+an established `gfx1103` accumulation guarantee. Passing one tape and
+synthetic canaries does not certify it. Keep it out of engine dispatch;
+price more layer/depth fixtures only as research, and require a rigorous
+bound or an independently certified reject/rescore path before integration.
+Receipts: `c7-qsa-f16-standalone/` (pinned C7-family blobs from `2a1468a6`,
+`build-pinned.sh`) and `agentops-k123-qual-20261210/selector-f16-real-196k-l5-v1-guard/`.
+
 ### Integrated QSA query preparation — exact on the measured tapes
 
 Guarded gfx1103 ABBA on `6d6c5ba1…`: native Q6 K128 producer, VOPD, and

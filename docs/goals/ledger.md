@@ -1859,6 +1859,20 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   exact dataflow. Do not retry a simple one-digit substitution as a faster path.
 - **Evidence:** [Paid selector replay](H-qwen4-uma-agentops-gfx1103/README.md#one-digit-selector-tier-rejected-on-captured-queries).
 
+### H-phoenix-qsa-f16-certificate — initial paid win; not an exact engine path
+
+- **Verdict:** promising one-tape replay; do not enable with a provisional
+  WMMA error bound.
+- **Conditions:** certified split-INT8 control, 128 actual 196K/layer-5 R2
+  queries on low-power gfx1103, same exact cutoff rescore/fallback.
+- **Result:** **3.911 → 3.613 ms** in steady BAAB including FP16 key-image
+  refresh, about **3.92 → 3.29 ms** reusing the image. All ordered IDs match;
+  cap fallbacks **1 → 4**. Refresh **0.370 ms**, image **12,936,792 B**.
+- **Revisit:** establish a hardware-supported outward bound or a cheaper
+  independently exact verification step; charge conversion, capacity and
+  overflow on diverse real tapes before integration.
+- **Evidence:** [FP16 selector screen](H-qwen4-uma-agentops-gfx1103/README.md#fp16-qsa-certificate-screen--paid-leaf-win-proof-still-missing).
+
 ### H-phoenix-native-compact-dm — narrow routed materialization, not residuals
 
 - **Verdict:** positive paid leaf for large T; no gain established for tiny T.
