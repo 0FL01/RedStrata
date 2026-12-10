@@ -1197,6 +1197,18 @@ No extra prompt rows or verifier steps. This tests one committed root ID, **not*
 long-context appends, a STOP at the moved boundary, PP, or separate GEN histories.
 `native-gen-tail-borrow-v1/{report.json,runs.json,workers.json}`, guard `[]`.
 
+**The same move passed at 32K and 196K.** Starting at 32,976 and 195,880 committed
+IDs, compared cap 2048 against cap 4096 on the same ELF. Each cap restored its own
+independently built root twice. At both depths, moving the internal boundary to
+1792 for `2048+r` batched rows (r=1,15,63) matched the unsplit SAVE body, eight
+output IDs, W2 counts and finish. The r=64 control kept its original boundary. An
+unchanged +241 suffix from a verified 64K tool return matched too. This last test
+replayed actual token IDs at two different roots; it did not execute the tool or
+measure TTCC. Ten comparisons passed. Cap 4096 was the **unsplit reference**, not
+a test of moving its own boundary. STOP/retry during the move, checkpoint-triggered
+decline and separate GEN seams remain distinct tests.
+`agentops-k123-qual-20261210/native-gen-tail-depth-v1/{roots,report}.json`, guard `[]`.
+
 ### Routed work and router membership on fixed inputs
 
 The 40-layer R2 routed captures distinguish issued 16-row WMMA tiles from the
@@ -1476,6 +1488,16 @@ Integer max per-head relative L2 was **0.864%** vs ideal and **0.00108%** vs the
 integer proxy. At 256 locality-repeated rows, L0/5/9 took **5.481 → 4.301,
 5.353 → 4.236, 5.394 → 4.271 ms**. This completes the two operator captures, not
 E2E pricing of numeric guards or fallback. `u1-real-int8qk-operator-32k-v1`, guard `[]`.
+
+**Compensating the two FP16 roundings did not meet the GPU screening threshold.**
+Used the otherwise duplicate eight head rows for a second, scaled half of the same
+query and probability, without changing rank order. On the 48 captured rows, the
+CPU rank-64 proxy's median / p95 / max per-head relative L2 vs ideal fell from
+**0.01041 / 0.02405 / 0.04442%** to **0.00761 / 0.02083 / 0.04051%**. The p95
+improved by 13.4%, below the predeclared 15% minimum. Even exact Q and P with
+half-rounded K/V gave p95 **0.02083%** on these heads. Do not spend GPU time on
+this variant under the same criterion. This does not identify why a live tool call
+changed or price integer QK. `u1-compensated-cpu-price-v1/report.json`.
 
 **Four-column sequential GDN** (separate arithmetic). With FP32 recurrent state
 and the same B2 output norm, `quad4c` beat `vopd_perm` in seven ABBA quartets:

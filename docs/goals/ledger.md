@@ -2027,6 +2027,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   candidate max per-head relative L2 0.783% vs ideal. Repeating eight rows/layer
   to 256 takes 20–21% less time. At 32K the same objects match 24/24 stock rows,
   candidate max 0.864% vs ideal; repeated L0/5/9 rows take 21–22% less time. Price natural locality and quality before promotion. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+- **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
+  improves median error by 27% but p95 by only 13.4%, missing the locked 15%
+  gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
+  inference about tool quality from this screen.
 - **Evidence:** [Rank capture](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
 
 ### H-phoenix-two-sided-rescore — fewer exact scores need not remove whole waves
@@ -2130,8 +2134,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   new kernel) closed all **nine** cap-4096 payload and generation comparisons.
   Actual borrow-256 scheduler (`ae002b99`) then matched all six small-root tapes
   including four formerly failing tails; off reproduced the old ELF, with four
-  clean cross-key refusals. Test the actual move on deep common roots and at
-  checkpoint/STOP boundaries; no inference about separate GENs.
+  clean cross-key refusals. At 32,976 and 195,880 committed IDs, the move also
+  matched the unsplit reference at r=1,15,63; unchanged r=64 and real +241
+  controls matched (two restores each). Still test moving the cap-4096 boundary
+  itself and checkpoint/STOP; no inference about separate GENs.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
