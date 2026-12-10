@@ -38,10 +38,13 @@ LM-head still owe their own exact contracts. The historical exact work below rem
   regression or silently exclude failed tasks. Prior reasoning-off results remain diagnostic
   evidence, not the qualification recipe. Do not lower effort or shrink the holdout merely
   to obtain a faster or more favorable quality result.
-- **Route:** qualify K1 + single-query WMMA attention + K3, including slow short-append shapes.
-  Price original Q5_K QKV/Z projection with consumer-aware conv epilogue, then resident
-  sequential GDN against the current quad2c + norm kernels. Read the [ledger](../ledger.md) before
-  further geometry or precision sweeps. Leave exact C7 deployed unless a new policy qualifies.
+- **Deployment decision:** keep exact C7. Native BF16 with fused projection and sequential GDN
+  raised [32K / 196K +4096 prefill](#native-bf16-against-deployed-c7-32k196k-matched-append-abba)
+  from 495 / 467 to 654 / 603 tok/s. A separate cold 6144 screen reached 702, not a long-context
+  milestone. In the [14-attempt live archive comparison](#does-disabling-bf16-routed-storage-recover-the-wider-archive-tasks)
+  C7 solved 14, native BF16 and native FP32 Dm each solved 10, with different misses. Prioritize
+  correct completion and actual tool-return frontiers before promoting a faster worker. Treat
+  the short internal panel and the extra verifier between GENs as separate numerical boundaries.
 
 Paths below are relative to `~/.cache/opencode-tmp/opencode/polystrata-runs/` on `phoenix-nxm`.
 
@@ -959,6 +962,18 @@ short-panel dispatch, not BF16 storage alone. No speed or quality grade.
 Receipt: `agentops-k123-qual-20261210/native-dm-ragged-cut-v1/`
 `{report,localized}.json` and retained divergent states; guard `[]`.
 
+**Admitting the short operators closes only part of the gap.** On isolated ELF `0b6ec45c…`,
+mask bits 1/2/4 admit short K1 / HC upmix / U1 respectively; all arms use all-panel BF16
+Dm. Compare each restored cap-2048 arm directly to cap-4096 mask 0, not just to its own
+same-cap control. The combined mask matches the whole SAVE payload, IDs, W2 and finish at
+**r=16 and 63**; none of the individual masks matches the payload there. U1 was already
+admitted at those sizes; this is not evidence that all three overrides are needed. Both
+no-op controls (r=0,64) match. At **r=1 and 15**, all four short-path witnesses (K1, HC,
+U1, K3) fire but committed K/V still differs from **cell 2049**. The eight output IDs match
+at r=1; the first mismatch at r=15 is ID index 5. All 12 cross-key rejections passed.
+Do not claim arbitrary panel invariance or deploy the mask. Guarded receipt:
+`gfx1103-native-tails-qual-v1/{BUILD.sha256,guard,replay,direct-cuts.json}`.
+
 ### Full-vocabulary check on fixed long histories
 
 Deployed C7 versus `c0d57332…` with **large-panel-only BF16**, not the new
@@ -982,6 +997,19 @@ is not a corpus, a high-precision reference, or a test of task correctness.
 Do not ascribe this difference to Dm alone or compare it to donor KL against
 F32. Receipt: `agentops-k123-qual-20261210/native-teacher-fixed-bf16-v1{-guard}`,
 `checked-score.json` and per-arm logits. Both guards above finished clean.
+
+**Which operator changes the logits?** A separate full factorial replay uses native **FP32 Dm**
+(`c0d57332…`): independently switch dense (including its fused consumers), U1, and routed
+K3. The other native settings stay fixed; all-off is **not** deployed C7. The two fixed
+public source continuations have anchors at 2049 and 6149 tokens, each followed by four forced
+single-token steps. All 200 full-vocabulary rows across eight factor arms, a 111 repeat and
+an authentic C7 arm reconcile to the actual emitted ID. The 111 repeat is byte-identical;
+111 agrees with C7 on 20/20 top IDs and with native 000 on 19/20. On the C++ forced steps
+enabling dense, U1 or K3 changed the top ID on respectively 2, 0 and 2 of 32 matched edges.
+Mean label NLL moved in **opposite directions** on prose vs C++ for several factors. These
+are 20 positions on two tapes, not independent samples: no evidence to disable an operator
+for AgentOps, or that C7 represents exact logits. Guarded receipt:
+`agentops-k123-qual-20261210/native-factor-teacher-v2/{recipe,scored,summary}.json`.
 
 ### Native stack landmarks — repeatable, still below 700 PP
 
@@ -1054,6 +1082,16 @@ The guard stopped on the harness assertion, not a reported GPU fault. The
 post-ABBA cross-key checks and separate kernel trace did not run in this
 series. No C7 cutover. Receipt: `agentops-k123-qual-20261210/`
 `gdn-c7-authentic-v1{-guard}` (four arm JSONs, `prefixes.json`, worker logs).
+
+**Retained rerun:** same 32K input and preceding append sequence, fresh C7 vs fresh scheduled
+worker give equal output payloads (distinct keys). Rebuilding the prefix ladder first in
+the scheduled worker reproduces both mismatches. Parsing both sides locates **only one
+unconsumed cell** in each output: cell 35055 at +2048, cell 37103 at +4096, K and V in
+11 layers, both heads, plus the checksum trailer. All parsed committed state agrees here.
+This resolves the location, not the failed byte-repeat check or the missing wall-time win;
+leave the exact production writer and VOPD dispatch unchanged. Receipt:
+`agentops-k123-qual-20261210/gdn-c7-retained-state-v1/{comparisons.json,B-prepared-*.diff}`;
+replay guard `[]`.
 
 ### Native cold screening reaches 702 PP; paired epilogues stay off
 

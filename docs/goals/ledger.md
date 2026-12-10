@@ -1735,8 +1735,9 @@ Hardware/baseline: `phoenix-nxm` (Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB
 - **E2E (separate deployed-C7 control):** 196K/+4096 recurrence 464/451 → 423/424 ms;
   total PP time 8603/8565 → 8543/8594 ms. No consistent long-append wall win. All eleven
   jobs match IDs/W2/finish but the prefix-building B worker differs in two 32K output SAVE
-  payloads from the fresh B and both A workers. Do not enable on C7. Localize retained
-  bytes on a matched replay before claiming either live drift or harmless padding. See
+  payloads from the fresh B and both A workers. Retained replay found only the first
+  **unconsumed** Q4 cell (35055 / 37103) and checksum changed. Fresh C7 and fresh B
+  payloads agree. This is not a committed-state regression or a long wall win; keep C7. See
   [C7 schedule-only ABBA](H-qwen4-uma-agentops-gfx1103/README.md#c7-with-only-the-vopd-schedule-repeat-save-gate-failed).
 - **Revisit:** keep the scheduler local to the recurrence TU; do not extend leaf timing to
   unrelated kernels, wall PP or a SAVE compatibility guarantee.
@@ -2070,6 +2071,10 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   `2048+r` rows (r=1,15,16,31,32,63; caps 4096/2048). No differences at
   r=0,64,128. Test true short operator admission, not another storage cast.
   [Retained states](H-qwen4-uma-agentops-gfx1103/README.md#bf16-on-every-admitted-k3-panel-the-tested-internal-cut-now-agrees).
+- **Actual short admissions:** combined K1/HC/U1 opt-ins on all-panel BF16 restore
+  full-vs-split SAVE payload and generation at r=16,63. At r=1,15 the four operator
+  witnesses fire but K/V still differs from cell 2049. Do not equate admission with
+  equivalence; localize the residual sub-16 boundary before changing dispatch.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
