@@ -1,5 +1,7 @@
 #pragma once
 
+#include "strata/kernels/lm_head_screen.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -31,10 +33,19 @@ public:
     int device() const { return device_; }
     /// Bytes of one vocabulary row.
     size_t row_bytes() const { return n_out_ > 0 ? (size_t) (bytes_ / (uint64_t) n_out_) : 0; }
+    /// Certified Q3_LM64 screening proxy for W2 greedy decode (nullptr when unavailable or disabled).
+    bool has_screen() const { return screen_proxy_ != nullptr && screen_meta_.valid; }
+    const void* screen_proxy() const { return screen_proxy_; }
+    const strata::kernels::LmHeadScreenMeta& screen_meta() const { return screen_meta_; }
+    /// Monotonic counter incremented on every load/unload so Verifier invalidates stale head graphs.
+    uint64_t generation() const { return generation_; }
 
 private:
     void* weights_ = nullptr;
     void* scratch_ = nullptr;
+    void* screen_proxy_ = nullptr;
+    strata::kernels::LmHeadScreenMeta screen_meta_{};
+    uint64_t generation_ = 0;
     uint64_t bytes_ = 0;
     int n_in_ = 0, n_out_ = 0;
     int type_ = -1;

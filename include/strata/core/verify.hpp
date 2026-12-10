@@ -380,7 +380,7 @@ public:
 
 private:
     RemoteExpertOpt* remote_opt_ = nullptr;
-    bool capture(int T, std::string& err, bool regular = false);
+    bool capture(int T, std::string& err, bool regular = false, bool screen_head = false);
     bool prepare_gdn_saved_w2();
     // batch windows (see init_slots)
     std::vector<SessionState*> slots_;
@@ -520,7 +520,7 @@ private:
     bool staged_ = false;
     bool copy_used_ = false;
     bool capture_commit(std::string& err, bool save_gdn = false);
-    bool record_window(int T, cudaStream_t cs, std::string& err, bool save_gdn = false);
+    bool record_window(int T, cudaStream_t cs, std::string& err, bool save_gdn = false, bool screen_head = false);
     // #649: STRATA_VERIFY_TRACE=1 - a host event ring (trace_ev) and GPU breadcrumbs: the profiler's stamp points,
     // per layer and token group, written to mapped memory (null when the trace is off)
     void trace_ev(const char* what, int64_t step, int64_t layer, int64_t aux) const;
@@ -565,6 +565,13 @@ private:
     cudaEvent_t df_join_[2] = {};
     cudaGraphExec_t exec_[9] = {};
     cudaGraphExec_t exec_nr_[9] = {};   // #871: the doorbell variant of a stage that is all-resident otherwise
+    cudaGraphExec_t exec_gs_[9] = {};     // certified Q3_LM64 screened-head greedy W2 variant
+    cudaGraphExec_t exec_nr_gs_[9] = {};
+    void* lm_screen_buf_ = nullptr;
+    bool lm_screen_alloc_tried_ = false;
+    uint64_t head_gen_ = 0;
+    int head_logits_rows_ = 0;
+    void invalidate_head_graphs_if_reloaded();
     // fork 34a35db (STRATA_SIDE_MIXER=1): the GDN gates and the QSA indexer on a branch of the window's graph beside the
     // mixer's projections, joined before the recurrence / the attention
     cudaStream_t side_ = nullptr;
@@ -575,6 +582,7 @@ private:
     cudaGraphExec_t commit_exec_ = nullptr;
     cudaGraphExec_t commit_saved_gdn_exec_ = nullptr;
     bool saved_gdn_graph_[2] = {};  ///< the two W2 window captures: routing on and off
+    bool saved_gdn_graph_gs_[2] = {};
     GdnSavedWindow saved_gdn_window_;
     float* saved_gdn_delta_ = nullptr;
     float* saved_gdn_decay_ = nullptr;
