@@ -1524,6 +1524,30 @@ integer proxy. At 256 locality-repeated rows, L0/5/9 took **5.481 → 4.301,
 5.353 → 4.236, 5.394 → 4.271 ms**. This completes the two operator captures, not
 E2E pricing of numeric guards or fallback. `u1-real-int8qk-operator-32k-v1`, guard `[]`.
 
+**Integrated one-digit QK and a higher-precision alternative (Dec 11).** The
+private `f9e6e0f1` worker uses the absolute depth of each query, not the end of
+its panel. A device fixture exercised a full 4096-row panel vs splits, numeric
+retry to stock for invalid Q or KV, and mapped future poison. On all 48 original
+rows, integrated stock reproduced the captured model outputs and integrated IU8
+reproduced the paid one-digit outputs bit-for-bit. No numeric retries on those
+rows; maximum per-head relative L2 vs the independent integer proxy was
+1.076e−5. This checks the operator, not its cost on a real model append.
+
+A different QK policy uses WMMA rows 8–15 for a second signed query digit of
+**the same head**. Join the integer dots before scaling; keep rank order, FP32
+softmax and the original PV. Per-head relative L2 vs FP64 on the 768 real heads:
+
+| QK arm | Median | p95 | Worst |
+|---|---:|---:|---:|
+| Original FP16 (device) | 0.010390% | 0.023983% | 0.044275% |
+| One signed byte (device) | 0.14021% | 0.32984% | 0.86411% |
+| Two signed digits (**CPU proxy**) | 0.005452% | 0.013580% | 0.020085% |
+
+This clears the predeclared gate for a device comparison. It is not a GPU
+speedup, a task-quality result, or a change to the certified selector. Receipts:
+`int8qk-v2b-retry`, `int8qk-v2-real-reconcile/report.json` (both GPU guards `[]`),
+`u1-splitdigit-cpu-price-v1/report.json` (`3b1c25eb…`).
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
@@ -1575,6 +1599,24 @@ bound, flat and poisoned fixtures also matched. This pays for the histogram and
 remaining sparse work, **not** a model append. Test the integrated selector without
 changing attention precision or the target head. `qsa-interval-device-v1/report.json`
 and its guard log, `[]`.
+
+**Integrated append on the 780M.** On native qprep `2e66f676`, compare only
+interval pruning off/on, same ELF and physical 200K cache. Across 32K and 196K,
+all **10,220** ordered lists and step tuples (511 rows × 10 layers per depth)
+matched the original qprep, its full FP32 scorer, and the same-ELF off arm.
+Independently built parent bodies and checked output SAVE payloads matched; each
+worker rejected the other's key without changing the state it could save. All
+eight ABBA jobs matched the pinned generated IDs, W2 counts and finish.
+
+| Restored prefix | +34 PP, off → on | +512 sampled PP | +2048 PP | +4096 PP |
+|---|---:|---:|---:|---:|
+| 32K | 97.1 → 97.2 | 441.1 → 432.6 | 636.4 → 640.9 | 677.7 → 678.9 |
+| 196K | 131.9 → 132.2 | 448.4 → 452.0 | 577.0 → 587.2 | **614.9 → 625.7** |
+
+At 196K/+4096 the selector took **1053/1053 → 957/960 ms**. Favor deep,
+large appends; the 32K/+512 pair got slower. These are explicit restored
+prefills, not live tool TTCC or C7 deployment evidence. Receipt:
+`qprep-certified-interval-ordered-v1/{report.json,recipe.json}`; guard `[]`.
 
 ### Paying for rank-band sharing in sparse QK
 

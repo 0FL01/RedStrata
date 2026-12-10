@@ -2027,6 +2027,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   candidate max per-head relative L2 0.783% vs ideal. Repeating eight rows/layer
   to 256 takes 20–21% less time. At 32K the same objects match 24/24 stock rows,
   candidate max 0.864% vs ideal; repeated L0/5/9 rows take 21–22% less time. Price natural locality and quality before promotion. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+- **New integer arithmetic:** the integrated one-digit launcher matched all 48
+  stock and paid integer rows, with no numeric retries. Using both halves of
+  the WMMA rows for two signed digits of the *same* query lowered p95 relative
+  head error to **0.01358%** in the CPU screen vs **0.02398%** for device FP16
+  and **0.32984%** for device one-digit. Price the compiled two-digit arithmetic;
+  do not infer task success or reuse the one-digit speedup.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
@@ -2042,6 +2048,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   selector took 3.299→3.118, 3.967→3.675 and 3.199→3.007 ms (L0/5/9); 32K also
   improved. One real L5 row fell back in both arms. Integrate for an append
   comparison; do not convert the operator savings directly to PP. [Six tapes and controls](H-qwen4-uma-agentops-gfx1103/README.md#how-much-exact-qsa-rescoring-can-a-two-sided-interval-avoid).
+- **Integrated:** 10,220 ordered lists/steps match four scorers; output IDs, W2
+  and checked SAVE bodies match. 196K/+4096 selector **1053/1053 → 957/960 ms**,
+  native qprep wall **614.9 → 625.7 PP**. 32K/+512 sampled lost **441.1 → 432.6 PP**.
+  Qualify the deep large-append path separately, not a global enable or live TTCC claim.
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
 
