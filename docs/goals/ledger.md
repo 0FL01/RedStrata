@@ -2179,7 +2179,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   but only the empty worker received STOP. A separate **no-STOP** test now
   reproduces that difference: both independent restores of the real parent produce
   all 512 live warm IDs with W2 236/274; the empty run produces 220 with W2
-  104/115. A forced one-output priming GEN also changes the first two outputs
+  104/115. With proposals disabled only during that query (zero offers on both
+  roots), each full sequence and finish stays identical to its own default. The
+  difference does not require query-time speculation; the saved history still used W2.
+  A forced one-output priming GEN also changes the first two outputs
   versus empty on C7 and C0, but does not reproduce the full warm C0 generation.
   Separately, on two [long repair workflows](H-qwen4-uma-agentops-gfx1103/README.md#two-long-context-repair-workflows-with-real-tool-returns),
   native BF16 passed both vs one for C7. Keep workflow grades and exposure separate.

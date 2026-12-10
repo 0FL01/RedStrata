@@ -872,6 +872,16 @@ RESTORE. No worker received STOP. Thus the warm state versus rereading its exact
 ID prefix suffices to change this query. This does **not** locate the difference in
 the target or draft, or grade the resulting full text.
 
+**Disabling proposals during the query does not remove this difference.** After
+reproducing both default runs, the only GEN header change was `spec_min_p=1`.
+Both workers reported zero offers and zero accepts. Each emitted exactly the same
+IDs and finish as its own default: 220 from empty (`stop`) and 512 after RESTORE
+(`length`), still diverging at index 1. Do not tune query-time proposal acceptance
+to fix this particular miss. The saved parent was *built* with normal W2; this
+control does not separate how its state formed or identify an attention operator.
+Receipt: `agentops-k123-qual-20261210/archive-real-parent-target-width-v2/report.json`,
+guard `[]`.
+
 A different experiment primed the first 65,738 query IDs with a one-output GEN
 instead of using that saved conversation. Against one cold GEN, the first different
 output was index 0 on authentic C7 (`760` vs `9764`) and index 1 on C0 (`1156` vs
