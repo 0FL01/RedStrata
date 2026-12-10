@@ -1946,11 +1946,18 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 - **Follow-up:** same planned native recipe (both epilogues off) measured
   **701.9 PP** at fresh 6144, individual **699.6/704.2**, and **657.9 PP**
   at 32K/T4096 in a later laptop guard. The distinction matters: different
-  ELF and run series; no 196K qualification or paired model quality yet.
-- **Revisit:** test 196K and the exact-control C7 route independently; weigh
-  the extra BF16 quality burden. Don't add aggregate leaf percentages or
-  infer a long-context quality win from cold landmarks.
-- **Evidence:** [Native landmarks](H-qwen4-uma-agentops-gfx1103/README.md#native-stack-landmarks--repeatable-still-below-700-pp).
+  ELF and run series; the later actual-C7 control gave **680.9 PP** cold.
+- **Actual C7 ABBA:** at 32K/+4096 **495.0→654.0 PP**, 196K/+4096
+  **466.8→602.9 PP** (TTFT **8.864→6.868 s** after RESTORE); same-policy
+  IDs/W2/finishes across 21 jobs, four repeat SAVE hashes per arm, and two
+  wrong-key restore rejections left active state intact. 32K/+34 is flat;
+  at 196K/+34 **124.1→134.4 PP**. Wide append wins do not remove the
+  remaining **1069 ms** certified-selector or the **1230 ms** routed budget.
+- **Revisit:** BF16's chunk-cut behavior, real HTTP appends and TTCC with
+  warm-slot RESTORE charged, not higher PP on this exact tape alone. The
+  locked V4 dev pair is not an independent release sample.
+- **Evidence:** [Long ABBA](H-qwen4-uma-agentops-gfx1103/README.md#native-bf16-against-deployed-c7-32k196k-matched-append-abba),
+  [native landmarks](H-qwen4-uma-agentops-gfx1103/README.md#native-stack-landmarks--repeatable-still-below-700-pp).
 
 ### H-phoenix-u1-rank-reuse — matched rank tiles are rare on warm appends
 

@@ -668,6 +668,43 @@ every attempt, do not establish noninferiority or qualify deployment.
 Receipt: `agentops-k123-qual-20261210/c7-locked-v4-paired-native-bf16-v1{-guard}`
 (`recipe.json`, `paired.json`, `track3-observed-errors.json`).
 
+### Native BF16 against deployed C7: 32K–196K matched append ABBA
+
+Guarded Radeon 780M (`gfx1103`, low-power), actual C7 `7c225332…` and pinned
+`c0d57332…` with fused GDN projection/conv, resident Q5/Q6, VOPD GDN, half-only
+GDN norm and large-routed BF16 staging. Same original model, external Q8 Engram,
+Q4_0 200,000-token KV and W2. Each arm restores its own snapshot of the same
+token prefix. These are identical input tapes, not live tool trajectories.
+
+| Prefix | +34 PP (C7 → native) | +241 PP | +2048 PP | +4096 PP |
+|---|---:|---:|---:|---:|
+| 32K | 135.1 → 134.1 | 323.3 → 383.1 | 472.6 → 613.5 | 495.0 → 654.0 |
+| 64K | 136.2 → 148.6 | 333.1 → 397.3 | 474.3 → 614.8 | 493.3 → 646.6 |
+| 128K | 128.5 → 143.5 | 325.0 → 396.0 | 465.0 → 595.9 | 478.5 → 622.1 |
+| 196K | 124.1 → 134.4 | 315.1 → 381.2 | 450.9 → 572.3 | 466.8 → 602.9 |
+
+Cold 6144 was **509.2 → 680.9 PP**, below the earlier 701.9 cold screen on a
+separate ELF/run. At 196K/+4096, mean TTFT **8.864 → 6.868 s** with the prefix
+already restored, and all emitted IDs matched across policies on that tape.
+The 32K/+34 mean TTFT was **299.3 → 301.9 ms**. All 21 same-policy ABBA jobs
+repeated their IDs, W2 counts and finishes; four full SAVE digests per arm
+repeated, and a wrong-key restore in either direction left the current SAVE
+unchanged. Cross-policy differences still occur on other fixed tapes (e.g.
+first ID at 32K/+4096; indices 0/3 on the two sampled cases). This does not
+establish chunk-cut invariance or live model quality.
+
+At 196K/+4096, the largest remaining GPU buckets are routed matrices **1230 ms**,
+selector **1069 ms**, attention **863 ms**, GDN projection/conv **843 ms**, HC
+read **587 ms** and QSA projection **529 ms**. The selector is about unchanged
+from C7; preserving its certificate still matters. QSA projection work includes
+the Q prep epilogue, the next paid integration candidate. Moving this one phase
+cannot close the gap to 900 PP: at 196K/+4096 that would require another 2.24 s
+from the measured 6.79 s prefill.
+
+Receipts: `agentops-k123-qual-20261210/native-long-qual-bf16-v1{-guard}`
+(`recipe.json`, four arm JSON files, `prefixes.json`, `report.json`,
+`summarize-native-long.py`). Guard stop reasons empty. No production cutover.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
