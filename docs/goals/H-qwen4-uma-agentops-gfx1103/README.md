@@ -926,7 +926,15 @@ workers). The first failing public test result was 5,739 / 4,081 UTF-8 bytes for
 locale / retry. After the first assistant turn both workers actually read **3,384 /
 3,675** new IDs on those warm requests. Those counts cover the entire tool turn:
 the existing single-result span verifier did not bind the large payload inside a
-multi-result GEN. Do not equate the payload's standalone BPE count with fresh IDs.
+multi-result GEN. A later offline check recovered the complete fresh slice from the
+recorded requests and compared its little-endian ID hash with the worker's hash.
+On seed 0 **the two arms read identical fresh IDs** for each task. Both ordered tool
+payloads were wholly within that slice: 3,197 and 169 content IDs (locale), 3,554 and
+103 (retry). Native prompt time on those actual warm GENs was **7.382 → 5.809 s**
+and **8.213 → 6.588 s** (C7 → mixed). These are not cold PP, whole-history equality
+or proof that the answer used the result. Seven of the eight scheduled attempts have
+a verified large return; the incomplete C7 retry has none. The seed 42 guard remains
+failed. Receipt: `repair-batch-fresh-proof-v1/report.json`.
 
 | Dev task | Seed | C7 outcome and TTCC | Native outcome and TTCC |
 |---|---:|---|---|
@@ -1160,6 +1168,17 @@ The old cap-2048 comparison failed on six of those same tapes. Test a scheduler
 that borrows rows only for a short internal tail, without moving GEN or checkpoint
 boundaries. This is not yet a patched scheduler, a long-context result, a speedup,
 or equivalence between separate GENs. `native-balanced-cut-proxy-v1`, guard `[]`.
+
+**The actual scheduler also passed the small-root test.** `ae002b99…` on gfx1103
+borrows 256 rows only from the last full panel when the remaining internal tail has
+1–63 rows and the checkpoint and geometry guards permit the move. With cap 2048,
+the observed panels were **1792 + (256+r)** at r=1,15,16,63. At r=0,64 the schedule
+was unchanged. All six matched the corresponding cap-4096 SAVE body, generated IDs,
+W2 counts and finish; restored repeats matched. Off reproduced the previous ELF.
+All four opposite-policy restores were refused without changing the saved state.
+No extra prompt rows or verifier steps. This tests one committed root ID, **not**
+long-context appends, a STOP at the moved boundary, PP, or separate GEN histories.
+`native-gen-tail-borrow-v1/{report.json,runs.json,workers.json}`, guard `[]`.
 
 ### Routed work and router membership on fixed inputs
 

@@ -2075,7 +2075,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Dev only:** seed 0, cold 131,800 / 189,159 IDs, high effort, original model on
   gfx1103. Both workers solved both; C7 → native total TTCC **299.63 → 236.59 s**
   and **430.79 → 343.87 s**. Warm multi-result turns read 3,384 / 3,675 fresh IDs;
-  per-result native spans are not verified by the single-result observer.
+  offline whole-fresh ID hashes now bind both ordered results in each pair. The
+  actual seed-0 warm GENs took **7.382 → 5.809 s** and **8.213 → 6.588 s** of PP;
+  identical fresh IDs in each pair, not necessarily identical preceding state.
 - **Counterevidence:** seed 42 native rejected a locale tool batch which C7 solved.
   C7 watchdog aborted retry prefill (no terminal usage), not a quality loss or a
   valid timing pair. No release inference. [Attempts and guard](H-qwen4-uma-agentops-gfx1103/README.md#large-public-test-results-on-128k-and-184k-repair-packets).
@@ -2124,7 +2126,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   (`de5692df`); first differing committed K/V remains 2049 despite actual launches.
   Moving the first cut to 1984 instead of 2048 (same original `2939a36c`, no
   new kernel) closed all **nine** cap-4096 payload and generation comparisons.
-  Test bounded borrowing at real internal cuts; no inference about separate GENs.
+  Actual borrow-256 scheduler (`ae002b99`) then matched all six small-root tapes
+  including four formerly failing tails; off reproduced the old ELF, with four
+  clean cross-key refusals. Test the actual move on deep common roots and at
+  checkpoint/STOP boundaries; no inference about separate GENs.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
