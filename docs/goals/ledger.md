@@ -1862,6 +1862,12 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 - **Result:** selected IDs match; paid tier slower on all six captures. At 196K
   layer 5, 3.95 → 5.55 ms, cheap bound ~7,960 versus ~2,958 final candidates
   per query for split-INT8. Grouped reservation alone is near neutral.
+- **Per-group scale / anchor follow-up, CPU only:** with 32 contiguous real rows
+  on each of six tapes, separate 32-coordinate scales, first-query anchor and
+  mean anchor all failed the prespecified all-tapes work screen. At 196K/L5,
+  split retries were respectively 32/32, 22/32, 12/32. The mean-anchor work
+  index there was 1.09× stock even before charging image movement. No GPU price
+  or selection change. `agentops-k123-qual-20261210/qsa-anchor-price-v1/prices.jsonl`.
 - **Revisit:** tighten the certificate enough to prevent overflow before paying
   for a second scan, or amortize the original certified scan using a different
   exact dataflow. Do not retry a simple one-digit substitution as a faster path.
@@ -2009,6 +2015,14 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   Q/KV. Direct quartet fragments admitted 50.38% of rank-16 groups. All output
   words matched; stock / regular V image / transposed-quartet V including prep
   **84.35 / 85.21 / 90.86 ms**. Keep the original V layout for this workload.
+- **Band-256 QK:** preserve per-query rank and PV order, share QK only. At real
+  196K L9/4095 ranks, fewer K16 panels (528,255 → 383,210 per KV head) but higher
+  paid QK+store time (29.32 → 31.74 ms); all checked scores/canaries matched.
+  [Reject this union/scatter schedule](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-rank-band-sharing-in-sparse-qk).
+- **V skip / QK:** on 48 real U1 output rows the rank-64 proxy gives all-eight-head
+  zero probabilities at only 6/196,896 key/head positions. Do not rely on bulk V
+  skipping. Register-held FP16 QK lost on sparse synthetic inputs; INT8 QK won a
+  32K synthetic screen, not yet a long-context quality result. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
 - **Evidence:** [Rank capture](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
@@ -2109,6 +2123,11 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   empty to either Dm policy at seed 0, gives a real call, +241 fresh return and
   correct result (4/4). Does not reproduce the natural FP32 first-action miss:
   the public messages are not a substitute for the live warm GEN history.
+- **Retained vs empty, FP32:** same 65,849-ID initial query wire, same public warm
+  history. Live and freshly restored 65,738-ID frontiers both chose the wrong tool;
+  the earlier zero-resume replay passed. RESTORE is not necessary for this miss.
+  Separately, on two [long repair workflows](H-qwen4-uma-agentops-gfx1103/README.md#two-long-context-repair-workflows-with-real-tool-returns),
+  native BF16 passed both vs one for C7. Keep workflow grades and exposure separate.
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.

@@ -841,6 +841,47 @@ warm committed state; this does not overturn the 10/14 grades, identify the
 cause, or measure ordinary warm TTCC. Receipt:
 `agentops-k123-qual-20261210/archive-warm-cross-64k-v1/{report,plan}.json`, guard `[]`.
 
+**Natural warm control.** The 64K FP32 worker produced the same public warm history and
+submitted the same initial query GEN (all wire bytes, including the 65,849 IDs) as the
+successful empty-worker replay. With 65,738 reused and 111 fresh IDs it called the wrong
+tool. Saving and restoring the warm state in a new worker reproduced that grade and
+frontier (925 ms RESTORE). Thus RESTORE is **not necessary** for this failure. Conversely,
+the correct +241 return from the empty replay is not evidence that the natural warm path
+works. This compares one trajectory; the first generated ID that differs was not captured
+in these receipts. `archive-live-root-64k-v1/{report.json,live,restored}`, clean guard.
+
+### Two long-context repair workflows with real tool returns
+
+Cold upstream source packets followed by actual edits, visible tests and hidden grading;
+no RESTORE. Same initial request and native GEN wire for each pair, high effort, seed 0,
+six turns, 1,536 IDs/turn, 6,144 total, 600 s deadline. Both arms return tool results
+without exposing the harness's two wall-clock fields to the model. The raw diagnostics
+remain in the receipts: on the earlier V4 run all eight pairs of first test results
+differed solely in those clocks. This is a new dev comparison, not a rescore of V4.
+
+| Task / initial native IDs | Deployed C7 | Native `c0d57332`, large-panel BF16 |
+|---|---|---|
+| `tool_cache_locale` / 33,496 | failed: rejected tool batch after two executed calls | correct, 2/2 hidden checks, 68.92 s |
+| `tool_retry_backoff` / 66,280 | correct, 3/3 hidden checks, 166.34 s | correct, 3/3 hidden checks, 124.73 s |
+
+From the end of the first reply through correct completion, the shared success took
+27.12 → 19.32 s; that is not pure append latency. Actual dispatched tool payloads were
+verified inside the native GEN on 3 C7 and 4 native return requests (+17 to +115 fresh).
+Other returns have cached/fresh telemetry but no such single-payload proof. Retain all
+attempts. Do not pool these two repair families with the archive retrieval rate or
+extrapolate native quality. Receipt: `agentops-k123-qual-20261210/repair-append-dev-paired-v1`
+(`plan`, `report.json`, per-arm raw events and wire joins), guard `[]`.
+
+### Does disabling proposals change the target output on the tested appends?
+
+On C7 and `c0d57332` large-panel BF16 separately, restore each worker's own prefix
+and change only request `spec_min_p` (0/1/1/0). At 32K and 196K, test +34/+2048
+greedy and +512 sampled (temperature 0.7, seed 42). All 12 worker/tape pairs
+matched all 32 IDs with and without proposals and ended by length. W2 repeated
+its historical IDs/accept/offer; the other arm offered no drafts. This rules out a
+width-dependent token change on those tapes, not a state difference or an AgentOps
+failure on another input. `agentops-k123-qual-20261210/native-target-width-v1`, guard `[]`.
+
 ### Native BF16 lifecycle on the pinned long-append binary
 
 The separate guard on `c0d57332…` passed. C7 and the native stack reject
@@ -973,6 +1014,34 @@ U1, K3) fire but committed K/V still differs from **cell 2049**. The eight outpu
 at r=1; the first mismatch at r=15 is ID index 5. All 12 cross-key rejections passed.
 Do not claim arbitrary panel invariance or deploy the mask. Guarded receipt:
 `gfx1103-native-tails-qual-v1/{BUILD.sha256,guard,replay,direct-cuts.json}`.
+
+The sub-16 observer on that ELF found no feature differences before the tail. With
+regular generic WMMA on, r=16 matches; r=1 differs at the first L0 rounded selected
+weight despite matching BF16 router-input image, and r=15 differs at L1's router
+input. Turning generic WMMA **off for the whole worker** does not fix either case
+and breaks payload equality even at r=16. This is not a direct test of admitting
+one sub-16 BF16 GEMM, nor a full-precision hidden-state comparison.
+`native-sub16-router-v1/{report,runs}.json`, clean guard.
+
+### Routed work and router membership on fixed inputs
+
+The 40-layer R2 routed captures distinguish issued 16-row WMMA tiles from the
+64-row descriptor capacity. Useful/issued rows are **89.4–89.5% at +2048** and
+**94.3–94.4% at +4096**, at 32K and 196K. At +4096 the R2 routed phase took
+1,223/1,261 ms; even at the 16.115 TF/s register-only peak the issued math would
+take 542 ms. Expanding every active expert's three matrices once per layer to
+FP16 and reading them once costs **118.4–118.6 GB logical write + read**. Do not
+assume a 4× opportunity from tail padding or count a full global expansion as free.
+`agentops-k123-qual-20261210/routed-work-price-v2.json` (CPU model, not new GPU timing).
+
+On the separate 2,048-row C++ source panel, observing ordered top-eight IDs and rounded
+selected weights reproduced uninstrumented full logits and generation in all eight
+native FP32-Dm factor combinations. The repeated all-on trace matched byte for byte.
+Across the four single-factor contrasts per operator, all eight members agree on
+**57.6–57.7%** of (token, layer) pairs for dense K1, **63.9–72.7%** for U1 and
+**59.5–65.2%** for K3. At layer zero only K1 changes membership (1,667/2,048 sets
+unchanged); downstream changes accumulate. These are not quality losses or 81,920
+independent tests. `agentops-k123-qual-20261210/native-router-factor-cpp-v1`, guard `[]`.
 
 ### Full-vocabulary check on fixed long histories
 
@@ -1182,6 +1251,51 @@ price more layer/depth fixtures only as research, and require a rigorous
 bound or an independently certified reject/rescore path before integration.
 Receipts: `c7-qsa-f16-standalone/` (pinned C7-family blobs from `2a1468a6`,
 `build-pinned.sh`) and `agentops-k123-qual-20261210/selector-f16-real-196k-l5-v1-guard/`.
+
+### U1 on captured model operands and three attention alternatives
+
+On the qprep native build, sampled **48 real rows** (768 query heads; eight rows at
+layers 0/5/9 of each 32K/196K +4096 append). The observer reads pre-inverse-FWHT
+attention outputs and only the selected cells' actual Q4 bytes. IDs, W2, finish and
+SAVE matched the uninstrumented control at each depth. Maximum per-row relative RMS
+vs FP64 attention of the original packed inputs: **0.02175%**. Against an independent
+rank-64 softmax with FP16 operands and rounded probabilities: **0.00144%**. Only
+**6/196,896** (rank, KV head) entries had zero FP16 probability on all eight heads in
+that proxy; do not build a zero-probability V skip for these loads. This is not a GPU
+flag counter or a comparison to unquantized model weights. Receipts:
+`native-u1-real-rows-v{1,2}` (`v2/combined.json`, `v2/oracle.json`). The first run's
+196K request exceeded 200K and was refused before execution; the guarded continuation
+uses the control's 16-output budget, not a smaller context.
+
+On synthetic inputs (guarded same-ELF HIP event comparisons), register-held QK
+matched U1 bitwise but was 4.5–4.7% slower on sparse 196K/T512 and T2048. A K-only
+compute image including prep also lost at 196K/T4096 (103.41 → 105.20 ms); K+V was
+near flat at 102.61 ms. **INT8 QK only**, with unchanged FP16 PV, is a different
+arithmetic: at 32,768 cells, 256 queries and width 2,051, it took 6.865 → 6.120 ms
+including query quantization. It passed the synthetic FP64, poison and same-policy
+split/permutation checks. It is not yet a real-operand error or 196K performance
+result for INT8. Receipts: `u1-qreg-hostfix-v1`, `u1-pageimage-{qual,price}-v1`,
+`u1-int8qk-{qual,price}-v1` guard logs.
+
+**Four-column sequential GDN** (separate arithmetic). With FP32 recurrent state
+and the same B2 output norm, `quad4c` beat `vopd_perm` in seven ABBA quartets:
+12.569 → 11.894 ms at T4097 and 3.795 → 3.538 ms at T1025 (paired 1.057× / 1.073×).
+The short run had clock ramp across quartets. FP64 and canary checks passed and each
+arm reproduced across the tested split; the two arms' FP32 states are **not**
+bit-identical on general inputs. Not yet an integrated speed or quality result.
+`native-gdn-quad4c-{oracle-v1,b2-4097-v1,b2-1025-v1}` guard logs.
+
+### Paying for rank-band sharing in sparse QK
+
+On the actual layer-9 196K/+4096 selection (4,095 query rows), two queries can share
+keys over four rank-64 blocks without sharing softmax or PV: scatter scores back to
+each query's original ranks. K16 panels per KV head fell from **528,255 to 383,210**.
+The paid QK plus original-rank stores nevertheless rose from **29.32 to 31.74 ms**
+(12 legs per arm, synthetic Q/KV, gfx1103). Parity passed for natural and reverse
+pairs, invalid/future IDs, poisoned V and canaries. Keep U1: the count saving alone
+does not pay for the union and rank placement. Not a complete-attention or E2E timing.
+Receipt: `agentops-k123-qual-20261210/native-u1-band256-v1/{L9-parity.log,L9-price.log,isa.tsv}`;
+guard `[]`.
 
 ### Integrated QSA query preparation — exact on the measured tapes
 
