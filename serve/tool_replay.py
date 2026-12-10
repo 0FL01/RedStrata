@@ -13,6 +13,7 @@ class ToolTurn:
     def __init__(self, messages, tools, kwargs):
         self.request = signature(messages, tools, kwargs)
         self.receipt = None
+        self.fallback = None
         self.reasoning, self.content, self.calls = [], [], []
         self.argument_chunks = []
 

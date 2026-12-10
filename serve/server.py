@@ -342,8 +342,11 @@ class EngineStarting(RuntimeError):
 
 
 class ClientGone(Exception):
-    """#1999: the client hung up while its request was being prepared (an image URL downloading, a picture encoding or
-    waiting for its turn): nothing is left to answer."""
+    """#1999: the client hung up while its request was being prepared or waiting for its turn: nothing to answer."""
+
+
+class PromptContextOverflow(ValueError):
+    """The frontend prompt and completion cap do not fit the context."""
 
 
 class ModelBusy(RuntimeError):
@@ -4556,7 +4559,8 @@ class Service:
         fetched = self._note_unreadable_tool_images(messages, cancel)
         if self.preserve_thinking and kwargs.get("preserve_thinking") is not False:
             messages = self.restore_reasoning(messages)
-        prefix = ToolTurn.prefix(self.last_tool_turn, self.engine, messages, tools, kwargs) if tool_turn else None
+        saved = self.last_tool_turn if tool_turn else None
+        prefix = ToolTurn.prefix(saved, self.engine, messages, tools, kwargs) if saved else None
         ids = encoded_ids = (self.encode_prompt(messages, tools, kwargs, replay_prefix=prefix) if prefix is not None
                              else self.encode_prompt(messages, tools, kwargs))
         if self.drop_oldest:
@@ -4621,42 +4625,28 @@ class Service:
             if k != len(encoded):
                 raise ValueError("the prompt and its images do not match")
             ids = out
-        ctx = self.engine.max_context
-        if ctx <= 0:
-            if getattr(self.engine, "starting", False):   # #344: (re)starting, not a prompt that is too long
-                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
-            # a failed restart leaves max_context 0: check against the last known context, so the request reaches
-            # run() - which starts the engine again - instead of failing with "exceeds the context (0)" forever
-            ctx = getattr(self.engine, "known_ctx", 0)
-            if ctx <= 0:
-                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
-        room = ctx - CTX_SLACK - len(ids)
-        if prefix is not None and room < max(1, max_new or 0):
+        ctx = self._prompt_context()
+        canonical = None
+        if prefix is not None and ctx - CTX_SLACK - len(ids) < max(1, max_new or 0):
             # A noncanonical generation can be longer than its public rendering. Don't reject
             # a previously valid request (or shorten its answer) just to reuse the live state.
             canonical = self.encode_prompt(messages, tools, kwargs)
             if len(canonical) < len(ids):
                 ids = encoded_ids = canonical
-                room = ctx - CTX_SLACK - len(ids)
-        fit = self.fit_max_tokens or self.drop_oldest
-        if max_new is None or max_new <= 0 or (fit and room < 1):
-            if room < 1:
-                # A prompt refused for the context is not kept (#567): the client cannot resend it unchanged.  The
-                # other refusals (engine starting, images) keep it: the same prompt comes back and its encode is reused.
-                self.forget_prompt(encoded_ids)
-                raise ValueError("request exceeds the context window: "
-                                 f"prompt ({len(ids)} tokens) leaves no room to answer in the context "
-                                 f"({ctx}); requests are never truncated")
-            max_new = room
-        elif max_new > room:
-            if not fit:
-                self.forget_prompt(encoded_ids)
-                raise ValueError("request exceeds the context window: "
-                                 f"prompt ({len(ids)} tokens) + max tokens ({max_new}) exceeds the context "
-                                 f"({ctx}); requests are never truncated. Send a smaller "
-                                 f"max_tokens (at most {max(0, room)} here), or add \"fit_max_tokens\": true to the "
-                                 "model's strata-<model>.json to shorten it to the room left (#545)")
-            max_new = max(1, room)          # --fit-max-tokens: a shorter completion beats a 400
+        requested = max_new
+        max_new = self._fit_completion(ids, encoded_ids, ctx, max_new)
+        if prefix is not None and ids is not canonical:
+            # Don't encode the full canonical prompt on a live replay hit. If this receipt goes stale
+            # in the queue, _run picks the normal prompt and recomputes its cap from the request.
+            def fallback(ctx, cancel):
+                if cancel.is_set():
+                    raise ClientGone()
+                normal = canonical if canonical is not None else self.encode_prompt(messages, tools, kwargs)
+                if cancel.is_set():
+                    raise ClientGone()                       # the watcher may have seen EOF during the encode
+                return normal, self._fit_completion(normal, normal, ctx, requested)
+
+            tool_turn.fallback = saved[0], fallback
         if images:
             # The request's images in one file for GENI (~10 MB a picture), written once nothing above refuses the
             # request: one refused after it (the engine starting, no room) left it in the vision directory for good,
@@ -4672,6 +4662,41 @@ class Service:
         if req is not None and req.get("strata_prefix") is not None:
             req["strata_prefix"] = self.resolve_prefix(req["strata_prefix"], messages, tools, kwargs, ids, bool(images))
         return ids, kwargs.get("enable_thinking", True) is not False, max_new
+
+    def _prompt_context(self):
+        ctx = self.engine.max_context
+        if ctx <= 0:
+            if getattr(self.engine, "starting", False):   # #344: (re)starting, not a prompt that is too long
+                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+            # a failed restart leaves max_context 0: check against the last known context, so the request reaches
+            # run() - which starts the engine again - instead of failing with "exceeds the context (0)" forever
+            ctx = getattr(self.engine, "known_ctx", 0)
+            if ctx <= 0:
+                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+        return ctx
+
+    def _fit_completion(self, ids, encoded_ids, ctx, max_new):
+        room = ctx - CTX_SLACK - len(ids)
+        fit = self.fit_max_tokens or self.drop_oldest
+        if max_new is None or max_new <= 0 or (fit and room < 1):
+            if room < 1:
+                # A prompt refused for the context is not kept (#567): the client cannot resend it unchanged.  The
+                # other refusals (engine starting, images) keep it: the same prompt comes back and its encode is reused.
+                self.forget_prompt(encoded_ids)
+                raise PromptContextOverflow("request exceeds the context window: "
+                                            f"prompt ({len(ids)} tokens) leaves no room to answer in the context "
+                                            f"({ctx}); requests are never truncated")
+            max_new = room
+        elif max_new > room:
+            if not fit:
+                self.forget_prompt(encoded_ids)
+                raise PromptContextOverflow("request exceeds the context window: "
+                                            f"prompt ({len(ids)} tokens) + max tokens ({max_new}) exceeds the context "
+                                            f"({ctx}); requests are never truncated. Send a smaller "
+                                            f"max_tokens (at most {max(0, room)} here), or add \"fit_max_tokens\": true to the "
+                                            "model's strata-<model>.json to shorten it to the room left (#545)")
+            max_new = max(1, room)          # --fit-max-tokens: a shorter completion beats a 400
+        return max_new
 
     PREFIX_END = "\u0001strata-prefix-end\u0001"          # marks where a message's shared part ends in the rendered prompt
 
@@ -4869,34 +4894,45 @@ class Service:
             sampling = {**defaults, **req_values}
         # #123: read after the merge, so a budget shared through POST /settings is seen like the other keys
         budget = self.reasoning_budget(sampling) if thinking else None
-        # Issue 16: a reply as long as the context has left (no max_tokens, or fit_max_tokens) was cut by the context,
-        # not by a small cap the client chose, so it gets the answer room however short it is.  Flint in an agent
-        # had 416 tokens left in a full 32K context, thought through all of them and gave no answer.
         ctx = self.engine.max_context or getattr(self.engine, "known_ctx", 0)
-        by_context = bool(max_new) and ctx > 0 and max_new >= ctx - CTX_SLACK - len(ids)
-        if (thinking and not budget and self.answer_room and max_new
-                and (max_new >= ANSWER_ROOM_MIN_CAP or by_context)):
-            # 0.1.45: max_tokens counts the thinking too.  A client that caps the reply at 8192 (the desktop agent's
-            # harness sends max_completion_tokens: 8192 on every request) and a task the model thinks long about got
-            # the cut-off in the middle of the thinking and NO answer.  So thinking is closed early enough to leave
-            # the answer its quarter of the cap (the budget's wrap-up: a short closing sentence, </think>, the answer).
-            # A request with a budget of its own, or one that asked for fewer than ANSWER_ROOM_MIN_CAP tokens, is left
-            # as it was.
-            budget = max_new - min(max(ANSWER_RESERVE_MIN, max_new // 4), max_new // 2)
-            if max_new <= 32768: print(f"[strata] thinking limited to {budget} of max_tokens {max_new} so the answer has room "
-                  "(\"answer_room\": false in the config turns this off)", flush=True)
-        if budget and max_new and max_new > 0:
-            # #984: a budget at or near max_tokens never fires before the reply is cut off while still thinking, so
-            # it has no answer.  Close the thinking early enough to leave room for one.
-            reserve = min(max(ANSWER_RESERVE_MIN, max_new // 4), max_new // 2)
-            if budget > max_new - reserve:
-                print(f"[strata] thinking capped at {max_new - reserve} of max_tokens {max_new} to leave room for "
-                      f"the answer (budget {budget})", flush=True)
-                budget = max(1, max_new - reserve)
-        opened = bool(self.think_open_ids) and ids[-len(self.think_open_ids):] == self.think_open_ids
-        parser = InklingOutputParser(tools, stream_tools=True) if self.call_format == "inkling" else \
-            OutputParser(thinking=thinking, tools=tools, stream_tools=True, recover=self.tool_call_recovery,
-                         call_format=self.call_format, opened=opened)
+        answer_room = self.answer_room
+        replay_fallback = tool_turn.fallback if tool_turn is not None else None
+
+        def generation_setup(ids, max_new, ctx, budget, force):
+            # Issue 16: a reply as long as the context has left (no max_tokens, or fit_max_tokens) was cut by the context,
+            # not by a small cap the client chose, so it gets the answer room however short it is.  Flint in an agent
+            # had 416 tokens left in a full 32K context, thought through all of them and gave no answer.
+            by_context = bool(max_new) and ctx > 0 and max_new >= ctx - CTX_SLACK - len(ids)
+            if (thinking and not budget and answer_room and max_new
+                    and (max_new >= ANSWER_ROOM_MIN_CAP or by_context)):
+                # 0.1.45: max_tokens counts the thinking too.  A client that caps the reply at 8192 (the desktop agent's
+                # harness sends max_completion_tokens: 8192 on every request) and a task the model thinks long about got
+                # the cut-off in the middle of the thinking and NO answer.  So thinking is closed early enough to leave
+                # the answer its quarter of the cap (the budget's wrap-up: a short closing sentence, </think>, the answer).
+                # A request with a budget of its own, or one that asked for fewer than ANSWER_ROOM_MIN_CAP tokens, is left
+                # as it was.
+                budget = max_new - min(max(ANSWER_RESERVE_MIN, max_new // 4), max_new // 2)
+                if max_new <= 32768: print(f"[strata] thinking limited to {budget} of max_tokens {max_new} so the answer has room "
+                      "(\"answer_room\": false in the config turns this off)", flush=True)
+            if budget and max_new and max_new > 0:
+                # #984: a budget at or near max_tokens never fires before the reply is cut off while still thinking, so
+                # it has no answer.  Close the thinking early enough to leave room for one.
+                reserve = min(max(ANSWER_RESERVE_MIN, max_new // 4), max_new // 2)
+                if budget > max_new - reserve:
+                    print(f"[strata] thinking capped at {max_new - reserve} of max_tokens {max_new} to leave room for "
+                          f"the answer (budget {budget})", flush=True)
+                    budget = max(1, max_new - reserve)
+            opened = bool(self.think_open_ids) and ids[-len(self.think_open_ids):] == self.think_open_ids
+            parser = InklingOutputParser(tools, stream_tools=True) if self.call_format == "inkling" else \
+                OutputParser(thinking=thinking, tools=tools, stream_tools=True, recover=self.tool_call_recovery,
+                             call_format=self.call_format, opened=opened)
+            opening = []                                    # without thinking the prompt ends with the forced opening:
+            if force and not thinking:                      # the parser reads it as if the model had written it
+                opening, force = parser.feed(force), None
+            return by_context, budget, parser, opening, force
+
+        if replay_fallback is None:
+            by_context, budget, parser, opening, force = generation_setup(ids, max_new, ctx, budget, force)
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         run_tok, run_len, repeated = None, 0, False     # #606: the current run of one repeated token
         thinking_n = 0                                  # tokens written while thinking (Responses' reasoning_tokens)
@@ -4921,9 +4957,6 @@ class Service:
                     out.append(Event("content", held))
                 out.append(ev)
             return out
-        opening = []                                    # without thinking the prompt ends with the forced opening:
-        if force and not thinking:                      # the parser reads it as if the model had written it
-            opening, force = parser.feed(force), None
         tail = ""                                       # the last characters written (the newlines before a call)
         answered, close_retried = False, False          # #1053: content or a call came out; the thinking was closed
         nf_retried = False                              # #879: the request was sent again after non-finite logits
@@ -4936,7 +4969,8 @@ class Service:
         if emb:                                         # strata-poly finds the images' rows by their token
             sampling = {**(sampling or {}), "image_pad": self.embeddings.pad}
         self.warm_stop.set()                            # a warm read (start_warm()) gives way
-        if self.warm_start and tools and not emb:
+        used_fallback = False
+        if self.warm_start and tools and not emb and replay_fallback is None:
             self.keep_start(ids)
         img_keys, self.embeddings.keys = getattr(self.embeddings, "keys", None), None
         if emb and img_keys:
@@ -5006,6 +5040,17 @@ class Service:
                             with self.status_lock:
                                 self.status["queued"] -= 1
                         raise
+                    if replay_fallback is not None:
+                        expected_done, fallback = replay_fallback
+                        if getattr(self.engine, "last", None) is not expected_done:
+                            ctx = self._prompt_context()
+                            ids, max_new = fallback(ctx, cancel)
+                            used_fallback = True
+                        if self.warm_start and tools and not emb:
+                            self.keep_start(ids)
+                        by_context, budget, parser, opening, force = generation_setup(ids, max_new, ctx, budget, force)
+                        if cancel.is_set():                  # also cover cancellation during warm-start bookkeeping
+                            raise ClientGone()
                     with self.status_lock:
                         if par:
                             self.status["queued"] -= 1
@@ -5374,6 +5419,8 @@ class Service:
         done = {"finish": finish, "completion_tokens": n, "reused": (timings or {}).get("cache_n", 0),
                 "timings": timings, "reasoning_tokens": thinking_n,
                 "reasoning_recoveries": recovery_count}
+        if used_fallback:
+            done["prompt_tokens"] = len(ids)      # openai_chunks otherwise counts the candidate from prepare()
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit
         if (tool_turn is not None and len(tool_turn.calls) == 1 and finish == 'stop'
@@ -5657,7 +5704,7 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
                 if record and record[0] is svc.engine.last:
                     svc.last_tool_turn = record
             last = chunk({}, finish)
-            pt = x.get("prompt_tokens", len(ids))     # after MCP rounds: the last round's prompt
+            pt = x.get("prompt_tokens", len(ids))     # MCP's last round or a stale tool replay's canonical prompt
             last["usage"] = {"prompt_tokens": pt, "completion_tokens": x["completion_tokens"],
                              "total_tokens": pt + x["completion_tokens"],
                              # the part of the prompt the conversation cache already held (OpenAI's field)
@@ -6814,8 +6861,9 @@ def make_handler(svc: Service):
                 err = {"error": {"type": "structured_output_failed", "code": "structured_output_failed", "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
-            except ValueError as e:                          # the engine's ERR after the stream started: the
-                err = {"error": {"type": "server_error", "message": str(e)}}   # headers are sent, so no 400 now
+            except ValueError as e:                          # headers are sent; report late fit validation in SSE
+                error_type = "invalid_request_error" if isinstance(e, PromptContextOverflow) else "server_error"
+                err = {"error": {"type": error_type, "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
 
