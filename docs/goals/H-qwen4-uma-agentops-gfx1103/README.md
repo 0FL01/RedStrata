@@ -627,6 +627,18 @@ fixture to finish, without implying better coding accuracy. Confirm the
 whole four-track, four-seed C7 dev profile before freezing it. Receipt:
 `agentops-k123-qual-20261210/c7-cal-v4-paging-v1{-guard}`.
 
+The guarded C7 V4 confirmation completed all **28** high-effort dev attempts
+with no length, deadline, total-token or turn censoring, no accounting errors,
+and no answer-room closures. Pagination still used **5,656–9,119 / 12,288** IDs;
+all four Track 3 requests saw **32,877** prompt IDs with their full **2,048**
+output cap. C7 solved **9/28**: 6/8 tool loops, 3/8 structured, 0/8 raw diff,
+0/4 retrieval. The two tool-loop misses stopped after three turns; this is
+not a budget cap. A previous C7-only calibration with the same tool limits
+scored 8/8 on those loops, so do not ascribe differences between separate
+pilot and candidate runs to precision. Freeze V4's effective limits, then
+use fresh paired C7 and candidate receipts with the same frontend. No
+holdout was run. Receipt: `agentops-k123-qual-20261210/c7-cal-confirm-v4{-guard}`.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
