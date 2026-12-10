@@ -2166,6 +2166,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   but only the empty worker received STOP. Not a controlled no-STOP segmentation test.
   Separately, on two [long repair workflows](H-qwen4-uma-agentops-gfx1103/README.md#two-long-context-repair-workflows-with-real-tool-returns),
   native BF16 passed both vs one for C7. Keep workflow grades and exposure separate.
+- **One natural 64K trajectory, full factorial:** all four native FP32 Dm settings
+  with U1 off and authentic C7 passed; all four with U1 on called the wrong
+  tool, as did the `111` repeat. In `000` vs `010` the warm inputs/outputs and
+  query GEN (65,738 reused + 111 fresh) match; the first query output already
+  differs. Two other arms reread the prefix. This isolates an attention-policy
+  effect on this task, not the responsible layer/row, an operator defect, or a
+  population success rate. [Natural trajectories](H-qwen4-uma-agentops-gfx1103/README.md#which-switch-changes-the-natural-64k-archive-outcome).
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.

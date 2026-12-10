@@ -863,6 +863,38 @@ matched uninterrupted generations. Do not attribute the full trajectory differen
 segmentation alone. Receipt: `agentops-k123-qual-20261210/archive-matched-tape-raw-v2/`
 `{report,warm-root,empty-root}.json`; guard `[]`.
 
+### Which switch changes the natural 64K archive outcome?
+
+On the same 65,536-token dev archive, changing **U1 sparse attention** changed the
+first tool decision even with the same warm conversation. This was a natural warm
+request followed by a query for 12 lines, not a replay of a forced assistant message.
+The eight settings below used the same `c0d57332…` ELF, FP32 routed intermediates,
+frontend `e5109b54`, high effort and greedy seed 0. Bits are dense K1, U1 attention,
+and routed K3, in that order. Each worker built its own state from the same ingress.
+
+| Worker | Query IDs reused | Outcome |
+|---|---:|---|
+| `000` / `100` | 65,738 / 65,738 | Both called the tool and answered correctly |
+| `001` / `101` | 0 / 65,778 | Both correct; `001` reread the prompt |
+| `010` / `011` | 65,738 / 65,738 | Both called the wrong tool |
+| `110` / `111` | 0 / 65,738 | Both called the wrong tool; `110` reread the prompt |
+| `111` repeat / deployed C7 ELF | 65,738 / 65,778 | Same wrong call / correct |
+
+The cleanest contrast is `000` vs `010`: both warm GEN inputs and outputs matched;
+then the complete query GEN matched (65,738 reused + 111 fresh). **The very first
+output ID was 6065 vs 760**, before any tool result. This locates a behavioral change
+when only the attention policy changes across the trajectory. It does **not** locate
+it at the query rather than warm-state construction, or prove an attention kernel
+error. Other contrasts changed the warm history or hit a cold reread. The `111`
+repeat matched its complete observed trajectory. C7 passed here and on the earlier
+restored control with identical result bytes; the public call identifier differed.
+All five successful arms consumed the same tool payload with a verified warm return.
+
+This is **one task**, not four independent wins for the alternate attention path.
+Keep both attention policies in qualification; do not set a default or tune cutoffs
+from this family's grade. Private receipts: `agentops-k123-qual-20261210/`
+`archive-natural-factor-64k-v1/{report.json,*/receipt.json}`, guard `[]` on gfx1103.
+
 ### Two long-context repair workflows with real tool returns
 
 Cold upstream source packets followed by actual edits, visible tests and hidden grading;
