@@ -832,6 +832,25 @@ not ascribe the extra time to occupancy alone without dynamic evidence.
 Keep the existing FP16 upmix and FP32 residual bridge.
 Receipt: `agentops-k123-qual-20261210/hc-resident-paid-v1-guard`.
 
+### Live tool-result accounting: keep the evidence levels separate
+
+A guarded C7 pilot on the deployed frontend joined all five HTTP requests
+with their frontend-selected GEN inputs and reported reuse/fresh counts:
+**0/697, 787/358, 1280/293, 1701/17, 1745/87**. The final request stopped
+normally. This checks correlation through the frontend and SSE receipts on a
+short dev loop. It does not show that bytes were written to the worker pipe
+or committed by the worker, and the extra instrumentation is not a timing
+control. Receipt: `agentops-k123-qual-20261210/c7-span-pilot-v2/c7/frontier-joined.json`.
+
+Use the uninstrumented HTTP path for the paired long archive timing matrix.
+Grade the answer independently of cache admission, charge RESTORE to TTCC,
+and keep valid cold/miss trajectories in the denominator. Match the exact
+source span and tool payload across arms where both reach the tool, observe
+actual cached and fresh lengths, and keep a reduced-history near-cap case
+separate from a nominal 196K short result. Repeated depths and seeds of this
+one dev archive are not an independent release sample. Exact tool-result
+admission needs a separate wire and terminal-frontier join.
+
 ## Original Operator Request & Contract (historical)
 
 The mixed-precision contract above supersedes the exact arithmetic requirement for new prefill work.

@@ -1827,6 +1827,11 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   both short cases finished faster, but tool generation also got shorter.
 - **Evidence:** [Live paired tool result](H-qwen4-uma-agentops-gfx1103/README.md#real-tool-results-faster-prefill-does-not-always-improve-ttcc).
 
+- **Measurement boundary:** the five-request C7 dev pilot joined each
+  frontend-selected input with SSE counts, not worker commitment. Keep
+  instrumented span validation separate from uninstrumented TTCC; report
+  correct cold/miss paths rather than dropping them. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
+
 ### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
 
 - **Verdict:** descriptive only. On 28 paired high-effort dev attempts, C7
