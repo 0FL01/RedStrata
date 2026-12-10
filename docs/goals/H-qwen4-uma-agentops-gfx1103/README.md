@@ -825,6 +825,19 @@ alone is not a quality fix. The repeats are still one archive family.
 Receipt: `agentops-k123-qual-20261210/native-real-archive-wide-fp32-v2`,
 `paired-dm.json`, `history-pair.json`; guard `[]`. No deployment change.
 
+**Fixed public histories at 64K.** Took the two different public assistant warm
+messages from the original FP32/BF16 runs. With a fresh worker, submit the
+same 65,849- or 65,890-ID first query to both policies; no preceding warm GEN
+or RESTORE. Same ELF, high effort, seed 0, 12 actual source lines, 360 s
+diagnostic deadline. For each history the initial native GEN wire and ID tape
+matched across policies. All **four** cells made the required call, received
+a verified +241 fresh return and answered correctly. The original FP32 miss
+did not recur even with its own public history. That history plus the Dm mode
+alone does not reproduce the miss. Cold rendering/prefill is not the original
+warm committed state; this does not overturn the 10/14 grades, identify the
+cause, or measure ordinary warm TTCC. Receipt:
+`agentops-k123-qual-20261210/archive-warm-cross-64k-v1/{report,plan}.json`, guard `[]`.
+
 ### Native BF16 lifecycle on the pinned long-append binary
 
 The separate guard on `c0d57332…` passed. C7 and the native stack reject
@@ -931,6 +944,20 @@ This fixes the demonstrated internal boundary, not the extra verifier row
 between separate GENs. It does not cover short panels where K3 itself declines,
 latency or AgentOps quality. Receipt: `agentops-k123-qual-20261210/`
 `native-all-k3-panels-v1{-guard}` and `native-dm-panel-build-v1/BUILD.sha256`.
+
+**Short internal tails still change committed state.** On the same `2939a36c…`
+ELF, restore a verifier-only one-ID root per worker. Submit one fixed GEN with
+2,048 + *r* batched rows and one final verifier row. Compare cap 4096 (one
+panel) with cap 2048 (full panel and tail); no extra GEN at the seam. For both
+FP32 Dm and all-panel BF16, `r=0,64,128` matched generated IDs, W2, finish
+and SAVE payloads across caps. For **every** `r=1,15,16,31,32,63` the payload
+differed. First unequal committed Q4 cell: **2049**, the first row of the
+tail, not any cell in the restored root or preceding 2048 rows. Both modes
+still produced identical IDs/W2/finish across caps at `r=1`. All 36 worker/tape
+combinations reproduced on restore. This narrows the next experiment to
+short-panel dispatch, not BF16 storage alone. No speed or quality grade.
+Receipt: `agentops-k123-qual-20261210/native-dm-ragged-cut-v1/`
+`{report,localized}.json` and retained divergent states; guard `[]`.
 
 ### Full-vocabulary check on fixed long histories
 
@@ -1081,6 +1108,16 @@ experiment first. The leaf uses stock K1 rather than integrated Q6 K128;
 price that producer and actual Q consumption (including selector inputs)
 in end-to-end testing before booking a gain.
 Receipts: `agentops-k123-qual-20261210/{u1-ranks-qprep-v1-guard,r2-u1-ranks/rank-overlap.tsv}`.
+
+**Transposing V by physical quartets did not pay.** On 4,095 actual layer-9
+rank rows starting at position 195,880, only 266,116 of 528,255 rank-16 groups
+(50.38%) admitted a direct, aligned quartet fragment. Used synthetic Q/Q4 KV
+and permuted physical pages with these real selections. All 16,773,120 output
+words matched U1 before timing. Including the V conversion, same-device
+medians: stock **84.35 ms**, ordinary V image **85.21 ms**, transposed V quartet
+**90.86 ms**. Each temporary image costs 57,593,088 bytes. Keep stock V; the
+one-layer leaf is not an end-to-end attention timing. Receipt:
+`agentops-k123-qual-20261210/native-u1-vquart-ranks-v3/{paid-L9,oracle}.log`, guard `[]`.
 
 ### FP16 QSA certificate screen — paid leaf win, proof still missing
 

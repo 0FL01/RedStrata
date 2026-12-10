@@ -2004,6 +2004,10 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 - **Revisit:** substantially different real workload, or a cache/dataflow
   able to reuse shared data across unequal rank panels without the union/PV
   penalty. Do not select keys by similarity of the current probe outputs.
+- **Paid V layout (MICRO):** one real 196K layer-9 selection, T4095, synthetic
+  Q/KV. Direct quartet fragments admitted 50.38% of rank-16 groups. All output
+  words matched; stock / regular V image / transposed-quartet V including prep
+  **84.35 / 85.21 / 90.86 ms**. Keep the original V layout for this workload.
 - **Evidence:** [Rank capture](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
@@ -2061,6 +2065,11 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 - **Revisit:** treat a cross-GEN fix as a defined, versioned verifier/prefill
   policy change; remove or explicitly qualify the compact shape boundary
   separately. Do not infer general FP32 invariance from the two panel sizes.
+- **Single-GEN short tails:** after fixing BF16 Dm on all mapped panels,
+  both this mode and FP32 still change the first committed tail cell for
+  `2048+r` rows (r=1,15,16,31,32,63; caps 4096/2048). No differences at
+  r=0,64,128. Test true short operator admission, not another storage cast.
+  [Retained states](H-qwen4-uma-agentops-gfx1103/README.md#bf16-on-every-admitted-k3-panel-the-tested-internal-cut-now-agrees).
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
@@ -2091,6 +2100,10 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   attempts the first query request already differed. Do not locate the cause
   at the final return or treat the three widths after a failed first action as
   independent quality losses. [Full-schedule ablation](H-qwen4-uma-agentops-gfx1103/README.md#does-disabling-bf16-routed-storage-recover-the-wider-archive-tasks).
+- **64K crossed public histories:** each prior warm message, submitted from
+  empty to either Dm policy at seed 0, gives a real call, +241 fresh return and
+  correct result (4/4). Does not reproduce the natural FP32 first-action miss:
+  the public messages are not a substitute for the live warm GEN history.
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.
