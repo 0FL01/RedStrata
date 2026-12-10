@@ -1876,6 +1876,10 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
 ### H-phoenix-native-compact-dm — narrow routed materialization, not residuals
 
 - **Verdict:** positive paid leaf for large T; no gain established for tiny T.
+- **Panel boundary (E2E):** versioned all-admitted-K3 BF16 removed the SAVE
+  difference between one 2048-row and two 1024-row panels within one GEN on
+  the tested tape; matched original BF16 at 2048. This does not cure cross-GEN
+  seam differences or establish quality. [Panel and fixed-history probes](H-qwen4-uma-agentops-gfx1103/README.md#bf16-on-every-admitted-k3-panel-the-tested-internal-cut-now-agrees).
 - **Conditions:** original L0 IQ3_XXS/Q4_K, captured 196K route counts with synthetic X,
   native K3, BF16 only for private down output, FP32 accumulation and ordered combine.
 - **Result:** paid T2047/T4095 **8.357 → 7.476 / 14.935 → 13.334 ms**;

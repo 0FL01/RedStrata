@@ -909,6 +909,53 @@ Receipt: `agentops-k123-qual-20261210/native-internal-panels-v1{-guard}`
 traced panels); guard clean. This probe uses one tape and one greedy output ID,
 not an AgentOps quality metric.
 
+### BF16 on every admitted K3 panel: the tested internal cut now agrees
+
+On the Radeon 780M, a new opt-in `all-panels-v1` policy casts routed down
+outputs to BF16 on **every mapped K3 panel**, instead of only at 1,792 rows
+or more. FP32 dots, FP32 residual and verifier arithmetic are unchanged.
+On ELF `2939a36c…`, start from one verifier-only ID, then submit **one**
++2049 GEN. The trace shows either one 2048-row panel or two 1024-row panels
+before the last input ID is verified. All six worker configurations had the
+same root payload and distinct keys. Each restored repeat matched its IDs,
+W2, finish and SAVE. The new policy rejected both older Dm keys at each
+boot size, without changing its state.
+
+- FP32: same payload across this cut. Large-panel-only BF16: different
+  payload, even though its one generated ID matched. At 1024 it matched FP32.
+- All-panel BF16: **same payload across the cut** and same payload as the
+  original BF16 mode at 2048. The dispatch trace confirms the smaller panel
+  now uses compact Dm. No state was transplanted across numerical policies.
+
+This fixes the demonstrated internal boundary, not the extra verifier row
+between separate GENs. It does not cover short panels where K3 itself declines,
+latency or AgentOps quality. Receipt: `agentops-k123-qual-20261210/`
+`native-all-k3-panels-v1{-guard}` and `native-dm-panel-build-v1/BUILD.sha256`.
+
+### Full-vocabulary check on fixed long histories
+
+Deployed C7 versus `c0d57332…` with **large-panel-only BF16**, not the new
+all-panel build. Both arms restore their own matched prefixes, consume exactly
+the same input IDs and use the full head for the dump. At each depth/append
+pair the first distribution follows prefill. The next 16 each follow one
+known token, not the arm's chosen token. All 85 full-vocabulary rows per arm
+were finite and reconciled with the actual GEN frontier and greedy output.
+
+| Prefix / append | First top-1 agrees | First KL(C7‖native) | Forced T1 top-1 matches | Mean forced T1 KL |
+|---|---|---:|---:|---:|
+| 32K / 34 | yes | 0.057 | 12/16 | 0.086 |
+| 32K / 2048 | no | 0.170 | 14/16 | 0.064 |
+| 32K / 4096 | no | 0.209 | 14/16 | 0.080 |
+| 196K / 2048 | yes | 0.045 | 12/16 | 0.048 |
+| 196K / 4080 | yes | 0.070 | 14/16 | 0.060 |
+
+Mean forced-token NLL differences (native minus C7) ranged from −0.174 to
++0.066 nats across these five cases. One repeated 17-ID teacher continuation
+is not a corpus, a high-precision reference, or a test of task correctness.
+Do not ascribe this difference to Dm alone or compare it to donor KL against
+F32. Receipt: `agentops-k123-qual-20261210/native-teacher-fixed-bf16-v1{-guard}`,
+`checked-score.json` and per-arm logits. Both guards above finished clean.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
