@@ -1722,7 +1722,8 @@ Hardware/baseline: `phoenix-nxm` (Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB
 
 ### H-phoenix-quad2c-vopd — scheduling and lower-cost lane exchange improve resident GDN
 
-- **Verdict:** positive guarded leaf for `vopd_perm`, not yet end-to-end. Reject `clause_stagger`
+- **Verdict:** positive guarded leaf for `vopd_perm`; native-stack and deployed-C7-schedule
+  trials have different outcomes. Reject `clause_stagger`
   under the same compiler and geometry.
 - **Conditions:** `gfx1103`, ROCm 10.2/clang 24, q4_lite Wave32, default register-resident quad2c
   (not the older scalar recurrence), nonzero FP32 state and synthetic inputs.
@@ -1731,8 +1732,14 @@ Hardware/baseline: `phoenix-nxm` (Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB
   **11.532 → 10.478 ms** at T4097. Bitwise state, raw and norm FP32/FP16, signed zero, canaries
   incl. split windows. `max-ilp` alone ~4.5% paired gain. `max-memory-clause` + stagger loses
   at both lengths (despite 183 VGPRs); occupancy estimates alone are not useful dispatch rules.
-- **Revisit:** isolate scheduler change to the recurrence TU, price full projection/recurrence/norm
-  and whole 32K/196K appends. Do not use the flags across unrelated kernels.
+- **E2E (separate deployed-C7 control):** 196K/+4096 recurrence 464/451 → 423/424 ms;
+  total PP time 8603/8565 → 8543/8594 ms. No consistent long-append wall win. All eleven
+  jobs match IDs/W2/finish but the prefix-building B worker differs in two 32K output SAVE
+  payloads from the fresh B and both A workers. Do not enable on C7. Localize retained
+  bytes on a matched replay before claiming either live drift or harmless padding. See
+  [C7 schedule-only ABBA](H-qwen4-uma-agentops-gfx1103/README.md#c7-with-only-the-vopd-schedule-repeat-save-gate-failed).
+- **Revisit:** keep the scheduler local to the recurrence TU; do not extend leaf timing to
+  unrelated kernels, wall PP or a SAVE compatibility guarantee.
 - **Evidence:** [Live dev and native leaves](H-qwen4-uma-agentops-gfx1103/README.md#live-dev-and-native-leaves-december-10-follow-up).
 
 ### H-phoenix-gdn-projection-consumer — fuse causal conv, leave Z on a plain epilogue

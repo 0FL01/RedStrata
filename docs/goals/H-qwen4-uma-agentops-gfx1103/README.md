@@ -997,6 +997,37 @@ This supports a same-order GDN route without rounding Dm; it does not qualify
 production, long-context performance or 700 PP.
 Receipts: `agentops-k123-qual-20261210/native-stack-gdn-exact-v1{-guard}`.
 
+### C7 with only the VOPD schedule: repeat SAVE gate failed
+
+This is a different test from the native-stack ablation above. On the 780M,
+run the **deployed C7 ELF** (`7c225332…`) and a separately built C7 with
+only the GDN schedule requested (`7c618fd9…`), in ABBA order. Each restores
+its own matched prefix. In the first B worker, prepare those prefixes through
+196K before running the jobs; the second B worker starts with RESTORE. Both
+prefix payloads match C7, with distinct configuration keys.
+
+| Prefix / fresh IDs | C7 PP time, two legs (ms) | Scheduled C7 PP time, two legs (ms) |
+|---|---:|---:|
+| 32K / 2048 | 4275.7 / 4264.5 | 4278.6 / 4280.7 |
+| 32K / 4096 | 8040.2 / 8623.9 | 8046.2 / 8065.0 |
+| 196K / 2048 | 4563.3 / 4539.9 | 4550.8 / 5480.2 |
+| 196K / 4096 | 8603.1 / 8565.3 | 8543.2 / 8593.9 |
+
+At 196K / 4096 the recurrence phase is **464 / 451 → 423 / 424 ms**;
+end-to-end PP has no reliable gain across these four pairs. All eleven jobs,
+including the sampled one, matched every generated ID, W2 count and finish
+in all four arms. That is not SAVE parity: at **both 32K / 2048 and 4096**
+the first B worker's output SAVE payload hash differs from the other three
+workers. The 196K hashes tested agree. The original harness unlinked its
+scratch files after hashing, so those hashes alone cannot distinguish stale
+unused KV from a committed-state difference. Do not waive the failed check
+or transfer the earlier native canonical-SAVE result to the C7 writer.
+
+The guard stopped on the harness assertion, not a reported GPU fault. The
+post-ABBA cross-key checks and separate kernel trace did not run in this
+series. No C7 cutover. Receipt: `agentops-k123-qual-20261210/`
+`gdn-c7-authentic-v1{-guard}` (four arm JSONs, `prefixes.json`, worker logs).
+
 ### Native cold screening reaches 702 PP; paired epilogues stay off
 
 Guarded laptop ABBA (`05b93112…`, pinned clang24) with the dense stack,
