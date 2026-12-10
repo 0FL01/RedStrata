@@ -2193,6 +2193,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   differs. Two other arms reread the prefix. This isolates an attention-policy
   effect on this task, not the responsible layer/row, an operator defect, or a
   population success rate. [Natural trajectories](H-qwen4-uma-agentops-gfx1103/README.md#which-switch-changes-the-natural-64k-archive-outcome).
+- **Full restored archive, FP32 Dm and U1 off:** `101` recovered all four `111`
+  misses at 64K/128K, but lost one 193K seed on symbol/evidence after a warm
+  +3,487 return. Correct: C7 **14/14**, `111` **10/14**, `101` **13/14**.
+  Mean 130 s failure-capped cost including RESTORE: **21.54 / 51.89 / 25.98 s**;
+  historical controls, not timing ABBA. Test other workflows, not a depth cutoff
+  fitted to this family. [Receipts and limits](H-qwen4-uma-agentops-gfx1103/README.md#u1-off-on-the-full-restored-archive-panel).
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.

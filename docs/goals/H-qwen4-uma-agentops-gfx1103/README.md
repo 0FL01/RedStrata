@@ -42,7 +42,8 @@ LM-head still owe their own exact contracts. The historical exact work below rem
   raised [32K / 196K +4096 prefill](#native-bf16-against-deployed-c7-32k196k-matched-append-abba)
   from 495 / 467 to 654 / 603 tok/s. A separate cold 6144 screen reached 702, not a long-context
   milestone. In the [14-attempt live archive comparison](#does-disabling-bf16-routed-storage-recover-the-wider-archive-tasks)
-  C7 solved 14, native BF16 and native FP32 Dm each solved 10, with different misses. Prioritize
+  C7 solved 14, native BF16 and native FP32 Dm each solved 10, with different misses.
+  [U1 off with FP32 Dm](#u1-off-on-the-full-restored-archive-panel) solved 13, with a new near-cap miss. Prioritize
   correct completion and actual tool-return frontiers before promoting a faster worker. Treat
   the short internal panel and the extra verifier between GENs as separate numerical boundaries.
 
@@ -921,6 +922,30 @@ This is **one task**, not four independent wins for the alternate attention path
 Keep both attention policies in qualification; do not set a default or tune cutoffs
 from this family's grade. Private receipts: `agentops-k123-qual-20261210/`
 `archive-natural-factor-64k-v1/{report.json,*/receipt.json}`, guard `[]` on gfx1103.
+
+### U1 off on the full restored archive panel
+
+Changing only U1 in the FP32 routed policy recovered all four previous misses, but
+introduced a different near-cap miss. Same `c0d57332` ELF, each worker's own warm
+SAVE, high effort, seeds 0 and 42, `e5109b54` frontend, low-power Radeon 780M.
+Initial public requests and the 14-case plan matched. The `111` and C7 controls are
+historical, not same-day timing ABBA.
+
+| Prefix content / return widths (lines) | C7 | Native `111` | Native `101` (U1 off) |
+|---|---:|---:|---:|
+| 65,536 / 1, 12, 160 | 6/6 | 3/6 | 6/6 |
+| 131,072 / 1, 12, 160 | 6/6 | 5/6 | 6/6 |
+| 193,000 / 160 | 2/2 | 2/2 | 1/2 |
+
+At 193,000 seed 42, `101` reused 193,242 IDs and read 111 on the query; the tool
+return reused 193,552 and read 3,487 in 6.763 s. It gave the right file and value
+but the wrong symbol and evidence. This was a completed wrong answer after a warm
+append, not a timeout or cold reread. With RESTORE included and failures scored at
+130 s (not elapsed failure time), the mean cost was **21.54 / 51.89 / 25.98 s** for
+C7 / `111` / `101`. Keep `101` as a candidate for other workflows; 13/14 on one
+reused family does not qualify it over C7. This run used normal request metrics,
+not private per-ID tool-span instrumentation. Receipt:
+`agentops-k123-qual-20261210/native-real-archive-wide-101-v1/paired.json`, guard `[]`.
 
 ### Two long-context repair workflows with real tool returns
 
