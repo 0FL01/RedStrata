@@ -705,6 +705,25 @@ Receipts: `agentops-k123-qual-20261210/native-long-qual-bf16-v1{-guard}`
 (`recipe.json`, four arm JSON files, `prefixes.json`, `report.json`,
 `summarize-native-long.py`). Guard stop reasons empty. No production cutover.
 
+### Native BF16 lifecycle on the pinned long-append binary
+
+The separate guard on `c0d57332…` passed. C7 and the native stack reject
+one another's snapshots without changing active state; the stack rejects R2
+and its own snapshot with U1 disabled. With mixed prefill off, the candidate
+restores C7 and matches its IDs, W2 and full SAVE on 32K/+2048. Buffered restore
+with implicit U1/K1 matches streamed restore with explicit U1/K1 in IDs and
+full SAVE. The guarded run also passed 196K greedy and sampled STOP/retry and
+return from an unrelated title session. At 32K, STOP during prefill and retry
+matched uninterrupted IDs/W2 and full SAVE for both tested lengths (8,217 and
+10,240 fresh). These are retry boundaries on a fixed tape, not evidence that
+arbitrary cuts or API-turn repartition preserve BF16 arithmetic.
+
+Receipt: `agentops-k123-qual-20261210/native-lifecycle-bf16-v1{-guard}`
+(`lifecycle.json`, `recipe.json`); no GPU stop reasons. Separate laptop CPU
+checks passed 8/8 for the private input-span metrology and 15/15 for the
+synthetic release loader and typed HTTP result recorder. Neither verifies
+worker-side consumption or grades a release sample.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable

@@ -1953,10 +1953,15 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   wrong-key restore rejections left active state intact. 32K/+34 is flat;
   at 196K/+34 **124.1→134.4 PP**. Wide append wins do not remove the
   remaining **1069 ms** certified-selector or the **1230 ms** routed budget.
+- **Lifecycle:** pinned `c0d57332…` passed mutually incompatible SAVE checks,
+  C7 exact-off byte parity, implicit-on buffered vs explicit-on streamed restore,
+  196K greedy/sampled STOP/retry and unpark, and 32K STOP during prefill/retry
+  with full hash parity at two fixed cuts. This does not certify arbitrary cuts.
 - **Revisit:** BF16's chunk-cut behavior, real HTTP appends and TTCC with
   warm-slot RESTORE charged, not higher PP on this exact tape alone. The
   locked V4 dev pair is not an independent release sample.
 - **Evidence:** [Long ABBA](H-qwen4-uma-agentops-gfx1103/README.md#native-bf16-against-deployed-c7-32k196k-matched-append-abba),
+  [native lifecycle](H-qwen4-uma-agentops-gfx1103/README.md#native-bf16-lifecycle-on-the-pinned-long-append-binary),
   [native landmarks](H-qwen4-uma-agentops-gfx1103/README.md#native-stack-landmarks--repeatable-still-below-700-pp).
 
 ### H-phoenix-u1-rank-reuse — matched rank tiles are rare on warm appends
