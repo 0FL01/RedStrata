@@ -912,6 +912,30 @@ guarded HIP health probe passed. Receipts: `agentops-k123-qual-20261210/repair-b
 (`plan/plan.json`, `paired/{c7,native}/archive/`, `joined.json` under each arm and the
 C7 `worker.log`); these are two development families, not release qualification.
 
+The failed C7 worker logged `experts via mmap` and no KFD listener. In C7,
+`kfd::start` is in the other (resident arena) branch. The watchdog's subsequent
+“released the verify window's GPU waits … 9 ms” is a teardown action on **verifier**
+streams, not a measurement of the blocked prefill stream. The park and subsequent
+COW backups already passed checked device fences. Neither a stale W2 wait nor queue
+eviction is established. Keep the watchdog and attribute a recurrence on the
+blocked stream; zero observed eviction reports without a listener proves nothing.
+`repair-batch-join-v3/report.json` retains all eight original grades, including the
+missing terminal usage; no rerun substituted for the aborted attempt.
+
+### Paying for a restored parent, not a live cache hit
+
+On `phoenix-nxm`, compare two streaming readers on the **same** retained C7 archive
+parents. B records the running payload hash state at each K/V span boundary and
+checks that transition in pass 2; it doesn't rehash the same span a second time in
+pass 1. Both readers still do both reads. Each passed 265 conversation file checks.
+At 196K (1,591,424,612 bytes), two opposing quartets gave **1,868–1,888 ms stock,
+1,708–1,717 ms B** for both passes together; pass 2 stayed at 790–800 ms. At 32K
+(321,992,288 bytes), ranges overlapped: **334–419 vs 344–389 ms**. Same sink samples
+and before/after full file hashes. This CPU reader benchmark does not include restoring
+GPU state. Validate full RESTORE, error atomicity and continuation before changing
+production; there is no corresponding work on an ordinary warm tool return.
+Receipt: `agentops-k123-qual-20261210/stream-parent-price-v1/{provenance.json,price.log}`.
+
 ### Does disabling proposals change the target output on the tested appends?
 
 On C7 and `c0d57332` large-panel BF16 separately, restore each worker's own prefix
@@ -1095,6 +1119,16 @@ source of drift. A different test is to move the internal cut without adding any
 changing GEN/verifier boundaries. No PP or task-quality result here. Receipt:
 `gfx1103-subwave-bf16-qual-v1/{BUILD.sha256,guard,replay/report.json}`.
 
+**Moving the cut without changing kernels did close this gap.** Same all-panel
+`2939a36c…` worker, one committed ID, one GEN with `2048+r` batched rows and the
+same last verifier row. Cap 1984 produces **1984 + (64+r)** instead of 2048 + r.
+For r=0,1,15,16,31,32,63,64,128 all nine payloads and generation signatures
+(IDs, W2 and finish) matched cap 4096. Each cap-1984 leg repeated from RESTORE.
+The old cap-2048 comparison failed on six of those same tapes. Test a scheduler
+that borrows rows only for a short internal tail, without moving GEN or checkpoint
+boundaries. This is not yet a patched scheduler, a long-context result, a speedup,
+or equivalence between separate GENs. `native-balanced-cut-proxy-v1`, guard `[]`.
+
 ### Routed work and router membership on fixed inputs
 
 The 40-layer R2 routed captures distinguish issued 16-row WMMA tiles from the
@@ -1114,6 +1148,15 @@ Across the four single-factor contrasts per operator, all eight members agree on
 **59.5–65.2%** for K3. At layer zero only K1 changes membership (1,667/2,048 sets
 unchanged); downstream changes accumulate. These are not quality losses or 81,920
 independent tests. `agentops-k123-qual-20261210/native-router-factor-cpp-v1`, guard `[]`.
+
+On a fixed **196K/+4096 L0** capture, independent FP64 dots on the rounded BF16
+input and original router weights reproduced **all 4,095** observed ordered top-eight
+routes. Against FP64 on the unrounded input, the BF16 and FP16 operand models
+matched the top-eight **set** on **4,051 and 4,088** rows respectively (exact order:
+3,973 and 4,081). A two-part BF16 input recovered every set and order in this host
+model. The FP16 cast leaves 60,948 input elements subnormal: verify actual GPU
+behavior before assuming the CPU result transfers. This locates an operand-rounding
+effect, not the cause of a task failure or a GPU timing. `router-real-margin-v1/report.json`.
 
 ### Full-vocabulary check on fixed long histories
 
@@ -1360,6 +1403,12 @@ measure a natural 256-row batch, 196K append PP or task quality. Proceed to isol
 integration, not deployment. Receipts: `agentops-k123-qual-20261210/u1-real-int8qk-operator-v1/`
 (`cpu.json`, `gpu.json`, `guard-{parity,repeated-locality}`; both guards `[]`).
 
+At **32K**, the same device objects also reproduced all 24 stock rows bit-for-bit.
+Integer max per-head relative L2 was **0.864%** vs ideal and **0.00108%** vs the
+integer proxy. At 256 locality-repeated rows, L0/5/9 took **5.481 → 4.301,
+5.353 → 4.236, 5.394 → 4.271 ms**. This completes the two operator captures, not
+E2E pricing of numeric guards or fallback. `u1-real-int8qk-operator-32k-v1`, guard `[]`.
+
 **Four-column sequential GDN** (separate arithmetic). With FP32 recurrent state
 and the same B2 output norm, `quad4c` beat `vopd_perm` in seven ABBA quartets:
 12.569 → 11.894 ms at T4097 and 3.795 → 3.538 ms at T1025 (paired 1.057× / 1.073×).
@@ -1367,6 +1416,23 @@ The short run had clock ramp across quartets. FP64 and canary checks passed and 
 arm reproduced across the tested split; the two arms' FP32 states are **not**
 bit-identical on general inputs. Not yet an integrated speed or quality result.
 `native-gdn-quad4c-{oracle-v1,b2-4097-v1,b2-1025-v1}` guard logs.
+
+### How much exact QSA rescoring can a two-sided interval avoid?
+
+Keep the original split-IU8 collect, sample bound, tie order and fallback. Count
+cells, not just blocks, in the lower/upper endpoint histograms; exact-score records
+whose intervals still intersect the cutoff. The CPU screen matched full FP32 ordered
+IDs on 32 contiguous queries per tape (L0/5/9 at both depths); no CAP fallbacks in
+these 192 rows. At 196K the mean exact-score counts for stock → interval were
+**2,034 → 979**, **3,034 → 1,713**, and **2,493 → 1,187**. At 32K they were
+**1,806 → 715**, **2,218 → 1,321**, and **2,490 → 1,140**. Bottom clipping,
+upper saturation, ties and tail weights 1–3 passed the hand fixtures.
+
+These are visits, not GPU times. Using the historical 144.3 ms rescore and unique
+pooled keys per 16-query group gives only **52/50/57 ms gross** at 196K before
+histogram, endpoint packing or wave imbalance. Keep this separate from the scan
+itself and from the provisional FP16 certificate. `qsa-interval-price-v2`, six
+original R2 captures; no selector or certified contract change.
 
 ### Paying for rank-band sharing in sparse QK
 

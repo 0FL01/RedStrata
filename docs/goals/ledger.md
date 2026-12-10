@@ -2025,8 +2025,17 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   skipping. Register-held FP16 QK lost on sparse synthetic inputs; INT8 QK won a
   32K synthetic screen. The real 196K 24-row GPU replay reproduces stock bits;
   candidate max per-head relative L2 0.783% vs ideal. Repeating eight rows/layer
-  to 256 takes 20–21% less time. Price natural locality and quality before promotion. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+  to 256 takes 20–21% less time. At 32K the same objects match 24/24 stock rows,
+  candidate max 0.864% vs ideal; repeated L0/5/9 rows take 21–22% less time. Price natural locality and quality before promotion. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
 - **Evidence:** [Rank capture](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
+
+### H-phoenix-two-sided-rescore — fewer exact scores need not remove whole waves
+
+- **CPU screen only:** full split-IU8 admissions unchanged. On three deep R2
+  tapes, weighted ordered thresholds remove 44–52% of exact-score visits but
+  leave at most about 50–57 ms gross in a group-16 unique-key cost model. No
+  measured GPU savings; charge histogram, endpoint packing and sparse wave
+  occupancy before considering a rollout. [Six tapes and controls](H-qwen4-uma-agentops-gfx1103/README.md#how-much-exact-qsa-rescoring-can-a-two-sided-interval-avoid).
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
 
@@ -2071,6 +2080,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   C7 watchdog aborted retry prefill (no terminal usage), not a quality loss or a
   valid timing pair. No release inference. [Attempts and guard](H-qwen4-uma-agentops-gfx1103/README.md#large-public-test-results-on-128k-and-184k-repair-packets).
 
+### H-phoenix-span-restore — reuse the running span digest only on explicit RESTORE
+
+- **Partial:** on the same retained C7 196K file, CPU two-pass reader **1,868–1,888 →
+  1,708–1,717 ms** across opposing quartets; 32K ranges overlap. Do not book a GPU
+  restore or live-hit TTCC gain. [Reader, inputs and remaining gate](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
+
 ### H-phoenix-native-gen-seam — boot policy keys do not make histories interchangeable
 
 - **Verdict:** exact repeat on a fixed GEN schedule; different GEN cuts not
@@ -2107,7 +2122,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   witnesses fire but K/V still differs from cell 2049. Do not equate admission with
   equivalence. Direct sub-16 BF16 GEMM admission also **fails** at r=1,15
   (`de5692df`); first differing committed K/V remains 2049 despite actual launches.
-  Keep separate the test of *where* to cut a long GEN without creating tiny tails.
+  Moving the first cut to 1984 instead of 2048 (same original `2939a36c`, no
+  new kernel) closed all **nine** cap-4096 payload and generation comparisons.
+  Test bounded borrowing at real internal cuts; no inference about separate GENs.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
