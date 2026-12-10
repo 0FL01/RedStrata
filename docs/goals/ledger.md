@@ -2080,7 +2080,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   on restored repeat. This only tests one tape above the U1 threshold.
 - **Revisit:** treat a cross-GEN fix as a defined, versioned verifier/prefill
   policy change; remove or explicitly qualify the compact shape boundary
-  separately. Do not infer general FP32 invariance from the two panel sizes.
+  separately. Do not infer general FP32 invariance from the two panel sizes. The
+  first native target window commits the last *prompt* ID, not its sampled
+  output. Simply batching that last ID would overrun the prompt lookahead
+  in `sp.on_chunk` and would not supply the verifier head or pre-publish
+  rewind state. Leave this mapping alone when testing internal panel cuts.
 - **Single-GEN short tails:** after fixing BF16 Dm on all mapped panels,
   both this mode and FP32 still change the first committed tail cell for
   `2048+r` rows (r=1,15,16,31,32,63; caps 4096/2048). No differences at

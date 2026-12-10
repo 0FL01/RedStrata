@@ -948,6 +948,27 @@ Receipts: `agentops-k123-qual-20261210/native-chunk-boundary-v4-bf16-v1{-guard}`
 (`report.json`, `cross-policy.json`, retained divergent SAVEs, worker traces,
 `chunk-classify.py` with parsed committed cell positions); guard clean.
 
+**Why the last prompt row is different (source review, `c0d57332…`).** For this
+native W2 path the first target window processes the last prompt ID alone. It
+samples at that cell, commits the target row, appends the same prompt ID to
+NextN and seals it with the target residual before publishing the sample.
+The sample is not yet a committed input. A native proposal can first be made
+when that sample is consumed on the next window. Thus the extra GEN at the
+measured seam replaces a batched target row with a T1 target row; it does
+not deliberately ingest the intermediate GEN's output twice.
+
+Do **not** extend the last prefill cut from `n−1` to `n` as a one-line fix.
+In `src/program/generate.cpp`, `sp.on_chunk` also fills `nxt` from
+`cur[p0+t+1]`; this would read beyond the final prompt ID. More importantly,
+`Prefill::run` advances live state and hands off residuals, not an uncommitted
+verifier window, full logits or an `n−1` rewind image. A different handoff
+would need to prove the full head and sampler on the same residual first,
+then test the first actual proposal, the target and NextN frontiers, and STOP
+before and after publishing the sample. Include a row that closes a four-cell
+pooled block and one that does not. This is a separate policy experiment,
+not a repair for a short internal panel. No speed or quality result follows
+from this source review.
+
 ### One GEN with different boot panels — compact Dm changes the arithmetic
 
 Separate guarded probe on the same pinned `c0d57332…` ELF and GFX1103. One
