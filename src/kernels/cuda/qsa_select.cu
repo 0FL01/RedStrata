@@ -2910,7 +2910,8 @@ __device__ __forceinline__ void p1_eval_bounds(float h0, float h1, float h2, flo
     const float uraw = ((fmaxf(0.0f, h0 + e0) + fmaxf(0.0f, h1 + e1)) + fmaxf(0.0f, h2 + e2)) + fmaxf(0.0f, h3 + e3);
     lb = fmaxf(0.0f, lraw * (1.0f - P1_GAMMA_SUM) - 1e-18f);
     ub = uraw * (1.0f + P1_GAMMA_SUM) + 1e-18f;
-    ok = isfinite(h0) && isfinite(h1) && isfinite(h2) && isfinite(h3) && isfinite(c_b) && isfinite(lb) && isfinite(ub);
+    ok = isfinite(h0) && isfinite(h1) && isfinite(h2) && isfinite(h3) &&
+         isfinite(c_b) && c_b >= 0.0f && isfinite(lb) && isfinite(ub);
 }
 
 // All-32-lanes & all-4-heads query validation + pure-FP32 outward L2 norm upper bound.
@@ -3840,6 +3841,247 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
     if (has_p1 && is_owner && loc_cert1) atomicAdd(&meta[gq23].cert_cells, loc_cert1);
 }
 
+#if defined(STRATA_WMMA_GFX11)
+// Bound-certified split-INT8 WMMA QSA prefill scan (RDNA3 Wave32, v_wmma_i32_16x16x16_iu8).
+//
+// Each 128-dim FP32 query head q_h is represented with a power-of-two scale s_q = 2^e_q (e_q in [-40, 6])
+// and balanced base-256 signed digits v_j = lo_j + 256 * hi_j (|v_j| <= 16384, lo_j in [-128, 127],
+// hi_j in [-64, 64]).  For each 32-dim key group g, the two K=16 signed-INT8 WMMA steps accumulate exact
+// signed-INT32 partial dots cl = sum(k * lo) and ch = sum(k * hi) (|cl| <= 524288, |ch| <= 262144,
+// |cl + 256 * ch| <= 67633152 << INT32_MAX: zero integer overflow).
+//
+// Because every FP16 key scale s_g is an exact integer multiple of 2^-24 and s_q >= 2^-40 is an exact
+// power of two, s_g * s_q is exact in normal FP32 (>= 2^-64 >> 2^-126) and every term
+// (float)dot_g * (s_g * s_q) is an integer multiple of 2^-64 (zero subnormal/FTZ/DAZ hazard in hdot).
+// Converting dot_g to FP32 plus four sequential FMAs over g = 0..3 has backward error <= gamma_5 *
+// ||k_hat||_2 * ||q_hat||_2 (conservatively bounded with 32u).  Combined with the exact Sterbenz residual
+// ||q_h - q_hat_h||_2 <= qe and the existing FP64-derived key certificate c_b (which covers
+// ||k - k_hat||_2 + 12u * (||k||_2 + ||k_hat||_2)), outward interval widening guarantees
+// lo <= score_exact <= up under the trusted-coherent derived Q8 proxy cache contract (produced solely by
+// store_q8_proxy_cta / rebuild_q8_proxy_kernel); any nonfinite/negative-scale/negative-c_b/overflow/
+// capacity/certificate failure falls back fail-closed to the exact FP32 scorer and radix top-k.
+using p1_wmma_i4 = int __attribute__((ext_vector_type(4)));
+using p1_wmma_i8 = int __attribute__((ext_vector_type(8)));
+using p1_wmma_s8x16 = signed char __attribute__((ext_vector_type(16)));
+
+__device__ __forceinline__ p1_wmma_i8 p1_wmma_i32_iu8(p1_wmma_i4 a, p1_wmma_i4 b, p1_wmma_i8 c) {
+#if STRATA_SEL_GFX11
+    return __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, a, true, b, c, false);
+#else
+    __trap();
+    return c;
+#endif
+}
+
+__device__ __forceinline__ float p1_q8_meta_scale(QsaQ8Meta m, int g) {
+    const uint32_t pair = g < 2 ? m.s01 : m.s23;
+    return __half2float(__ushort_as_half((uint16_t) (pair >> ((g & 1) * 16))));
+}
+
+__global__ void __launch_bounds__(128) p1_wmma_q_prep_kernel(
+        const float* __restrict__ q_idx, int8_t* __restrict__ q_packed,
+        float* __restrict__ qe, float* __restrict__ qs, P1QMeta* __restrict__ meta) {
+    const int qi = (int) blockIdx.x;
+    const int h = (int) blockIdx.y;
+    const int t = (int) threadIdx.x;
+    // Read meta[qi].invalid uniformly once per CTA into shared memory (strictly read-only during prep;
+    // any defensive failure detected here marks meta[qi].scan_invalid via atomicOr so sibling head CTAs
+    // never race on meta[qi].invalid or diverge across __syncthreads()).
+    __shared__ int s_skip;
+    __shared__ float s_buf[128];
+    __shared__ float s_sf;
+    __shared__ float s_inv_sf;
+    if (t == 0) s_skip = meta[qi].invalid;
+    __syncthreads();
+    if (s_skip != 0) {
+        if (t == 0) {
+            qe[qi * 4 + h] = 0.0f;
+            qs[qi * 4 + h] = 0.0f;
+        }
+        return;
+    }
+    const size_t j = (size_t) qi * 512 + (size_t) h * 128 + (size_t) t;
+    float x = q_idx[j];
+    const bool good = isfinite(x) && fabsf(x) <= kQsaQ8MaxQ;
+    if (!good) {
+        atomicOr(&meta[qi].scan_invalid, 1);
+        x = 0.0f;
+    }
+    s_buf[t] = fabsf(x);
+    __syncthreads();
+#pragma unroll
+    for (int s = 64; s > 0; s >>= 1) {
+        if (t < s) s_buf[t] = fmaxf(s_buf[t], s_buf[t + s]);
+        __syncthreads();
+    }
+    if (t == 0) {
+        int e = 0;
+        (void) frexpf(s_buf[0], &e);
+        const int sf_exp = max(-40, e - 14);
+        const float sf = ldexpf(1.0f, sf_exp);
+        const float inv_sf = ldexpf(1.0f, -sf_exp);
+        s_sf = sf;
+        s_inv_sf = inv_sf;
+        qs[qi * 4 + h] = sf;
+    }
+    __syncthreads();
+    const float sf = s_sf;
+    const float inv_sf = s_inv_sf;
+    // Exact power-of-two scaling (avoids approximate FP32 division): |x * inv_sf| < 16384 -> |v| <= 16384.
+    int v = __float2int_rn(__fmul_rn(x, inv_sf));
+    v = max(-16384, min(16384, v));
+    // Balanced base-256 digits: v = lo + 256 * hi, lo in [-128, 127], hi in [-64, 64].
+    const int hi = ((v + 32896) >> 8) - 128;
+    const int lo = v - (hi << 8);
+    int8_t* dst = q_packed + (size_t) qi * 1024 + (size_t) h * 256;
+    dst[t] = (int8_t) lo;
+    dst[128 + t] = (int8_t) hi;
+
+    const float d = __fsub_rn(x, __fmul_rn((float) v, sf));
+    s_buf[t] = __fmul_rn(d, d);
+    __syncthreads();
+#pragma unroll
+    for (int s = 64; s > 0; s >>= 1) {
+        if (t < s) s_buf[t] = __fadd_rn(s_buf[t], s_buf[t + s]);
+        __syncthreads();
+    }
+    if (t == 0) {
+        const float e_norm = __fmaf_rn(sqrtf(s_buf[0]), 1.00001f, 1e-16f);
+        if (!isfinite(e_norm) || !isfinite(sf)) atomicOr(&meta[qi].scan_invalid, 1);
+        qe[qi * 4 + h] = e_norm;
+    }
+}
+
+__global__ void __launch_bounds__(128) p1_wmma_scan_collect_batch_kernel(
+        const int8_t* __restrict__ kd, const QsaQ8Meta* __restrict__ km,
+        const int8_t* __restrict__ q_packed, const float* __restrict__ qe,
+        const float* __restrict__ qs, const int32_t* __restrict__ steps,
+        int nq, int reach, P1QMeta* __restrict__ meta, P1Candidate* __restrict__ cand) {
+    const int t = threadIdx.x, lane = t & 31, w = t >> 5, lo = lane & 15, hi = lane >> 4;
+    // Fast grid index (x) = 16-query tile, slow grid index (y) = 64-block key chunk (L2 key reuse across tiles).
+    const int qi = (int) blockIdx.x * 16 + lo;
+    const int b0 = ((int) blockIdx.y * 4 + w) * 16;
+    const int kb = b0 + lo;
+    const bool q_in = qi < nq;
+    int bid = 0;
+    bool q_act = false;
+    if (q_in) {
+        const int32_t* st = steps + qi * kStepCount;
+        const int nkv = st[kStepNKv];
+        bid = st[kStepNBid];
+        const int width = st[kStepWidth];
+        q_act = (nkv > width) && (meta[qi].invalid == 0);
+        if (q_act && bid > reach) {
+            atomicOr(&meta[qi].scan_invalid, 1);
+            q_act = false;
+        }
+    }
+    if (__ballot_sync(0xffffffffu, q_act) == 0u) return;
+    int max_bid = q_act ? bid : 0;
+#pragma unroll
+    for (int o = 8; o > 0; o >>= 1) max_bid = max(max_bid, __shfl_xor_sync(0xffffffffu, max_bid, o));
+    if (b0 >= max_bid) return;
+
+    const bool kv = (kb < reach) && (kb < max_bid);
+    sel_f8 hdot[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) hdot[h] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+    float scale[4][8], cb[8], kn[8], qsf[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) qsf[h] = q_act ? qs[qi * 4 + h] : 0.0f;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const int b = b0 + 2 * i + hi;
+        const QsaQ8Meta mm = (b < reach && b < max_bid) ? km[b] : QsaQ8Meta{};
+        // Reject any negative FP16 scale sign bit (valid producer scales are non-negative finite or +0).
+        const bool scale_neg = ((mm.s01 | mm.s23) & 0x80008000u) != 0u;
+        cb[i] = scale_neg ? INFINITY : mm.c_b;
+        float ss = 0.0f;
+#pragma unroll
+        for (int g = 0; g < 4; ++g) {
+            const float s = p1_q8_meta_scale(mm, g);
+            scale[g][i] = s;
+            ss = __fmaf_rn(s, s, ss);
+        }
+        // Conservative upper bound ||k_hat||_2 <= 128 * sqrt(32) * sqrt(sum_g s_g^2) < 725 * sqrt(ss) + 1e-16.
+        kn[i] = __fmaf_rn(sqrtf(ss), 725.0f, 1e-16f);
+    }
+
+#pragma unroll 1
+    for (int g = 0; g < 4; ++g) {
+        p1_wmma_s8x16 ka[2];
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            p1_wmma_s8x16 a = {};
+            if (kv) a = *reinterpret_cast<const p1_wmma_s8x16*>(kd + (size_t) kb * 128 + g * 32 + j * 16);
+            ka[j] = a;
+        }
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            p1_wmma_i8 cl = {0, 0, 0, 0, 0, 0, 0, 0};
+            p1_wmma_i8 ch = {0, 0, 0, 0, 0, 0, 0, 0};
+            const int8_t* qp = q_act ? (q_packed + (size_t) qi * 1024 + h * 256 + g * 32) : nullptr;
+#pragma unroll
+            for (int j = 0; j < 2; ++j) {
+                const p1_wmma_i4 a = __builtin_bit_cast(p1_wmma_i4, ka[j]);
+                p1_wmma_i4 bl = {}, bh = {};
+                if (q_act) {
+                    bl = *reinterpret_cast<const p1_wmma_i4*>(qp + 16 * j);
+                    bh = *reinterpret_cast<const p1_wmma_i4*>(qp + 128 + 16 * j);
+                }
+                cl = p1_wmma_i32_iu8(a, bl, cl);
+                ch = p1_wmma_i32_iu8(a, bh, ch);
+            }
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                const int dot = cl[i] + 256 * ch[i];
+                hdot[h][i] = __fmaf_rn((float) dot, __fmul_rn(scale[g][i], qsf[h]), hdot[h][i]);
+            }
+        }
+    }
+
+    if (!q_act) return;
+    const float L = meta[qi].L;
+    float q2_reg[4], qe_reg[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) {
+        q2_reg[h] = meta[qi].q2[h];
+        qe_reg[h] = qe[qi * 4 + h];
+    }
+    int cert = 0;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const int b = b0 + 2 * i + hi;
+        if (b >= reach || b >= bid) continue;
+        float lo_s = 0.0f, up_s = 0.0f;
+        bool ok = isfinite(cb[i]) && cb[i] >= 0.0f && isfinite(kn[i]) && kn[i] >= 0.0f;
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float nq0 = q2_reg[h], e = qe_reg[h];
+            const float extra = __fmaf_rn(__fadd_rn(nq0, e), 32.0f / 16777216.0f, e);
+            float E = __fmaf_rn(kn[i], extra, __fmul_rn(cb[i], nq0));
+            E = __fmaf_rn(E, 1.00002f, 1e-18f);
+            const float v = hdot[h][i];
+            lo_s = __fadd_rn(lo_s, fmaxf(0.0f, __fsub_rn(v, E)));
+            up_s = __fadd_rn(up_s, fmaxf(0.0f, __fadd_rn(v, E)));
+            ok = ok && isfinite(nq0) && nq0 >= 0.0f && isfinite(e) && e >= 0.0f && isfinite(v) && isfinite(E) && E >= 0.0f;
+        }
+        lo_s = fmaxf(0.0f, __fmaf_rn(lo_s, 1.0f - P1_GAMMA_SUM, -1e-18f));
+        up_s = __fmaf_rn(up_s, 1.0f + P1_GAMMA_SUM, 1e-18f);
+        if (!ok || !isfinite(up_s) || !isfinite(lo_s)) {
+            atomicOr(&meta[qi].scan_invalid, 1);
+            continue;
+        }
+        if (lo_s >= L) cert += R;
+        if (up_s >= L) {
+            const int pos = atomicAdd(&meta[qi].n_cand, 1);
+            if (pos < P1_CAP) cand[(size_t) qi * P1_CAP + pos] = {0u, b};
+        }
+    }
+    if (cert) atomicAdd(&meta[qi].cert_cells, cert);
+}
+#endif  // STRATA_WMMA_GFX11
+
 __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_qreg_fallback_batch_kernel(
         const float* __restrict__ pooled, const float* __restrict__ dead,
         const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
@@ -4031,17 +4273,40 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
     // fallback rows [0, nq).
     const uint64_t meta_bytes = (((uint64_t) nq * sizeof(P1QMeta) + 127ull) & ~127ull);
     const uint64_t cand_bytes = (uint64_t) nq * P1_CAP * sizeof(P1Candidate);
-    const uint64_t sk_bytes = (uint64_t) nq * P1_MAXS * sizeof(uint32_t);
-    const uint64_t need_bytes = meta_bytes + cand_bytes + sk_bytes + 128ull;
+    const uint64_t sk_bytes = (((uint64_t) nq * P1_MAXS * sizeof(uint32_t) + 127ull) & ~127ull);
+    const uint64_t base_need_bytes = meta_bytes + cand_bytes + sk_bytes + 128ull;
     const uint64_t free_rows = (uint64_t) (scores_rows - nq);
     const uint64_t row_bytes = (uint64_t) max_blocks * sizeof(float);
-    if (row_bytes == 0 || free_rows < (need_bytes + row_bytes - 1ull) / row_bytes) return false;
+    if (row_bytes == 0 || free_rows < (base_need_bytes + row_bytes - 1ull) / row_bytes) return false;
 
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess || !qsa_prefill_phoenix_exact_policy(device)) {
         (void) cudaGetLastError();
         return false;
     }
+
+#if defined(STRATA_WMMA_GFX11)
+    static const bool wmma_scan_on = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_WMMA");
+        return v == nullptr || v[0] != '0';
+    }();
+    static const int64_t wmma_min_nq = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_WMMA_MIN_NQ");
+        if (v && *v) {
+            const long long m = std::atoll(v);
+            if (m > 0) return (int64_t) m;
+        }
+        return (int64_t) 16;
+    }();
+    const uint64_t qpacked_bytes = (uint64_t) nq * 1024ull;  // 4 heads * (128 lo + 128 hi) int8
+    const uint64_t qwmma_meta_bytes = (((uint64_t) nq * 8ull * sizeof(float) + 127ull) & ~127ull);
+    const uint64_t wmma_need_bytes = base_need_bytes + qpacked_bytes + qwmma_meta_bytes;
+    const bool use_wmma_scan = wmma_scan_on && nq >= wmma_min_nq && sel_gfx11_device() &&
+                               free_rows >= (wmma_need_bytes + row_bytes - 1ull) / row_bytes;
+#else
+    const bool use_wmma_scan = false;
+#endif
+
     const std::uintptr_t raw_addr = reinterpret_cast<std::uintptr_t>(scores + (size_t) nq * (size_t) max_blocks);
     const std::uintptr_t aligned_addr = (raw_addr + 127u) & ~std::uintptr_t(127u);
     auto* base = reinterpret_cast<uint8_t*>(aligned_addr);
@@ -4059,8 +4324,21 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
     p1_sample_prep_score_batch_kernel<<<dim3(32, (unsigned) n_groups4), 256, 0, st>>>(
         q8_data, qm, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, sk);
     p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
-    p1_scan_collect_batch_kernel<<<dim3((unsigned) n_groups4, (unsigned) scan_blocks), SCORE_WARPS * 32, 0, st>>>(
-        q8_data, qm, q_idx, steps, (int) nq, max_blocks, meta, cand);
+#if defined(STRATA_WMMA_GFX11)
+    if (use_wmma_scan) {
+        auto* q_packed = reinterpret_cast<int8_t*>(base + meta_bytes + cand_bytes + sk_bytes);
+        auto* qe = reinterpret_cast<float*>(base + meta_bytes + cand_bytes + sk_bytes + qpacked_bytes);
+        float* qs = qe + (size_t) nq * 4;
+        const int reach = (int) active_blocks;
+        p1_wmma_q_prep_kernel<<<dim3((unsigned) nq, 4), 128, 0, st>>>(q_idx, q_packed, qe, qs, meta);
+        p1_wmma_scan_collect_batch_kernel<<<dim3((unsigned) ((nq + 15) / 16), (unsigned) ((reach + 63) / 64)), 128, 0, st>>>(
+            q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, cand);
+    } else
+#endif
+    {
+        p1_scan_collect_batch_kernel<<<dim3((unsigned) n_groups4, (unsigned) scan_blocks), SCORE_WARPS * 32, 0, st>>>(
+            q8_data, qm, q_idx, steps, (int) nq, max_blocks, meta, cand);
+    }
     p1_rescore_kernel<<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
         pooled, dead, q_idx, steps, meta, cand);
     p1_refine_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, max_blocks, cap, meta, cand, ids);

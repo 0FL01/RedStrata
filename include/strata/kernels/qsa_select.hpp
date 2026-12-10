@@ -100,8 +100,8 @@ bool qsa_select_phoenix_q8_bound(const float* pooled, const int8_t* q8_data, con
 
 /// Batched bound-certified Q8_4x32 selector for prefill (`nq` up to 128 per call). Uses `q8_scratch` for `nq <= 2`
 /// and the unused upper rows `[nq, scores_rows)` of `scores` as temporary scratch for `nq >= 3` (zero extra VRAM,
-/// disjoint from fallback rows `[0, nq)`). Active by default under `STRATA_PHOENIX_QSA_Q8=1` at >= 64K cells on
-/// gfx1103; `STRATA_PHOENIX_QSA_Q8_PREFILL=0` disables.
+/// disjoint from fallback rows `[0, nq)`). Active by default under `STRATA_PHOENIX_QSA_Q8_BOUND=1` at >= 64K cells on
+/// gfx1103; `STRATA_PHOENIX_QSA_Q8_PREFILL=0` disables and `STRATA_PHOENIX_QSA_Q8_WMMA=0` forces the non-WMMA scan.
 bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_data, const void* q8_meta,
                                        void* q8_scratch, const float* dead, const float* q_idx, const int32_t* steps,
                                        int64_t nq, int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores,
