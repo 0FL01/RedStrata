@@ -174,9 +174,10 @@ With `--native-mtp`, the next prompt must start with the exact IDs the engine co
 back as reasoning and JSON arguments, rendering it again can change those IDs even if the arguments are identical.
 For text-only `/v1/chat/completions`, set `"qwen4_tool_replay": true` in the run config and restart. The server
 keeps the original tokens of the last completed single tool call in memory. An unchanged history, tool list, effort,
-assistant reply and matching tool-result ID let it append just the result and the new assistant opener. Look at
-`timings.cache_n` (reused) and `timings.prompt_n` (read) on the **tool-result** request to see whether it worked.
-An edited or interrupted turn, a different intervening generation or a restart falls back to normal prompt encoding.
+assistant reply and matching tool-result ID let it append just the result and the new assistant opener. This also
+works after the server closes reasoning to leave answer room, if the final generation continued the exact token tape
+and stopped normally. Look at `timings.cache_n` (reused) and `timings.prompt_n` (read) on the **tool-result** request to
+see whether it worked. Edited, interrupted or non-checkpointed turns fall back to normal prompt encoding.
 This is off by default; it doesn't enable checkpoint rewind or change the reasoning effort.
 
 ### Can the model see what it thought in earlier turns?

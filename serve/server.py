@@ -4931,6 +4931,7 @@ class Service:
         recovery_count, reasoning_text, repeat_coverage = 0, "", 0.0
         looped, next_loop_check = False, LOOP_CHECK_EVERY       # #728: reasoning that repeats whole passages
         raw_ids = []                                    # every generated id (STRATA_DEBUG: dump raw model text)
+        replay_pass, budget_wrap_applied = None, False
         emb, self.embeddings.path = getattr(self.embeddings, "path", None), None   # this run's to delete now
         if emb:                                         # strata-poly finds the images' rows by their token
             sampling = {**(sampling or {}), "image_pad": self.embeddings.pad}
@@ -5031,6 +5032,8 @@ class Service:
                         # tokens, 24 s).  Past the budget at an unclean point (a tag or character split), one token
                         # a pass until the wrap-up can follow.
                         pass_n0, pass_cap = n, max_new - n
+                        if tool_turn is not None:
+                            replay_pass = prompt, len(raw_ids)
                         if budget and parser.state == "reasoning" and getattr(self.engine,
                                                                               "thinking_passes_end_by_length", False):
                             if thought < budget:
@@ -5260,6 +5263,7 @@ class Service:
                             finish = "stop"
                             break
                         prompt = prompt + seg + extra
+                        budget_wrap_applied |= wrap
                     if cancel.is_set():
                         finish = "cancel"
                     elif looped:
@@ -5372,13 +5376,18 @@ class Service:
                 "reasoning_recoveries": recovery_count}
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit
-        if (tool_turn is not None and len(tool_turn.calls) == 1 and finish == 'stop' and prompt is ids and len(segments) == 1
-                and not nf_retried and not parser.rescued and not parser.refused and not cancel.is_set() and raw_ids
-                and segments[0].get('finish') == 'stop' and segments[0].get('generated') == len(raw_ids)
-                and segments[0].get('prompt_tokens') == len(ids) and raw_ids[-1:] == self.tok.encode(IM_END, parse_special=True)):
-            # The worker consumed prompt + raw_ids[:-1]. Feed the final im_end ONCE as the first
-            # unread token of the next request, rather than inventing a KV cell for it.
-            tool_turn.receipt = segment_done, ids + raw_ids
+        if (tool_turn is not None and len(tool_turn.calls) == 1 and finish == 'stop'
+                and not nf_retried and not close_retried and not recovery_count
+                and not parser.rescued and not parser.refused and not cancel.is_set()
+                and (budget_wrap_applied or len(segments) == 1)
+                and (stops is None or stops.hit is None) and (sampling or {}).get("strata_checkpoint") is not False
+                and replay_pass is not None and segment_done is not segment_before):
+            # A reasoning-budget wrap may have paid multiple GENs. Reuse only if the final
+            # GEN was itself on the exact original tape plus the already emitted (including
+            # server-supplied) IDs, not a semantically similar re-rendered/recovery prompt.
+            prompt_sent, prior = replay_pass
+            tool_turn.receipt = tool_turn.stop_receipt(segment_done, ids, prompt_sent, raw_ids, prior,
+                                                       self.tok.encode(IM_END, parse_special=True))
         yield "done", done
 
 
@@ -6763,13 +6772,14 @@ def make_handler(svc: Service):
             if force and use_mcp:
                 raise ValueError("a forced tool_choice with MCP tools is not supported")
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
-            stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
+            stop_list = stop_strings(req)                     # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             cancel = self.cancel                             # watched since _post() (#430 #431 #1999)
             tool_turn = (ToolTurn(messages, tools, kw) if svc.qwen4_tool_replay and svc.template.qwen4 and tools
                          and not (force or use_mcp or svc.preserve_thinking or svc.effort_end or svc.drop_oldest
-                                  or svc.truncate_middle or images_of(messages) or req.get('stop') or req.get('strata_prefix') is not None)
-                         and req.get('cache_prompt') is not False and not getattr(svc.engine, 'batch', 0) else None)
+                                  or svc.truncate_middle or images_of(messages) or req.get('stop') or stop_list
+                                  or req.get('strata_prefix') is not None)
+                         and req.get('strata_checkpoint') is not False and req.get('cache_prompt') is not False and not getattr(svc.engine, 'batch', 0) else None)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel,
                                                  tool_turn=tool_turn)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))

@@ -17,6 +17,17 @@ class ToolTurn:
         self.argument_chunks = []
 
     @staticmethod
+    def stop_receipt(done, original, sent, emitted, prior, terminal):
+        """The final GEN is an exact continuation, including the unconsumed stop ID."""
+        if (not done or not terminal or not 0 <= prior < len(emitted)
+                or done.get('finish') != 'stop' or done.get('prompt_tokens') != len(sent)
+                or done.get('generated') != len(emitted) - prior or emitted[-len(terminal):] != terminal):
+            return None
+        if len(terminal) != 1 or (not (sent is original and prior == 0) and sent != original + emitted[:prior]):
+            return None
+        return done, sent + emitted[prior:]
+
+    @staticmethod
     def prefix(saved, engine, messages, tools, kwargs):
         if not saved or len(messages) < 2:
             return None
