@@ -2012,8 +2012,11 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   wall savings are smaller than the best cold or off/on means suggest.
   592 IDs per arm and six SAVE bodies match, W2/finish match and key
   rejection preserves active state. No short-append gain below admission.
-- **Revisit:** qprep-specific lifecycle and actual tool-result repeats before
-  promotion. The optimizer is not a path to 900 PP by itself.
+- **Lifecycle:** qprep-on greedy/sampled STOP, retry and unpark passed at
+  196K; two interrupted 32K appends matched the uninterrupted full SAVE
+  hashes after retry. Exact-off and buffered/streamed controls passed.
+- **Revisit:** measure actual tool-result TTCC and quality before promotion.
+  The optimizer is not a path to 900 PP by itself.
 - **Evidence:** [Exact Q prep leaf](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep)
   and [integrated ABBA](H-qwen4-uma-agentops-gfx1103/README.md#integrated-qsa-query-preparation--exact-on-the-measured-tapes).
 

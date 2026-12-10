@@ -1113,6 +1113,18 @@ Receipts: `agentops-k123-qual-20261210/qprep-native-long-bf16-v1{-guard}`
 empty. The pinned real HTTP comparison still uses `c0d57332…` to avoid
 changing the recipe used in the earlier quality comparison.
 
+With qprep **on** in the large-panel BF16 worker, cancellation during a
+32K +8217 or +10240 read committed 8192 new IDs and emitted none. Retry
+consumed just the remaining 25 or 2048 IDs. Each retry reproduced the
+uninterrupted run's 48 generated IDs, W2 counts, finish and full SAVE hash.
+At 196K +2048, stopping during greedy or sampled decode, retrying, then
+parking and resuming after an unrelated request preserved the continuation
+IDs and finish in both cases. Buffered implicit-on and streamed explicit-on
+workers agreed at 32K; the exact-off worker still matched deployed C7 on the
+checked tape. Cross-policy RESTORE was rejected. Receipt:
+`agentops-k123-qual-20261210/qprep-lifecycle-bf16-v1/lifecycle.json`, guard
+clean on gfx1103. These tests do not measure tool quality or TTCC.
+
 ### HC upmix: wave-local weights did not repay the gate exchange
 
 Original Q6_K layer-0 attention and FFN `hc_*_up.weight`, real norm, seeded
