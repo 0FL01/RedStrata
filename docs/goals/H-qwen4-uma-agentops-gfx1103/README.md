@@ -16,6 +16,11 @@ LM-head still owe their own exact contracts. The historical exact work below rem
   Prioritize time to correct completion on real tool results and large appends at 32K–196K, not
   just short cold PP. Keep original split UD-IQ3_S, external Q8_0 Engram, native W2, physical
   200K Q4_0 KV, T4096, tools/vision, low-power and memory headroom.
+- **Operator update — build host (2026-12-10):** use `phoenix-nxm` for all builds,
+  compilation, CPU test runs, data preparation that consumes CPU, and guarded GPU experiments.
+  Do not use the current workspace host for CPU-intensive work; use it only to edit, inspect,
+  and orchestrate the laptop runs. Serialize laptop compilation and other CPU-heavy work with
+  paid GPU measurements as well, so they do not compete for the low-power budget.
 - **Qualification:** pair deployed C7 and the candidate on the same fixtures, with a separate
   prefix prepared under each policy. Measure TTFT, PP/TG, TTCC, route widths and GPU phases;
   verify raw IDs within each fixed policy, snapshot checks in both directions, and greedy/sampled
