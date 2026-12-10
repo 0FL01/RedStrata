@@ -13,6 +13,7 @@
 #include <cuda_fp16.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
@@ -3246,7 +3247,7 @@ __global__ void __launch_bounds__(128) p1_rescore_kernel(
         const float* __restrict__ pooled, const float* __restrict__ dead,
         const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
         const P1QMeta* __restrict__ meta, P1Candidate* __restrict__ cand) {
-    const int qi = blockIdx.y;
+    const int qi = (int) blockIdx.y;
     const int lane = threadIdx.x & 31, wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
     const int32_t* st = steps + qi * kStepCount;
     const int nkv = st[kStepNKv], bid = st[kStepNBid], width = st[kStepWidth];
@@ -3670,6 +3671,8 @@ __global__ void __launch_bounds__(256) p1_sample_prep_score_batch_kernel(
     for (int i = i0; i < top_ns; i += wstride) {
         const int b = (i >> 2) * 128 + (i & 3);
         const QsaQ8Meta m = qmeta[b];
+        const bool bad_sc = ((m.s01 | m.s23) & 0x80008000u) != 0u;
+        const float cb_safe = bad_sc ? INFINITY : m.c_b;
         const uint32_t packed = reinterpret_cast<const uint32_t*>(qdata + (size_t) b * IDX_DIM)[lane];
         const float4 kp = p1_decode_q8_k4(packed, m.s01, m.s23, lane);
         if (has_p0) {
@@ -3679,7 +3682,7 @@ __global__ void __launch_bounds__(256) p1_sample_prep_score_batch_kernel(
                 const int qi = lane >> 4;
                 if (active[qi] && i < ns[qi]) {
                     float lb, ub; bool ok;
-                    p1_eval_bounds(h0, h1, h2, h3, m.c_b, q2[qi][0], q2[qi][1], q2[qi][2], q2[qi][3], lb, ub, ok);
+                    p1_eval_bounds(h0, h1, h2, h3, cb_safe, q2[qi][0], q2[qi][1], q2[qi][2], q2[qi][3], lb, ub, ok);
                     sk[(size_t) (q0 + qi) * P1_MAXS + i] = ok ? order_key(lb) : 0u;
                 }
             }
@@ -3691,7 +3694,7 @@ __global__ void __launch_bounds__(256) p1_sample_prep_score_batch_kernel(
                 const int qi = 2 + (lane >> 4);
                 if (active[qi] && i < ns[qi]) {
                     float lb, ub; bool ok;
-                    p1_eval_bounds(h0, h1, h2, h3, m.c_b, q2[qi][0], q2[qi][1], q2[qi][2], q2[qi][3], lb, ub, ok);
+                    p1_eval_bounds(h0, h1, h2, h3, cb_safe, q2[qi][0], q2[qi][1], q2[qi][2], q2[qi][3], lb, ub, ok);
                     sk[(size_t) (q0 + qi) * P1_MAXS + i] = ok ? order_key(lb) : 0u;
                 }
             }
@@ -3800,12 +3803,13 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
             nxt_p = reinterpret_cast<const uint32_t*>(qdata + (size_t) nb * IDX_DIM)[lane];
         }
         const float4 kp = p1_decode_q8_k4(cur_p, cur_m.s01, cur_m.s23, lane);
+        const float cur_cb = (((cur_m.s01 | cur_m.s23) & 0x80008000u) != 0u) ? INFINITY : cur_m.c_b;
         if (has_p0) {
             float h0, h1, h2, h3;
             p1_proxy_head_dots2(kp, qr01, lane, h0, h1, h2, h3);
             if (is_owner && act01 && b < bid01) {
                 float lb, ub; bool ok;
-                p1_eval_bounds(h0, h1, h2, h3, cur_m.c_b, q01_0, q01_1, q01_2, q01_3, lb, ub, ok);
+                p1_eval_bounds(h0, h1, h2, h3, cur_cb, q01_0, q01_1, q01_2, q01_3, lb, ub, ok);
                 if (!ok) {
                     atomicOr(&meta[gq01].scan_invalid, 1);
                 } else {
@@ -3822,7 +3826,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
             p1_proxy_head_dots2(kp, qr23, lane, h0, h1, h2, h3);
             if (is_owner && act23 && b < bid23) {
                 float lb, ub; bool ok;
-                p1_eval_bounds(h0, h1, h2, h3, cur_m.c_b, q23_0, q23_1, q23_2, q23_3, lb, ub, ok);
+                p1_eval_bounds(h0, h1, h2, h3, cur_cb, q23_0, q23_1, q23_2, q23_3, lb, ub, ok);
                 if (!ok) {
                     atomicOr(&meta[gq23].scan_invalid, 1);
                 } else {
@@ -3850,16 +3854,18 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_batch_kernel
 // signed-INT32 partial dots cl = sum(k * lo) and ch = sum(k * hi) (|cl| <= 524288, |ch| <= 262144,
 // |cl + 256 * ch| <= 67633152 << INT32_MAX: zero integer overflow).
 //
-// Because every FP16 key scale s_g is an exact integer multiple of 2^-24 and s_q >= 2^-40 is an exact
-// power of two, s_g * s_q is exact in normal FP32 (>= 2^-64 >> 2^-126) and every term
-// (float)dot_g * (s_g * s_q) is an integer multiple of 2^-64 (zero subnormal/FTZ/DAZ hazard in hdot).
-// Converting dot_g to FP32 plus four sequential FMAs over g = 0..3 has backward error <= gamma_5 *
-// ||k_hat||_2 * ||q_hat||_2 (conservatively bounded with 32u).  Combined with the exact Sterbenz residual
-// ||q_h - q_hat_h||_2 <= qe and the existing FP64-derived key certificate c_b (which covers
-// ||k - k_hat||_2 + 12u * (||k||_2 + ||k_hat||_2)), outward interval widening guarantees
-// lo <= score_exact <= up under the trusted-coherent derived Q8 proxy cache contract (produced solely by
-// store_q8_proxy_cta / rebuild_q8_proxy_kernel); any nonfinite/negative-scale/negative-c_b/overflow/
-// capacity/certificate failure falls back fail-closed to the exact FP32 scorer and radix top-k.
+// Because every finite non-negative FP16 key scale s_g is an exact integer multiple of 2^-24 and
+// s_q >= 2^-40 is an exact power of two, any nonzero product s_g * s_q is exact in normal FP32
+// (>= 2^-64 >> 2^-126) and every nonzero term (float)dot_g * (s_g * s_q) is an integer multiple of 2^-64
+// (zero subnormal/FTZ/DAZ hazard in hdot). Converting dot_g to FP32 plus four sequential FMAs over
+// g = 0..3 has forward error <= gamma_5 * ||k_hat||_2 * ||q_hat||_2 (conservatively bounded with 32u).
+// Combined with the query residual ||q_h - q_hat_h||_2 <= qe (exact by Sterbenz when v != 0, with FTZ
+// subnormal residual loss << 1e-16f floor) and the FP64-derived QsaQ8Meta.{c_b, norm_kh} certificate
+// (c_b >= ||k - k_hat||_2 + 12u * (||k||_2 + ||k_hat||_2), norm_kh >= ||k_hat||_2), outward interval
+// widening guarantees lo <= score_exact <= up against the rounded phoenix_score target under the
+// trusted-coherent derived Q8 proxy cache contract (produced solely by store_q8_proxy_cta /
+// rebuild_q8_proxy_kernel). Any nonfinite/negative-scale/negative-c_b/negative-norm/overflow/capacity/
+// certificate failure falls back fail-closed to the exact FP32 scorer and radix top-k.
 using p1_wmma_i4 = int __attribute__((ext_vector_type(4)));
 using p1_wmma_i8 = int __attribute__((ext_vector_type(8)));
 using p1_wmma_s8x16 = signed char __attribute__((ext_vector_type(16)));
@@ -3873,9 +3879,177 @@ __device__ __forceinline__ p1_wmma_i8 p1_wmma_i32_iu8(p1_wmma_i4 a, p1_wmma_i4 b
 #endif
 }
 
-__device__ __forceinline__ float p1_q8_meta_scale(QsaQ8Meta m, int g) {
-    const uint32_t pair = g < 2 ? m.s01 : m.s23;
-    return __half2float(__ushort_as_half((uint16_t) (pair >> ((g & 1) * 16))));
+// Per-query init for the WMMA path: validates step tuple, computes exact FP32 outward q2 norms and
+// dead tail score, and sets ns for the uniform 1-of-32 WMMA sample grid (b = s_pos * 32).
+__global__ void __launch_bounds__(32) p1_wmma_init_kernel(
+        const float* __restrict__ dead, const float* __restrict__ q_idx,
+        const int32_t* __restrict__ steps, int nq, int reach, int64_t max_blocks, int64_t cap,
+        P1QMeta* __restrict__ meta) {
+    const int qi = (int) blockIdx.x;
+    if (qi >= nq) return;
+    const int lane = threadIdx.x & 31;
+    const int nkv = __builtin_amdgcn_readfirstlane(steps[qi * kStepCount + kStepNKv]);
+    const int bid = __builtin_amdgcn_readfirstlane(steps[qi * kStepCount + kStepNBid]);
+    const int wd = __builtin_amdgcn_readfirstlane(steps[qi * kStepCount + kStepWidth]);
+    const bool tuple_ok = p1_step_valid(nkv, bid, wd, max_blocks, cap);
+    const int nsi = (bid > 0 && bid < P1_MAXB) ? ((bid + 31) / 32) : 0;
+    const bool ok_shape = tuple_ok && (nkv > wd) && (bid <= reach) && (bid < P1_MAXB) && (nsi > 0) && (nsi <= P1_MAXS);
+    if (!ok_shape) {
+        if (lane == 0) {
+            meta[qi].n_cand = 0; meta[qi].cert_cells = 0; meta[qi].L = 0.0f;
+            meta[qi].dead_score = 0.0f; meta[qi].ns = 0;
+            meta[qi].invalid = 1; meta[qi].scan_invalid = 0; meta[qi].fail = 1;
+        }
+        return;
+    }
+    float4 qreg[4];
+    const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) qi * 512);
+#pragma unroll
+    for (int h = 0; h < 4; ++h) qreg[h] = src[h * 32 + lane];
+    float q2[4];
+    const bool qok = p1_compute_q2_reg(qreg, q2);
+    const float4 kd = reinterpret_cast<const float4*>(dead)[lane];
+    float ds = phoenix_score(kd, qreg, lane);
+    if (lane == 0) {
+        if (nkv % R != 0) ds += 1e9f;
+        const int wtail = nkv - R * bid;
+        const bool dok = (wtail == 0) || isfinite(ds);
+        meta[qi].n_cand = 0;
+        meta[qi].cert_cells = 0;
+        meta[qi].L = 0.0f;
+        meta[qi].dead_score = ds;
+        meta[qi].ns = nsi;
+        meta[qi].invalid = (qok && dok) ? 0 : 1;
+        meta[qi].scan_invalid = 0;
+        meta[qi].fail = 1;
+#pragma unroll
+        for (int h = 0; h < 4; ++h) meta[qi].q2[h] = q2[h];
+    }
+}
+
+// Fast WMMA sample scorer (uniform 1-of-32 stride: b = s_pos * 32):
+// produces low-variance, WMMA-calibrated lower-bound quantiles at ~1/32nd the full scan cost.
+__global__ void __launch_bounds__(128, 6) p1_wmma_sample_score_kernel(
+        const int8_t* __restrict__ kd, const QsaQ8Meta* __restrict__ km,
+        const int8_t* __restrict__ q_packed, const float* __restrict__ qe,
+        const float* __restrict__ qs, const int32_t* __restrict__ steps,
+        int nq, int reach, const P1QMeta* __restrict__ meta, uint32_t* __restrict__ sk) {
+    const int t = threadIdx.x, lane = t & 31, w = t >> 5, lo = lane & 15, hi = lane >> 4;
+    const int qi = (int) blockIdx.x * 16 + lo;
+    const int tile_idx = (int) blockIdx.y * 4 + w;
+    const int s0 = tile_idx * 16;
+    const int kb = (s0 + lo) * 32;
+    const bool q_in = qi < nq;
+    int bid = 0, ns = 0;
+    bool q_act = false;
+    if (q_in) {
+        const int32_t* st = steps + qi * kStepCount;
+        const int nkv = st[kStepNKv];
+        bid = st[kStepNBid];
+        const int width = st[kStepWidth];
+        ns = meta[qi].ns;
+        q_act = (nkv > width) && (meta[qi].invalid == 0) && (bid <= reach);
+    }
+    if (__ballot_sync(0xffffffffu, q_act) == 0u) return;
+    int max_bid = q_act ? bid : 0;
+#pragma unroll
+    for (int o = 8; o > 0; o >>= 1) max_bid = max(max_bid, __shfl_xor_sync(0xffffffffu, max_bid, o));
+    if (s0 * 32 >= max_bid) return;
+
+    const bool kv = (kb < reach) && (kb < max_bid);
+    sel_f8 hdot[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) hdot[h] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+    float qsf[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) qsf[h] = q_act ? qs[qi * 4 + h] : 0.0f;
+
+    uint32_t s_pair[8];
+    uint32_t bad_bits = 0u;
+#pragma unroll 1
+    for (int g = 0; g < 4; ++g) {
+        if ((g & 1) == 0) {
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                const int b = (s0 + 2 * i + hi) * 32;
+                const uint32_t sp = (b < reach && b < max_bid) ? (g == 0 ? km[b].s01 : km[b].s23) : 0u;
+                s_pair[i] = sp;
+                if (((sp & 0x80008000u) != 0u) || ((sp & 0x7c00u) == 0x7c00u) || ((sp & 0x7c000000u) == 0x7c000000u)) {
+                    bad_bits |= (1u << i);
+                }
+            }
+        }
+        float sg[8];
+        const int shift = (g & 1) * 16;
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            sg[i] = __half2float(__ushort_as_half((uint16_t) (s_pair[i] >> shift)));
+        }
+        p1_wmma_i4 ka0 = {}, ka1 = {};
+        if (kv) {
+            const int8_t* kp = kd + (size_t) kb * 128 + g * 32;
+            ka0 = *reinterpret_cast<const p1_wmma_i4*>(kp);
+            ka1 = *reinterpret_cast<const p1_wmma_i4*>(kp + 16);
+        }
+        auto accum_head = [&](int h, sel_f8& acc) {
+            p1_wmma_i8 cl = {0, 0, 0, 0, 0, 0, 0, 0};
+            p1_wmma_i8 ch = {0, 0, 0, 0, 0, 0, 0, 0};
+            const int8_t* qp = q_act ? (q_packed + (size_t) qi * 1024 + h * 256 + g * 32) : nullptr;
+            p1_wmma_i4 bl0 = {}, bh0 = {}, bl1 = {}, bh1 = {};
+            if (q_act) {
+                bl0 = *reinterpret_cast<const p1_wmma_i4*>(qp);
+                bh0 = *reinterpret_cast<const p1_wmma_i4*>(qp + 128);
+                bl1 = *reinterpret_cast<const p1_wmma_i4*>(qp + 16);
+                bh1 = *reinterpret_cast<const p1_wmma_i4*>(qp + 144);
+            }
+            cl = p1_wmma_i32_iu8(ka0, bl0, cl);
+            ch = p1_wmma_i32_iu8(ka0, bh0, ch);
+            cl = p1_wmma_i32_iu8(ka1, bl1, cl);
+            ch = p1_wmma_i32_iu8(ka1, bh1, ch);
+            const float qsh = qsf[h];
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                const int dot = cl[i] + 256 * ch[i];
+                acc[i] = __fmaf_rn((float) dot, __fmul_rn(sg[i], qsh), acc[i]);
+            }
+        };
+        accum_head(0, hdot[0]);
+        accum_head(1, hdot[1]);
+        accum_head(2, hdot[2]);
+        accum_head(3, hdot[3]);
+    }
+
+    if (!q_act) return;
+    float q2_reg[4], qe_reg[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) {
+        q2_reg[h] = meta[qi].q2[h];
+        qe_reg[h] = qe[qi * 4 + h];
+    }
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const int s_pos = s0 + 2 * i + hi;
+        const int b = s_pos * 32;
+        if (s_pos >= ns || b >= reach || b >= bid) continue;
+        const QsaQ8Meta mm = km[b];
+        const float cb = (bad_bits & (1u << i)) ? INFINITY : mm.c_b;
+        const float kn = mm.norm_kh;
+        float lo_s = 0.0f;
+        bool ok = isfinite(cb) && cb >= 0.0f && isfinite(kn) && kn >= 0.0f;
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float nq0 = q2_reg[h], e = qe_reg[h];
+            const float extra = __fmaf_rn(__fadd_rn(nq0, e), 32.0f / 16777216.0f, e);
+            float E = __fmaf_rn(kn, extra, __fmul_rn(cb, nq0));
+            E = __fmaf_rn(E, 1.00002f, 1e-18f);
+            const float v = hdot[h][i];
+            lo_s = __fadd_rn(lo_s, fmaxf(0.0f, __fsub_rn(v, E)));
+            ok = ok && isfinite(nq0) && nq0 >= 0.0f && isfinite(e) && e >= 0.0f && isfinite(v) && isfinite(E) && E >= 0.0f;
+        }
+        lo_s = fmaxf(0.0f, __fmaf_rn(lo_s, 1.0f - P1_GAMMA_SUM, -1e-18f));
+        ok = ok && isfinite(lo_s);
+        sk[(size_t) qi * P1_MAXS + s_pos] = ok ? order_key(lo_s) : 0u;
+    }
 }
 
 __global__ void __launch_bounds__(128) p1_wmma_q_prep_kernel(
@@ -3952,7 +4126,7 @@ __global__ void __launch_bounds__(128) p1_wmma_q_prep_kernel(
     }
 }
 
-__global__ void __launch_bounds__(128) p1_wmma_scan_collect_batch_kernel(
+__global__ void __launch_bounds__(128, 6) p1_wmma_scan_collect_batch_kernel(
         const int8_t* __restrict__ kd, const QsaQ8Meta* __restrict__ km,
         const int8_t* __restrict__ q_packed, const float* __restrict__ qe,
         const float* __restrict__ qs, const int32_t* __restrict__ steps,
@@ -3986,58 +4160,68 @@ __global__ void __launch_bounds__(128) p1_wmma_scan_collect_batch_kernel(
     sel_f8 hdot[4];
 #pragma unroll
     for (int h = 0; h < 4; ++h) hdot[h] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-    float scale[4][8], cb[8], kn[8], qsf[4];
+    float qsf[4];
 #pragma unroll
     for (int h = 0; h < 4; ++h) qsf[h] = q_act ? qs[qi * 4 + h] : 0.0f;
-#pragma unroll
-    for (int i = 0; i < 8; ++i) {
-        const int b = b0 + 2 * i + hi;
-        const QsaQ8Meta mm = (b < reach && b < max_bid) ? km[b] : QsaQ8Meta{};
-        // Reject any negative FP16 scale sign bit (valid producer scales are non-negative finite or +0).
-        const bool scale_neg = ((mm.s01 | mm.s23) & 0x80008000u) != 0u;
-        cb[i] = scale_neg ? INFINITY : mm.c_b;
-        float ss = 0.0f;
-#pragma unroll
-        for (int g = 0; g < 4; ++g) {
-            const float s = p1_q8_meta_scale(mm, g);
-            scale[g][i] = s;
-            ss = __fmaf_rn(s, s, ss);
-        }
-        // Conservative upper bound ||k_hat||_2 <= 128 * sqrt(32) * sqrt(sum_g s_g^2) < 725 * sqrt(ss) + 1e-16.
-        kn[i] = __fmaf_rn(sqrtf(ss), 725.0f, 1e-16f);
-    }
+
+    // Keep only the active packed half-scale pair (8 VGPRs) and an 8-bit bad-scale mask across the WMMA loop;
+    // c_b and outward-rounded norm_kh are loaded directly in the epilogue (eliminating 8x sqrtf and 40+ VGPRs).
+    uint32_t s_pair[8];
+    uint32_t bad_bits = 0u;
 
 #pragma unroll 1
     for (int g = 0; g < 4; ++g) {
-        p1_wmma_s8x16 ka[2];
+        if ((g & 1) == 0) {
 #pragma unroll
-        for (int j = 0; j < 2; ++j) {
-            p1_wmma_s8x16 a = {};
-            if (kv) a = *reinterpret_cast<const p1_wmma_s8x16*>(kd + (size_t) kb * 128 + g * 32 + j * 16);
-            ka[j] = a;
+            for (int i = 0; i < 8; ++i) {
+                const int b = b0 + 2 * i + hi;
+                const uint32_t sp = (b < reach && b < max_bid) ? (g == 0 ? km[b].s01 : km[b].s23) : 0u;
+                s_pair[i] = sp;
+                if (((sp & 0x80008000u) != 0u) || ((sp & 0x7c00u) == 0x7c00u) || ((sp & 0x7c000000u) == 0x7c000000u)) {
+                    bad_bits |= (1u << i);
+                }
+            }
         }
+        float sg[8];
+        const int shift = (g & 1) * 16;
 #pragma unroll
-        for (int h = 0; h < 4; ++h) {
+        for (int i = 0; i < 8; ++i) {
+            sg[i] = __half2float(__ushort_as_half((uint16_t) (s_pair[i] >> shift)));
+        }
+
+        p1_wmma_i4 ka0 = {}, ka1 = {};
+        if (kv) {
+            const int8_t* kp = kd + (size_t) kb * 128 + g * 32;
+            ka0 = *reinterpret_cast<const p1_wmma_i4*>(kp);
+            ka1 = *reinterpret_cast<const p1_wmma_i4*>(kp + 16);
+        }
+
+        auto accum_head = [&](int h, sel_f8& acc) {
             p1_wmma_i8 cl = {0, 0, 0, 0, 0, 0, 0, 0};
             p1_wmma_i8 ch = {0, 0, 0, 0, 0, 0, 0, 0};
             const int8_t* qp = q_act ? (q_packed + (size_t) qi * 1024 + h * 256 + g * 32) : nullptr;
-#pragma unroll
-            for (int j = 0; j < 2; ++j) {
-                const p1_wmma_i4 a = __builtin_bit_cast(p1_wmma_i4, ka[j]);
-                p1_wmma_i4 bl = {}, bh = {};
-                if (q_act) {
-                    bl = *reinterpret_cast<const p1_wmma_i4*>(qp + 16 * j);
-                    bh = *reinterpret_cast<const p1_wmma_i4*>(qp + 128 + 16 * j);
-                }
-                cl = p1_wmma_i32_iu8(a, bl, cl);
-                ch = p1_wmma_i32_iu8(a, bh, ch);
+            p1_wmma_i4 bl0 = {}, bh0 = {}, bl1 = {}, bh1 = {};
+            if (q_act) {
+                bl0 = *reinterpret_cast<const p1_wmma_i4*>(qp);
+                bh0 = *reinterpret_cast<const p1_wmma_i4*>(qp + 128);
+                bl1 = *reinterpret_cast<const p1_wmma_i4*>(qp + 16);
+                bh1 = *reinterpret_cast<const p1_wmma_i4*>(qp + 144);
             }
+            cl = p1_wmma_i32_iu8(ka0, bl0, cl);
+            ch = p1_wmma_i32_iu8(ka0, bh0, ch);
+            cl = p1_wmma_i32_iu8(ka1, bl1, cl);
+            ch = p1_wmma_i32_iu8(ka1, bh1, ch);
+            const float qsh = qsf[h];
 #pragma unroll
             for (int i = 0; i < 8; ++i) {
                 const int dot = cl[i] + 256 * ch[i];
-                hdot[h][i] = __fmaf_rn((float) dot, __fmul_rn(scale[g][i], qsf[h]), hdot[h][i]);
+                acc[i] = __fmaf_rn((float) dot, __fmul_rn(sg[i], qsh), acc[i]);
             }
-        }
+        };
+        accum_head(0, hdot[0]);
+        accum_head(1, hdot[1]);
+        accum_head(2, hdot[2]);
+        accum_head(3, hdot[3]);
     }
 
     if (!q_act) return;
@@ -4053,13 +4237,16 @@ __global__ void __launch_bounds__(128) p1_wmma_scan_collect_batch_kernel(
     for (int i = 0; i < 8; ++i) {
         const int b = b0 + 2 * i + hi;
         if (b >= reach || b >= bid) continue;
+        const QsaQ8Meta mm = km[b];
+        const float cb = (bad_bits & (1u << i)) ? INFINITY : mm.c_b;
+        const float kn = mm.norm_kh;
         float lo_s = 0.0f, up_s = 0.0f;
-        bool ok = isfinite(cb[i]) && cb[i] >= 0.0f && isfinite(kn[i]) && kn[i] >= 0.0f;
+        bool ok = isfinite(cb) && cb >= 0.0f && isfinite(kn) && kn >= 0.0f;
 #pragma unroll
         for (int h = 0; h < 4; ++h) {
             const float nq0 = q2_reg[h], e = qe_reg[h];
             const float extra = __fmaf_rn(__fadd_rn(nq0, e), 32.0f / 16777216.0f, e);
-            float E = __fmaf_rn(kn[i], extra, __fmul_rn(cb[i], nq0));
+            float E = __fmaf_rn(kn, extra, __fmul_rn(cb, nq0));
             E = __fmaf_rn(E, 1.00002f, 1e-18f);
             const float v = hdot[h][i];
             lo_s = __fadd_rn(lo_s, fmaxf(0.0f, __fsub_rn(v, E)));
@@ -4086,7 +4273,8 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_qreg_fallback_batch_kerne
         const float* __restrict__ pooled, const float* __restrict__ dead,
         const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
         int nq, int64_t max_blocks, int64_t cap, const P1QMeta* __restrict__ meta, float* __restrict__ out) {
-    const int q0 = (int) blockIdx.y * 2;
+    // Query pair is fast (x) and key chunk is slow (y) so multiple falling-back queries share pooled keys in L2.
+    const int q0 = (int) blockIdx.x * 2;
     const int qn = min(2, nq - q0);
     if (qn <= 0) return;
     int n_kv[2], n_bid[2], active[2];
@@ -4110,7 +4298,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_qreg_fallback_batch_kerne
     if (!any) return;
     if (top > (int) max_blocks) top = (int) max_blocks;
     const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x) >> 5;
-    const int b0 = (int) blockIdx.x * SCORE_WARPS + wave;
+    const int b0 = (int) blockIdx.y * SCORE_WARPS + wave;
     if (b0 >= top) return;
     const int lane = threadIdx.x & 31;
     float4 qr[2][4];
@@ -4121,7 +4309,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_qreg_fallback_batch_kerne
 #pragma unroll
         for (int h = 0; h < 4; ++h) qr[qi][h] = src[h * 32 + lane];
     }
-    const int stride = (int) gridDim.x * SCORE_WARPS;
+    const int stride = (int) gridDim.y * SCORE_WARPS;
     for (int b = b0; b < top; b += stride) {
         float4 kp = make_float4(0.f, 0.f, 0.f, 0.f);
         bool have_p = false;
@@ -4236,14 +4424,24 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
         const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_PREFILL");
         return v == nullptr || v[0] != '0';
     }();
-    static const int64_t min_blocks = [] {
-        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_PREFILL_MIN_BLOCKS");
-        if (v && *v) {
-            const long long m = std::atoll(v);
-            if (m > 0) return (int64_t) m;
+    auto parse_positive_i64 = [](const char* v, int64_t& out) -> bool {
+        if (!v || !*v) return false;
+        errno = 0;
+        char* end = nullptr;
+        const long long m = std::strtoll(v, &end, 10);
+        if (errno != 0 || end == v || *end != '\0' || m <= 0) return false;
+        out = (int64_t) m;
+        return true;
+    };
+    static const auto min_blocks_cfg = [&] {
+        struct Cfg { int64_t val; bool overridden; };
+        int64_t m = 0;
+        if (parse_positive_i64(std::getenv("STRATA_PHOENIX_QSA_Q8_PREFILL_MIN_BLOCKS"), m)) {
+            return Cfg{m, true};
         }
-        return (int64_t) 16384;  // 64K+ cells (measured crossover vs FP32 grouped on gfx1103)
+        return Cfg{(int64_t) 16384, false};  // 64K+ cells for SIMT scan (measured crossover vs FP32 grouped on gfx1103)
     }();
+    const int64_t min_blocks = min_blocks_cfg.val;
     if (!prefill_p1_on || !qsa_phoenix_q8_bound_requested() || !native_qsa_indexer_enabled() || !scores_multi_on()) {
         return false;
     }
@@ -4253,7 +4451,25 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
                std::getenv("STRATA_SELECT_SIMT") != nullptr || (r != nullptr && r[0] == '1');
     }();
     if (diag_off) return false;
-    if (nq < 1 || nq > 128 || active_blocks < min_blocks || active_blocks > P1_MAXB || active_blocks > max_blocks) {
+#if defined(STRATA_WMMA_GFX11)
+    static const bool wmma_scan_on = [] {
+        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_WMMA");
+        return v == nullptr || v[0] != '0';
+    }();
+    static const int64_t wmma_min_nq = [&] {
+        int64_t m = 0;
+        return parse_positive_i64(std::getenv("STRATA_PHOENIX_QSA_Q8_WMMA_MIN_NQ"), m) ? m : (int64_t) 16;
+    }();
+    // With split-INT8 WMMA + QsaQ8Meta.norm_kh + WMMA sample scoring, the Q8 selector beats the FP32 grouped
+    // scorer across all nq >= 16 starting at 32K cells (8192 blocks) on gfx1103.
+    const int64_t eff_min_blocks =
+        (!min_blocks_cfg.overridden && wmma_scan_on && nq > P1_MAX_NQ && nq >= wmma_min_nq && sel_gfx11_device())
+            ? std::min<int64_t>(min_blocks, 8192)
+            : min_blocks;
+#else
+    const int64_t eff_min_blocks = min_blocks;
+#endif
+    if (nq < 1 || nq > 128 || active_blocks < eff_min_blocks || active_blocks > P1_MAXB || active_blocks > max_blocks) {
         return false;
     }
     if (nq <= P1_MAX_NQ) {
@@ -4286,23 +4502,12 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
     }
 
 #if defined(STRATA_WMMA_GFX11)
-    static const bool wmma_scan_on = [] {
-        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_WMMA");
-        return v == nullptr || v[0] != '0';
-    }();
-    static const int64_t wmma_min_nq = [] {
-        const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_WMMA_MIN_NQ");
-        if (v && *v) {
-            const long long m = std::atoll(v);
-            if (m > 0) return (int64_t) m;
-        }
-        return (int64_t) 16;
-    }();
     const uint64_t qpacked_bytes = (uint64_t) nq * 1024ull;  // 4 heads * (128 lo + 128 hi) int8
     const uint64_t qwmma_meta_bytes = (((uint64_t) nq * 8ull * sizeof(float) + 127ull) & ~127ull);
     const uint64_t wmma_need_bytes = base_need_bytes + qpacked_bytes + qwmma_meta_bytes;
     const bool use_wmma_scan = wmma_scan_on && nq >= wmma_min_nq && sel_gfx11_device() &&
                                free_rows >= (wmma_need_bytes + row_bytes - 1ull) / row_bytes;
+    if (!use_wmma_scan && active_blocks < min_blocks) return false;
 #else
     const bool use_wmma_scan = false;
 #endif
@@ -4321,28 +4526,33 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
     const int scan_blocks = std::max(32, std::min(128, 256 / n_groups4));
     const int rescore_blocks = nq <= 4 ? 128 : (nq <= 16 ? 64 : 32);
 
-    p1_sample_prep_score_batch_kernel<<<dim3(32, (unsigned) n_groups4), 256, 0, st>>>(
-        q8_data, qm, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, sk);
-    p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
 #if defined(STRATA_WMMA_GFX11)
     if (use_wmma_scan) {
         auto* q_packed = reinterpret_cast<int8_t*>(base + meta_bytes + cand_bytes + sk_bytes);
         auto* qe = reinterpret_cast<float*>(base + meta_bytes + cand_bytes + sk_bytes + qpacked_bytes);
         float* qs = qe + (size_t) nq * 4;
         const int reach = (int) active_blocks;
+        const int n_sample_tiles = (reach + 511) / 512;
+        p1_wmma_init_kernel<<<(unsigned) nq, 32, 0, st>>>(dead, q_idx, steps, (int) nq, reach, max_blocks, cap, meta);
         p1_wmma_q_prep_kernel<<<dim3((unsigned) nq, 4), 128, 0, st>>>(q_idx, q_packed, qe, qs, meta);
+        p1_wmma_sample_score_kernel<<<dim3((unsigned) ((nq + 15) / 16), (unsigned) ((n_sample_tiles + 3) / 4)), 128, 0, st>>>(
+            q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, sk);
+        p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
         p1_wmma_scan_collect_batch_kernel<<<dim3((unsigned) ((nq + 15) / 16), (unsigned) ((reach + 63) / 64)), 128, 0, st>>>(
             q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, cand);
     } else
 #endif
     {
+        p1_sample_prep_score_batch_kernel<<<dim3(32, (unsigned) n_groups4), 256, 0, st>>>(
+            q8_data, qm, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, sk);
+        p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
         p1_scan_collect_batch_kernel<<<dim3((unsigned) n_groups4, (unsigned) scan_blocks), SCORE_WARPS * 32, 0, st>>>(
             q8_data, qm, q_idx, steps, (int) nq, max_blocks, meta, cand);
     }
     p1_rescore_kernel<<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
         pooled, dead, q_idx, steps, meta, cand);
     p1_refine_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, max_blocks, cap, meta, cand, ids);
-    p1_qreg_fallback_batch_kernel<<<dim3(64, (unsigned) n_groups2), SCORE_WARPS * 32, 0, st>>>(
+    p1_qreg_fallback_batch_kernel<<<dim3((unsigned) n_groups2, 64), SCORE_WARPS * 32, 0, st>>>(
         pooled, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, scores);
     p1_topk_wide_fallback_kernel<<<(unsigned) nq, TK_T, 0, st>>>(scores, steps, max_blocks, cap, meta, ids);
 

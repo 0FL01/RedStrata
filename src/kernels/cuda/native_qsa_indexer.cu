@@ -109,6 +109,7 @@ __device__ __forceinline__ void store_q8_proxy_cta(int d, int64_t b, float v, in
         m.s23 = (uint32_t) s_scale[2] | ((uint32_t) s_scale[3] << 16);
         if (s_bad) {
             m.c_b = INFINITY;
+            m.norm_kh = INFINITY;
         } else {
             const double sd2 = s_d2[0] + s_d2[1] + s_d2[2] + s_d2[3];
             const double sk2 = s_k2[0] + s_k2[1] + s_k2[2] + s_k2[3];
@@ -120,6 +121,9 @@ __device__ __forceinline__ void store_q8_proxy_cta(int d, int64_t b, float v, in
             float cb = (float) c_ex;
             if ((double) cb < c_ex) cb = nextafterf(cb, INFINITY);
             m.c_b = isfinite(cb) ? cb : INFINITY;
+            float nkh = (float) norm_kh;
+            if ((double) nkh < norm_kh) nkh = nextafterf(nkh, INFINITY);
+            m.norm_kh = isfinite(nkh) ? nkh : INFINITY;
         }
         qmeta[b] = m;
     }
