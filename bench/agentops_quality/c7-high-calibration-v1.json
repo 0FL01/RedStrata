@@ -1,0 +1,14 @@
+{
+  "schema_v": 1,
+  "id": "c7-high-calibration-v1",
+  "stage": "calibration",
+  "reasoning_effort": "high",
+  "corpus_sha256": "ae092bba319821b4a53d6eaca05f77bec0ebaf56b8fb7a80aa4920f06bb9be04",
+  "tracks": {
+    "1": {"turns": 1, "per_turn": 4096, "total": 4096, "seconds": 240},
+    "2": {"turns": 6, "per_turn": 1536, "total": 6144, "seconds": 300},
+    "3": {"turns": 1, "per_turn": 2048, "total": 2048, "seconds": 1200},
+    "4": {"turns": 1, "per_turn": 4096, "total": 4096, "seconds": 240}
+  },
+  "dev_tasks": {}
+}
