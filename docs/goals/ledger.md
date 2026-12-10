@@ -1650,3 +1650,222 @@ Hardware/baseline: `phoenix-nxm` (Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB
 - **P2-B/C wider native windows (rejected on real AgentOps, E2E + TRACE):** on 6 real OpenCode edit/write turns (34–61K), native W2 accepts 90–99% of drafts; suffix W4 is neutral (pooled 42.38 → 42.28 TG), NextN self-chain W3/W4 loses 5–16% / 25–27% because the second chained draft survives only 44–59%. Round cost W2/W3/W4 45.9/66.7/80.8 ms; even with oracle drafts 43.6/46.3/52.0 TG at 32K. W3/W4 fall back from the W2-only gate/up, Q5_K-pair and saved-delta GDN kernels (47.8 → 80.0 kernel ms per round), but W2-grade W3 kernels would gain at most a few percent at the measured yield. Revisit only with a stronger multi-token drafter. [Fixtures, traces, profile](H-qwen4-uma-agentops-gfx1103/README.md#cycle-4-p2-bc--wider-native-verify-windows-closed-not-promoted).
 - **Cutover 4: QSA prefill select grid order (accepted, deployed `b5a44102`, E2E):** both prefill block scorers (`p1_scan_collect_batch_kernel` at 64K+, `block_scores_phoenix_grouped_kernel` below) now use query tiles as the fast grid index, so L2 shares each key chunk. Arithmetic and outputs are unchanged. QSA select 196K T=2048 1,573 → 1,429 ms, 32K T=2048 362 → 250; prefill wall at 196K −3.0%; identical IDs and `SAVE` SHA-256. At 196K, select is still about 26% of medium appends; the remaining scan cost is issue-bound, not DRAM. [Profile and receipts](H-qwen4-uma-agentops-gfx1103/README.md#cycle-5-p3--re-profile-of-the-deployed-elf-and-cutover-4).
 - **Evidence:** [Goal report](H-qwen4-uma-agentops-gfx1103/README.md).
+
+### H-phoenix-native-prefill-k123 — direct FP16 WMMA is useful; sparse union is not a causal recipe
+
+- **Verdict:** K1 and K3 positive screening, not qualified; U4 rejected in its tested form.
+- **Conditions:** `gfx1103`, ROCm 10.2, low-power, split UD-IQ3_S, W2, Q4_0 200K, Q8_0 Engram.
+  Candidate `c14126d9`, fixed K1 + U4 in K3 ABBA; no claim against the deployed C7 ELF in that series.
+- **Result:** **MICRO/E2E** K3 real-weight ragged leaf <0.07% relative RMS (FP64 oracle), retile
+  bit-identical; 5,889 fresh **643.7 → 683.7 PP** with equal IDs; 4,096 fresh **621.0 → 657.0 PP**
+  with first cross-policy mismatch at ID 48. U4 loses to U1 at 32K/T2048 (534.5 vs 544.6 PP).
+  Its 64-cell union partitions can change a query's FP16 probabilities using later queries' selections;
+  correct membership alone does not ensure causal independence. Do not promote that implementation.
+- **Follow-up:** **E2E** deployed C7 vs R1 (K1+U1+K3) improves 32K/T2048
+  **492.3 → 606.7 PP** and 196K/T4096 **473.9 → 577.3 PP**. A same-policy R1 state hash
+  differs at 32K/T2048; a retained rerun reproduces both hashes and localizes the whole
+  payload delta to one unconsumed K/V cell (both heads, all target layers and draft). All
+  committed state matches; separate lifecycle checks still needed. The earlier immutable
+  candidate's live dev quality was **7/24** vs **8/24** C7.
+  **R2 follow-up:** the R1 saves resume through the dirty padding slot with equal IDs and
+  resulting SAVE. The mixed-only canonical writer passes 8,551 snapshot assertions on gfx1103.
+  High-effort dev gives **10/24 each**, one gain and one loss, all eight tool cases pass;
+  both arms truncate eight coding and four reasoning cases at the original caps. Scope this
+  to a budget-limited dev comparison. Neither the dev tasks nor paired PP establishes release readiness.
+  R2 actual ABBA: 32K/T2048 **487.3 → 599.9 PP**, 196K/T4096 **470.2 → 570.7 PP**;
+  all 977 repeated IDs per policy and four full SAVE pairs match, including the R1 failure
+  fixture. 4K/T16 and 32K/T32 have R2 timing spikes, and C7 has a 32K sampled T512 spike;
+  keep paired arms and resolve these separately. The separate clean lifecycle guard passed
+  after correcting the harness env: implicit-on buffered vs explicit-on streamed restore,
+  C7 exact-off byte parity, incompatible SAVE rejection, greedy/sampled STOP/retry and
+  unpark at 196K, and two STOP-during-prefill shapes with full retry SAVE parity at 32K.
+  This verifies the tested boundaries, not arbitrary replanning or task quality.
+- **Revisit:** use U1 or share K/V traffic without altering each query's causal reduction boundaries.
+  Qualify K1/K3 on live tasks, own-policy long prefixes, short tool appends and adverse input ranges.
+- **Evidence:** [Campaign and receipts](H-qwen4-uma-agentops-gfx1103/README.md#k1k3-screening-and-independent-review).
+
+### H-phoenix-native-wmma-roof — FP32 sums; no generic barrier or INT4 win
+
+- **Verdict:** measured roof; reject the tested LDS-only and split-INT4 dataflows as priorities.
+- **Conditions:** Radeon 780M `gfx1103`, low-power, ROCm 10.2; real Q5_K/Q6_K dense and Q4_K
+  routed-down weights, K3 H for the INT4 probe; register roof timed separately.
+- **Result:** **MICRO** register FP16→FP32 16.115 TFLOPS, BF16→FP32 15.565, FP16→FP16 14.919;
+  IU8 15.616 TOPS, IU4 29.005 TOPS. K1 single→ping-pong LDS / 4→8 waves did not systematically
+  improve T2048 across eight variants (462,622,720 comparisons, zero differences). T257 BN64
+  does help deep-K GDN out **0.8798 → 0.8144 ms** and QSA out **0.9976 → 0.8613 ms**.
+  Routed W4A8 split IU4 **0.3981 ms** vs IU8 **0.3864 ms**, bit-identical including quantization;
+  direct W4A4 **0.3849 ms** with 14.05% relative RMS vs FP16. Compute roof is not operator throughput.
+- **Revisit:** narrow/ragged tiles with numerical parity, BF16 where range matters, or new INT4
+  packing/affine amortization. Do not repeat the LDS barrier sweep or switch to FP16 sums for speed.
+- **Evidence:** laptop `rdna3-native-recon-ZGSFmqvI/REVIEW.md`, `peak.s`, `*-guard/command.log`.
+
+### H-phoenix-certified-qsa-lm-cutovers — exact C5–C7 control
+
+- **Verdict:** deployed. Certified QSA scan + layout shortcuts improved 196K/T2048 steady prefill
+  from roughly 389 to 467 PP. Certified Q3_LM64 target screening improved 196K AgentOps Edit
+  41.98 → 44.19 TG and left sampled decode unchanged; keeps the exact Q6_K argmax contract.
+- **Conditions/evidence:** [C5–C7 guarded ABBA, lifecycle and live receipts](H-qwen4-uma-agentops-gfx1103/README.md#cutovers-57--deployed-exact-reference).
+
+### H-phoenix-effective-prefill-admission — a requested flag is not an execution identity
+
+- **Verdict:** R2 qualification remains scoped to the pinned configuration; source audit
+  identifies broader admission gaps. R4 fences them off; pinned state checks passed.
+- **Result:** a prefill CPU future vetoes K3 despite boot admission, and its automatic share
+  depends on timing. Message cuts can change batched versus verifier routing for the same
+  text and short-read limit. Presence-based GDN diagnostic switches may bypass quad2c;
+  the `NOY` consumer pack has different signed-zero semantics. Keep the CPU verifier
+  fallback, but do not admit CPU **prefill** share or non-mapped prompt workers under the
+  mixed recipe. The legacy message and role cuts are inert on the admitted native MTP
+  worker: it disables `o.prompt_cache` after capturing the native prefix option.
+  Check actual dispatch before treating a requested setting as a different policy.
+- **Evidence:** [Effective policy review after R2](H-qwen4-uma-agentops-gfx1103/README.md#effective-policy-review-after-r2).
+
+### H-phoenix-quad2c-vopd — scheduling and lower-cost lane exchange improve resident GDN
+
+- **Verdict:** positive guarded leaf for `vopd_perm`, not yet end-to-end. Reject `clause_stagger`
+  under the same compiler and geometry.
+- **Conditions:** `gfx1103`, ROCm 10.2/clang 24, q4_lite Wave32, default register-resident quad2c
+  (not the older scalar recurrence), nonzero FP32 state and synthetic inputs.
+- **Result:** **MICRO** 0 → 11 K-dot dual FMAC pairs, 224 → 204 VGPRs, no scratch. Replace six
+  LDS bpermutes and drop two identity ones; **4.254 → 3.825 ms** at T1025 and
+  **11.532 → 10.478 ms** at T4097. Bitwise state, raw and norm FP32/FP16, signed zero, canaries
+  incl. split windows. `max-ilp` alone ~4.5% paired gain. `max-memory-clause` + stagger loses
+  at both lengths (despite 183 VGPRs); occupancy estimates alone are not useful dispatch rules.
+- **Revisit:** isolate scheduler change to the recurrence TU, price full projection/recurrence/norm
+  and whole 32K/196K appends. Do not use the flags across unrelated kernels.
+- **Evidence:** [Live dev and native leaves](H-qwen4-uma-agentops-gfx1103/README.md#live-dev-and-native-leaves-december-10-follow-up).
+
+### H-phoenix-gdn-projection-consumer — fuse causal conv, leave Z on a plain epilogue
+
+- **Verdict:** positive guarded leaf for a conv/L2 consumer; no reliable paid win for prepacking.
+- **Conditions:** `gfx1103`, ROCm 10.2, low-power, original split layer-0 Q5_K QKV/Z, K1 WMMA,
+  synthetic FP16 X with nonzero history, standalone conv/L2 baseline.
+- **Result:** **MICRO** projection+conv+L2 **16.28 → 13.99 ms** (T2048) and
+  **32.83 → 28.01 ms** (T4096); short/ragged and history bitwise after fixing FMA order,
+  with only six boundary rows/tile stored as raw. Q5_K K32 prepack paid **16.36/16.42 ms**
+  vs **18.78/13.52 ms** direct at T2048, no stable gain against the warmed control.
+- **Revisit:** integrate the fused consumer, charge real input production, history and
+  recurrence. Do not add a per-use 27 MiB pack pass unless a new layout pays even when
+  direct K1 is fully warm.
+- **Evidence:** [Guarded frontier and projection leaves](H-qwen4-uma-agentops-gfx1103/README.md#r1-saved-frontier-diagnosis-and-combined-projection-leaves).
+
+### H-phoenix-fused-projection-admission — a chunk length is not a tensor stride
+
+- **Verdict:** corrected in the isolated stack. The first R3 ABBA did not exercise its
+  candidate and does not qualify fused arithmetic or timing.
+- **Result:** both arms streamed the ordinary path even with correct effective bulk T and
+  distinct keys. The local chunk `C` shadowed width 8192 in the shape and seam-capacity
+  guard. Using the compiled channel count restored dispatch. Fusion-only cold 4096
+  moved **637.5 → 652.8 PP**; the later paid long matrix required all four kernel
+  witnesses and is recorded under H-phoenix-native-dense-stack.
+- **Evidence:** [R3 no-op](H-qwen4-uma-agentops-gfx1103/README.md#integrated-projection-dispatch-check--first-run-was-a-no-op),
+  [corrected cold screen](H-qwen4-uma-agentops-gfx1103/README.md#combined-projection-integration--cold-screen-not-long-qualification).
+
+### H-phoenix-dense-register-superblock — pay once to load original bit planes
+
+- **Verdict:** positive guarded leaves for large K1 Q5_K and two Q6_K shapes, not a cutover.
+- **Conditions:** gfx1103/ROCm 10.2, low-power, original split UD-IQ3_S, seeded FP16 X,
+  K1 FP16 operands/FP32 accumulation, same-ELF HIP-event ABBA and BAAB.
+- **Result:** same-bit Q5_K QKV/Z **13.762→12.523 / 27.516→25.146 ms** at T2048/T4096;
+  Q6_K Q **9.379→8.601 / 19.017→17.507**, QSA out **5.548→5.201 / 11.099→10.402 ms**.
+  Q6_K Q loses at T128/257, QSA out not a stable short win. No global repack or extra
+  launch. Integrate and price whole appends before selecting dispatch.
+- **Evidence:** [Paid dense leaves](H-qwen4-uma-agentops-gfx1103/README.md#paid-register-held-dense-leaves-and-a-real-tool-return-miss).
+
+### H-phoenix-tool-replay-budget-wrap — a real high-effort call can lose all prefix reuse
+
+- **Verdict:** accepted for opt-in tool replay; frontend cutover `e5109b54`, C7 engine unchanged.
+- **Result:** real 196K tool reply began a fresh 197K reread and censored the 130 s
+  attempt, although the common live prefix was 197,488. The 512-token answer-room wrap
+  uses two native GENs, so the existing single-GEN replay has no receipt. The prior
+  first divergent ID is before the saved mark; a count-only resume would be invalid.
+  Separately, sibling requests can clobber the one live mark: parked counts are not
+  evidence of an exact matching parent. Distinguish repaired exact appends, restored-parent
+  diagnostic latency and natural cache-miss TTCC.
+- **Fix:** accept only an actually wrapped, exact cumulative native GEN tape, with original
+  continuity guards and no text stop, recovery or uncheckpointed state. Matched dev probe
+  restored reuse of 197,521 cells: +34 fresh / 275 ms, correct at 18.08 s. Prior test timed
+  out at 130 s; this is one case, not a production TTCC distribution.
+- **Evidence:** [Frontend receipt](H-qwen4-uma-agentops-gfx1103/README.md#fixed-tool-replay-production-c7-engine-unchanged).
+
+A replay receipt must also still be current **under the generation FIFO**.
+The old frontend could select it before queuing and send a stale 238-ID tape
+instead of the canonical 216-ID prompt after an intervening DONE. Commit
+`2a1468a6` fixes that scheduling gap and covers disconnect and late context
+refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
+
+### H-phoenix-native-routed-shape-split — real counts support distinct short and bulk dataflows
+
+- **Verdict:** favorable BN16 leaf for short batched prefill; raster reorder near neutral.
+  Wide resident weight decode remains open.
+- **Conditions:** pinned native R2, split UD-IQ3_S, 40 trunk layers, top-8 routes,
+  original 64-row stock K3 tiles, 32K/196K matched-prefix appends.
+- **Result:** at 196K/T128, 87.7% of tiles and 52.1% of rows are in tiles of no more
+  than 16 live rows, including short expert tails. At T4096, 16.2% and 2.3%.
+  78.7% of T4096 tiles belong to experts with multiple tiles; a cap-four grouping
+  can eliminate up to 53.7% of repeated per-tile weight visits if the dataflow
+  truly reuses weights (40.8% at T2048). This does not measure cache reuse or traffic.
+- **Revisit:** use actual route counts and captured activations to price narrow tile
+  dispatch, wider accumulator capacity, and cache raster separately. Keep K3 FP16
+  operands and FP32 accumulation fixed in those experiments.
+- **Evidence:** [Captured routing](H-qwen4-uma-agentops-gfx1103/README.md#captured-routing-distinct-narrow-and-large-append-problems).
+
+### H-phoenix-native-prefill-live-ttcc — paid prefill is not a service-quality proxy
+
+- **Verdict:** faster verified tool-result prefill on five dev pairs, mixed TTCC;
+  not quality qualification. Both C7 and R4 solved 5/5 at high effort, seed 0.
+- **Conditions:** same deployed replay frontend, real source reads, 32K/196K matched
+  warm parent with explicit RESTORE charged to TTCC, Radeon 780M low-power.
+- **Result:** 32K/3,278-fresh prefill **6.856 → 5.660 s** while TTCC
+  **13.15 → 14.00 s**. The earlier tool call emitted **84 → 179 IDs**. At 196K,
+  both short cases finished faster, but tool generation also got shorter.
+- **Evidence:** [Live paired tool result](H-qwen4-uma-agentops-gfx1103/README.md#real-tool-results-faster-prefill-does-not-always-improve-ttcc).
+
+### H-phoenix-qsa-iu8-cheap-tier — conservative one-digit error bound costs more than it saves
+
+- **Verdict:** rejected on captured 32K and 196K appends; keep certified split-INT8.
+- **Conditions:** original C7 scoring contract, three R2 QSA layers at each depth,
+  128 real queries per capture, split-INT8 confirmation and FP32 fallback charged.
+- **Result:** selected IDs match; paid tier slower on all six captures. At 196K
+  layer 5, 3.95 → 5.55 ms, cheap bound ~7,960 versus ~2,958 final candidates
+  per query for split-INT8. Grouped reservation alone is near neutral.
+- **Revisit:** tighten the certificate enough to prevent overflow before paying
+  for a second scan, or amortize the original certified scan using a different
+  exact dataflow. Do not retry a simple one-digit substitution as a faster path.
+- **Evidence:** [Paid selector replay](H-qwen4-uma-agentops-gfx1103/README.md#one-digit-selector-tier-rejected-on-captured-queries).
+
+### H-phoenix-native-compact-dm — narrow routed materialization, not residuals
+
+- **Verdict:** positive paid leaf for large T; no gain established for tiny T.
+- **Conditions:** original L0 IQ3_XXS/Q4_K, captured 196K route counts with synthetic X,
+  native K3, BF16 only for private down output, FP32 accumulation and ordered combine.
+- **Result:** paid T2047/T4095 **8.357 → 7.476 / 14.935 → 13.334 ms**;
+  per-layer combined relative RMS difference about 0.047%, no overflow or guards touched.
+  Logical Dm traffic halves; keep FP32 scratch reserve until fallbacks are understood.
+- **Revisit:** large-only independent numerical policy and integrated PP/quality; avoid
+  changing residuals, recurrent state, or short CPU/verifier paths.
+- **Evidence:** [Routed leaves](H-qwen4-uma-agentops-gfx1103/README.md#routed-leaves-driven-by-real-196k-appends).
+
+### H-phoenix-native-dense-stack — pay for the fused and resident paths together
+
+- **Verdict:** faster integrated experimental R4 on large 32K/196K appends; not deployed.
+- **Conditions:** same gfx1103 ELF `90d6e11b…`, original UD-IQ3_S, low-power, guarded ABBA,
+  all four runtime dispatch witnesses, copy-isolated policy SAVE files.
+- **Result:** T2048/T4096 PP **609→646 / 615→648** at 32K, **553→578 / 569→595**
+  at 196K; 14 jobs with identical greedy/sampled IDs, finish, W2 counts and six SAVE
+  payloads. Nearly flat at T32/T512. Cold reaches 677 PP; control cold timing noisy.
+  Cross-restore rejects without modifying the loaded same-policy state.
+- **Revisit:** use this as a same-arithmetic large-shape R&D baseline, with the C7
+  shipping engine still the independent quality control. Do not book all leaf wins again.
+- **Evidence:** [Integrated dense stack](H-qwen4-uma-agentops-gfx1103/README.md#integrated-dense-stack--confirmed-on-long-appends).
+
+### H-phoenix-gdn-norm-wave — preserve math, elide the unconsumed normalized image
+
+- **Verdict:** positive norm-only leaf; full-head resident fusion loses.
+- **Result:** wave32 exact-FP16-only norm **3.231→2.132 ms** T4097, including signed zeros
+  and underflow; no FP32 recurrent state change. Full-head recurrence+norm vs VOPD plus
+  official norm **13.564→14.412 ms**, exact but slower.
+- **Revisit:** gate half-only storage by the proven prompt output consumer and price full
+  recurrence+projection. Don't retry full-head fusion without materially different work
+  ownership that preserves resident concurrency.
+- **Evidence:** [GDN norm leaves](H-qwen4-uma-agentops-gfx1103/README.md#gdn-norm-output-ownership-matters-more-than-fusion).

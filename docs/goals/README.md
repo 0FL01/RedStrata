@@ -8,7 +8,8 @@ measurements, reviews and artifact locations. This index does not reopen their e
 ## Phoenix Qwen4 AgentOps performance — active
 
 [AgentOps end-to-end performance of UD-IQ3_S on the 780M (`gfx1103`)](H-qwen4-uma-agentops-gfx1103/README.md):
-native session isolation, exact short-append acceleration (`1–512` fresh tokens), draft vocabulary & speculative yield, and post-structural decode/prefill R&D.
+native session isolation, certified W2 decode, and mixed-precision prefill toward 900–1,000 PP, with
+real-tool append performance and task quality as release gates. The deployed exact path remains the control.
 
 ## Phoenix Qwen4 UMA long-context exact decode — active
 

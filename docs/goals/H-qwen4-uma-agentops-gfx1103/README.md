@@ -2,7 +2,536 @@
 
 **Goal:** Aggressively optimize end-to-end performance of **Qwen4-35B-A3B** on **Radeon 780M (`gfx1103`, Ryzen 7 7840HS, UMA DDR5, ROCm 10.2, `low-power`)** for real AgentOps workloads — prefill, decode, short tool-result appends, prefix reuse, and session switching / auxiliary isolation — including architectural changes that eliminate whole classes of redundant work.
 
-## Original Operator Request & Contract
+## Native mixed-precision prefill campaign — active (2026-12-10)
+
+**Operator contract (2026-12-10 handover): choose the faster arithmetic first, then make it
+reproducible.** Do not spend this campaign preserving historical MMQ rounding. FP16/BF16 operands,
+FP32 accumulation and online softmax, and fused epilogues are in scope. Use the chosen arithmetic
+as the operator reference; test valid and adversarial inputs, tile/chunk invariance, and explicitly
+tag incompatible policies. Do not waive causal masking, speculative verification, sampling,
+committed state, STOP/retry, parking/rewind, or session isolation. The certified QSA selector and
+LM-head still owe their own exact contracts. The historical exact work below remains a control.
+
+- **Outcome:** first milestone **700+ PP**, research target **900–1000 PP**, not a stopping point.
+  Prioritize time to correct completion on real tool results and large appends at 32K–196K, not
+  just short cold PP. Keep original split UD-IQ3_S, external Q8_0 Engram, native W2, physical
+  200K Q4_0 KV, T4096, tools/vision, low-power and memory headroom.
+- **Qualification:** pair deployed C7 and the candidate on the same fixtures, with a separate
+  prefix prepared under each policy. Measure TTFT, PP/TG, TTCC, route widths and GPU phases;
+  verify raw IDs within each fixed policy, snapshot checks in both directions, and greedy/sampled
+  lifecycle. Use dev, locked qualification and independent release samples separately. A fixed
+  suite or a wide uncertainty interval is not evidence of population noninferiority.
+- **Operator update — quality test budget (2026-12-10):** use `reasoning_effort=high`
+  (`--reasoning-effort high` in the AgentOps runner) for both the deployed baseline and every
+  candidate in live task-quality comparisons. Keep the effort, sampling settings, seeds and
+  budgets identical within each paired series. Calibrate per-task token/turn/deadline budgets
+  on the baseline dev set so reasoning and the final answer or tool loop fit; the original
+  960-token coding cap truncated all eight baseline coding attempts at high effort. Choose
+  economical, independently graded dev screens for fast iteration, then freeze adequate
+  budgets before qualification and holdout. Report length/deadline failures and actual
+  time-to-correct-completion separately; do not treat truncated reasoning as an arithmetic
+  regression or silently exclude failed tasks. Prior reasoning-off results remain diagnostic
+  evidence, not the qualification recipe. Do not lower effort or shrink the holdout merely
+  to obtain a faster or more favorable quality result.
+- **Route:** qualify K1 + single-query WMMA attention + K3, including slow short-append shapes.
+  Price original Q5_K QKV/Z projection with consumer-aware conv epilogue, then resident
+  sequential GDN against the current quad2c + norm kernels. Read the [ledger](../ledger.md) before
+  further geometry or precision sweeps. Leave exact C7 deployed unless a new policy qualifies.
+
+Paths below are relative to `~/.cache/opencode-tmp/opencode/polystrata-runs/` on `phoenix-nxm`.
+
+### Cutovers 5–7 — deployed exact reference
+
+| Cutover | Change and same-host evidence | Receipts |
+|---|---|---|
+| C5 `0c2fd174` | Certified split-INT8 WMMA QSA prefill scan. 196K/T2048 steady select **1,425 → 742.5 ms**, **387.2 → 446.9 PP** versus C4. 2,472 IDs and 24 full SAVE hashes matched; bidirectional restore, unpark, rewind and STOP/retry passed. | `wmma-campaign-20261210/qual-c5-{abba,lifecycle*}` |
+| C6 `589531cc` | `norm_kh`, low-VGPR scan, WMMA sampling and 32K+ dispatch. 196K/T2048 steady **445.6 → 466.7 PP**, 32K/T2048 **477.2 → 487.4 PP** versus C5. 2,472 IDs and 27 SAVE hashes matched. | `wmma-campaign-20261210/qual-c6-abba`, `smoke-cutover6.json` |
+| C7 `3aee725a` | Certified Q3_LM64 screen with exact selective Q6_K rescore for plain greedy W2. GPU head leaf **4.871 → 2.890 ms/window** on 115 real W2 rounds; ~201 MiB proxy. 4K **43.17 → 45.23 TG**, 32K greedy replay **43.36 → 45.53 TG**, 196K AgentOps Edit **41.98 → 44.19 TG**; sampled essentially unchanged. 4,272 IDs and 15 SAVE hashes matched; live text/vision/tools passed. | `p2-decode-20261210/qual-c7-abba`, `smoke-cutover7.json` |
+
+C7 deployment: `qwen4-780m-agentops-3aee725a-q8-engram`, ELF
+`7c22533265f80d4cb6aaf11fe3ffdb38cdd0301962356734fd6c8927f0e980d6`; C6 retained for rollback.
+
+### K1–K3 screening and independent review
+
+- **K1:** register-held Q5_K/Q6_K/Q8_0 FP16 WMMA with FP32 sums, no expanded weight buffer;
+  fused HC upmix from `lo16`, narrow Q8 HC down/inject remains INT8. Controlled FP16
+  comparisons (seven shapes, maximum absolute error ≤1.91e−6) and 526.4 → 548.4 PP in the prior
+  fresh screening arms. Producer admission must not omit FP16 inputs for a WMMA consumer.
+- **K2:** four-query sparse union attention reaches **648.8 PP** at 5,889 fresh on the screen,
+  but at 32K/T2048 U1 beats U4 (**544.6 vs 534.5 PP**). The earlier exact label was the candidate
+  ELF with flags disabled, not deployed C7. Independent source review found that union tile
+  breaks depend on future queries and change earlier FP16 PV rounding even with correct ID
+  membership. A future-only FP16 overflow can also propagate through masked `0 * Inf`.
+  Keep U4 as a research receipt, not a causal policy. Single-query WMMA is the current candidate.
+- **K3:** paired FP16 gate/up + SwiGLU, FP32 down, 64 routed rows per tile, original expert bytes.
+  Actual GGUF leaf on three layer type pairs, ragged 1–95 routes: GU relative RMS 0.042–0.047%,
+  down 0.027–0.068% vs ggml dequant + FP64 dot/SwiGLU; zero nonfinite and zero retile differences,
+  canaries intact. With K1 + experimental U4 held fixed, toggling K3 gives **643.7 → 683.7 PP**
+  at 5,889 fresh (64 IDs equal, 31/31 drafts), **621.0 → 657.0 PP** at 4,096 (repeatable by
+  policy, first cross-policy mismatch index 48, generation lengths 49 vs 64). Neither is a
+  quality verdict. Register-held K3 is a different design from the earlier slower FP16 MoE.
+- **Open review gates:** the original candidate aliases U1/U4 and implicit-on/off attention in
+  its SAVE key. Freeze one recipe, test policy rejection and exact-off parity. Q5_K/Q4_K
+  packed-half scale and bias can separately overflow for format-valid extremes even where the
+  FP32 dequantized value is zero; cover real scale ranges and adversarial inputs, not just
+  ordinary leaf data. K1/K2 short-row and image fallbacks require explicit compatibility
+  boundaries; fixed-policy continuation does not imply equality after arbitrary rechunking.
+- **Evidence:** `rdna3-native-recon-ZGSFmqvI/REVIEW.md` and `evidence.sha256` (all entries checked),
+  `k3-leaf-guard`, `k3-abba-guard`, `k3-abba/report.json`, pinned candidate
+  `c14126d934d7ad282d919a4c46b5eee250b71ef76d4d3ef20fc95895d82e17aa`.
+  Prior `prefill-campaign-20261210/` has K1/K2 screens. The 5,889/4,096 prompts already took part
+  in performance tuning; they are not independent release data.
+
+### Live dev and native leaves (December 10 follow-up)
+
+- **Live dev, real C7 vs immutable K1+U1+K3:** four seeds over six short task families, loopback
+  HTTP with the same model and reasoning off. Both text/vision/tools smokes passed and the guard
+  reported `[]`. C7 **8/24**, candidate **7/24**; both passed both greedy tool loops, and neither
+  passed coding/structured cases. The candidate lost sampled `tool_retry_backoff` seed 1337
+  (six schema-valid calls out of eight, vs all valid on C7). On seven common successes the
+  median paired TTCC change was **+0.86 s** (slower); deadline-capped mean **80.86 → 88.18 s**
+  over all attempts. Pooled native W2 acceptance **93.71% → 93.90%**. This rules out claiming
+  qualification from the short PP screen. It is six families of dev data, not a population test.
+  Receipts: `agentops-k123-qual-20261210/{quality-dev-guard,comparison.json,c7,k123-u1}`.
+- **Revision 1 candidate:** U4 dispatch removed; enabling the old U4 or chunked GDN override
+  now fails in the Phoenix profile. One frozen recipe owns dispatch and versioned SAVE identity.
+  Scoped to single-device qualified gfx1103/Qwen4 native W2/Q4_0 and actual mapped-role admission.
+  U1 filters invalid/future cells before reading pages. K1 checks vector alignment and launch
+  errors; legacy role WMMA remains available unchanged outside mixed mode. Fixed recipe has
+  declared tail, ordinary verify and image fallbacks; do not claim arbitrary-rechunk parity.
+  Rebuilding and testing the revised ELF does not retroactively qualify `c14126d9`.
+- **Effective dispatch follow-up:** `STRATA_PROMPT_ATTN_OLD` can bypass U1 and
+  `STRATA_F16_RANGE` can bypass the fused K1 HC consumer. The R1 key did not represent those
+  presence-based overrides. Recipe revision 2 rejects them, including values `0` and empty,
+  without changing the exact profile. Twelve fresh-process host cases passed; R1 timings and
+  states do not qualify the revised key. The guarded matrix uses the frozen R1 ELF with both
+  overrides absent.
+- **GDN leaf:** actual production quad2c arithmetic, clang 24 (same compiled order/ISA in the
+  baseline), nonzero state, partial windows, split T33 (`1/3/4/9/16`), signed zeros and canaries.
+  Default scheduling paired no FMACs in the two K-dot chains. `max-ilp` pairs 11 there and
+  reduces VGPRs **224 → 204**; `vopd_perm` also replaces six LDS permutations and drops two
+  identity reads. All checked state/raw FP32/normalized FP32/FP16 bits matched. Guarded recurrence
+  ABBA: `vopd_perm` **4.254 → 3.825 ms** (T1025) and **11.532 → 10.478 ms** (T4097).
+  `vopd` alone gained ~4.5% paired throughput; `clause_stagger` lost despite lower VGPRs.
+  Not an end-to-end claim. `agentops-k123-qual-20261210/{gdn-leaf,gdn-leaf-guard}`.
+
+### R1 matched-prefix performance — not a qualified cutover
+
+Guarded C7/R1/R1/C7 on the deployed C7 ELF and frozen R1 `48ebf678…`, independent
+policy-owned prefixes. Suffixes here are replay/development fixtures, not a population test.
+Rates below divide fresh input tokens by the mean of the two measured prefill times. The
+`cold-5889` receipt label is historical; all four cold arms processed 6,144 new tokens.
+
+| Prefix / appended tokens | C7 PP | R1 PP | Change |
+|---|---:|---:|---:|
+| Fresh 6,144 | 508.2 | 643.6 | +26.6% |
+| Fresh 4,096 | 531.3 | 646.1 | +21.6% |
+| 32K / 16 | 91.6 | 94.3 | +3.0% |
+| 32K / 128 | 275.0 | 321.0 | +16.7% |
+| 32K / 2,048 | 492.3 | 606.7 | +23.2% |
+| 32K / 4,096 | 515.5 | 637.2 | +23.6% |
+| 64K / 4,096 | 499.6 | 614.8 | +23.1% |
+| 128K / 4,096 | 485.7 | 593.2 | +22.1% |
+| 196K / 16 | 83.6 | 87.2 | +4.3% |
+| 196K / 128 | 256.7 | 298.4 | +16.2% |
+| 196K / 2,048 | 459.7 | 553.9 | +20.5% |
+| 196K / 4,096 | 473.9 | 577.3 | +21.8% |
+| 196K / AgentOps Edit (382) | 358.4 | 435.6 | +21.5% |
+
+- At 32K/T2048 (2,047 batched plus one verifier token), mean phases save about 272 ms
+  in attention, 121 ms in HC read, 85 ms in QSA projections and 49 ms in router/shared.
+  The roughly 268–274 ms R1 combine and 222–223 ms recurrence remain candidates. The
+  `gemm gate/up` phase includes both routed matrices in R1, unlike C7.
+- Both R1 arms report the same IDs, finish reason and draft accept/offer counts on all
+  27 jobs. Three of the four R1 pairwise SAVE comparisons match; **32K/T2048 full SAVE
+  hashes differ** despite equal output. The original matrix failed its SAVE assertion before
+  the lifecycle stage, not because of a reported GPU fault. The retained rerun below identifies
+  the exact field and why the discrepancy did not change continuation.
+- 32K/T32 has isolated multi-phase timing spikes on C7 and R1; the 32K sampled T512
+  R1 arms differ **2,251.1 vs 1,000.5 ms** with the outlier concentrated in routed timing.
+  Do not claim a shape crossover from those means; keep both arms and repeat the stratum.
+- `agentops-k123-qual-20261210/{matrix-v2/runs.json,matrix-revision1-v2-guard}`.
+  No arbitrary-rechunk equivalence or population quality claim.
+
+### R1 saved-frontier diagnosis and combined projection leaves
+
+- **Same-policy SAVE discrepancy localized.** Three guarded R1 workers retained six
+  32K/T2048 saves: the two direct/replay histories always produce `3d65938a…`, and
+  rebuilding the 4K→196K warm-up in the same worker before replay reproduces `aa21a36b…`.
+  Both histories emit the same 32 IDs and 15/15 drafts. Consumed frontier is **35,055**.
+  All 22 changed K/V parts (10 target layers plus draft, both heads) differ **only at cell
+  35,055**, the unconsumed slot of the last page. Committed K/V, GDN, PLE, indexer and
+  NextN running state are byte-identical; the other difference is the payload checksum.
+  Immediate restore→SAVE matched its shared prefix. This is serialized stale padding, not
+  evidence of an active numerical race. Added opt-in mixed SAVE zeroing at the streaming
+  boundary; exact saves, disk layout and live pools stay unchanged. Both R1 files were restored independently and
+  continued across the page boundary: 512 fresh, 32/32 same IDs, 15/15 drafts and identical
+  resulting SAVE `ed227331…`. The mixed R2 canonical writer passed 8,551 checks on gfx1103;
+  the full R2 admission/restore/STOP matrix is separate.
+  Receipts: `agentops-k123-qual-20261210/{r1-state-repro-guard,r1-repro/diff.txt}`.
+- **Single-query attention oracle:** revised U1 on gfx1103 matches stable FP64 attention
+  within the oracle budget (e.g. maximum absolute error **0.0004883** in the missing-page
+  fixture). Bitwise across split/permuted row launches, including future-only overflow poison.
+  Canaries and inputs intact. This is an operator test, not whole-model rechunk parity.
+  Receipt: `agentops-k123-qual-20261210/r1-u1-leaf-guard`.
+- **Original GGUF packed-half range:** scanned both split shards, 551 tensors across
+  Q8_0/Q4_K/Q5_K/Q6_K/IQ3_XXS/IQ3_S/IQ4_XS (144,871,680 encoded blocks). The largest
+  conservative absolute decoded bound was **21.2581** (IQ3_S `blk.12.ffn_gate_exps.weight`);
+  no packed-half scale, bias or decode overflow in the scanned tensors. This evidence is
+  for the original weights, not a guarantee for all valid GGUF blocks or dynamic activations.
+  Receipt: `agentops-k123-qual-20261210/half-range-report.txt`.
+- **GDN projection→conv/L2** from the original layer-0 Q5_K: fuse causal FP32 convolution
+  and SiLU in the K1 LDS epilogue, write only the first/last three raw rows per tile for
+  seam/history, and make the ordered Q/K L2 reduction one wave. Z still uses its separate
+  K1 projection. Conv-only is **15.83 → 13.86 ms** at T2048 and **30.56 → 27.78 ms** at
+  T4096. Including both projections and L2, guarded ABBA is **16.28 → 13.99 ms** and
+  **32.83 → 28.01 ms**. Short/ragged lengths, nonzero history and canaries pass bitwise.
+  The R1 prototype's first two seam rows had a different FMA contraction; explicit RN
+  matches the incumbent without changing its code. The comparison uses standalone
+  conv+L2 in the control, not the optional `STRATA_GDN_CONVL2` kernel. Advance to integrated
+  appends; do not extrapolate leaf rates to engine PP.
+- **Q5_K prepack no reliable paid win.** The 27 MiB K32 prep per GDN matrix preserves
+  outputs but the paid T2048 arms are **16.36/16.42 ms**, between the two direct K1 controls
+  (**18.78/13.52 ms**); T4096 is **28.99/28.83** vs **31.76/27.06 ms**. At ragged T257
+  prepack is also slower than the warm direct arm. Do not retain an extra pack pass for
+  this scheduling-only change. Projection receipts: `agentops-k123-qual-20261210/`
+  `combined-r3-fma-guard`, `projection-r3-packed-screen-guard`.
+
+### R2 live high-effort dev — budgets still limit the comparison
+
+Guarded loopback live Qwen4, same pinned C7 configuration and `reasoning_effort=high` in
+both arms; R2 ELF `d9b2362d6f4ab208f498e2f425167dc30c7d4e33c12816d71d9a159827a96f1f`.
+The C7 dev receipt is from the preceding guarded series, not an interleaved timing control.
+Both arms passed live text, vision, post-vision text and tool call/follow-up smoke.
+
+- **10/24 each** (nine common successes, one paired gain and one paired loss in the same
+  structured-output family). All eight tool-loop cases passed in each arm, with all calls
+  schema-valid (46 C7, 48 R2). Both arms hit length on all eight coding cases (960 tokens)
+  and all four dependency-schedule cases (640 tokens). These 12 paired truncations are
+  evidence of inadequate budgets, not evidence that the arithmetic preserves coding quality.
+- Common-success median paired TTCC changed by **−0.74 s** (9 pairs), deadline-capped
+  mean **72.27 → 71.21 s** (24 pairs), pooled W2 acceptance **84.86% → 85.41%**.
+  The sample is six dev families: no population quality or release claim, despite equal
+  total successes. The [baseline-only high-effort calibration runbook](../../../bench/agentops_quality/HIGH_EFFORT.md)
+  records versioned budgets and uses actual completion tokens (including reasoning). Start with
+  two seeds, then confirm the selected caps on all dev seeds before locking qualification.
+- Receipts: `agentops-k123-qual-20261210/{r1-cross-page,quality-high-canon-v3,r2-high-canonical-v3-guard}`.
+  Guarded live high completed without a GPU stop. Production C7 did not change.
+
+### R2 matched-prefix ABBA — reproducible state, short latency still noisy
+
+Deployed C7 against pinned R2 `d9b2362d…`, original weights, low-power and policy-owned
+prefixes. Rates use the paired mean of the fresh-read times; context names are rounded.
+The 196K/T4096 job consumes 199,976 prompt tokens before a reduced output limit.
+
+| Prefix / new tokens | C7 PP | R2 PP | C7 / R2 TTFT (s) |
+|---|---:|---:|---:|
+| Fresh 6,144 | 514.7 | 647.2 | 11.99 / 9.54 |
+| 4K / 4,096 | 513.3 | 634.9 | 8.03 / 6.50 |
+| 32K / 128 | 272.4 | 320.7 | 0.52 / 0.45 |
+| 32K / 2,048 | 487.3 | 599.9 | 4.25 / 3.46 |
+| 32K / 4,096 | 509.0 | 629.1 | 8.10 / 6.56 |
+| 64K / 4,096 | 494.8 | 607.2 | 8.33 / 6.80 |
+| 128K / 4,096 | 481.3 | 588.1 | 8.57 / 7.03 |
+| 196K / 16 | 82.0 | 86.9 | 0.27 / 0.26 |
+| 196K / 2,048 | 457.3 | 548.8 | 4.55 / 3.80 |
+| 196K / 4,096 | 470.2 | 570.7 | 8.78 / 7.25 |
+| 196K / AgentOps Edit (382) | 357.7 | 439.7 | 1.14 / 0.94 |
+
+- Across 27 jobs **977 IDs per policy**, finish reason and draft accept/offer counts match
+  between each policy's two arms. Four full SAVE pairs per policy match, including the
+  formerly noncanonical 32K/T2048 (R2 `33a5f74f…`). The 32K/T2048 first cross-policy ID
+  difference is at index 1; the 196K/T4096 pair emits the same raw IDs. Neither is a grade.
+- Short-read outliers persist: 4K/T16 R2 **180.2 and 589.2 ms** vs C7 **181.4 and 183.1**;
+  32K/T32 R2 **225.2 and 431.6 ms** vs C7 **245.9 and 243.9**. The C7 32K sampled T512
+  control also has one **2,933.6 vs 1,249.9 ms** spike. Do not infer a short crossover or
+  a doubled sampled prefill rate from these means.
+- Both C7↔R2 restores, R1→R2 and U1→off reject on config identity. Same-policy round
+  trips and resident state after the bidirectional rejection match. The matrix started
+  from C7's explicit `STRATA_ATTN_Q4_WMMA=0`; its auto-default test stopped in a harness
+  assertion before starting the auto worker. Run the separate lifecycle continuation
+  with those two knobs removed from the candidate's cloned environment only.
+- Receipts: `agentops-k123-qual-20261210/{matrix-v3-r2,r2-matrix-v3-guard}`.
+  The guard recorded the failed harness command, not a fresh GPU fault. Keep C7 deployed.
+
+### R2 lifecycle continuation — passed on the pinned candidate
+
+The separate guard fixes the matrix's test environment, not the engine. With the two
+knobs removed only from the candidate's cloned environment, implicit-on K1/U1 with
+buffered RESTORE matches explicit-on streamed RESTORE on 32K/T2048 (IDs, draft counts,
+finish, full SAVE). Exact-off R2 restores a C7 session and repeats C7's output and full
+SAVE byte for byte. C7↔R2, R1→R2 and U1→off again reject on config identity.
+
+- At 196K, both greedy and sampled W2 STOP during decode expose only a prefix of the
+  uninterrupted IDs. Retry repeats all 32 IDs; an unrelated title request followed by
+  unpark/continuation repeats the next 32. The check compares IDs and finish, not draft
+  counts across an interrupted trajectory.
+- At 32K, STOP after a sealed prefill chunk and retry with 25 and 2,048 tokens remaining
+  both match uninterrupted generation: 48 IDs and the entire SAVE in each of C7 and R2.
+  This covers two actual STOP boundaries. It does not prove equivalence across arbitrary
+  rechunking or transitions between verifier and batched arithmetic.
+- `agentops-k123-qual-20261210/{r2-lifecycle-v4-guard,r2-lifecycle-v4/lifecycle.json,prefill-stop-r2/report.json}`.
+  Guard `[]`. No C7 cutover. The baseline-only dev budget calibration and real high-effort
+  tool-response appends are separate from the lifecycle tests.
+
+**Measured R2 phase budget to guide the next experiments** (first R2 matrix arm, not a
+sum of projected wins). At 32K/T4096 the GPU timeline is 6,446 ms: paired routed matrices
+1,258 ms; GDN projection, conv/gates, recurrence and output 2,005 ms combined; HC read
+588 ms; QSA projection 565 ms, attention 863 ms and selector 350 ms; combine 388 ms.
+At 196K/T4096, total 7,102 ms and selector **1,067 ms**. At 196K/T128, routed matrices
+consume **175 of 418 ms**, so gains in that stratum require a different dataflow from
+large dense GEMM. Even eliminating the entire 196K/T4096 selector would leave over six
+seconds on this trace. Price the certified selector, projection+conv+L2 and GDN recurrence
+as separate experiments; long-context speedups will require multiple operators.
+
+### Effective policy review after R2
+
+Independent source review found two settings outside the pinned R2 runs that could share
+its SAVE identity while changing execution: CPU prefill share can bypass K3 for a layer
+once a CPU future starts; boot-level message cuts can move a short segment to verifier
+arithmetic. The first is timing-dependent in `auto`, so recording the environment string
+would not solve it. GDN diagnostic overrides can also bypass the resident leaf; `NOY`
+changes the signed-zero semantics of its FP16 pack.
+
+The next scoped recipe (R4; R3 is reserved for the isolated projection experiment)
+requires actually admitted mapped prompt roles, disables CPU prefill share, rejects
+legacy recurrence/conv diagnostics, and keys the effective boot-level turn cuts. This
+is not an equivalence promise for request-local rechunking. Production C7 has none of the
+newly rejected overrides. R4 build: pinned gfx1103/clang 24, ELF `76fd5432…`, 28
+fresh-process host policy checks passed. The R2 samples above stand for R2, not release
+qualification of R4. Verify the same-plan payload, effective key and exact-off SAVE.
+
+The guarded R4 identity run matched the R2 prefix and T2048 continuation payloads
+and IDs, refused R2/C7 files without changing the resident state, and preserved
+exact-off IDs and full C7 SAVE bytes. The harness then incorrectly expected the
+legacy message toggle to split R4's key. Native MTP saves `native_live_prefix` first
+and sets `o.prompt_cache=0` before any legacy turn cuts or key construction, so
+those legacy options are inert for the admitted worker. Native turn rewind uses an
+independent committed `n-1` mark, not a split at a message token. A targeted alternate
+option fixture will verify compatibility instead of requiring a different key.
+Receipt: `agentops-k123-qual-20261210/r4-key-check-v1` (command deliberately failed
+its last assertion; no GPU fault reported).
+
+### Paid register-held dense leaves and a real tool-return miss
+
+- **Original Q5_K layer-0 QKV and Z:** hold the same GGUF header and high plane across four
+  K64 stages. Guarded gfx1103 ABBA/BAAB, medians across four legs per arm, seeded FP16 X:
+  **13.762 → 12.523 ms** (T2048), **27.516 → 25.146 ms** (T4096). T257 was an oracle,
+  not a timing gate. Output bits match, no nonfinite or canary changes. This is separate
+  from the projection→conv/L2 experiment; do not add their leaf savings without pricing
+  the combined implementation. Unlike global prepack, no extra paid preparation pass.
+- **Original Q6_K layer-3 Q and QSA out:** reuse bit planes within K128. Same-label medians
+  for Q **9.379 → 8.601 ms** (T2048), **19.017 → 17.507 ms** (T4096); QSA out
+  **5.548 → 5.201** and **11.099 → 10.402 ms**. Q loses at T128/257 and QSA out's short
+  latency is noisy. Keep the small shapes on the incumbent. Outputs/canaries matched on
+  all four test lengths. Integrated speed and combination with other changes are unknown.
+  Both leaves: `agentops-k123-qual-20261210/r2-register-held-dense-guard`.
+- **Real archive tool test (C7 only so far, not paired):** high reasoning on pinned
+  C7 solved six 32K cases with real `read_source` replies, verified fresh counts about
+  **34 / 241 / 3,278** at one / twelve / 160 source lines. At 160 lines the append alone
+  was ~6,895 ms (~475 PP), but sibling queries often reread all 33K, so observed TTCC
+  was **81.7–118.1 s** across the series. The 196K/one-line case issued a valid call,
+  but the result request missed prefix reuse and timed out within its 130 s case budget;
+  the runner did not reach the candidate. Keep this failure separate from a warm append.
+  `token_mismatch reused=0 live=197521 exact_tokens=197488 mark=197490 parked=2` came
+  after the 512-token answer-room wrap split the tool query into two GENs. The enabled
+  Qwen4 raw tool replay intentionally only records one GEN; canonical re-render diverged
+  even before the saved turn mark. Two slots did not supply an eligible prefix. Test
+  the exact final-GEN tape without admitting rewritten or unsealed prefixes; also pin
+  the measurement's warm parent and account separately for its SAVE/RESTORE.
+  `agentops-k123-qual-20261210/{r2-archive-dev-v2,r2-archive-dev-v2-guard}`.
+
+### Integrated projection dispatch check — first run was a no-op
+
+`projection-r3-abba` ran all retained-prefix ABBA jobs and cross-policy rejection,
+but neither candidate emitted its fused-dispatch witness. In `Prefill::run_impl`,
+the local `C` is the prompt chunk size. It shadows the file-scope `C` used for
+compiled convolution channels. The integration used local `C` to check the
+QKV/tap tensor shapes and to report the seam capacity; a T2047/T4095 batch never
+matches the 8,192-channel tensor. This run is neither a fused parity check nor
+an end-to-end speed result. The isolated follow-up uses the runtime geometry's
+explicit `ssm_conv_channels` and keeps the dispatch witness as a required gate.
+The measured standalone projection result is unaffected.
+
+### Fixed tool replay, production C7 engine unchanged
+
+Commit `e5109b54` extends the
+opt-in Qwen4 raw tool replay only when answer-room budget wrapping actually appended IDs.
+The final GEN must stop naturally on `im_end` using the exact cumulative input tape;
+cut, retried, uncheckpointed and unmatched turns still fall back. The next tool result
+can then reuse the sealed prefix without changing the engine matcher. Seventy-five
+CPU checks passed, including a loopback wrap and the excluded cases.
+
+The guarded repeat of the 196,608-token archive case reused **197,521** tokens and read
+**34** fresh in **275 ms**; correct completion took **18.08 s**. The pre-fix test timed
+out at 130 s. This is one reproduced case with the C7 engine, not a population speed
+estimate or a comparison against the old production frontend’s local STOP behavior.
+The separate frontend rollout restores upstream capped-pass behavior and retains the
+same C7 ELF (`7c225332…`), physical 200K context, weights, W2 and launcher config.
+Guarded production health and text/vision/tools smoke passed. The previous frontend
+is untouched; remove `zz-tool-replay-e5109b54.conf` from `strata.service.d`, reload
+systemd and restart `strata` to roll it back. Receipts under
+`agentops-k123-qual-20261210/{c7-wrap-replay-fixed,frontend-e5109b54-deploy}`.
+
+A separate CPU-verified frontend follow-up (`2a1468a6`, not deployed) closes a
+queue race: another request could publish its DONE between receipt selection
+and acquiring the FIFO. The regression reproduces a stale 238-ID splice where
+216 canonical IDs should be sent. The follow-up chooses canonical input under
+the FIFO if the receipt went stale, recomputes context and usage, and sends no
+GEN after a known disconnect or a context refusal. The native matcher remains
+unchanged. This is a correctness fix, not a measured PP or TTCC gain.
+
+### Combined projection integration — cold screen, not long qualification
+
+The corrected and isolated stack (`82d42387…`) uses explicit convolution width 8192.
+The exercised fused path gave **519.9 / 637.5 / 652.8 / 660.7 PP** at cold 4096 for
+C7 / R4 / R4+projection fusion / fusion+register-held Q5 and Q6. At cold 6144 the
+same arms gave **490.4 / 632.5 / 647.6 / 609.6 PP**; the two combined legs took
+9,399 and 10,758 ms. Keep both timings; no robust combined 6144 win yet. All three
+mixed choices matched greedy IDs, draft counts and observed SAVE payloads. The smoke
+verified fused dispatch but not each register-held path. The next long run uses a
+host-witness build (`90d6e11b…`) to require the fused Q5, direct Q5, Q6 Q and Q6 out
+markers on actual eligible batches before crediting speed. Compare combined GDN phase
+buckets: fusion moves most of convolution/L2 into the projection bucket. Receipts:
+`agentops-k123-qual-20261210/{stack-cold-v1,stack-cold-v1-guard}`.
+
+### C7 high-effort budget pilot with the deployed frontend
+
+The first expanded C7-only dev run covered seven tasks with two seeds (14 attempts)
+under the same 200K context, model and high-effort frontend used for paired runs.
+**5/14** passed; no length, deadline, accounting or turn-limit failure. All four
+coding generations reached a natural stop, rather than the old 960-token ceiling.
+They still failed the strict diff protocol: two interval variants would parse with
+an added final LF (not a scored result), while the two pagination replies contained
+code fences or a mismatched hunk. Both 32K retrieval replies took the wrong evidence
+line number, not the output budget. Pagination used 3,452/3,764 of 4,096 tokens, both with
+answer-room wrapping, so the next C7-only budget check increases the shared coding/
+structured ceiling to 4,864 and keeps all task/grade definitions unchanged. Do not
+pool these results with the older 24-attempt comparison or use them to characterize
+candidate quality. Receipt: `agentops-k123-qual-20261210/c7-cal-pilot-v3`.
+
+### Captured routing: distinct narrow and large-append problems
+
+Pinned R2 captured all 40 router outputs for append sizes 16, 32, 128, 512, 2,048
+and 4,096 at both 32K and 196K, plus the real T4095 layer-0 K3 activation and
+three certified QSA selector layer inputs at each depth. The last fresh token in
+these native W2 requests is processed outside the batched route capture.
+
+At 196K+T128, **87.7% of K3 role tiles** have at most 16 live rows, representing
+**52.1% of routed rows**. This includes short final tiles after a full 64-row tile.
+At T4096 those shares are **16.2% / 2.3%**. But **78.7%** of T4096 tiles belong to
+experts with more than one tile. For groups of at most four tiles of the same
+expert, **53.7% of stock tile weight visits** are repeats within a group, versus
+**40.8%** at T2048. These are counts, not bandwidth or speedups: CTA raster order
+can only help via cache, while a wider token tile can share actual decode work
+at a register/occupancy cost. Price short roles and long roles independently.
+Receipts: `agentops-k123-qual-20261210/{r2-real-dataflows-guard,routes-r2,r2-selector-inputs}`.
+
+### Real tool results: faster prefill does not always improve TTCC
+
+Guarded live C7 versus R4 (`76fd5432`), both with the deployed `e5109b54`
+frontend, `reasoning_effort=high`, seed 0, and a real `read_source` response from
+the pinned repository corpus. Each sibling explicitly restores its own warm
+parent; TTCC below includes that restore, the question, tool and final answer.
+Both arms passed all five objective grades and text, vision and tool smoke.
+Every result appended after a verified cached prefix at or above the target
+length. R4 and C7 each processed the same number of fresh result tokens.
+
+| Warm archive | Fresh result | C7 → R4 result PP time | C7 → R4 result TTFT | C7 → R4 TTCC |
+|---|---:|---:|---:|---:|
+| 32K | 34 | 218 → 210 ms | 284 → 277 ms | 6.43 → 9.52 s |
+| 32K | 241 | 770 → 644 ms | 838 → 754 ms | 7.05 → 7.39 s |
+| 32K | 3,278 | 6,856 → 5,660 ms | 6,930 → 5,740 ms | 13.15 → 14.00 s |
+| 196K | 34 | 275 → 264 ms | 435 → 481 ms | 20.33 → 15.57 s |
+| 196K | 241 | 829 → 716 ms | 1,022 → 923 ms | 19.07 → 15.61 s |
+
+At 32K the tool query emitted **84 → 179 IDs**; at 196K **561 → 417**. The
+first result also took **148 → 192 IDs** at 32K and **150 → 77** at 196K.
+This path measures the whole behavior change; do not infer a decode throughput
+regression from output length or a universal TTCC win from faster PP. A
+3,278-token result at 196K was not attempted because it does not fit once real
+conversation overhead and answer room are reserved. These are dev examples,
+not a multi-seed held-out quality comparison. Receipts:
+`agentops-k123-qual-20261210/{r4-real-archive-v1,r4-real-archive-v1-guard}`.
+
+### One-digit selector tier: rejected on captured queries
+
+The certified cheap IU8 pass preserves all selected IDs on the controlled and
+captured queries, but gives too wide a candidate set. On three layers from a
+32K/T512 and three from a 196K/T2048 R2 append (128 queries per capture), the
+paid compact pass including split-INT8 confirmation is slower on all six.
+For example 32K layer 9 takes **1.23 → 1.60 ms**, and 196K layer 5
+**3.95 → 5.55 ms** in HIP-event ABBA. At 196K layer 5 the cheap pass admits
+7,960 candidates/query on average before overflow fallback; the incumbent's
+final split bound averages 2,958. Grouped reservation with the original split
+bound alone stays close to the incumbent. Keep certified C7 unchanged.
+Receipt: `agentops-k123-qual-20261210/r2-selector-paid-v1-guard/command.log`.
+
+### Routed leaves driven by real 196K appends
+
+The captured layer-0 T4095 activation and actual top-8 gathers were replayed
+with original IQ3_XXS GU / Q4_K down for 16 experts spanning route extremes
+(2,943 rows). Independent ggml dequant/FP64 samples gave **0.0363%** relative
+RMS error at H, **0.0409%** at chained down, and **0.0276%** at down with matched
+FP16 H. Every live H/Dm bit matched under descriptor reversal; no guard or
+nonfinite failures. Largest captured FP32 input was 2.608.
+
+| Variant | Paid result on original layer-0 weights | Decision |
+|---|---|---|
+| Reorder 64-row CTAs to reuse weight in cache | Actual T4095 X/routes, cap 2/4/8: 0.3–0.9% chain medians, block variation comparable, still decode each CTA | Not a meaningful lever; price wide **shared decode** instead. |
+| BN16 on at most 16 live rows | 32K and 196K route counts at T15/31/127/511, synthetic common X; **+8.5–8.6% / +7.9–8.0% / +6.5% / +3.2–3.3%** chain throughput; bitwise H/Dm, intact guards | Integrate for admitted short batched shapes only. The T15/31 leaves do not replace the production verifier path. |
+| BF16 Dm, FP32 down sums and combine | 196K route counts with synthetic X; paid down+combine **8.357 → 7.476 ms** T2047, **14.935 → 13.334 ms** T4095. Combined output RMS difference about **0.047%**; correct RNE/no nonfinite. T15/31 effectively neutral. | Price distinct large mixed recipe; requires new quality and SAVE-policy evidence. |
+| Half IQ3 grid | IQ3_XXS L0 variant 1 **+2.7–3.2%** GU+down at long counts; variant 3 **−3.3–3.7%**. Bitwise on these fixtures. | Narrow positive lead, lower priority than wide decode reuse; do not generalize to IQ3_S or other placements. |
+
+All timed changes are leaves, not service speedups. Down/combine results
+price both kernels, not just halved output bytes. Raw receipts:
+`agentops-k123-qual-20261210/{k3-real/real-196K-L0-v2,r2-routed-paid-v2-guard}`.
+
+### Integrated dense stack — confirmed on long appends
+
+Same-ELF R4 ABBA on `phoenix-nxm` (`90d6e11b…`, gfx1103/ROCm 10.2,
+original model, low-power). A is R4; B adds Q5_K GDN projection+conv+L2,
+resident Q5_K QKV/Z metadata, and the two large Q6_K QSA K128 leaves.
+Both B workers logged all four dispatch witnesses; both A workers logged none.
+In 14 jobs, the repeated and cross-arm IDs, finish reasons and W2 counts matched.
+Six matched SAVE payloads and both prepared prefixes per policy also matched;
+separate opt-in config keys rejected cross-restore without changing live state.
+
+| Fresh at matched prefix | R4 → stack PP | R4 → stack TTFT |
+|---|---:|---:|
+| 32K + 1793 | 580.1 → 601.1 | 3138 → 3031 ms |
+| 32K + 2048 | 609.1 → 645.9 | 3410 → 3219 ms |
+| 32K + 4096 | 614.7 → 648.3 | 6712 → 6366 ms |
+| 196K + 1793 | 531.0 → 547.2 | 3450 → 3348 ms |
+| 196K + 2048 | 553.2 → 577.5 | 3775 → 3619 ms |
+| 196K + 4096 | 569.0 → 594.7 | 7283 → 6973 ms |
+
+Combine the two GDN projection and conv buckets when comparing, since the fused
+kernel moves work between them. At 196K/T4096 their sum dropped about **244 ms**;
+QSA projections saved about **44 ms**, and selector and attention barely moved.
+T32/T512 and the sampled small append were nearly flat. Cold 6144 reached **677.2 PP**
+(9025/9120 ms); the two stock times were 10991/9785 ms, so the apparent cold percentage
+is inflated by a control outlier. Cold and real warm append results are not interchangeable.
+The revisions have not been shipped; real quality and added-path lifecycle are still open.
+Receipt: `agentops-k123-qual-20261210/{r4-stack-long-v1,r4-stack-long-v1-guard}`.
+
+### GDN norm: output ownership matters more than fusion
+
+On the guarded gfx1103 leaf, a wave covers the full norm row while preserving
+stock XOR reductions, FP32 accumulation and signed-zero-safe FP16 rounding.
+The FP16-only store (the prompt output projection's only consumer) matched all
+FP16 bits and canaries. Norm-only T129/T1025/T4097 measured
+**0.145 → 0.085 / 0.829 → 0.520 / 3.231 → 2.132 ms**; keep FP32 recurrence
+state and scratch. The full-head resident recurrence+norm variant also matched
+state and output bits but **lost** to measured VOPD recurrence + official norm:
+**4.273 → 4.688 ms** at T1025 and **13.564 → 14.412 ms** at T4097. Dropping
+a global intermediate did not repay the smaller CTA grid and added exchange
+for this shape. Test integrated half-only output; don't promote full-head fusion.
+Receipt: `agentops-k123-qual-20261210/r4-native-norm-v1-guard/command.log`.
+
+## Original Operator Request & Contract (historical)
+
+The mixed-precision contract above supersedes the exact arithmetic requirement for new prefill work.
 
 - **Hardware & Environment:** Laptop `phoenix-nxm` (`192.168.76.144`, Ryzen 7 7840HS / Radeon 780M `gfx1103`, 27 GiB RAM / 4 GiB BIOS carve-out, Btrfs, ROCm 10.2 SDK, `low-power`). Development checkout on Fedora (`~/ai/agent-frameworks/PolyStrata`); isolated build/run environment on the laptop under `~/.cache/opencode-tmp/opencode/polystrata-runs/agentops-gfx1103/` from current `main`.
 - **Production Baseline (`4650af2b` / ELF `6e91abd5`, `qwen4-780m-long-decode-6e91abd5-q8-engram`, SHA-256 `d56edd21138facf18b150224a30d97564a60dd17cb2690d4af8cf1f42d96270f`):**
