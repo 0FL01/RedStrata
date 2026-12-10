@@ -2023,7 +2023,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **V skip / QK:** on 48 real U1 output rows the rank-64 proxy gives all-eight-head
   zero probabilities at only 6/196,896 key/head positions. Do not rely on bulk V
   skipping. Register-held FP16 QK lost on sparse synthetic inputs; INT8 QK won a
-  32K synthetic screen, not yet a long-context quality result. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+  32K synthetic screen. The real 196K 24-row GPU replay reproduces stock bits;
+  candidate max per-head relative L2 0.783% vs ideal. Repeating eight rows/layer
+  to 256 takes 20–21% less time. Price natural locality and quality before promotion. [Numerical and timing receipts](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
 - **Evidence:** [Rank capture](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep).
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
@@ -2058,6 +2060,16 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   repeated A access, or show materially more exposed HC write/read traffic
   before changing residual precision. Static byte counts alone didn't win.
 - **Evidence:** [HC leaf](H-qwen4-uma-agentops-gfx1103/README.md#hc-upmix-wave-local-weights-did-not-repay-the-gate-exchange).
+
+### H-phoenix-batch-repair — price correctness after real tool returns
+
+- **Dev only:** seed 0, cold 131,800 / 189,159 IDs, high effort, original model on
+  gfx1103. Both workers solved both; C7 → native total TTCC **299.63 → 236.59 s**
+  and **430.79 → 343.87 s**. Warm multi-result turns read 3,384 / 3,675 fresh IDs;
+  per-result native spans are not verified by the single-result observer.
+- **Counterevidence:** seed 42 native rejected a locale tool batch which C7 solved.
+  C7 watchdog aborted retry prefill (no terminal usage), not a quality loss or a
+  valid timing pair. No release inference. [Attempts and guard](H-qwen4-uma-agentops-gfx1103/README.md#large-public-test-results-on-128k-and-184k-repair-packets).
 
 ### H-phoenix-native-gen-seam — boot policy keys do not make histories interchangeable
 

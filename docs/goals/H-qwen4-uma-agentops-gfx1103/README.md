@@ -885,6 +885,33 @@ attempts. Do not pool these two repair families with the archive retrieval rate 
 extrapolate native quality. Receipt: `agentops-k123-qual-20261210/repair-append-dev-paired-v1`
 (`plan`, `report.json`, per-arm raw events and wire joins), guard `[]`.
 
+### Large public test results on 128K and 184K repair packets
+
+Same C7 and `c0d57332` workers and limits as above, but with four extra public batch
+checks per fixture, unchanged hidden grading, two seeds and reversed worker order.
+First native reads on seed 0 were 131,800 and 189,159 tokens (zero reused by both
+workers). The first failing public test result was 5,739 / 4,081 UTF-8 bytes for
+locale / retry. After the first assistant turn both workers actually read **3,384 /
+3,675** new IDs on those warm requests. Those counts cover the entire tool turn:
+the existing single-result span verifier did not bind the large payload inside a
+multi-result GEN. Do not equate the payload's standalone BPE count with fresh IDs.
+
+| Dev task | Seed | C7 outcome and TTCC | Native outcome and TTCC |
+|---|---:|---|---|
+| `tool_cache_locale` | 0 | pass, 299.63 s | pass, 236.59 s |
+| `tool_retry_backoff` | 0 | pass, 430.79 s | pass, 343.87 s |
+| `tool_cache_locale` | 42 | pass, 312.55 s | rejected tool batch after two executed calls; no TTCC |
+| `tool_retry_backoff` | 42 | worker aborted during initial prefill; no TTCC | pass, 370.84 s |
+
+Seed 0 guard `[]`. On seed 42 the C7 no-progress watchdog stopped the worker at layer 4
+of the chunk starting at 8,192. No terminal native usage or correct completion was
+observed; 208.31 s through grading is **not** TTCC. The reporting script then indexed
+`native_total` in the incomplete GEN and exited 1. Keep the failed guard and the raw
+attempt; do not score this as a model error or use it to claim a native win. A subsequent
+guarded HIP health probe passed. Receipts: `agentops-k123-qual-20261210/repair-batch-long-dev-v1-s{0,42}`
+(`plan/plan.json`, `paired/{c7,native}/archive/`, `joined.json` under each arm and the
+C7 `worker.log`); these are two development families, not release qualification.
+
 ### Does disabling proposals change the target output on the tested appends?
 
 On C7 and `c0d57332` large-panel BF16 separately, restore each worker's own prefix
@@ -1318,9 +1345,20 @@ compute image including prep also lost at 196K/T4096 (103.41 → 105.20 ms); K+V
 near flat at 102.61 ms. **INT8 QK only**, with unchanged FP16 PV, is a different
 arithmetic: at 32,768 cells, 256 queries and width 2,051, it took 6.865 → 6.120 ms
 including query quantization. It passed the synthetic FP64, poison and same-policy
-split/permutation checks. It is not yet a real-operand error or 196K performance
-result for INT8. Receipts: `u1-qreg-hostfix-v1`, `u1-pageimage-{qual,price}-v1`,
+split/permutation checks. That screen alone did not price real model operands. Receipts: `u1-qreg-hostfix-v1`, `u1-pageimage-{qual,price}-v1`,
 `u1-int8qk-{qual,price}-v1` guard logs.
+
+**INT8 QK on real operands.** The independent CPU proxy on all 48 original rows
+(768 query heads at 32K and 196K) had median / p95 / max per-head relative L2 error
+**0.140% / 0.330% / 0.864%** vs ideal attention. Incumbent vs ideal max was **0.0443%**.
+On the 196K GPU replay, stock reproduced all 24 captured rows bit-for-bit. The integer
+kernel's worst head was **0.783%** from ideal and **0.00105%** from its own independent
+proxy. Repeating eight real rows per layer to make a 256-row workload at width 2,051
+gave **5.711 → 4.536**, **5.514 → 4.385**, **5.368 → 4.254 ms** (L0/5/9) including
+Q quantization. These reuse the same selected physical cells many times; they do not
+measure a natural 256-row batch, 196K append PP or task quality. Proceed to isolated
+integration, not deployment. Receipts: `agentops-k123-qual-20261210/u1-real-int8qk-operator-v1/`
+(`cpu.json`, `gpu.json`, `guard-{parity,repeated-locality}`; both guards `[]`).
 
 **Four-column sequential GDN** (separate arithmetic). With FP32 recurrent state
 and the same B2 output norm, `quad4c` beat `vopd_perm` in seven ABBA quartets:
