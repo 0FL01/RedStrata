@@ -2024,10 +2024,17 @@ refusal in deterministic HTTP tests. No wrong-state native reuse was observed.
   +1024 GENs. Keys distinguish Dm, not the in-band GEN schedule. This is
   different from dormant serialized bytes and does not by itself diagnose
   any model-quality failure.
-- **Revisit:** separately test one GEN with distinct internal panel sizes
-  and no inserted verifier; treat a cross-GEN fix as a defined, versioned
-  verifier/prefill policy change rather than shuffling dispatch thresholds.
-- **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates).
+- **Internal-panel control:** for one +2049 GEN, one 2048-row panel vs two
+  1024-row panels uses the same final verifier row. FP32 Dm matches ID and
+  body; BF16 differs from the first appended cell/first generated ID. With
+  two 1024-row panels both policies match, and no compact dispatch occurs.
+  All four boot/precision recipes are separately keyed and reproducible
+  on restored repeat. This only tests one tape above the U1 threshold.
+- **Revisit:** treat a cross-GEN fix as a defined, versioned verifier/prefill
+  policy change; remove or explicitly qualify the compact shape boundary
+  separately. Do not infer general FP32 invariance from the two panel sizes.
+- **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
+  [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
 ### H-phoenix-archive-pp-ttcc — faster live prefill does not imply faster completion
 

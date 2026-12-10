@@ -839,6 +839,37 @@ Receipts: `agentops-k123-qual-20261210/native-chunk-boundary-v4-bf16-v1{-guard}`
 (`report.json`, `cross-policy.json`, retained divergent SAVEs, worker traces,
 `chunk-classify.py` with parsed committed cell positions); guard clean.
 
+### One GEN with different boot panels — compact Dm changes the arithmetic
+
+Separate guarded probe on the same pinned `c0d57332…` ELF and GFX1103. One
+GEN consumes an identical **+2049** fresh-ID tape under each of four worker
+recipes. All independently prepared 512-ID roots match in committed payload
+and output IDs. Boot prefill `4096` yields one 2048-row target panel; `1024`
+yields two 1024-row panels. In both cases the final input ID goes through
+verification. There is no extra verifier row at the internal panel boundary.
+
+| On the same tape | Boot 4096 vs 1024: generated ID | SAVE payload | Session keys |
+|---|---|---|---|
+| FP32 Dm | equal | equal | distinct |
+| BF16 Dm | first ID differs | first appended K/V differs at cell 512 | distinct |
+
+Both restored repeats per recipe agree in IDs, W2, finish and SAVE payload.
+The 2048-row BF16 path shows the compact Dm dispatch witness. With 1024-row
+panels the compact stage stays off: FP32 and BF16 match IDs and payload
+despite distinct keys. At boot 4096 they diverge at the same first appended
+cell as the cross-panel BF16 comparison. The result isolates a **shape-dependent
+compact-Dm policy** in the tested case; it is not evidence that FP32 Dm is
+invariant across all panel sizes (short attention/CPU dispatch remains untested)
+or that changing Dm alone fixes any AgentOps failure. Preserve distinct keys;
+prefer FP32 Dm for the next dev ablation. If compact Dm is pursued, either make
+its arithmetic independent of admitted panel shape or expose and qualify the
+boundary explicitly instead of promising the same result at a new boot size.
+
+Receipt: `agentops-k123-qual-20261210/native-internal-panels-v1{-guard}`
+(`recipe.json`, `report.json`, `classification.txt`, retained roots/final SAVE,
+traced panels); guard clean. This probe uses one tape and one greedy output ID,
+not an AgentOps quality metric.
+
 ### Native stack landmarks — repeatable, still below 700 PP
 
 Same pinned gfx1103 ELF `c0d57332…`, dense stack in both arms. Enable
