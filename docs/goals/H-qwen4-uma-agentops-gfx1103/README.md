@@ -1747,6 +1747,77 @@ adding 92 ms of phase savings to that earlier result is not a measurement.
 `agentops-k123-qual-20261210/native-qk2-lds-skew-stack-v1-result{,-guard}`
 (report `83dcf405…`, ELF `616b6595…`).
 
+### The first near-cap append waits for the Engram gather
+
+Two consecutive 195,880/+4096 requests in one fresh low-power gfx1103
+worker restored the same own-policy root and used the same tape. Both ran
+all ten skew attention launches and produced the same IDs, W2 counts and
+finish. The profiled combine bucket was **685 → 355 ms** on the repeat, but
+GPU kernel interval union across the whole GEN changed only **24.76 ms**.
+The dispatch gap after the L0 FFN write and before L1 PLE `to_bf16` was
+**409.543 → 78.908 ms**. At that boundary the host joins the
+`gather_batch` future before enqueuing the PLE upload. This locates an
+exposed join, not SSD service time alone. The phase timer spans the join;
+the combine kernels themselves do not account for the difference. Decode
+also had separate first-use gaps after prefill. Do not price throughput
+from this trace or treat a same-tape repeat as a novel tool append.
+`agentops-k123-qual-20261210/native-shape-warm-dispatch-v1-result/report.json`
+(`7ad51752…`, raw gaps `14a50d83…`, guard `[]`).
+
+An **untraced** same-ELF ABBA changed only the blocking `O_DIRECT` pool from
+16 to 32 submitter threads. Each fresh worker ran two identical
+restore-then-GEN requests, with RESTORE charged separately. Process thread
+counts were 34 and 50 at READY; all eight requests matched the reference
+16 greedy IDs, W2, finish and admitted 4,095-row GPU panel. The original
+Q8_0 table, cache limit, context, and power profile were unchanged.
+
+| Request in worker | Prefill wall (16 → 32 threads, two pairs) | Paired savings | Host PLE timer (16 → 32 threads) |
+|---|---:|---:|---:|
+| First | 6801.6→6679.1 / 6796.6→6640.9 ms | 122.5 / 155.7 ms | 475/474→304/294 ms |
+| Repeat | 6366.0→6307.1 / 6344.9→6303.5 ms | 58.9 / 41.4 ms | 578/576→349/336 ms |
+
+Both first requests improved, but only one cleared the predeclared
+**150 ms per pair** gate. First TTFT saved 119/661 ms with a slow control
+decode leg (10.45 TG, other first legs about 30); repeat TG stayed about
+40. The host timer includes overlapped work and is not equal to exposed
+wall. No thread-default change. A different bounded direct-I/O backend
+would need to price the actual 4,095-row gather at fixed cache capacity
+before another engine test. Guard `[]`, production active.
+`agentops-k123-qual-20261210/native-ple-width-v1-result/report.json`
+(`39d1410f…`, paired run inputs and guard in `COMPLETE`).
+
+### Native layout opportunity screens that did not warrant HIP work
+
+- **PV low-mass rank64 skips:** even granted a free final softmax
+  denominator and exact renormalization on the 48 actual rows (768 heads),
+  no near-cap panel passes a mass budget of 0.0001 or 0.0005 across **all**
+  eight heads. At 0.001, L0/L5/L9 allow at most **0/2/0 of 528** panels
+  each, far below the 25% gate. This is a more permissive test than a
+  causal online implementation, not a measured runtime or quality loss.
+  `u1-v-panel-mass-oracle-v1-result/report.json` (`211bce97…`).
+- **Native resident Q5 producer waves:** a 64-output × 128-token K32 model
+  with disjoint producer/consumer waves needs **24,960 B LDS** for both
+  slots; compared with resident S64 Z it adds about **512 MiB** of logical
+  activation reads and **1.5 GiB** of useful LDS traffic to save about
+  **192 MiB** of logical raw weight reads. No demonstrated overlap payoff;
+  the 64-output slice also cannot emit the existing complete-head fused
+  QKV consumer. These are counts, not measured DRAM or latency.
+- **Q5 activation transpose:** the existing S64 mapping already requests
+  four fully populated aligned 128-byte spans per wave. A separate
+  blocked input would add **32 MiB** logical read/write at T4095 without
+  reducing required load sectors. No new cache-set evidence or run.
+- **GDN Z → gated norm:** Z is not needed by recurrence. Fusing its only
+  consumer would avoid the FP32 Z write/read, but the B2 gated norm costs
+  only **63.786 ms** over 30 calls in the near-cap trace. To clear a
+  1.5 ms/layer gate the fused epilogue may add at most **0.63 ms** per
+  layer for the raw Y read, reductions and gated half stores; no schedule
+  establishes that margin. This does not rule out overlapping the two
+  independent existing branches without replacing B2.
+- **K3 IQ4_XS wide loads:** archived native K3 ISA already uses b128
+  payload reads at offsets 8/24; a 136-byte GGUF block does not guarantee
+  16-byte alignment for both parities. The peer-duplicate loads already
+  share addresses within a wave. No alignment-only hypothesis or HIP run.
+
 ### Compact HC bridge clears the long-panel leaf gate
 
 On the 780M, the paid same-ELF chain is **D4 write → Q6_K upmix → D4 write**,

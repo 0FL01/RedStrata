@@ -2815,3 +2815,49 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   check cuts, short tools, vision and real task quality before release.
 - **Evidence:** [leaf](H-qwen4-uma-agentops-gfx1103/README.md#compact-hc-bridge-clears-the-long-panel-leaf-gate),
   [32K integrated result](H-qwen4-uma-agentops-gfx1103/README.md#native-hc-bridge-priced-at-32k-phase-gain-not-isolated).
+
+### H-phoenix-native-ple-first-join — the combine interval includes a host gather wait
+
+- **Verdict:** native near-cap critical-path lead; more blocking threads
+  improve both pairs but miss the frozen first-panel gate. No default change.
+- **Trace:** same own-key restore and tape twice in fresh skew gfx1103 worker,
+  195,880/+4096. L0 FFN-write to L1 PLE dispatch gap **409.543→78.908 ms**;
+  combine interval **685→355 ms**, whole-GEN GPU interval union only
+  **24.76 ms** apart. Source joins the PLE future at L1. The trace is not a
+  PP price or attribution to disk service alone.
+- **E2E:** untraced 16/32/32/16 `O_DIRECT` submitters, two requests per
+  process. First prefill wall savings **122.5/155.7 ms**, repeat
+  **58.9/41.4 ms**; 150 ms required in both first pairs. All IDs, W2,
+  finish, admitted panel and original bounded Q8_0 representation match;
+  guard `[]`, production active. Same-tape repeat is not a new tool result.
+- **Revisit:** price a different bounded direct queue on the original
+  full gather before any new engine run; do not infer savings from the
+  host timer or repeat queue-width sweeps.
+- **Evidence:** [dispatch gap and paired screening](H-qwen4-uma-agentops-gfx1103/README.md#the-first-near-cap-append-waits-for-the-engram-gather).
+
+### H-phoenix-native-pv-small-mass — negligible whole panels are rare across GQA heads
+
+- **Verdict:** no HIP. Even an optimistic offline upper bound does not
+  support a material rank64 PV skip under the chosen mass budget.
+- **Result:** 48 actual rows at 32K/196K, final denominator known for free,
+  all eight heads must qualify. At 196K L0/L5/L9 the necessary filter
+  allows **0/2/0 of 528** at mass 0.001, and none at 0.0005 or 0.0001.
+  Below the 25% gate; no new numerical mode or timing implied.
+- **Evidence:** `u1-v-panel-mass-oracle-v1-result/report.json` (`211bce97…`).
+
+### H-phoenix-native-projection-traffic-triage — preserve the useful existing dataflow
+
+- **Verdict:** static stops, not measured regressions. For S64 Z, a dedicated
+  producer-wave K32 pipeline adds **512 MiB** of logical activation reads and
+  **1.5 GiB** of useful LDS transactions for **192 MiB** fewer logical raw
+  weight reads, and the proposed 64-column slice is too narrow for the fused
+  complete-head QKV consumer. For an activation transpose, stock waves
+  already fully populate four aligned 128 B spans; the copy adds 32 MiB.
+- **GDN Z consumer:** fused Z→B2 must add no more than about **0.63 ms** to
+  projection to save 1.5 ms/layer against 63.786 ms of measured B2 over 30
+  calls. No credible head-wise epilogue yet; independent branch overlap is
+  a different mechanism.
+- **K3 IQ4_XS wide payload loads:** b128 already present in native ISA;
+  8/24-byte payload offsets and 136-byte stride do not prove 16-byte
+  alignment. No new alignment hint or HIP run.
+- **Evidence:** [native static screens](H-qwen4-uma-agentops-gfx1103/README.md#native-layout-opportunity-screens-that-did-not-warrant-hip-work).
