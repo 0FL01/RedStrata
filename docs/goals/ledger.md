@@ -2922,6 +2922,18 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   product traffic, not a larger CTA retaining the same live state.
 - **Evidence:** [native K3 register screen](H-qwen4-uma-agentops-gfx1103/README.md#routed-activation-reuse-hits-the-register-limit).
 
+### H-phoenix-gdn-qk-cta-order — Q/K locality is real; wall savings are small
+
+- **Partial, Radeon 780M:** on the native H13 + Z-retire carrier (32 value heads,
+  16 Q/K heads), grouping four CTAs per Q/K head cuts T4095 fetches from
+  213.22 to 164.24 MiB, but the complete L0 chain saves only 0.021 / 0.023 ms
+  at LD4160. State, history, raw Y, B2 and output remain byte-identical.
+- The deep ABBA wall gain did not repeat in BAAB (688.9 → 688.8 PP first,
+  683.9 → 682.7 PP repeat); slice-interleave also lost on repeat. No new frontier.
+- An eight-wave CTA sharing a single Q/K load across sibling heads is exact but
+  **loses** 0.754 / 0.776 ms in recurrence. No additional sync or wider-CTA
+  dispatch. [Mappings, integrated comparisons and receipts](H-qwen4-uma-agentops-gfx1103/gdn-qk-cta-order.md).
+
 ### H-phoenix-native-gdn-factored-decay — VOPD reduces the removable issue cost
 
 - **Verdict:** static stop. With 45 removable issue slots per admitted
