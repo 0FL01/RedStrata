@@ -2051,6 +2051,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - The 64K stock render dropped an assistant turn with empty visible content.
   Keeping it in a CPU replay still missed the saved prefix by three IDs. Don't
   enable empty-turn replay or relax token equality to recover that hit.
+- An earlier **resident** checkpoint need not weaken prefix matching: a C7
+  tiny test captured trunk+NextN at a real chunk end (2,051, odd pool tail).
+  Rewind and independent v2 restore matched 12 IDs, W2 and committed state;
+  changing token 2,050 rejected the mark. Capture cost 66,222,136 bytes / 94 ms.
+  Full-tip disk restore still clears the mark. Verify the actual mixed 64K
+  parent and charge capture before claiming a task win. `c7-mark-cut-tiny-v3/`.
 - **Distinct-rank pricing:** at 196K L9, 4,095 captured rank rows, synthetic
   Q/K/V: median **81.30 / 65.11 / 74.35 ms** for FP16 / one-byte / two-digit
   (32K: **80.02 / 64.18 / 73.40 ms**). The accuracy gain on real operands is

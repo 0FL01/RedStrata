@@ -1651,6 +1651,25 @@ would **not** solve this: it extended the match to 65,765, still three IDs short
 of the saved frontier. This last result is a CPU counterfactual, not a live hit.
 `rowdepth-64k-parent-v2/result.json`.
 
+**Can a worker safely rewind to an earlier shared prefix?** On gfx1103 a
+private C7 build saved the trunk and NextN running state after a real 2,048-row
+prefill chunk, at token 2,051. This text-only test used a three-token live
+prefix, cap 2,048, parking off and an open four-cell pool. It added no prefill
+split. Capture used 66,222,136 bytes and took 94 ms; writing an ordinary v2
+file at the cut for comparison took another 539 ms. Neither number is a 64K
+measurement. Capturing did not change the parent's IDs, W2 or state hashes.
+
+After the parent grew, the sibling resumed at 2,051 and read 39 tokens. Its
+12 output IDs, W2 (5/5), finish and committed state matched a separate restore
+of that v2 file. Changing the last ID **before** the mark instead forced a
+read from zero. On an immediate STOP at rewind there was no emitted token or
+W2 offer, and SAVE matched the oracle over the committed trunk, NextN and K/V
+(including the open pool). The first harness incorrectly required DONE `read=0`:
+this path reported one pending prompt ID. The corrected test proves the frontier
+from SAVE, not that counter; same ELF `3cacb3bb…`. Mark retained in RAM only:
+restoring a full tip still drops it. This is not a fix for the two-digit 64K
+archive miss. Receipt `c7-mark-cut-tiny-v3/results.json` (`b260b759…`), guard `[]`.
+
 **Price of the second signed Q digit.** Used all 4,095 distinct captured L9 rank
 rows at each depth, synthetic Q/K/V with identity page mapping, six timed legs
 per arm. Median GPU milliseconds, stock FP16 / one-byte / two-digit: **81.30 /
