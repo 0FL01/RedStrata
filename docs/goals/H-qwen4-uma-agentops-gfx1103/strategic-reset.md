@@ -1458,3 +1458,29 @@ but not evidence. All four Q tool returns reused their live query prefix.
 Text → vision → text, tool call and follow-up smoke passed. Guard clean.
 This repeats a known dev failure, not a population test. Do not select new
 arithmetic by replaying the family. See `H-phoenix-q-archive` in the ledger.
+
+## Loaded repair and restored widths on Q
+
+`rc1-repair-result/COMPLETE`: the separate high-effort 131,897-ID development
+repair passed public and hidden grading on both workers. Every turn joined
+to the worker. End to end: **314.64 s / six turns → 202.67 s / five turns**.
+The two trajectories differ. After the root, C7 read 181/293/181/17/109
+fresh IDs and Q read 181/468/17/109. Neither lost its live prefix. This is
+one repair, not a way to cancel the restored archive miss above.
+
+`rc1-widths-result/COMPLETE`: same frozen binaries, low-power, untraced
+ABBA with per-policy RESTORE before every GEN, 32 greedy output IDs, seed 42.
+PP uses mean prefill time. GEN wall and TTFT exclude the separate RESTORE.
+
+| Retained / fresh | PP C7 → Q | TTFT ms | GEN wall ms | RESTORE ms | TG | First different ID (0-based) |
+|---|---:|---:|---:|---:|---:|---:|
+| 32,976 / 34 | 48.7 → 66.4 | 870 → 818 | 1903 → 2387 | 592 → 1349 | 27.4 → 20.7 | 10 |
+| 32,976 / 241 | 322.1 → 424.5 | 796 → 615 | 1491 → 1309 | 1150 → 520 | 43.4 → 43.4 | match |
+| 32,976 / 2048 | 477.9 → 713.3 | 4334 → 2919 | 5205 → 3612 | 521 → 518 | 35.0 → 43.4 | 0 |
+| 195,880 / 34 | 123.9 → 133.1 | 350 → 331 | 1059 → 1040 | 2458 → 2394 | 42.3 → 42.4 | match |
+| 195,880 / 241 | 313.7 → 411.8 | 841 → 659 | 1560 → 1372 | 2425 → 2363 | 41.9 → 42.2 | 0 |
+| 195,880 / 2048 | 461.2 → 680.6 | 4513 → 3082 | 5235 → 3790 | 2408 → 2342 | 41.7 → 42.4 | 0 |
+
+IDs, W2 and finish repeated within each policy. The first 34-ID GEN in
+each process was noisy: Q prefill 673/351 ms, restore 481/2217 ms. Keep
+the wall regression. Both guarded jobs completed with no stop reasons.

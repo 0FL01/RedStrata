@@ -3978,3 +3978,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   independently of task grades. `rc1-archive-result/{paired.json,B/worker.log,
   B/smoke.json,COMPLETE}`, guard `[]`. The initial Q warm request had a
   97.70 s decode outlier (18 windows); separate from the query miss.
+
+### H-phoenix-q-loaded-repair — live reuse holds, restored short turns vary
+
+- **Verdict:** positive dev repair, not release qualification. Frozen Q vs
+  C7, high effort, 131,897-ID root: both solved, 314.64 → 202.67 s, six →
+  five turns, every follow-up reused its live prefix. Separate untraced
+  ABBA at 195,880 + 34/241/2048 improves GEN wall by 19/188/1445 ms. At
+  32,976 + 34 wall regresses 484 ms despite higher PP. Do not equate
+  throughput with restored-task latency or infer the cause from two legs.
+- **Evidence:** [widths and paired repair](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#loaded-repair-and-restored-widths-on-q).
