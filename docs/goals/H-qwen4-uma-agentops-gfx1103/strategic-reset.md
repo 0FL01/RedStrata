@@ -1,10 +1,13 @@
 # Native prefill strategic reset (2026-12-11)
 
-**Status: active R&D, not a cutover.** **Target: 1,000 PP**
-on the Radeon 780M (`gfx1103`,
-Ryzen 7 7840HS, ROCm 10.2, low-power). Choose the faster arithmetic first and
-then make it reproducible. Leave exact C7 (`d4ed5996` streaming RESTORE) as the
-control/rollback. Do not treat unused leaf thresholds as release requirements.
+**Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
+(`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
+
+**Arithmetic policy (operator, reaffirmed 2026-12-12):** choose the faster
+arithmetic first, then make that arithmetic deterministic. **Do not optimize
+historical MMQ arithmetic.** Compare against the chosen operator, not legacy
+rounding. Keep exact C7 (`d4ed5996` streaming RESTORE) as the control and
+rollback only. Do not treat unused leaf thresholds as release requirements.
 
 Keep the original split UD-IQ3_S, external Q8_0 Engram, physical 200K Q4_0,
 T4096, native W2, tools/vision and memory headroom. New arithmetic gets its own
