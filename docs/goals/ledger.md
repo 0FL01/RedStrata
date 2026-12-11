@@ -2895,3 +2895,18 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   bits, canaries and FP64 oracle pass. Below the **2.5 ms/pair** gate; no
   instrumented overlap or full-engine timing inference.
 - **Evidence:** [paid GDN fork/join leaf](H-qwen4-uma-agentops-gfx1103/README.md#gdn-z-and-recurrence-overlap-only-a-small-fraction-of-their-cost).
+
+### H-phoenix-native-q5-subnormal — exact packed decode, small Z leaf gain
+
+- **Verdict:** no Q5 integration. Reusable measured opcode result on gfx1103:
+  `v_pk_fma_f16` preserves the tested subnormal operands at mode 3/RN.
+  This offers no proof about FP16 WMMA summation.
+- **Result:** three shifts each pass 157,696 software RN16 words and the
+  deliberately flushed control. Paid original L0 Z S64, seeded X, T4095:
+  pooled **8.177→7.983** or **8.149→7.952 ms** with `2^21`/`2^20` scale
+  lift; the `2^20` reversed pair loses with a slow first leg. All original
+  FP16 operand bits, FP32 outputs and padding pass. Good quartets save ~0.2 ms,
+  far below the combined **80 ms** opportunity gate. A `2^21` exception is
+  rare per wave but present in every QKV and out tensor; a fallback vote is
+  not free. No more Q5 shifts or integrated replays on this evidence.
+- **Evidence:** [opcode, original-weight census and Z price](H-qwen4-uma-agentops-gfx1103/README.md#packed-fp16-subnormal-operands-work-but-the-q5-z-gain-is-small).

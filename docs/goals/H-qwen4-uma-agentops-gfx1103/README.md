@@ -1856,6 +1856,45 @@ follow-up trace. Guard `[]`, production active. Receipts:
 `agentops-k123-qual-20261210/native-gdn-z-overlap-v2-result{,-guard}/`
 (`COMPLETE` `875c77bf…`, raw log `d0a6f2dd…`).
 
+### Packed FP16 subnormal operands work, but the Q5 Z gain is small
+
+Use the low bits of a binary16 subnormal to encode each original Q5
+integer code instead of making `1024+q` and subtracting 1024. Multiply
+the Q5 scale by the inverse power of two, keep the same FP16 bias, and
+use the same packed FMA on that admitted scale range. This tests the
+packed FP16 opcode, **not** exact summation inside FP16 WMMA. The gfx1103
+ROCm 10.2 device image has FP16 denorm mode 3 and actually issues
+`v_pk_fma_f16`. For inverse scales of `2^20`, `2^21`, and `2^24`, each
+arm matched software RN16 at **157,696** admitted outputs, including
+signed zeros, subnormal inputs, and exponent edges. Forcing the code
+operand to zero broke more than 102,000 results per variant as expected.
+The first-over-cap overflow control also fired in all three.
+
+The original layer-0 Z tensor fits both the tested timing caps. On the
+same 780M and same S64 binary (seeded X), all **8,388,608** FP16 weight
+words per variant matched an independent GGUF oracle; the full FP32 Z
+and padding matched before and after timing. At T4095, pooled medians
+are **8.177 → 7.983 ms** for `2^21` and **8.149 → 7.952 ms** for `2^20`.
+Stable ABBA or BAAB quartets save **0.189–0.209 ms**; the reversed `2^20`
+quartet loses 0.437 ms with a slow first B leg. T2047 stable quartets
+save about 0.09 ms; first-leg clock drift is present there too. The
+static S64 bodies remove 32 `v_pk_add_f16` instructions, retain 32 packed
+FMAs and 32 WMMAs, and use free VGPR counts 147/148/155 (stock/`2^21`/`2^20`),
+16,896 B LDS and no scratch. These are static counts, not dynamic issue.
+
+A checked original-weight census for `2^21` across all 30 GDN layers finds
+**1,200/983,040** QKV, **243/491,520** Z, and **1,224/491,520** output
+wave-K32 groups failing the positive-normal scale test. Only five Z
+tensors admit that path unconditionally (no QKV or output tensors). A
+mixed-domain path would charge a vote on every group. The small homogeneous
+Z gain does not warrant that integration or support the **80 ms** append
+opportunity gate. Packed-FP16 denorm behavior is reusable for a different
+operator only under separately checked scale, sign and rounding contracts.
+No append or quality inference. Both guards `[]`, production active.
+`agentops-k123-qual-20261210/native-q5-denorm-v2-result{,-probe-guard,-z-guard}/`
+(`COMPLETE` `ec3f3e68…`, probe `487e31f0…`, Z log `9ce1396c…`) and
+`q5-subnormal-wave-census-v1-result/census.log` (`53d98eec…`).
+
 ### Native layout opportunity screens that did not warrant HIP work
 
 - **PV low-mass rank64 skips:** even granted a free final softmax
