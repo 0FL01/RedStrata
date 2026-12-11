@@ -2655,3 +2655,45 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   pair. IDs, W2, finish and compared full near-cap SAVEs match.
 - **Revisit:** material operator/dataflow change, not another end-to-end
   repeat for ~11 ms. [Evidence](H-qwen4-uma-agentops-gfx1103/README.md#resident-q5-gdn-output-on-the-combined-qsa-stack).
+
+### H-phoenix-key-owned-interval-scan — lower VGPRs and latency, below integration gate
+
+- **Verdict:** working certified leaf; defer engine integration. No production change.
+- **Conditions:** same ELF on low-power gfx1103; old interval versus key-owned
+  transpose, full selector with original split-IU8 bound and weighted exact cut;
+  six real 128-query tapes and 127-row error/tail controls.
+- **Result:** ordered exact lists, packed interval payloads and fallback decisions
+  match. **144 → 127 VGPRs**, 77 → 62 static VM instructions, same IU8 WMMA count,
+  no LDS or scratch. Deep median saves **0.260/0.261/0.273 ms**, below the
+  **0.3125 ms** gate. The 32K L0 leg has run-order drift. No E2E timing claim.
+- **Revisit:** remove a material fraction of the epilogue issue or shared metadata
+  traffic without reopening rejected precision tiers; don't repeat the same leaf.
+- **Evidence:** [native interval transpose](H-qwen4-uma-agentops-gfx1103/README.md#key-owned-native-interval-scan-a-leaf-win-below-the-integration-gate).
+
+### H-phoenix-native-k3-f16-odd-k256 — moving the base scale pays for another accumulator
+
+- **Verdict:** no HIP for the full BN64 proposal. Static price, not a GPU loss.
+- **Mechanism:** exact FP16 odd-times-grid lattice for IQ3, original FP16
+  activations, FP32 WMMA K256 subtotal and one FP32 FMA with original GGUF
+  scale. Not the A8 input scheme. IQ4_XS would need a separate RNE error gate.
+- **Result:** optimistic 64 removed packed adds per lane/K256 versus 8
+  scale gathers and 32 FP32 FMAs on full BN64, before reset/setup. Predicted
+  VGPRs exceed the 128 ceiling for four CTAs unless enough live state is
+  removed elsewhere. No new numeric replay or elapsed-time claim.
+- **Revisit:** show a reduction/state schedule that avoids the extra live
+  accumulator without duplicating quant decode, then pay the same real routes.
+
+### H-phoenix-native-wave64-wmma — no compute advantage; FP16 lattice is not exact
+
+- **Verdict:** no wave64 rewrite based on compute alone. The integer-lattice
+  exactness premise for FP16 WMMA is contradicted on gfx1103.
+- **Conditions:** one ELF, equal useful tiles and four unique FP32/int32
+  accumulator chains, actual wave-size ISA, warm low-power gfx1103 ABBA/BAAB.
+- **Result:** register-only FP16 **14.53→14.41 TF/s**, signed IU8
+  **13.84→13.82 TOP/s**. From zero C, both FP16 wave modes differ in **113/256**
+  integer-valued results despite exact FP16 operands; −9 comes back as
+  `-0x1.1ffffcp+3`. IU8 and output guard words are exact. This does not price
+  native tensor delivery or constrain the accuracy of other FP16 operators.
+- **Revisit:** show a useful dataflow benefit for wave64; for a certified selector
+  use an independent rigorous error bound, not ideal FP32 lattice accumulation.
+- **Evidence:** [device counterexample](H-qwen4-uma-agentops-gfx1103/README.md#wave64-wmma-and-the-selector-integer-lattice-counterexample).

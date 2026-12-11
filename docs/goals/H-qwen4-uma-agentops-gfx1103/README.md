@@ -548,6 +548,16 @@ another odd-weight shift to solve an activation error. This does not price a
 different activation precision or bound task quality. Laptop CPU receipt:
 `agentops-k123-qual-20261210/k3-odd-iu8-cpu-v1-result/report.json` (`87218ea5…`).
 
+**Factoring the IQ3 base scale out of FP16 WMMA also stops before HIP, for a
+different reason.** The integer grid code times the odd K32 scale fits exactly
+in half for both IQ3 formats. A fused half decode could remove one packed
+add by using `fma(1152 + code, odd, -1152*odd)` and applying the original GGUF
+base scale once per K256 in FP32. For a full GU tile the optimistic 64 saved
+packed adds per lane pay for 8 row-scale gathers and 32 extra FP32 FMAs before
+bias/reset costs. A second 32-register accumulator is estimated to move the
+101/107/108-VGPR kernels above the four-CTA 128-VGPR budget. This is a static
+stop, not a numerical rejection or a timed loss. No new A8 path was tested.
+
 ### Integrated dense stack — confirmed on long appends
 
 Same-ELF R4 ABBA on `phoenix-nxm` (`90d6e11b…`, gfx1103/ROCm 10.2,
@@ -1577,6 +1587,48 @@ is free. Neither opportunity estimate is a measured regression.
 `agentops-k123-qual-20261210/native-deep-trace-v1-result/report.json`
 (`1a3877c5…`, raw trace `d0858332…`, guard `[]`). The uninstrumented
 same-policy reference is still **634.8 PP**; the gaps to 700/900 are **601/1,901 ms**.
+
+### Key-owned native interval scan: a leaf win below the integration gate
+
+Transpose the signed split-IU8 tile so a lane owns one key and eight query
+outputs. Move the query's positive power-of-two scale after the four rounded
+group FMAs; all nonzero intermediates in this proof are normal FP32. Keep
+the same error intervals, weighted cut, exact rescore and fallback. The
+gfx1103 build went from **144 to 127 VGPRs** and 77 to 62 static VM instructions,
+with no LDS or scratch and the same 16 static native IU8 WMMA instructions.
+It paid 120 lane permutations in the epilogue.
+
+On six original 128-query tapes the **complete selector** kept exactly the
+same ordered cells as qualified FP32. Packed intervals, per-row counts and
+cut/rescore state matched the existing interval kernel, including the 127-row
+adversarial controls and the 196K/L5 fallback. In uninstrumented ABBA/BAAB the
+196K mean savings were **0.347 / 0.321 / 0.267 ms** (L0/5/9); pooled median
+savings were **0.260 / 0.261 / 0.273 ms**. All three are below the prespecified
+median **0.3125 ms** integration gate. The 32K L0 pooled median also reversed
+under run-order drift despite both quartet means improving. Keep this as a
+working leaf, not a native dispatch change. Receipt:
+`agentops-k123-qual-20261210/p1-transposed-price-v1-result/` (`72020249…`, guard `[]`).
+
+### Wave64 WMMA and the selector integer-lattice counterexample
+
+Two gfx1103 objects in one guarded ELF used the actual wave32 and wave64
+instructions, equal useful work, four distinct accumulator chains and warm
+ABBA/BAAB. Register-only rates (wave32 → wave64): **14.53 → 14.41 TF/s**
+FP16→FP32 and **13.84 → 13.82 TOP/s** signed IU8. No wave64 compute advantage
+in this probe. Each wave64 also needs four copies of A/B inputs instead of
+two; only revisit it with a specific dataflow that improves paid residency
+or usable work, not as a replacement for the existing wave32 path.
+
+**FP16 native WMMA is not an exact integer-lattice dot on this device.** In
+both wave modes, with C=0 and FP16 operands that are small exact integers,
+113/256 results differed from the integer/FP32 oracle. At row 0, column 1,
+the exact dot is −9 but native returned `-0x1.1ffffcp+3`; max error was
+`0x1p-17`. Both wave modes agreed bitwise on this fixture, and signed IU8
+agreed exactly with the integer oracle. The small FP16 errors are not an
+attention correctness defect, but rule out the proposed exactness argument
+for replacing certified split-IU8. Receipt:
+`agentops-k123-qual-20261210/native-wave64-roof-v4-result{,-guard}/`
+(log `8414c7f6…`, guard `[]`).
 
 ### Resident Q5 GDN output on the combined QSA stack
 
