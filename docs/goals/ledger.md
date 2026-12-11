@@ -2950,3 +2950,87 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   emitted operand precision; explicit FP32 VGPR materialization fixes
   this case. Do not retry the same precision/shift or infer append PP.
 - **Evidence:** [signed-subnormal K3 price](H-qwen4-uma-agentops-gfx1103/README.md#signed-subnormal-k3-decode-saves-120-ms-on-one-real-layer).
+
+### H-phoenix-native-reset-package — deep paired gain, not an absolute PP record
+
+- **Verdict:** accept this measured R&D package point, not a serving cutover or
+  proof of 700 PP. Two-digit QK/interval with paid LDS skew, BF16 HC bridge and
+  wider direct Engram scheduling measured together, not summed leaves.
+- **Result:** same-ELF guarded gfx1103 ABBA, own restored roots, 195,880/+4096
+  **595.9 → 623.5 PP**; PP wall −285/−324 ms, TTFT −577/−324 ms. 32K wall
+  pairs split. Attention phase −92/−94 ms deep; combine includes host PLE wait.
+  The absolute near-cap value is lower than the historical 634.8 PP run. Same
+  recipe IDs/W2 repeated; minimum free VRAM 2,428.8 MiB; no quality claim.
+- **Warm-worker ABBA:** same ELF/roots/flags, 32K ahead of both deep requests:
+  near-cap **639.1→654.9 PP** first-at-depth, **634.1→650.2 PP** same-tape
+  repeat. Wall −99/−212 and −113/−206 ms respectively. Deep TG is 2–3%
+  lower with 7/7 W2 unchanged. 32K B **690.4 PP**; one slow A leg prevents
+  a typical percentage claim. Guard `[]`, min free VRAM 2,427.6 MiB. This is
+  the new measured native landmark, not a cutover or 700 PP.
+- **Evidence:** [fresh-worker package](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#paid-package-deep-pairs-win-prior-absolute-best-still-stands),
+  [warm-worker frontier](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#integrated-warm-worker-frontier-6549-pp-at-196k).
+
+### H-phoenix-selector-true-cut — sample floor is only part of the one-byte problem
+
+- **Verdict:** CPU oracle; do not promote one byte or the tested projection
+  certificate. Per-32 scales could support a different cheap *exact* filter
+  if a strong paid cutoff is available.
+- **Result:** six 128-query real R2 tapes, true weighted kth score supplied
+  free. Single-scale L5 7,960 → 3,193 mean candidates but 8/128 rows still
+  exceed 4,096; L9 7/128. Per-32 L5 free-cut 2,274 mean and zero overflow,
+  but rescoring 1,024 keys from one exact anchor per 16 rows still overflows
+  69/128. Rank-96 query PCA plus residual-norm bound, even with free exact
+  cutoff, overflows all near-cap rows.
+- **Evidence:** [cutoff and projection oracles](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qsa-omission-screens-the-cutoff-matters-but-the-cheap-proof-must-be-paid).
+
+### H-phoenix-pv-key-compaction — arbitrary key omission is not a small perturbation
+
+- **Verdict:** CPU oracle on 48 original rows; no small-error 25% pre-QK
+  omission path established. This is not a task-quality regression result.
+- **Result:** near-cap per-layer median worst-head omitted mass lower bound
+  **0.93–2.62%** to remove a quarter of keys even with independent optimum
+  per head; the common-set free-score heuristic changes output **0.56–1.80%**
+  relative L2 by layer median. Do not retry fixed-panel skips on this basis.
+- **Evidence:** [QSA omission screens](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qsa-omission-screens-the-cutoff-matters-but-the-cheap-proof-must-be-paid).
+
+### H-phoenix-native-dense-whole-image — whole FP16 staging loses with both GPU consumers
+
+- **Verdict:** no integration. Original Q5_K L0, gfx1103/ROCm 10.2/low-power.
+  The full image removes repeated decode and the old strip's serial X sweeps
+  but does not reduce paid latency with either tested consumer.
+- **Result:** with per-call expansion, rocBLAS Z/out/raw QKV at T4095
+  **8.09/9.13/16.29 → 43.00/46.66/86.52 ms**; staged native WMMA with the
+  original X raster and fused QKV consumer **25.79 → 37.52 ms** (T2047
+  **12.98 → 19.70 ms**). The latter matches QKV/conv/L2, Z and history bits;
+  the library variant passes sampled FP64 and guards, not stock bit parity.
+- **Revisit:** show a more compact representation or different material
+  on-chip reuse. Don't repeat this FP16 storage/raster or infer a vendor
+  kernel's ISA from latency. [Evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#dense-whole-matrix-staging-removing-repeated-decode-still-loses).
+
+### H-phoenix-selector-self-seed — current-query midpoint witnesses recover the cutoff
+
+- **Verdict:** positive CPU work/contract screen, not an engine win. Changes
+  the premise of the rejected one-byte selector, not a retry of the old anchor.
+- **Result:** 64-bin histogram around the top 768 per-32-scale midpoints,
+  exact seed scores and full weighted cutoff reproduce all 768 real ordered
+  lists. Deep 845–864 mean seeds and 1,345–2,274 unique exact scores; no final
+  over-cap rows. Pre-seed peak is 10,240 records, so bounded staging is new
+  cost. Cheap lower-endpoint cutoff alone still overflows 124/100 rows on
+  L5/L9. Existing split+interval may exact-score fewer keys; only the full
+  cheap-scan-plus-seed route could pay for this new stage.
+- **Evidence:** [native self-seed screen](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#a-stronger-cutoff-from-the-current-query-not-a-prior-anchor).
+
+### H-phoenix-selector-self-seed-postscan — compact passes still leave no scan budget
+
+- **Verdict:** no selector integration of the tested postscan. The midpoint
+  witness works, but the executed GPU stages are too expensive relative to
+  full split+interval on the same tapes.
+- **Result:** 384 real 196K ordered lists match on gfx1103. Compact seed/survivor
+  lists reduce postscan medians to **2.087/3.127/2.652 ms** at L0/5/9 from
+  5.262/7.042/6.247 ms raw-grid. These omit the cheap scan and final ordering.
+  Historical whole selector **3.118/3.675/3.007 ms**, leaving **1.031/0.548/
+  0.355 ms** for the missing work; ~0.41 ms arithmetic alone at measured IU8
+  peak is a scale estimate, not a paired GPU price or hard bound.
+- **Revisit:** substantially different witness/transport with fewer record
+  and exact scoring stages. No width/histogram sweep under the same design.
+  [Evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#paying-for-the-self-seed-after-the-scan).
