@@ -2130,6 +2130,15 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   10.180 s mount or a RAM-vs-disk ranking. Check whether a repeated folded
   flush really has work and retain the commit/error fence where necessary.
   `qk2-role-resident-timing-v2-result/report.json` (`c7ce9eb3…`), guard `[]`.
+- **Bounded resident near-tail match:** on the original authenticated 64K dev
+  request, discover the existing 65,536 cut without fixing its position in the
+  worker. Full warm SAVE and raw GEN/IDs/STOP matched the disk-cut control;
+  branch reused 65,536 +305 and completed correctly in **14.34 s**, versus
+  **108.55 s** with the resident miss. Capture **1.989 s**, rewind **18.6 ms**;
+  no disk-policy change or task sample expansion. Retest the separate lifecycle
+  edge of an early rejected GEN, and price capture admission before proposing a
+  general worker default. `qk2-near-tail-v2-result/report.json` (`c78413b4…`),
+  guard `[]`.
 - **Empty fold on C7:** 196K sampled same-ELF ABBA, preserve checked stream
   and event waits. All 16 full SAVE files and IDs/W2, STOP/retry and parking
   match deployed-reader control. 22 empty waits per arm, median **0.152 →

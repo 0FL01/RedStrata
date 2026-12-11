@@ -1939,6 +1939,26 @@ to elide work. Keep the existing asynchronous-commit safety fence for dirty or
 unknown state. `qk2-role-resident-timing-v2-result/report.json` (`c7ce9eb3…`),
 worker phase trace, guard `[]`; C7 with the streaming reader restarted unchanged.
 
+**A bounded near-tail companion removes the known 64K miss without an exact-cut
+hint.** The private two-digit worker `c30b37a6…` kept one extra recurrent/NextN
+checkpoint at an existing near-tail panel boundary. It did not add a cut, change
+the prompt, write a new snapshot format, or prefer this companion over a normal
+live/turn/park match. On the same seed-0 archive request, it retained **65,536**
+IDs, read **305** fresh, and passed the tool grade in **14.34 s** TTCC without
+RESTORE (resident miss: **108.55 s**, **65,841** fresh; separate earlier-v2
+restore: **11.91 s**). The subsequent result was warm (**66,172 +241**).
+The complete warm SAVE matched the historical parent. The raw warm/query/tool
+GENs, emitted IDs and STOP writes matched the earlier-v2 intervention; the
+query/tool committed SAVE bytes were not compared in this run. Query PP took
+**3.86 s**; extra capture took **1.989 s** at warm-up, compared with **77 ms**
+in a separate fixed-cut run, and rewind took **18.6 ms**. Keep the warm-up cost
+separate and do not infer a RAM-vs-disk win or a general benefit for cold
+requests. `qk2-near-tail-v2-result/report.json` (`c78413b4…`), guard `[]`;
+production restored. Independent review found that an early rejected GEN could
+skip the companion invalidation; a scoped fix and separate refusal test are
+staged. The normal frontend also writes STOP on successful turns; distinguish
+that transport drain from a cancelled or unsealed request. No cutover.
+
 **Skipping a known-empty folded flush preserves the exact C7 lifecycle.** A
 same-ELF 196K sampled ABBA on the 780M skipped only the empty GDN fold launch.
 A successful full fence certifies the ring empty; every attempted saved-W2
