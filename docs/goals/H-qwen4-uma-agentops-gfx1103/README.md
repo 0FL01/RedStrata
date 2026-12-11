@@ -1954,10 +1954,24 @@ query/tool committed SAVE bytes were not compared in this run. Query PP took
 in a separate fixed-cut run, and rewind took **18.6 ms**. Keep the warm-up cost
 separate and do not infer a RAM-vs-disk win or a general benefit for cold
 requests. `qk2-near-tail-v2-result/report.json` (`c78413b4…`), guard `[]`;
-production restored. Independent review found that an early rejected GEN could
-skip the companion invalidation; a scoped fix and separate refusal test are
-staged. The normal frontend also writes STOP on successful turns; distinguish
-that transport drain from a cancelled or unsealed request. No cutover.
+production restored. No cutover.
+
+**A rejected GEN now expires the private companion.** Independent review found
+an early validation return could bypass invalidation. In `79c302c8…`, each
+GEN invalidates the companion on exit unless it completes with sealed state.
+The authentic positive replay again retained **65,536 +305**, matched the full
+warm SAVE and the earlier intervention's GEN/IDs/STOP, and passed in **14.04 s**
+(3.94 s query PP, **77.1 ms** capture, **15.5 ms** rewind). That repeat did
+not reproduce the v2 capture outlier; its cause is unknown. A separate direct
+wire test first verified the authentic warm SAVE. `GEN 0` returned a validation
+error and the full SAVE remained identical. The next probe shared 65,537 IDs,
+but reused zero after the companion expired; STOP cancelled the probe before
+any decode. This checks lifetime after a bad request, not the remaining
+before-mark mismatch and STOP-during-valid-rewind cases. The frontend also
+writes STOP on successfully drained turns; keep it distinct from cancellation.
+Receipts: `qk2-near-tail-v3-result/report.json` (`4f1c4744…`) and
+`qk2-near-tail-lifecycle-v1-rejected-result/report.json` (`27b0b524…`), both
+guards `[]`, production restored. Still a private mixed-policy dev result.
 
 **Skipping a known-empty folded flush preserves the exact C7 lifecycle.** A
 same-ELF 196K sampled ABBA on the 780M skipped only the empty GDN fold launch.

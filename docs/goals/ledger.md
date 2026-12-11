@@ -2135,10 +2135,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   worker. Full warm SAVE and raw GEN/IDs/STOP matched the disk-cut control;
   branch reused 65,536 +305 and completed correctly in **14.34 s**, versus
   **108.55 s** with the resident miss. Capture **1.989 s**, rewind **18.6 ms**;
-  no disk-policy change or task sample expansion. Retest the separate lifecycle
-  edge of an early rejected GEN, and price capture admission before proposing a
-  general worker default. `qk2-near-tail-v2-result/report.json` (`c78413b4…`),
-  guard `[]`.
+  no disk-policy change or task sample expansion. V3 repeats the grade, raw
+  wires and warm SAVE: **14.04 s** TTCC, **77.1 ms** capture, **15.5 ms** rewind.
+  A rejected `GEN 0` leaves the full SAVE unchanged and invalidates the mark:
+  the succeeding probe has LCP 65,537 but reuses zero before being cancelled.
+  No default or RAM-vs-disk ranking; qualify mismatch before M and STOP/retry
+  across an actual rewind separately. `qk2-near-tail-v2-result` (`c78413b4…`),
+  v3 (`4f1c4744…`) and `qk2-near-tail-lifecycle-v1-rejected-result`
+  (`27b0b524…`) reports, guards `[]`.
 - **Empty fold on C7:** 196K sampled same-ELF ABBA, preserve checked stream
   and event waits. All 16 full SAVE files and IDs/W2, STOP/retry and parking
   match deployed-reader control. 22 empty waits per arm, median **0.152 →
