@@ -15,12 +15,31 @@ and paid dispatch from task/lifecycle qualification. A release must
 avoid material task-quality regressions on paired `high`-effort AgentOps runs
 with equal, sufficient budgets and separately checked lifecycle.
 
-**Current experimental result:** [706.81 first / 705.29 repeat](#two-role-confirmation-on-own-roots-70681--70529-pp)
-on 195,880 + 4,096 after a 32K primer using the same append. This meets
-the warm-worker milestone in both orders, not a 700 PP minimum for new
-content. The arithmetic differs from the 654.9 stack. H13 still needs a
-hardware error bound before qualification. The earlier gaps below refer
-to the experiment at each step. No 900 PP result or production change.
+**Operator update (2026-12-12 01:47 UTC+3):** work autonomously overnight,
+without questions. Target a working deployment on `phoenix-nxm` by 09:47
+UTC+3. This goal stays open until the new **Qwen4** worker sustains 700+
+PP on 195,880 + 4,096 first and repeat with both primers, passes lifecycle
+and paired high-effort quality checks, is pushed to `origin/main`, and is
+running with verified health, tools and vision. Keep C7 and its slots intact
+for rollback. No Inkling deployment or model substitution. If qualification
+fails, restore service on C7 rather than treating availability as a cutover.
+
+**Lab access (operator, 2026-12-12 01:51 UTC+3):** `phoenix-nxm` is a
+personal lab machine with no production clients. The operator authorizes
+exclusive use, service interruptions and hardware configuration changes
+without further approval for this campaign. Keep the GPU guard, lease,
+rollback and the low-power comparison conditions. Commit and push verified
+changes to `origin/main` as work progresses; an opt-in commit is not itself
+a deployment or evidence of release quality.
+
+**Current candidate:** [Q, split IU8 selector](#stabilizing-the-first-visit-with-a-different-primer)
+reached **727.44 first / 731.63 repeat PP** with phase timing on 195,880 +
+4,096. This is a four-worker screen, not an HTTP quality result. See the
+[build and worker settings](#reproducing-the-opt-in-worker). The earlier
+[706.81 / 705.29](#two-role-confirmation-on-own-roots-70681--70529-pp)
+used H13 and identical primer content. H13 has no proven hardware error
+bound on this GPU and is **not** in Q. The gaps below refer to the baseline
+of each experiment. No 900 PP result or production change.
 
 ## Integrated baseline selection
 
@@ -1173,3 +1192,175 @@ passed the file manifest and `python3 -B k3-role-frontier-source-v1/audit.py
 --offline` reproduced the live audit output without the ELF. This checks
 archived evidence, not a standalone rebuild; the pinned native build and
 model inputs remain on the laptop. No production dispatch change.
+
+### Release integration: integer selector, own roots, not yet qualified
+
+On phoenix-nxm, low-power gfx1103 with the original split, external Q8 Engram,
+W2 and physical Q4_0 KV, `rc1-a3-result` uses the independently primed
+32,976 / 195,880 roots (key `f7db38c97f3c07c3`, ELF `9c4bf1ae…`). It keeps
+both routed roles, compact carry and sliced PLE but replaces uncertified H13
+with transposed split-IU8. Four workers alternate shared and shifted primers.
+First +4096: **622.39 PP** (6139.3/6304.0/6071.9/7809.2 ms), repeat
+**670.76 PP** (6122.2/6086.8/6129.3/6087.7 ms). The last first visit has
+2177 ms in the GDN recurrence bucket vs 584 ms in the preceding worker.
+No outlier removal. Concurrent file transfer during the campaign makes this
+screen unsuitable for qualification. All 16 deep IDs agree with the archived
+carry reference; 32K original first differs at index 0. Shifted 32K is a
+different prompt. Guard clean. An earlier interrupted prime (`rc1-a2-result`)
+stalled at a routing stream wait; a successful prime is not proof of a fix.
+
+Two follow-up guarded replays (not integrated PP):
+
+- `rc1-tx-result/COMPLETE`, report `7efbb85d…`: fold candidate and certified
+  full-block counts into one atomic, check magnitude once per operand, keep
+  the exact interval expressions. Six tapes, same ordered IDs. Deep L0/5/9
+  2.867→2.728 / 3.438→3.251 / 2.704→2.630 ms. 127 VGPR, no scratch in both.
+- `rc1-wave-result/COMPLETE`, `3babd8f4…`: two softmax heads per wave instead
+  of four on only two waves, contiguous rank reads and eight stored P rows
+  replicated for the unused half of WMMA. All 48 real outputs match the
+  earlier QK2 reference. No timing verdict. Both guards empty; C7 restored.
+
+With rsync finished, the opt-out gfx1103 build (`1d1c49cc…`) passes 8551
+snapshot and 972 validation checks. Release screens `rc1-b-result` and
+`rc1-c-result` use A3's roots, packed split selector, elided local FFN
+FP32 mixed output and event-based router wait. Four separate workers each,
+primers alternating original/shifted. C additionally distributes softmax
+across all four waves. Same raw IDs, offer/accept and finish as A3 on
+each tape. Both guards empty.
+
+| worker | 32K original / shifted PP | 195880 first / repeat PP | deep first attention ms |
+| --- | ---: | ---: | ---: |
+| B `5b6aa510…` | 718.35 / 714.90 | 680.23 / 680.94 | 680–698 |
+| C `8888aea9…` | 685.16 / 649.40 | 689.44 / 688.70 | 632–634 |
+
+32K attention itself falls from 659/663 to 610/617 ms on the original
+primer. Recurrence, combine and routed time move against C on different
+legs; the wall regression is real in this series, not isolated to softmax.
+No outlier trimming. C still needs 90/96 ms off mean deep first/repeat.
+
+### Integrated M: 128-token resident QKV with two causal seams
+
+On the same machine, model and append, M keeps split-IU8 with the shared
+query panel, four-wave QK2 with the compact V slab and early K fetch,
+large BF16 projections, the uniform shared gate and ring 32. The Q5 QKV
+kernel now decodes weights once per 128 tokens while retaining the two
+64-token convolution seams. This is not grouping value heads by Q/K
+in the recurrence ([rejected separately](gdn-qk-cta-order.md)).
+
+| worker | 195880 first / repeat PP | first times, same / shifted / same / shifted (ms) |
+| --- | ---: | --- |
+| L | 701.09 / 706.70 | 5756.2 / 5894.2 / 5806.8 / 5912.1 |
+| M | 709.24 / 715.82 | 5657.4 / 5851.1 / 5716.5 / 5875.8 |
+
+`rc1-{l,m}-result/COMPLETE`, traced, four independent workers per row,
+A3 roots, no trimming. Same 32 greedy IDs on each corresponding 32K tape
+and 16 at depth, same W2 and finish. First GDN phase 561–572→506–519 ms.
+M first PLE 53/187/55/186 ms. Shifted first 698.6 PP, short of the target.
+
+### Integrated N: static GDN output and earlier V loads
+
+M missed the shifted target in a separate trace-free test with new roots
+(`rc1-fresh-result`, 700.49/711.55 combined, 686.6 shifted first). N keeps
+M's arithmetic. It specializes Q5_K GDN output for contiguous K4096/N2048
+with overwrite stores and a six-wave target. Inactive token loads in the
+final tile duplicate the final valid input; their stores stay masked. QK2
+fetches all four V ranks before unpacking. It still uses the split-IU8
+selector, **not** H13. No shared/routed concurrency.
+
+`rc1-n-result/COMPLETE` on the same 780M, original split UD-IQ3_S, Q8
+Engram, physical Q4_0 KV, W2, 200K context, four traced workers with A3
+roots. Guards empty, minimum 2428 MiB free. At 195880+4096 first PP was
+**718.97** (5597.4/5782.2/5635.6/5773.1 ms), repeat **724.98**
+(5658.7/5650.4/5666.0/5624.2 ms). Shifted legs read 123.27/123.29 MB
+vs 0.25 MB for original; PLE 188/189 vs 54/54 ms. First TTFT 5673–5858 ms,
+TG 39.49–39.66. First attention 567–572 and GDN out 375–377 ms vs
+589–594 and 422–425 in M. At 32976+4096 original/shifted PP 736.04/744.21;
+TG ranged from 12.11 to 36.47. All 32 primer IDs and 16 deep IDs matched
+A3 on each respective tape, 15/15 and 7/7 drafts accepted. This compares
+within policy, not against C7. Same deep IDs as the experimental carry
+reference; first 32K original-primer difference vs that reference at ID 0.
+
+### Reproducing the opt-in worker
+
+On the qualified Linux `gfx1103` Release build (`q4_lite`, pinned HIP compiler,
+no HIP compiler launcher, pinned GGML donor), enable `STRATA_PREFILL_MMQ`,
+`STRATA_MMQ_KQUANTS` and `STRATA_PHOENIX_FRONTIER` in CMake. Build `strata`.
+The runtime switch is separate. Start from the deployed Qwen4 C7 streaming
+reader configuration, **not** a generic server configuration. Retain the
+original GGUF splits, mapped roles, `STRATA_PHOENIX_QSA_Q8_BOUND=1`, native
+W2, vision, 200000 physical Q4_0 slots and T4096. Use `--ple-row-cache 262144`
+and a separate empty slot directory. The environment delta from C7 is:
+
+```text
+STRATA_PHOENIX_FRONTIER=1
+STRATA_PHOENIX_APPROX_PREFILL=1
+STRATA_DENSE_QUANT_WMMA=1
+STRATA_WMMA_GEMM=1
+STRATA_ATTN_Q4_WMMA=1
+STRATA_ATTN_Q4_WMMA_U4=0
+STRATA_UMA_MOE_WMMA=1
+STRATA_GDN_CONVL2=0
+STRATA_PHOENIX_GDN_PROJ_L2=1
+STRATA_PHOENIX_Q5_RESIDENT=1
+STRATA_PHOENIX_K1_Q6K_K128=1
+STRATA_GDN_QUAD2C_VOPD=1
+STRATA_GDN_WAVE_NORM=1
+STRATA_PHOENIX_K3_BF16_DM=1
+STRATA_PHOENIX_QSA_QPREP=1
+STRATA_PHOENIX_QSA_INTERVAL_RESCORE=1
+STRATA_IO_THREADS=32
+STRATA_PREFILL_RING=32
+```
+
+The frontier switch selects the compact HC carry and materialized bridge.
+N also set the obsolete `STRATA_PHOENIX_HC_BF16_BRIDGE=1`; there is no
+reader of that switch in this implementation. Do not mix C7 and frontier
+snapshots. This is a reproduction recipe, not a cutover decision.
+
+### Trace-free N, independently primed
+
+`rc1-fresh2-result/COMPLETE` and `rc1-life-result/COMPLETE`, same N binary
+and hardware. New roots at both depths, active C7 config plus the above
+delta, four new workers, no phase timing. Each leg ran a 32976+4096 primer,
+then two separately restored 195880+4096 visits. PP = total fresh tokens /
+sum of PP seconds. No leg removed.
+
+| Primer | First deep ms | Repeat deep ms |
+| --- | --- | --- |
+| Original | 5681.9 | 5721.7 |
+| Shifted | 5846.1 | 5696.1 |
+| Original | 5661.8 | 5695.2 |
+| Shifted | 5853.4 | 5680.8 |
+
+**711.01 / 718.79 PP**. Shifted first 700.20 PP; one leg 699.76. First TTFT
+5737–5929 ms excluding RESTORE, TG 38.97–39.53, W2 7/7. Primer PP 727.54 /
+695.53. Same per-tape IDs and W2 as A3. Each policy rejected the other's
+snapshot and re-saved its own unchanged state. Decode cancellation, retry
+and unrelated-session parking passed greedy and sampled checks. Prefill STOP
+and retry matched uninterrupted IDs, W2, finish and complete SAVE hashes for
+8217 and 10240 fresh tokens. Guards empty. This narrow margin is not a
+per-request guarantee and the lifecycle checks do not grade tool quality.
+
+### Stabilizing the first visit with a different primer
+
+Adding the four-row HC writer and static Q6_K projection to N gave O
+(`rc1-fresh3-result/COMPLETE`). First/repeat 708.76/718.05 PP with fresh
+roots, but shifted first 694.37. The combined average hid a failure.
+
+P interleaves 32 sorted runs of unique aligned Engram reads above 4096
+jobs. This leaves row addresses, scatter ownership, the direct reader and
+Q8 decoding unchanged. On the same low-power 780M with phase timing and
+A3 roots, `rc1-p-result/COMPLETE` shows 722.37/726.61 PP, shifted first
+5720.8/5749.1 ms. The two shifted calls still read ~123 MB each; PLE took
+148/148 ms (N: 188/189). The original primer gave 54/52 ms. This is a
+worker screen, not an isolated comparison with O. See the [Engram CPU
+screen](../ledger.md#h-phoenix-ple-striped-direct--interleave-sorted-ssd-runs).
+
+Q adds an ordered K reduction via permlane in GDN and reuses the QK2 V
+slab for **disjoint** K and score arrays. The V loads move before softmax;
+its barrier and the next row-map barrier protect the slab. This does not
+change GDN CTA order or use FP16 WMMA for selection. `rc1-q-result/COMPLETE`,
+ELF `a95c59de…`, same traced setup and roots as P. Deep first 727.44 PP
+(5545.3/5674.2/5564.8/5738.5 ms) and repeat 731.63 PP. Same A3 IDs and W2,
+empty guard. Shifted **primer** 679.32 PP including one slow 6461.5 ms call
+(1279 ms in PLE); original primer 753.72. No swap-out during the slow call.

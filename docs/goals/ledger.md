@@ -3681,3 +3681,274 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   match. Do not equate join savings with wall or claim 700 on new content.
 - **Evidence:** `k3-ple-first-slice-v1-result/COMPLETE`, `fe60b56d…`;
   [two-role and holdout results](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#shifted-primer-check-of-the-two-role-stack).
+
+### H-phoenix-iu8-packed-cert — exact collector reduces atomic traffic
+- **Verdict:** positive replay, not a release qualification. Keep H13 experimental.
+- **Conditions:** gfx1103 split-IU8 transpose, 50,002-block cap, separate
+  weighted tail, 16-bit candidate and certified-block counts. Magnitude
+  outliers must request full scoring; do not extend beyond the count bound.
+- **Result:** 25→17 static atomic sites, 127 VGPR unchanged; six ordered-ID
+  replays pass, deep L0/5/9 time falls 4.86/5.44/2.71%. Transfer during the
+  campaign; remeasure integrated wall independently.
+- **Evidence:** [release screen](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#release-integration-integer-selector-own-roots-not-yet-qualified).
+
+### H-phoenix-qk2-four-wave-softmax — deep win, 32K unsettled
+
+- **Verdict:** retain for integrated screening, not qualified. Same arithmetic,
+  four fresh workers per build alternating original and shifted 32K primers,
+  restored 195880/+4096 on low-power gfx1103 with integer selector.
+- **Result:** `rc1-b-result` → `rc1-c-result`, 680.23/680.94 → 689.44/688.70 PP
+  first/repeat. First attention bucket 680–698 → 632–634 ms. 32K original
+  718.35 → 685.16, shifted 714.90 → 649.40 including 6868.9 ms outlier.
+  No transfer during these runs. Same raw IDs and W2 as A3 on each tape.
+- **Evidence:** both COMPLETE receipts, `rc1-wave-result`, [integration](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#release-integration-integer-selector-own-roots-not-yet-qualified).
+
+### H-phoenix-hc-channel-stripes — no deep gain from compact 32-wide stripes
+
+- **Verdict:** reject `[c,d/32,t,32]` vs C token-major BF16 carry. Same
+  D4 and K1 arithmetic, all greedy IDs and W2 match on both primers.
+  `rc1-d-result/COMPLETE`, gfx1103 195880/+4096 first/repeat **689.55/688.52**
+  vs **689.44/688.70**. 32K recovered to 722.19/710.20; no attribution.
+
+### H-phoenix-qk2-peer-four-wave — one less barrier does not win
+
+- **Verdict:** reject register exchange for packed K and removal of the
+  pre-score barrier with four-wave softmax. 48 real outputs exact, unchanged
+  W2 and greedy IDs vs C. `rc1-peer-result`, `rc1-e-result` gfx1103 195880
+  +4096 **686.11/685.18** vs **689.44/688.70 PP**. No spills, six barriers.
+
+### H-phoenix-selector-cta-query-reuse — load split digits once for four key waves
+
+- **Verdict:** positive replay on gfx1103. Unlike Q-only repacking, the
+  CTA fetches each 16 KiB query panel once across four waves into XOR LDS.
+  117 VGPR, no scratch. Same six ordered lists and synthetic checks.
+- **Result:** `rc1-lds-result` deep L0/5/9 full 128-query selector medians
+  2.866→2.598 / 3.326→3.017 / 2.710→2.492 ms vs unpacked-counter transpose.
+  `rc1-team-result` eight waves 2.617/3.143/2.503; no further gain.
+- **Worker:** `rc1-f-result`, four alternating workers, 551.07 first /
+  685.60 repeat PP, deep selector 799–824 ms vs 841–854 in C. No wall win:
+  GDN 5471 ms on shifted first leg 1, QSA attention 1047 ms on original
+  first leg 0. Unit swap peak 168.4 MiB; no causal attribution. Same IDs.
+- **Follow-up:** `rc1-seed-result`, high signed dot ×256 as WMMA C operand
+  for the low dot. Exact IDs, 113 VGPR, 2.555/3.064/2.480 ms; mixed vs
+  four-wave LDS. No reason to serialize those dots in the worker.
+
+### H-phoenix-gdn-v-lane-time — parallel V fetch barely moves recurrence
+
+- **Verdict:** no worker test. On gfx1103 with VOPD permute output,
+  distribute four V time steps across the four eight-lane groups instead
+  of loading all on group zero. `rc1-v-result-guard/command.log` seven
+  ABBA quartets, T4095 10.523→10.451 ms, T2047 5.256→5.228 ms; raw state,
+  norm and split checks pass. Not a solution to multi-second stalls.
+
+### H-phoenix-frontier-reclaim — deep outliers coincide with reclaim
+
+- **Verdict:** partial, not causal. `rc1-g2-result` F with ring 32 on
+  gfx1103 frees another 104 MiB at startup vs F. First/repeat 673.29/691.86
+  PP; IDs match. Shifted 6529.3 ms first coincides with 129860 pages scanned
+  by kswapd and 6 compaction daemon wakes vs zero on 6008.2 ms shifted
+  first. No worker major faults on either; 123 MB read in each. 32 expert
+  slots instead of 256 correctly reject the old root (`rc1-g-result`);
+  do not use that change with these snapshots.
+
+### H-phoenix-iu8-pack8 — fewer atomic sites, mixed latency
+
+- **Verdict:** hold. `rc1-pack8-result` batches eight disjoint reservations
+  per half-wave; 10 static atomic sites, 115 VGPR, no spills, exact six
+  tapes and synthetic checks. gfx1103 deep 2.522/3.045/2.541 ms versus
+  2.598/3.017/2.492 in separate four-wave LDS replay. No consistent win.
+
+### H-phoenix-hc-fragment-packing — direct FP16 fragment loads lose
+
+- **Verdict:** reject. Materialized BF16 control vs transient 4 MiB per
+  Q6_K upmix packed in WMMA fragment order and traversed token-first,
+  without LDS staging. Two HC cycles on gfx1103, including pack, D4,
+  K1 and ordered combine: T4095 34.65–34.74→160.65–161.08 ms, T2047
+  17.19–17.30→72.44–72.90 ms. All edge checks pass. `rc1-hpack-result`.
+
+### H-phoenix-qk2-tight-slab — reclaim slack beyond the skewed V fragment
+
+- **Verdict:** positive target phase. Same four-wave softmax, 65 rather
+  than 80 rows per wave including one skew row. On gfx1103 14,816 B LDS,
+  122 VGPR, no scratch. `rc1-stride-result`: all 48 original rows exact.
+- **Worker:** `rc1-h-result` vs ring-32 G2, attention 605–610 ms on the
+  first near-cap calls. 689.83/695.18 PP first/repeat across four workers,
+  725.91/719.02 on the original/shifted primer. Same A3 IDs and W2.
+  First leg still 5991.1 ms; not qualified. No assertion about occupancy.
+
+### H-phoenix-qk2-vpair — transposing pairs of ranks costs more
+
+- **Verdict:** reject on gfx1103. Dropping the upper rescale and using
+  negative-zero padding failed L0 bit parity. With positive-zero padding
+  and the full rescale all 48 outputs pass but VGPR rises 122→139. Deep
+  attention 605–610→662–666 ms, first/repeat 689.81/688.51 PP vs H,
+  same greedy IDs/W2. `rc1-i-result`; revert to the tight slab.
+
+### H-phoenix-gdn-32col — more CTAs do not pay for shorter chunks
+
+- **Verdict:** reject. Same VOPD output permute, HT4/64 columns → HT2/32,
+  `rc1-c32-result-guard/command.log` seven ABBA medians 10.404→12.344 ms
+  at 4095 and 5.219→6.205 ms at 2047, gfx1103. State and split checks pass.
+
+### H-phoenix-bf16-staged-projections — K32 cooperative X/W, same K16 chain
+
+- **Verdict:** positive seeded screen, gfx1103. Specialize the existing S23
+  128×256 panel for BF16, not the quantized dense raster. Four ABC/CBA
+  rounds against 64×64 and 128×128, K2048, FP32 output bytes identical.
+  `rc1-bf2-result-guard/command.log` 1983×8192 36.34→16.64 ms, 1465×2048
+  5.19→3.76, 4095×256 1.42→1.15, 4095×128 1.22→0.71. Keep 64×64 for
+  4095×512 (2.11→2.64). `rc1-gate-result-guard/command.log`: uniform
+  BF16 weight row for 4095×1 1.012→0.626 ms; parity also at T2047/129.
+- **Worker J:** four new workers alternating same/shifted 32K primer, own
+  A3 roots, `rc1-j-result/COMPLETE`. 195880+4096 first **698.72** (5742.0,
+  6012.6, 5762.6, 5931.4 ms), repeat **707.00** PP. Same primer PLE
+  113–115→51–56 ms and router+shared 272–277→246–250 across first visits.
+  Shifted primer still pays 123 MB of reads and 183–255 ms in PLE. Same
+  A3 greedy IDs and W2 on all legs. Not yet stable on changed content.
+
+### H-phoenix-compact-retire — ordered Dm directly into BF16 carry
+- **Verdict:** positive leaf. Four parallel rows, two features per lane,
+  no global `bo`, BF16 carry unlike prior FP32 G4, ordered eight-slot FMAs.
+  Two cycles with both K1 consumers on gfx1103 34.61–34.66→32.95–33.05 ms
+  at T4095; saves 0.73–0.81 ms at T2047. Four D4/K1 outputs and both
+  carries bitwise equal at T33/2047/4095 (`rc1-hret-result/COMPLETE`).
+- **Rejected alternative:** shrinking K1 LDS 17→16 KiB by XOR of 16-byte
+  banks with same gates hurt every round: +0.49–0.56 ms T4095 and
+  +0.21–0.26 ms T2047 (`rc1-hxor-result/COMPLETE`), same parity.
+- **Worker K:** `rc1-k-result/COMPLETE`, same A3 IDs and W2 on all tapes.
+  702.52/706.98 PP first/repeat, but the two shifted first visits took
+  5871.7/5890.2 ms. Same-primer combine 278/277 ms vs 277/276 in J;
+  the PLE join changes too. Do not attribute this to the retire kernel or
+  keep it on leaf evidence alone. Original 32K primer outlier 7922.5 ms.
+
+### H-phoenix-ple-registered-rings — positive CPU screen, limited leverage
+- **Verdict:** partial. Replay of 65,520 requests on the original Btrfs Q8
+  file, 45,380 reads, 262144 cached rows, bracketed by 32 pread workers.
+  Four independent io_uring rings, each 32 fixed-buffer reads deep, took
+  366/349 ms vs 401/404 ms to decoded output. Eight: 361/364; sixteen:
+  355/359 ms. Same raw and decoded hashes. `rc1-uring-result/COMPLETE`
+  on phoenix-nxm. This does not price the shifted 29K misses in the worker.
+- **Selector issue:** `rc1-u2-result/isa.json` unrolling two scale groups
+  at once on four-wave LDS incurred 48 B scratch, 160 VGPR; no GPU timing.
+- Keeping four K groups live and iterating by head instead also spilled
+  (724 B, `rc1-head4-result/isa.json`). Retain the single-scale scan.
+
+### H-phoenix-q5-resident-unroll — minor gains against a slower control
+- **Verdict:** no worker edit. Uniform four-way replay on gfx1103 with
+  original QKV/conv and Z retirement; unroll K128 loop twice saves
+  0.131/0.141 ms, packed scale/min via FP16 alone loses 0.506/0.364 ms,
+  both save 0.259/0.289 ms (T4095, ABBA/BAAB; `rc1-q5-result`). Parity
+  passes but control ~46.5 ms versus ~45 in the earlier unbranched-body
+  screen. Do not book the delta across builds.
+
+### H-phoenix-qk2-early-k — issue all K blocks before the LDS exchange
+- **Verdict:** small paid win, `rc1-kp2-result` 48 real outputs bitwise,
+  135 VGPR, no scratch. Worker L on gfx1103 with the ring-32 recipe:
+  near-cap first attention 589–601 vs J 600–605 ms; 701.09/706.70 PP
+  overall, but shifted first 5894.2/5912.1 ms. Same A3 IDs and W2 on
+  all legs. `rc1-l-result/COMPLETE`. Not release qualification.
+
+### H-phoenix-hc-k1-16waves — more waves per decoded panel do not pay
+- **Verdict:** reject. Unlike two cohorts, 512 threads keep one set of
+  accumulators each and share one LDS weight panel. Bitwise, but two
+  complete compact HC cycles cost 34.65–34.83→38.82–39.14 ms at T4095
+  and 17.20–17.25→19.26–19.36 at T2047. `rc1-h512-result/COMPLETE`.
+
+### H-phoenix-q5-two-seams — reuse resident QKV over two conv segments
+- **Verdict:** positive leaf for QKV only. Keep both 64-token seams and
+  recycle the original LDS flush buffer. Original L0, gfx1103, LD4160,
+  exact outputs, history, state and guards. T4095 ABBA/BAAB save 1.504/
+  1.605 ms; T2047 0.581/0.631 ms. Widening Z alone costs 0.016/0.007
+  and 0.185/0.184 ms respectively. `rc1-wide-result/COMPLETE`.
+- **Worker M:** `rc1-m-result/COMPLETE`, ELF `65d97f9d…`, same A3 IDs
+  and W2. Deep first GDN 506–519 vs L 561–572 ms. Alternating primers
+  709.24/715.82 PP overall. Shifted first 5851.1/5875.8 ms, still below
+  700 PP on average. No trace-free qualification implied.
+- **Trace-free M, new prime:** `rc1-fresh-result/COMPLETE`, same IDs/W2 as
+  A3 across four workers. First 5726.5/5935.4/5732.2/5995.2 ms, **700.49**
+  overall, **686.6** shifted (123277312 B read each), repeat **711.55** PP.
+  Freeze rejected. No evidence of swap-out during these four appends.
+
+### H-phoenix-iu8-k32-lookahead — no incremental gain
+- **Verdict:** no worker edit. Coalesced key certificate and next K32
+  fetched before issuing current head WMMAs, `rc1-look-result/COMPLETE`.
+  Same six lists and synthetic checks. Deep L0/5/9 2.592/3.022/2.507 ms
+  vs 2.598/3.017/2.492 in the earlier four-wave LDS replay on gfx1103.
+
+### H-phoenix-gdn-static-out — constant pitches, clamp inactive token loads
+- **Verdict:** positive guarded leaf. Original Q5_K GDN output, 780M,
+  K4096/N2048, same K order. S128 six waves/EU despite 12 bytes scratch:
+  settled BAAB T4095 9.09→7.71 ms, T2047 4.49→3.81 ms. Five waves/EU
+  slower (8.47 and 4.15 ms). `rc1-{so,so5}-result/COMPLETE`.
+
+### H-phoenix-hc-direct-d4 — four adjacent RMS stripes per lane
+- **Verdict:** small win. Four HC rows/CTA, same reduction tree, direct
+  D4 instead of LDS FP16 exchange, both consumers and ordered combine
+  charged. Bitwise T33/2047/4095. T4095 two complete pairs save 0.48–0.61
+  ms vs compact control; T2047 0.20–0.28. `rc1-hc4-result/COMPLETE`.
+
+### H-phoenix-qk2-early-v — fetch four V ranks before unpacking
+- **Verdict:** replay passes on gfx1103 with early K, 137 VGPR, no scratch,
+  same stock retry ISA and all 48 rows bitwise. `rc1-vp-result/COMPLETE`.
+- **Worker N** (early V plus [static GDN out](#h-phoenix-gdn-static-out--constant-pitches-clamp-inactive-token-loads)):
+  `rc1-n-result/COMPLETE`, ELF `c84a6350…`, clean guard, 2428 MiB minimum
+  free. Traced, A3 roots, matching 32/16 IDs per tape and W2. Deep first
+  attention 567–572 ms vs M 589–594; GDN output 375–377 vs 422–425 ms.
+  718.97/724.98 PP, shifted first 5782.2/5773.1 ms. Not the fresh-prime gate.
+- **N without tracing** `rc1-fresh2-result/COMPLETE`, new 32K and 196K roots,
+  first/repeat **711.01/718.79**. Shifted first mean 700.20 but one of the
+  two legs was 699.76. Clean guards, `rc1-life-result/COMPLETE` passed both
+  cross-key rejections, STOP, retry, park and SAVE comparisons. Improve the
+  margin before release; this was not a check of task quality.
+
+### H-phoenix-q6-static-out — constants for contiguous Q6_K projections
+- **Verdict:** positive on output, near neutral on Q. `rc1-sq-result/COMPLETE`
+  on 780M. Six waves/EU, clamp inactive token loads, original banks, exact
+  outputs. Final BAAB 4095 QSA out 10.36→9.77 ms, Q 17.34→17.21 ms;
+  2047 out 5.19→4.84 ms. Keep alignment fallback in the worker. Integrated
+  effect must be measured, not inferred by adding phase wins.
+- **Worker O (plus direct D4):** `rc1-fresh3-result/COMPLETE`, ELF
+  `7993b6b2…`. Fresh roots and clean guard. First / repeat 708.76 / 718.05
+  PP, but shifted first took 5957.2 and 5840.6 ms (694.37 PP) with ~123 MB
+  worker reads, no swap-out. Original 5667.1/5651.6 ms. Same IDs and W2 as
+  A3 across both primers. Freeze rejected. Do not select by combined mean.
+
+### H-phoenix-hc-upmix-k64 — smaller LDS slices cost more barriers
+- **Verdict:** rejected. `rc1-h64-result/COMPLETE`, same parity and paid
+  path as the four-row HC replay. One K16 per lane and four 64-wide slices
+  instead of two 128-wide slices. Both cycles slower in every pair:
+  +0.29–0.44 ms T4095, +0.15–0.22 ms T2047 on gfx1103.
+
+### H-phoenix-ple-striped-direct — interleave sorted SSD runs
+- **Verdict:** positive CPU screen, not proof of wall. Phoenix NXM-1TB,
+  Q8 Engram T4095 first gather, 45,380 reads, 32 threads, 262144 row cache.
+  `rc1-stripe-result/COMPLETE` ordered 402.9/382.0 ms to decoded vs 32
+  sorted bands interleaved 330.8/371.8; 4 bands 363.2/378.7; 256 bands
+  338.9/443.2. Removing sort entirely costs 493.5/512.0 ms, even 2/4/8
+  registered rings take 452.7–457.6 (`rc1-unsort-result/COMPLETE`). Same
+  raw and decoded hashes, repeats and boundary checks.
+- **Worker P** `rc1-p-result/COMPLETE`, ELF `a8c21ffe…`, O plus interleaving
+  for batches above 4096 unique aligned offsets. A3 roots, phase timing on,
+  identical IDs and W2. Deep 722.37/726.61 PP. Shifted first 5720.8/5749.1
+  ms with 123.27/123.29 MB of reads and 148/148 ms PLE vs N's 188/189 ms.
+  Different builds and time of run: not a paired attribution of wall speed.
+
+### H-phoenix-gdn-kv-permlane — broadcast only the final ordered sum
+- **Verdict:** positive. `rc1-kvperm2-result/COMPLETE`, gfx1103 VOPD leaf.
+  Use permlane16 and permlanex16 to assemble the four terms in the first
+  eight lanes; two final shuffles distribute the sums. No grid reordering.
+  State, raw FP32, norm FP32/16, guards and signed zero checked through
+  T257 and split T33. Seven ABBA quartets: T4095 10.557 → 10.033 ms,
+  T2047 5.302 → 5.010 ms vs the original VOPD output permute schedule.
+
+### H-phoenix-qk2-disjoint — reuse V storage without K/score alias
+- **Verdict:** passes replay. Keep the four K exchanges beyond the eight
+  score rows, load V before softmax, reuse the row-map barrier. Two fewer
+  barriers, 135 VGPR, 14816 B LDS, no scratch. All 48 real outputs bitwise,
+  retry ISA unchanged. `rc1-hoist-result/COMPLETE` on gfx1103.
+- **Worker Q** `rc1-q-result/COMPLETE`, ELF `a95c59de…`, P plus disjoint
+  QK2 and KV permlane. Four traced workers, same 32/16 IDs per tape as A3,
+  W2 unchanged. Deep attention 541–550 vs P 569–572 ms, recurrence 562–581
+  vs 577–593 ms. Deep first/repeat 727.44/731.63 PP. First shifted 32K
+  primer had a 1279 ms PLE outlier (211.7 MB reads, no swap-out during GEN),
+  6461.5 vs 5597.6 ms on the second, both retained. Guard clean.
