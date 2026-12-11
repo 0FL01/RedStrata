@@ -940,6 +940,37 @@ Keep both attention policies in qualification; do not set a default or tune cuto
 from this family's grade. Private receipts: `agentops-k123-qual-20261210/`
 `archive-natural-factor-64k-v1/{report.json,*/receipt.json}`, guard `[]` on gfx1103.
 
+#### Separate warm-state attention from query attention
+
+On the exact retained 64K archive GENs above, reran the original `000` and `010`
+workers without STOP. They reproduced the original warm IDs, the 65,738 reused +
+111 fresh query input, and the original first output IDs (6065 and 760). Then a
+private relink switched U1 independently for warm prefill and for the query
+prefill; dense K1, routed K3 and all decode settings stayed fixed. The no-op and
+all-off control relinks reproduced original C0 host `.text` and gfx code. On the
+actual replay, patched `00` and `11` matched both corresponding original no-STOP
+runs through the complete ID sequences, finish, W2 and cache accounting. All
+four arms used the same panel geometry; dispatch was checked per QSA layer.
+
+| U1 during warm prefill | U1 during query prefill | First query output ID |
+|---|---|---:|
+| off | off | 6065 |
+| off | on | 6065 |
+| on | off | 760 |
+| on | on | 760 |
+
+**On this tape, changing warm attention is sufficient for the first-ID change;
+changing only query attention is not.** Query attention still affects the later
+sequence: the first differences with warm policy held fixed are at zero-based
+indices 19 (warm off) and 11 (warm on). Identical warm output IDs do not imply
+that the internal state is identical. This run did not grade a task, submit a
+tool result or measure timing. It does not identify a kernel defect, distinguish
+which warm rows matter, or justify an attention switch based on turn or depth.
+
+Receipt: `agentops-k123-qual-20261210/c0-warm-query-controlled-replay-v8/report.json`
+(SHA-256 `b19aa02d227c3016eb76529c4f9005e3630143c9e652b1f9b855505821fd4d65`),
+guard `[]` on gfx1103; production C7 inference resumed unchanged.
+
 ### U1 off on the full restored archive panel
 
 Changing only U1 in the FP32 routed policy recovered all four previous misses, but

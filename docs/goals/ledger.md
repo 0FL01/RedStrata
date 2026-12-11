@@ -2399,6 +2399,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   differs. Two other arms reread the prefix. This isolates an attention-policy
   effect on this task, not the responsible layer/row, an operator defect, or a
   population success rate. [Natural trajectories](H-qwen4-uma-agentops-gfx1103/README.md#which-switch-changes-the-natural-64k-archive-outcome).
+- **Warm vs query attention on the same tape:** the no-STOP replay reproduced
+  both natural arms' warm IDs, retained frontier and first query ID; patched
+  `00`/`11` also matched the complete original no-STOP endpoints. `00`/`01`
+  begin with `6065`, `10`/`11` with `760` (bits are warm/query U1). Changing
+  query U1 alone first changes ID 19 or 11, depending on warm policy. The
+  first-ID change follows the policy used to build the warm state in this one
+  case. No task grade, TTCC, layer attribution or release rule follows.
+  [Controlled replay](H-qwen4-uma-agentops-gfx1103/README.md#separate-warm-state-attention-from-query-attention).
 - **Full restored archive, FP32 Dm and U1 off:** `101` recovered all four `111`
   misses at 64K/128K, but lost one 193K seed on symbol/evidence after a warm
   +3,487 return. Correct: C7 **14/14**, `111` **10/14**, `101` **13/14**.
