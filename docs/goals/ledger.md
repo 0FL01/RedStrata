@@ -2202,8 +2202,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **196K lifecycle:** sampled STOP after 5 IDs, retry from the exact turn
   mark, unrelated cold diagnostic, then exact unpark at 196,992. IDs and
   W2 matched, and full SAVEs matched A/B and uninterrupted/retry/parked.
-  Qualifies the one-file reader separately from mixed-precision inference.
-  [Receipts and limits](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
+  Deployed the qualified one-file reader (`d4ed5996`, ELF `b6f8a4b7…`).
+  Guarded live text/vision/tools passed; original C7 rollback and inference
+  arithmetic preserved. [Receipts and limits](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
 
 ### H-phoenix-qsa-row-scale — one key scale fails the 196K candidate-cap gate
 

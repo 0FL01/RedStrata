@@ -52,7 +52,9 @@ LM-head still owe their own exact contracts. The historical exact work below rem
   regression or silently exclude failed tasks. Prior reasoning-off results remain diagnostic
   evidence, not the qualification recipe. Do not lower effort or shrink the holdout merely
   to obtain a faster or more favorable quality result.
-- **Deployment decision:** keep exact C7. Native BF16 with fused projection and sequential GDN
+- **Deployment decision:** keep exact C7 inference. The separately qualified streaming
+  RESTORE reader is live ([deployment and rollback](#paying-for-a-restored-parent-not-a-live-cache-hit)).
+  Native BF16 with fused projection and sequential GDN
   raised [32K / 196K +4096 prefill](#native-bf16-against-deployed-c7-32k196k-matched-append-abba)
   from 495 / 467 to 654 / 603 tok/s. A separate cold 6144 screen reached 702, not a long-context
   milestone. In the [14-attempt live archive comparison](#does-disabling-bf16-routed-storage-recover-the-wider-archive-tasks)
@@ -71,8 +73,9 @@ Paths below are relative to `~/.cache/opencode-tmp/opencode/polystrata-runs/` on
 | C6 `589531cc` | `norm_kh`, low-VGPR scan, WMMA sampling and 32K+ dispatch. 196K/T2048 steady **445.6 → 466.7 PP**, 32K/T2048 **477.2 → 487.4 PP** versus C5. 2,472 IDs and 27 SAVE hashes matched. | `wmma-campaign-20261210/qual-c6-abba`, `smoke-cutover6.json` |
 | C7 `3aee725a` | Certified Q3_LM64 screen with exact selective Q6_K rescore for plain greedy W2. GPU head leaf **4.871 → 2.890 ms/window** on 115 real W2 rounds; ~201 MiB proxy. 4K **43.17 → 45.23 TG**, 32K greedy replay **43.36 → 45.53 TG**, 196K AgentOps Edit **41.98 → 44.19 TG**; sampled essentially unchanged. 4,272 IDs and 15 SAVE hashes matched; live text/vision/tools passed. | `p2-decode-20261210/qual-c7-abba`, `smoke-cutover7.json` |
 
-C7 deployment: `qwen4-780m-agentops-3aee725a-q8-engram`, ELF
-`7c22533265f80d4cb6aaf11fe3ffdb38cdd0301962356734fd6c8927f0e980d6`; C6 retained for rollback.
+Original C7 control and rollback: `qwen4-780m-agentops-3aee725a-q8-engram`, ELF
+`7c22533265f80d4cb6aaf11fe3ffdb38cdd0301962356734fd6c8927f0e980d6`. C6 is
+also retained. The live runtime keeps C7 inference with the one-file reader change below.
 
 ### K1–K3 screening and independent review
 
@@ -1107,6 +1110,23 @@ the uninterrupted continuation. Full SAVEs were byte-identical across the
 readers and across uninterrupted/retry and uninterrupted/parked controls.
 `c7-stream-lifecycle-v2-result/report.json` (`8c66742c…`), guard `[]`. This
 qualifies the reader separately from mixed-precision inference.
+
+**Live on Dec 11.** Deployed `d4ed5996` as
+`qwen4-780m-agentops-d4ed5996-q8-engram`, ELF
+`b6f8a4b74242e39b973cd10472080c748303fd420d5c04ddfc80f3b3d169f40d`.
+The guarded trial passed text, vision, text-after-vision and tool-call/return
+on the unchanged `2a1468a6` frontend. The final `/proc` check matched that
+ELF and the original worker arguments, working directory and `low-power`
+profile; health reported 200,000 tokens and vision. Only the executable in
+the copied server config differs. Receipts:
+`agentops-k123-qual-20261210/c7-stream-deploy-d4ed5996-v2/{live.json,smoke.json,guard}`,
+guard `[]`. For rollback, remove only
+`~/.config/systemd/user/strata.service.d/zzzz-strata-reader-d4ed5996.conf`,
+then `systemctl --user daemon-reload` and restart `strata`. The original config,
+original ELF and prior overrides are unchanged. The first deployment attempt
+rolled back without serving the new reader: an existing systemd environment file
+out-ranked `Environment=`. The live override sets the config on the existing
+launcher invocation. No native mixed arithmetic or new PP/graded TTCC claim.
 
 Receipts under `agentops-k123-qual-20261210`: `c7-stream-restore-abba-v1/report.json`
 (`1170bc5b…`, exited on the full-SAVE gate, no GPU faults),
