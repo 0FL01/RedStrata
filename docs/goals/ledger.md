@@ -1841,6 +1841,18 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   instrumented span validation separate from uninstrumented TTCC; report
   correct cold/miss paths rather than dropping them. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
 
+### H-phoenix-typed-result-first-gen — observed native admission, not inferred from HTTP
+
+- **Verdict:** live short synthetic evidence on the 780M, not a release sample.
+- **Conditions:** one typed lookup, exact C7 streaming reader, private text-only
+  `e5109b54`; answer-room splitting disabled only for the diagnostic. Six mock
+  cases passed before live inference, including negative joins.
+- **Result:** raw next HTTP body, actual typed result bytes, native owned first
+  GEN/DONE and SSE join; `365 +49`, all 99 result bytes entirely fresh. The clean
+  guard and an `admitted_synthetic_first_gen` receipt are separate checks. No change
+  in production. Bind longer and multi-result trajectories before making a
+  release-bank claim. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
+
 ### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
 
 - **Verdict:** descriptive only. On 28 paired high-effort dev attempts, C7
@@ -2118,6 +2130,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   10.180 s mount or a RAM-vs-disk ranking. Check whether a repeated folded
   flush really has work and retain the commit/error fence where necessary.
   `qk2-role-resident-timing-v2-result/report.json` (`c7ce9eb3…`), guard `[]`.
+- **Empty fold on C7:** 196K sampled same-ELF ABBA, preserve checked stream
+  and event waits. All 16 full SAVE files and IDs/W2, STOP/retry and parking
+  match deployed-reader control. 22 empty waits per arm, median **0.152 →
+  0.010 ms**, follow TTFT 296.9–298.1 → 288.5–294.0 ms. This does not price the
+  qk2 580 ms request fence or establish a task/production win. No cutover.
+  `c7-fold-fence-price-v1-result/report.json` (`a686b38a…`), guard `[]`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

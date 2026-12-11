@@ -1939,6 +1939,19 @@ to elide work. Keep the existing asynchronous-commit safety fence for dirty or
 unknown state. `qk2-role-resident-timing-v2-result/report.json` (`c7ce9eb3…`),
 worker phase trace, guard `[]`; C7 with the streaming reader restarted unchanged.
 
+**Skipping a known-empty folded flush preserves the exact C7 lifecycle.** A
+same-ELF 196K sampled ABBA on the 780M skipped only the empty GDN fold launch.
+A successful full fence certifies the ring empty; every attempted saved-W2
+commit invalidates that certificate before launch. The stream and event fences
+remain. Both empty and dirty paths fired. All 16 full files and the IDs/W2
+matched the deployed-reader control, including STOP/retry and park/unpark.
+Median measured empty wait fell from **0.152 to 0.010 ms** (22 waits per arm).
+The following short GEN took **296.9–298.1 vs 288.5–294.0 ms TTFT**. This is a
+small lifecycle measurement, not a paired live TTCC result or an explanation
+of the 580 ms qk2 wait above. Do not book the old qk2 wait as saved time or
+change production based on this run. `c7-fold-fence-price-v1-result/report.json`
+(`a686b38a…`), guard `[]`; the deployed C7 reader resumed unchanged.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
@@ -2145,6 +2158,19 @@ normally. This checks correlation through the frontend and SSE receipts on a
 short dev loop. It does not show that bytes were written to the worker pipe
 or committed by the worker, and the extra instrumentation is not a timing
 control. Receipt: `agentops-k123-qual-20261210/c7-span-pilot-v2/c7/frontier-joined.json`.
+
+A separate live **synthetic** lookup binds the byte-exact result of an actual
+typed read to the next HTTP body's opaque exchange and to the first GEN/DONE
+on its owned native worker. C7 with the deployed reader and private `e5109b54`,
+text-only on the 780M, reused **365** IDs and read **49** fresh. The entire
+99-byte payload and its envelope were fresh (payload `[370,407)`). The join
+failed closed unless the ingress digest, result/call identity, worker identity,
+first GEN/DONE, fresh tape and SSE counts agreed. The six mock checks include
+refusal controls. Only the private diagnostic disables answer-room splitting
+so the first native cap equals the HTTP cap. This proves one short typed
+admission, not general multi-result or release-bank coverage and not a PP/TTCC
+comparison. `synthetic-first-gen-live-v2-result/{join.json,client.json,native.jsonl}`
+(`join.json` `70f4da53…`), guard `[]`; production restored.
 
 Use the uninstrumented HTTP path for the paired long archive timing matrix.
 Grade the answer independently of cache admission, charge RESTORE to TTCC,
