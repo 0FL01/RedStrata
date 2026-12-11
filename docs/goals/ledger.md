@@ -2225,8 +2225,16 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Lifecycle:** qprep-on greedy/sampled STOP, retry and unpark passed at
   196K; two interrupted 32K appends matched the uninterrupted full SAVE
   hashes after retry. Exact-off and buffered/streamed controls passed.
-- **Revisit:** measure actual tool-result TTCC and quality before promotion.
-  The optimizer is not a path to 900 PP by itself.
+- **C7 transfer:** authentic C7, carrier-off and carrier-on match IDs, W2,
+  finish and committed SAVE at 32K/+2048 and 195880/+4096; stock certified
+  selector and head visibly ran. Distinct ON key, both cross-key refusals.
+  Unprofiled same-ELF ABBA on the 780M: **484.6 → 434.6 PP** and
+  **446.9 → 471.3 PP** respectively. Near-cap ON was faster in both adjacent
+  pairs, including the zero-major-fault pair (176 ms saved); storage reads
+  differed substantially in the first near-cap pair and one 32K pair.
+  No enable on those mixed replay results. [C7 parity and price](H-qwen4-uma-agentops-gfx1103/README.md#c7-transfer-q-preparation-only).
+- **Revisit:** comparable storage conditions and actual large-tool-return
+  TTCC and quality before live use. Not a path to 900 PP by itself.
 - **Evidence:** [Exact Q prep leaf](H-qwen4-uma-agentops-gfx1103/README.md#sparse-attention-rank-capture-and-exact-q-prep)
   and [integrated ABBA](H-qwen4-uma-agentops-gfx1103/README.md#integrated-qsa-query-preparation--exact-on-the-measured-tapes).
 

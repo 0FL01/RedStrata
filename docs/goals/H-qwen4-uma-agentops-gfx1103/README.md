@@ -2181,6 +2181,43 @@ checked tape. Cross-policy RESTORE was rejected. Receipt:
 `agentops-k123-qual-20261210/qprep-lifecycle-bf16-v1/lifecycle.json`, guard
 clean on gfx1103. These tests do not measure tool quality or TTCC.
 
+### C7 transfer: Q preparation only
+
+The private carrier `5de2b5fd…` transfers W1 after the original C7 Q
+projection, without switching dense/routed arithmetic, the certified selector
+or the W2 head. A selective relink used the clean C7 carrier and the paid W1
+donor. The gfx1103 donor device code matched after normalizing the path-derived
+HIP CUID and export table order; both dynamic hash tables resolved the exports.
+
+Against the authentic C7 ELF `7c225332…`, carrier-off and carrier-on matched
+all generated IDs, W2 counts, finish and committed SAVE bytes on the fixed
+32K/+2048 and 195880/+4096 tapes. Carrier-on restored separately produced
+own-key roots; both cross-key RESTOREs were rejected without changing live
+state. Each ON job issued ten W1 kernels, at 2047/4095 rows, and kept the
+stock certified selector and head in the trace. Native serve disables the
+legacy role-marker cut, and W2 consumes the last prompt row. The first
+parity scripts had a shutdown timeout or bad assertions; only the completed
+v4 series is the parity receipt. It was profiled, not a speed measurement.
+Receipts: `c7-qprep-relink-v2/receipt.json` and
+`agentops-k123-qual-20261210/c7-qprep-c7-parity-v4-result/verified.json`
+(`b08b5336…`), guard `[]`, production restored.
+
+**Unprofiled same-ELF OFF/ON/ON/OFF, no cutover.** Each leg reproduced its
+profiled control's IDs, W2, finish and exact prefix reuse. On the low-power
+780M, 195880/+4096 gave **446.9 → 471.3 PP**; ON PP/TTFT was 772/894 ms and
+176/177 ms lower in the two adjacent comparisons. The first pair read
+12.06/10.08 GB from storage (OFF/ON); the second had zero major faults in
+both legs and read 3.20/3.18 GB. At 32976/+2048, **484.6 → 434.6 PP**; ON PP
+was 960 and 13 ms slower, and TTFT was 962 ms slower and 808 ms faster.
+In the latter pair ON read 5.44 GB versus 2.26 GB and the OFF leg's TTFT
+includes a 977 ms gap after PP. These are replay latencies, not isolated
+kernel timings or time to correct task completion. Do not enable on the
+mixed, I/O-sensitive wall results. Proven committed-state parity does not
+establish a steady-state speedup; a future 196K-only qualification would
+need comparable storage and same-day control on actual large tool returns.
+`agentops-k123-qual-20261210/c7-qprep-c7-price-v1-result/report.json`
+(`0f423c6a…`), guard `[]`, C7 reader restored.
+
 ### HC upmix: wave-local weights did not repay the gate exchange
 
 Original Q6_K layer-0 attention and FFN `hc_*_up.weight`, real norm, seeded
