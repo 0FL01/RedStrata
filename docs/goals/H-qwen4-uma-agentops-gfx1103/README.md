@@ -1813,6 +1813,24 @@ copy there alongside the current last-turn mark, without losing either on normal
 continuations. `qk2-role-disk-cut-v2-result/report.json` (`eb4054c2…`),
 `query-native.json` (`a4d4ad1c…`), guard `[]`; deployed C7 was restarted unchanged.
 
+**The earlier cut also works without disk RESTORE.** On the same 780M and dev
+trajectory, a separate one-shot resident copy captured 66,476,076 bytes of
+trunk/NextN state in 77.2 ms at the same existing cut. It kept the late turn
+mark until normal invalidation. The exact prefix check selected the earlier
+mark and native rewind took 17.6 ms. Original warm GEN/IDs/STOP and full tip
+SAVE matched; the same query reused **65,536 +305 fresh**, its 332 IDs and STOP
+matched, and the verified +241 tool append and task grade passed. Correct
+completion was **17.20 s without explicit RESTORE** vs **108.55 s** for the
+resident miss. This run was slower than the explicit earlier-v2 branch: its
+query reported 6.915 s prefill while the 304-row GPU timeline was 0.761 s
+(v2: 0.745 s and 0.725 s). The existing trace does not attribute that gap;
+it is not established rewind overhead or a head-to-head price. Reconcile
+request timing before choosing between strategies. This fixture-only mark is
+not a general retention policy; still verify exact-prefix rejection, rollback,
+parking/isolation, near-cap headroom, and recovery across disk RESTORE if
+proposed. `qk2-role-resident-cut-v1-result/report.json` (`0d812806…`), guard `[]`;
+production C7 unchanged.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the

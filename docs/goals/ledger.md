@@ -2094,6 +2094,15 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   budgeted resident branch cut alongside the normal turn mark; validate lifecycle
   before exposing earlier-ancestor recovery. `qk2-role-disk-cut-v2-result/`,
   `report.json` SHA `eb4054c2…`, guard `[]`.
+- **One bounded resident checkpoint prevents the miss:** exact same dev
+  warm/query/tool wires, warm full SAVE and emitted IDs/STOP. At the existing
+  65,536 cut, capture 66.48 MB in 77 ms; rewind in 18 ms, query reuses 65,536
+  with 305 fresh. Correct TTCC 17.20 s without RESTORE vs 108.55 s resident miss.
+  The reported 6.915 s query PP vs 0.761 s GPU timeline is not yet explained;
+  the earlier explicit v2 measured 11.91 s total in its separate run. Do not book
+  a resident-vs-v2 gain or generalize the one-shot private mark. Recover timing
+  attribution, then test bounded retention/isolation and STOP/retry before
+  promotion. `qk2-role-resident-cut-v1-result/report.json` (`0d812806…`), guard `[]`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
