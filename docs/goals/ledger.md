@@ -1867,6 +1867,17 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   mismatches. Use the same evidence chain in a future independent evaluation;
   no release-bank draw, population inference or perf claim. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
 
+- **Bounded wider batch, loaded paired repair:** both C7 reader and two-digit
+  `018223df…` passed this 128K dev task with the common four-result limit. The
+  first result-return tape matched exactly (**131,989 +181**). The later mixed
+  three-result return (**132,344 +468**) was fully joined; no hidden dispatch
+  on over-cap or malformed cases in seven laptop CPU checks. All 6/5 live
+  requests joined and the owned worker logs proved the effective recipes.
+  The earlier two-result run stopped at the harness limit and lacked a worker
+  witness; do not score it as a model failure or treat its guard as clean.
+  `loaded-dev-pair-v3-result/paired-dev.json` (`7943d54d…`), guard `[]`.
+  One instrumented pair is not an independent sample or a TTCC comparison.
+
 ### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
 
 - **Verdict:** descriptive only. On 28 paired high-effort dev attempts, C7
@@ -2419,3 +2430,15 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   or a shape where the host path is on the critical path. Price stable
   packing and padded launches separately before promotion.
 - **Evidence:** [Device-side route packing](H-qwen4-uma-agentops-gfx1103/README.md#device-side-k3-route-packing--not-enough-exposed-work-in-the-trace).
+
+### H-phoenix-qsa-mid-dot-reject — missing K32 groups leave the bound too wide
+
+- **Verdict:** no HIP work justified for this bound, even with a free cutoff.
+- **Conditions:** laptop CPU screen on six real R2 128-query captures, L0/5/9
+  at 32K and 196K, original sample floor, all six fixed pairs of K32 groups.
+- **Result:** zero visible pairs reject with the sample floor, and no whole
+  16×16 tile skips even with the optimistic cutoff and free FP64 partial dots.
+  The ideal issue saving is **0%**, below the **25%** gate. No production change.
+- **Revisit:** show a materially tighter admissible upper bound for missing
+  contributions and charge its own work before writing a device variant.
+- **Evidence:** [Mid-dot selector screen](H-qwen4-uma-agentops-gfx1103/README.md#mid-dot-selector-rejection--no-skip-opportunity).

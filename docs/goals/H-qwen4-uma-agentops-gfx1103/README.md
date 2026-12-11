@@ -2106,6 +2106,21 @@ follow-on lifecycle run for this build; no live tool TTCC measured. Generated
 IDs and W2 still matched. Receipt: `c7-deep-interval-price-v1/report.json` and
 per-process `raw.json`; guard `[]`.
 
+### Mid-dot selector rejection — no skip opportunity
+
+Tried an offline upper bound after two of the four K32 groups of the certified
+scan. It grants the first two dot products in FP64 on the original operands
+and bounds both missing groups by their per-head Cauchy–Schwarz radii. To save
+WMMA work, every visible pair in a 16-query by 16-key tile would have to reject.
+On the six retained real R2 128-query tapes (32K and 196K, layers 0/5/9), none
+of the six group splits rejected even one visible pair against the original
+sample floor. Even granting a free cutoff constructed from full FP64 score
+upper endpoints, no tile could skip. The best free issue saving was **0%**,
+versus the predeclared **25%** gate at 196K. Stop before HIP; this specific
+partial-dot bound does not justify another implementation. CPU only on
+`phoenix-nxm`, `qsa-half-stage-screen-v1-result/raw.jsonl` (`589f0006…`), no
+selector output or service change.
+
 ### Paying for rank-band sharing in sparse QK
 
 On the actual layer-9 196K/+4096 selection (4,095 query rows), two queries can share
@@ -2245,6 +2260,29 @@ All six HTTP requests joined first native GEN/DONE and SSE on one owned worker.
 No request wrapped. This is a dev adapter check, not a held-out task or a
 paired TTCC measurement. `loaded-dev-live-v3-result/report.json`
 (`8b352e9e…`), admission `admitted_loaded_dev_128k`, guard `[]`; production restored.
+
+The same loaded 128K dev case was then paired on C7 with the deployed reader
+and the two-digit mixed `018223df…` worker (no near-tail companion). The
+original two-result limit had stopped an earlier candidate attempt before
+some valid reads were dispatched. Freeze a common four-result limit for
+both arms; retain every sibling in order and refuse an over-limit or malformed
+batch before dispatch. The earlier attempt also lacked the private worker log
+needed to verify effective dispatch, so it remains an incomplete receipt.
+
+Both arms passed the objective grade. The pinned cold root was identical and
+the designated two-result return had the **same complete native input tape**
+in both arms: **131,989 retained +181 fresh**, both envelopes fully fresh.
+The trajectories then differed: C7 verified a two-result return at
+**132,299 +293**, the mixed worker a three-result return at **132,344 +468**.
+The public checks were red on turn 1 in both; they were green after the final
+edit on turn 5 for C7 and turn 4 for the candidate. All six C7 requests and
+all five candidate requests joined raw HTTP, first native GEN/DONE, tool
+results and SSE on their owned workers; none wrapped. The worker log inode
+was bound to the pipe owner and the expected mixed dispatch markers were
+present only on B. `loaded-dev-pair-v3-result/paired-dev.json` (`7943d54d…`),
+complete, guard `[]`, production restored. This single instrumented dev pair
+checks the recorder and a genuine repair. It does not establish a TTCC
+improvement or erase the candidate's failures on other dev cases.
 
 Six CPU join checks and eight adapter checks on `phoenix-nxm` cover warm/cold
 reporting, wrapped first-vs-later GEN, owner/call/request swaps, missing DONE,
