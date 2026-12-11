@@ -2074,6 +2074,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   and checked SAVE bodies match. 196K/+4096 selector **1053/1053 → 957/960 ms**,
   native qprep wall **614.9 → 625.7 PP**. 32K/+512 sampled lost **441.1 → 432.6 PP**.
   Qualify the deep large-append path separately, not a global enable or live TTCC claim.
+- **C7 transfer:** 133,060 ordered lists and step tuples per arm matched deployed C7,
+  rebuilt C7, full FP32 and the candidate off/on. Only 196K/+2048 and +4096 issued
+  the new kernel. The +4096 SAVE bodies matched at both depths, and both cross-key
+  refusals preserved live state. This is a separate correctness result; native
+  qprep timings above do not establish C7 speed or tool TTCC.
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
 

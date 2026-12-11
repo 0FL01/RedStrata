@@ -1731,6 +1731,22 @@ large appends; the 32K/+512 pair got slower. These are explicit restored
 prefills, not live tool TTCC or C7 deployment evidence. Receipt:
 `qprep-certified-interval-ordered-v1/{report.json,recipe.json}`; guard `[]`.
 
+**Transfer to deployed C7: correctness before timing.** The 780M trace of the
+original C7 binary at 196K/+2048 recorded 160 split-IU8 sample launches, 160
+collect launches, and 345 each for exact rescore and refine. A separate C7 build
+(`e8a5ad68`, without native mixed prefill) enabled interval pruning only for deep,
+large appends. Five controls — deployed C7, rebuilt C7, the new binary off/on,
+and the full FP32 selector — matched on **133,060 ordered valid lists and step
+tuples per arm** across ten layers. These were restored 32K and 196K parents,
+each with +512 sampled and +2048/+4096 greedy. The interval kernel ran only at
+196K/+2048 and +4096. Generated IDs, W2 counts, finish and cached/fresh counts
+matched the recorded C7 continuations. At both depths, the +4096 SAVE bodies
+matched across deployed, rebuilt, off and on. Both cross-key restores were
+rejected; saving and continuing from the original state still worked.
+This verifies dispatch and parity, not a C7 speedup or a tool-task result.
+Receipts: `c7-interval-authentic-c7-trace-v1/witness.json` and
+`c7-deep-interval-carrier-parity-v1/parity.json`; both guards `[]`.
+
 ### Paying for rank-band sharing in sparse QK
 
 On the actual layer-9 196K/+4096 selection (4,095 query rows), two queries can share
