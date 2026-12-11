@@ -15,6 +15,13 @@ and paid dispatch from task/lifecycle qualification. A release must
 avoid material task-quality regressions on paired `high`-effort AgentOps runs
 with equal, sufficient budgets and separately checked lifecycle.
 
+**Current experimental result:** [706.81 first / 705.29 repeat](#two-role-confirmation-on-own-roots-70681--70529-pp)
+on 195,880 + 4,096 after a 32K primer using the same append. This meets
+the warm-worker milestone in both orders, not a 700 PP minimum for new
+content. The arithmetic differs from the 654.9 stack. H13 still needs a
+hardware error bound before qualification. The earlier gaps below refer
+to the experiment at each step. No 900 PP result or production change.
+
 ## Integrated baseline selection
 
 Start from [native QK2 + interval](README.md#native-two-digit-qk-plus-certified-interval-selector),
@@ -304,3 +311,865 @@ family on the same package; nothing measured here meets that bar. Re-run
 paired real tool TTCC and the independent high-effort and lifecycle gates
 only after freezing a substantially faster candidate. **700 and 900 remain
 open; evidence is not a release qualification.**
+
+## Structural routed cycle: wider register reuse, with precision separated
+
+On the low-power 780M/ROCm 10.2, paid GPU events include paired GU, BF16
+Down, and a slot-gather/FP32 combine proxy (equal weights in both arms;
+not a live layer epilogue). The three original full 256-expert banks and
+196K/4,095-row route/activation captures cover IQ3_XXS/IQ3_S (L0),
+IQ3_S/IQ4_XS (L8), and IQ4_XS/Q4_K (L16). The L16 capture uses the prior
+QK2+interval arithmetic, since the current HC bridge declines debug dumps.
+In the wide arm, independent N16 products consume one decoded fragment,
+using BN128 only on >64-row tiles and leaving shorter tails on stock BN64.
+There is no widened global weight image or cross-wave weight handoff.
+
+| Real layer | BN128 FP32 chain savings (ms) | Packed FP16 accumulator savings (ms) | Packed H / Dm / combined relative RMS |
+|---|---:|---:|---:|
+| L0 | 2.50 | 3.93 | 0.560% / 0.585% / 0.386% |
+| L8 | 2.19 | 3.83 | 0.593% / 0.659% / 0.577% |
+| L16 | 1.50 | 2.56 | 0.604% / 0.688% / 0.635% |
+
+Savings are medians of four alternated ABBA/BAAB quartets. The first A of
+each series was unusually slow; the other three quartets still show the
+same sign on every layer. FP32-wide H, Dm and combine **all match bitwise**;
+both variants keep the checked guards and produce finite values. Packing two
+N16 accumulators into the same registers buys only another 1.1–1.6 ms and
+exceeds the prior 0.2%/0.3% H/Down leaf error gates. Do not select full-K
+FP16 accumulation. The exact branch saves much less than the ~10–11 ms
+per layer that would close 700 by routed alone; qualify it together with
+other substantial wins, not as evidence that 700 has been reached.
+Receipts: `k3-packed-acc-v1/{COMPLETE,guard-*}` and
+`k3-compact-cycle-capture-v2-result{,-guard}` under the same run root.
+
+### Integrated routed span and delivery controls
+
+The exact BN128/64 split was linked into the pinned B graph and compared
+on one experimental ELF (the 32K primer was absent in this diagnostic).
+Both matched arms restore the same immutable 195,880-token B root and
+admit a 4,095-row GPU panel. At L0 the wide arm uses 244 wide and 163
+stock tiles. The matrix phase saves **67/74 ms** first and **71/77 ms** on
+repeat, but matched PP wall savings are **17/48 ms** and **32/47 ms**.
+First request **625.7 → 628.7 PP**; repeat **660.5 → 664.8 PP**. A repeat
+in this series is not the first-at-depth 654.9 PP recipe. All 16 greedy
+IDs (including against the original B), W2 and finish match. No new SAVE
+key was needed for this exact tile change. `k3-span-paid-v1-result{,-guard}`,
+`COMPLETE`, report `acdda207…`, guard `[]`, serving restored.
+
+Three other dataflows kept the same weight image and FP32 dot order but
+did not improve the wide leaf on any of the three banks:
+
+| Change to the paid chain | Cost versus its matching control |
+|---|---|
+| K64-striped X and H (including X rearrangement); X-only control | +0.36–0.44 ms, or +0.51–1.01 ms X-only, versus stock |
+| Wave-local Down BF16 packing and direct stores on the BN128 path | +0.22–0.36 ms versus BN128/64 with the block epilogue |
+| K32 ping-pong ingress in place of packed K64 staging on the BN128 path | +2.58–3.02 ms versus BN128/64 |
+| Down/slot-combine retirement every 512 or 128 output columns | +0.52–0.92 ms, or +12.78–15.32 ms, versus the full wide chain |
+| Alternate GU and Down in 16 bounded tile cohorts per width | +1.60–2.28 ms versus the full wide chain |
+
+Every paid comparison matched H, Dm and proxy combine bits and canaries.
+The slab test does not remove any mandatory Dm bytes and measures no
+benefit from the earlier retirement. It does not reject fusion that
+actually deletes the Dm stream. Receipts: `k3-striped-operands-v1`,
+`k3-delivery-v1`, `k3-compact-retire-v1` (`COMPLETE` and per-case guards).
+
+### Integrated exact span + selector transpose: 674.2 PP at 196K
+
+On one privately linked ELF, A is B arithmetic and B is the same recipe
+with routed BN128/64/32 and the key-owned exact interval collect. Same
+restored roots and 32K primer, A/B/B/A, 4,095 batched rows. The new first-
+at-depth result is **674.2 PP**, still below 700. All 32 primer IDs and
+all 16 near-cap IDs match, as do W2 counts and finish. The W2 decode time
+varies substantially on the primer; the deep TG ranges overlap.
+
+| Request | Control → stack PP | Paired wall savings | Remaining cut to 700 (mean) |
+|---|---:|---:|---:|
+| 32,976 / +4096 (primer) | 690.3 → 704.0 | 43 / 189 ms | — |
+| 195,880 / +4096 (first at depth) | 659.9 → **674.2** | 127 / 137 ms | 224 ms |
+| 195,880 / +4096 (same-tape repeat) | 654.4 → **671.0** | 160 / 150 ms | 253 ms |
+
+Deep routed matrix phase drops **83/86 ms** on the first append and
+**88/88 ms** on repeat. Selector drops **83/73 ms** and **85/74 ms**.
+These are phase measurements, not additive wall predictions. Guard `[]`,
+production restored, no cutover. Receipts: `k3-span-tx-stack-v1`,
+`k3-span-tx-paid-v1-result{,-guard}`, report `7b8e91df…`.
+
+A separate compact IQ3 test keeps the original banks and replaces
+signed-byte construction/recentering with a binary16 magnitude and
+sign-mask LUT in LDS. The exact BN128/64 control is unchanged. Paid
+GU→BF16 Down→combine on L0 and L8 matches every checked output and canary;
+the new LUT is **0.919 / 0.584 ms slower**, respectively, by paired
+medians. The three settled quartets only lose. Dropping arithmetic in
+exchange for larger dependent loads is not enough. `k3-compact-lut-v1`.
+
+The follow-up integrated A/B/B/A prices a different consumer, not an
+earlier slab dispatch. One token CTA does the ordered BF16 slot gather,
+keeps its 2,048 FP32 combine values on-chip, and uses them across four
+ordered HC/RMS/D4 rows. This deletes the global `bo` write and read on
+38 internal trunk layers; Dm is still materialized. Both arms keep
+span + selector transpose, the original B roots and the 32K primer.
+It loses **40/45 ms** at first depth (**676.1 → 671.4 PP**) and **46/32 ms**
+on repeat (**671.9 → 667.7 PP**), with matching greedy IDs, W2 and finish.
+The measured combined bucket is slower in both depth pairs. Replacing
+four independent HC CTAs with one serial consumer does not repay the
+traffic saved; do not integrate this fusion. `k3-hc-retire-paid-v1-result{,-guard}`,
+`COMPLETE`, report `87e7066c…`, guard `[]`, serving restored. The matched
+non-fused control confirms the 674 PP class; it is not a new operator gain.
+
+Two paid compact-bank controls use the real 196K L0/L8 panels. A lossless
+row-16 × K256/K64 permutation of original IQ3 bytes improves settled
+quartets by **0.30–0.39 / 1.00–1.02 ms**. A separate lift stores the same
+signed codes in K16 nibble spans and leaves D16 and K32 scale nibbles
+unchanged. It removes the IQ3 codebook/sign loads; IQ3_S then decodes as
+`2c − 15`, IQ3_XXS uses the original 16 signed magnitudes. This is **4.1875
+bits/weight**, versus 3.0625/3.4375 in the GGUF, not an FP16 weight bank.
+Settled gains **1.85–1.87 / 2.58–2.84 ms** with H, Dm and combine bitwise
+identical. Both tests compare to exact BN128/64 and exclude each first
+slow A quartet when quoting ranges. Conversion and model-wide RAM/decode
+compatibility are **not** priced; no integration on this leaf alone.
+`k3-compact-lanes-v1`, `k3-nibble-lift-v1`, both `COMPLETE` with clean guards.
+
+The selector follow-up keeps the signed IU8 high dot, uses an IU4 dot for
+an approximation to the low-digit contribution, and admits extra scores
+under a residual-product norm bound. The CPU screen of six real tapes with
+stock sample floor and cap finds no interval violations or completed-row
+ID differences, but the best tested K32 variant has **1/75/24** deep
+fallback rows out of 128 at L0/5/9 versus **0/1/0**. At L5 the mean
+candidate count is **4,253** vs **2,958**. There is no GPU timing; do not
+pay for this hybrid using the same sample and cap.
+`qsa-q4low-hybrid-v1/report.json`.
+
+Bypassing the routed activation LDS entirely also loses. Independent waves
+read canonical X/H directly and keep the same K16 accumulation order,
+block epilogue and BF16 slot gather. Compared to matched BN128/64 with
+staged X/H (same nibble weights at L0/L8, original IQ4_XS/Q4_K at L16),
+settled quartets lose **14.51–14.57 / 14.55–14.63 / 15.17–15.20 ms**.
+All outputs match bitwise. Redundant activation loads cost more than
+removing the main-loop block barriers saves. `k3-independent-waves-v1`,
+`COMPLETE`, all three guards clean.
+
+The original-byte routed replay also tests two exact K64 schedules. Issuing
+all independent K16 low products before all high products **loses 0.48–0.57 /
+0.71–0.77 / 0.73–0.79 ms** (L0/8/16, settled quartets). A disjoint two-bank
+K64 activation LDS needs only one barrier per steady stage, without changing
+K grouping or reloading X/H per wave. It **saves 0.26–0.34 / 0.21–0.24 /
+0.21–0.27 ms** respectively. H, Dm and combine all match. This is a small
+complement, not the structural cut by itself. `k3-wmma-interleave-v1`.
+
+A paired engine control overlaps selector and QK2/PV in eight 512-row
+slices, joining the attention stream before the FWHT and projection. IDs,
+W2 and finish match. The serial arm's last worker slows across unrelated
+phases; its 654.6/651.4 PP means are not representative of the previous
+matched control. Against the settled serial first worker, the summed QSA
+phase **1,555/1,573 ms → 1,580–1,582/1,590–1,593 ms** and wall time increases
+**75–85/58–72 ms**. At the 32K primer, wall and summed QSA phases are also
+flat to slower. The overlap did not deliver an isolated win; do not select
+it on the misleading mean of the deep arms. `k3-qsa-overlap-paid-v1-result`,
+report `0689d953…`, guard `[]`, serving restored.
+
+A signed-grid lookup indexed by the original IQ3 code and sign nibble avoids
+constructing the sign byte masks. The two exact variants keep the original
+weights: normalized signed-byte records (8/16 KiB for IQ3_XXS/S), or signed
+FP16 pairs (16/32 KiB). On the settled L0/L8 quartets the byte form is
+**−0.02 to −0.07 / +0.21 to +0.28 ms** (positive is a saving), and the half
+form is **+0.16 to +0.27 / −2.57 to −2.72 ms**. All H/Dm/combine bits and
+canaries match; guards are clean. This small, format-dependent return is not
+a route to materially cheaper delivery. `k3-signed-grid-v1/COMPLETE`.
+
+Increasing reuse by taking BN192 or BN256 only for spans above 128 tokens
+lowers CTA count but loses badly without changing operand math. Versus the
+BN128/64 chain, settled L0/L8/L16 losses are **6.84–6.90 / 7.93–8.03 /
+8.17–8.20 ms** for BN192 and **9.00–9.03 / 10.58–10.73 / 10.00–10.05 ms**
+for BN256. Exact outputs and clean guards on all original banks. Do not select
+a wider FP32 span with the same per-lane accumulators. `k3-span-256-v1/COMPLETE`.
+
+Four additional paid controls use the same three near-cap routed tapes; all
+match H, BF16 Dm and combine bitwise and pass the GPU guards. Settled quartets:
+
+| Change | L0 / L8 / L16 savings (ms; negative is a loss) |
+|---|---|
+| Down pack before LDS, 32-token retire | −0.22 to −0.24 / +0.19 to +0.20 / −0.06 to −0.11 |
+| Down pack before LDS, 64-token retire | −0.25 to −0.29 / +0.17 to +0.21 / −0.13 to −0.19 |
+| Constant-exponent FP16 scale formation, original bytes | −0.13 to −0.19 / −0.07 to −0.13 / −0.01 to −0.09 |
+| One directly staged K128 input tile, original K16 products | +0.39 to +0.40 / +1.11 to +1.28 / −0.09 to +0.01 |
+| Token/rank-major Dm, ordered vector combine without inverse map | −0.19 to −0.24 / −0.28 to −0.31 / −0.14 to −0.20 |
+| Same with D128 strips | −0.45 to −0.51 / −0.60 to −0.66 / −0.57 to −0.60 |
+
+Only K128 ingress offers a selective positive lead, mainly on the
+IQ3_S→IQ4_XS tape. It uses no widened weights and pays for all GU→Down
+and combine work. Do not select it for IQ4_XS→Q4_K from these results.
+`k3-bf16-retire-block-v1`, `k3-scale-direct-v1`, `k3-k128-direct-stage-v1`,
+`k3-token-retire-v1` (all `COMPLETE`). This is not a paid engine result
+or a 700 PP claim.
+
+### Integrated selective ingress: 678.7 PP at 196K
+
+On the span + transposed-selector stack, both arms use the same ELF, restore
+roots, W2 and 32K primer. The wider group stages K128 for IQ3_S→IQ4_XS;
+other 64/128-token tiles use two alternating K64 banks. The 32-token tiles
+stay on their prior path. Same guarded A/B/B/A:
+
+| Request | Control → selective ingress | Paired wall savings |
+|---|---:|---:|
+| 195,880 / +4096 first at depth | 673.6 → **678.7 PP** | 56.5 / 35.9 ms |
+| 195,880 / +4096 same-tape repeat | 669.6 → **675.7 PP** | 55.6 / 55.3 ms |
+
+Deep routed matrix phase falls **9–12 / 13–14 ms** first/repeat across
+matching pairs. Unrelated phases move as well: don't assign all wall savings
+to the new kernels. The first 32K A is an outlier (14.396 s, compared with
+5.823 s for the other A); the B legs are 5.777 / 5.761 s. Do not book the
+primer mean as a baseline speedup or as the near-cap milestone. All IDs, W2
+and finish agree on each depth, including all 16 near-cap IDs with original B.
+The remaining mean gap is **183.4 / 210.4 ms** first/repeat. Guard `[]`, serving
+restored. Receipt: `k3-activation-paid-v1-result{,-guard}`, report `3922d4ec…`.
+
+Deletion of Dm was tested independently of late HC fusion. A Q23
+order-independent atomic sum uses each BF16-rounded Down contribution
+and unequal diagnostic weights, with scratch clear and final unpack paid.
+Against BF16 Dm + ordered combine, direct register updates cost **3.40–3.92 ms**
+extra and LDS-coalesced updates **0.94–1.18 ms** extra on the settled L0/8/16
+pairs. Combine error is small but not zero, and this is not a live router
+arithmetic qualification. The tested implementation does not pay.
+
+A different 16-wave tile shares the original-size activation raster across
+2× as many output rows, with **no second set of accumulators per lane**.
+Bitwise GU/Down/combined outputs and guard bounds pass, but changing both
+stages adds **4.57–7.59 ms**; each stage tested separately also loses on all
+three real banks. Receipts: `k3-fixedpoint-retire-v1` and `k3-16wave-v1`,
+both `COMPLETE`; no dispatch selected.
+
+The inverse 4-wave mapping also loses (both stages **6.19–13.15 ms**),
+so finer placement alone does not beat the 8-wave leaf. An exact
+selector complement packs query heads along the WMMA axis to cut live
+FP32 head results by 4×. Both direct and 2 KiB shared-key variants match
+endpoint/record fixtures and ordered IDs but lose **about 0.16–0.32 ms**
+per 128 deep queries versus the current key-owned transpose. Receipts:
+`k3-4wave-v1` and `k3-qsa-head-packed-v1-result{,-guard}`, `COMPLETE`.
+
+Additional exact routed controls on the selective-ingress baseline:
+proven dword/payload alignment for the original bank is neutral (L0
+**+0.06–0.11 ms**, L8 **−0.07 to +0.01 ms**, L16 **−0.04 to −0.17 ms**, savings).
+A combined branchless tile loop and separate K16 B-fragment loads costs
+**9.50–9.58 / 9.10–9.25 / 7.52–7.71 ms** when also applied to partial tiles.
+Every checked H, Dm and combine bit and canary matches. Receipts:
+`k3-compact-aligned-ingress-v1`, `k3-compile-fragment-v1`, clean guards.
+
+The matched untraced rerun has no GPU timeline in either arm. With selective
+activation ingress off/on, first depth is **674.3→674.9 PP** (paired savings
+**+20.1/−9.8 ms**); repeat **670.5→671.3 PP** (**+13.3/+1.2 ms**). The 32K
+primer reaches 705.1 PP and does not qualify 196K. IDs, W2 and finish match.
+This bounds observed wall sensitivity across runs, rather than treating
+35.9–56.5 ms from the traced run as repeatable savings. Clean guard and service
+restored. Receipt `k3-activation-untraced-v1-result{,-guard}`, `d5f4685c…`.
+
+A full routed-weight capture on the paid 196K tape covers all 40 layers.
+Even an oracle dropping the lowest coefficients up to 4%/6%/8% total mass
+per token/layer removes only **0.066% / 0.507% / 3.110%** of assignments.
+Removing **22.0%** needs a budget as high as 20% weight mass. This is not a
+small-coefficient shortcut for this router; large-mass omission remains
+unqualified. `k3-route-mass-v1-result`, report `9a5735ed…`, all 16 B IDs
+match. Capture overhead excludes its wall from speed comparisons.
+
+The nibble lift does not transfer from the mapped-bank replay to the worker.
+A same-ELF ABBA on the selective-ingress stack packs all 256 original IQ3_S
+Gate/Up roles at L8–11 into a **1.047 GiB** mapped side cache once per worker.
+It pays **2.00 / 6.57 s** of measured allocation and pack in the 32K primer.
+All four layers dispatch the side image on every B request; no repack at
+196K. Deep first **675.73 → 675.83 PP**, repeat **672.14 → 671.86 PP**;
+the routed matrix phase changes only **0–6 ms** on the first deep pair and
+**−3 to +2 ms** in savings on repeat. All 16 deep IDs, W2 and finish match.
+Do not expand this side cache beyond four layers based on the leaf. The
+experiment does not isolate cache placement from the kernel change.
+`k3-nibble-live-paid-v1-result{,-guard}`, report `7ace83a4…`, clean guard,
+service restored. Source and carrier are in `k3-nibble-live-v1/`.
+
+A different one-IU8 selector certificate screens outlying coordinates from
+query quantization and adds their original values back as sparse dot terms.
+Optimizing the int8 scale and correcting two coordinates per K32 reduces
+survivors versus uncorrected queries, but still leaves **3 / 106 / 68**
+of 128 rows on deep L0/5/9 in fallback at the real sample floor (split:
+**0 / 1 / 0**). L5 keeps **4,982** mean candidate blocks versus **2,958**
+for split, before charging four heads' sparse gathers. Checked every
+interval against the FP32 tree and ordered IDs on certifiable rows on six
+128-query R2 tapes. No HIP dispatch justified by this variant. Receipt
+`k3-qsa-outlier-scale-v1/report.json` (`1dabaecf…`).
+
+HC retirement was also priced with **parallel** HC rows in the same
+per-token CTA, after eliminating the global `bo` handoff. This keeps Dm,
+ordered weighting and the original normalization. With two groups, deep
+combine saves **6–25 ms** first and **17–33 ms** on repeat, but one B first
+leg takes 6.925 s. Compared with the other B (6.009 s), the two A first
+legs are 6.004/6.069 s; repeat saves **10/82 ms** in matched order. Four
+groups save **23–39 ms** first and **24–35 ms** repeat in the combine phase,
+but PP wall differences straddle zero (**−43/+53 ms** first, **−32/+58 ms**
+repeat, negative is a loss). All timed IDs, W2 and finish agree. The
+parallel consumer improves the phase but has no demonstrated repeatable
+wall win; do not stack its phase gain onto the PP frontier. Guard `[]`,
+service restored. `k3-hc-parallel-retire-g{2,4}-paid-v1-result{,-guard}`,
+`549f52a9…` / `e17235e9…`, `COMPLETE`.
+
+### Integer-valued halves remove the second QSA digit in a paid leaf
+
+The new scan keeps the split-IU8 **sample floor**. In the full collect,
+round each query to integer-valued binary16 with `|z| ≤ 4096`; convert
+original signed key bytes to exact binary16 integers. There are two K16
+FP16→FP32 WMMAs per K32 instead of four IU8 WMMAs. Every integer product
+is representable. `32 × 4096 × 128 ≤ 2^24` bounds the sum of absolute
+products, so no addition order can lose an integer bit **in ideal FP32**.
+That is not a hardware certificate: the earlier
+[small-integer device witness](README.md#wave64-wmma-and-the-selector-integer-lattice-counterexample)
+already observed nonzero error in both WMMA wave sizes. The measured H13
+kernel does not add a separately established WMMA term to its interval.
+Treat its matching IDs as a tape result under provisional arithmetic, not
+as proof of selector equivalence or permission to share snapshot keys.
+Outward query residual and FP32 score bounds still apply. The [RDNA 3
+ISA reference](https://docs.amd.com/api/khub/documents/UkT_UPQL21KfKAMUBFnZTw/content)
+§7.9 specifies nearest-even rounding and internal DOT operations, but
+not a precision/error bound for those internal operations. The rounding
+mode alone does not establish a bound for the interval on gfx1103.
+
+All ordered IDs and output canaries match on the six captured R2 tapes;
+196K/L0/5/9 full-fallback counts per 128 are **0/3/0** versus **0/1/0**.
+The settled, interleaved full-selector screen with direct key conversion
+saves about **0.35–0.44 ms/128 queries** versus matched key-owned split;
+preparing an exact half key image each call produces similar gains. These
+measurements include the original sample, candidate cut, rescore, ordering
+and fallback. They do not extrapolate directly to warm-worker PP. The
+next paid integration can prepare the image once per layer in the
+attention output workspace, which is not yet live during selector work;
+no change to the committed indexer image. `k3-qsa-h13-paid-v1-result{,-guard}`,
+`COMPLETE`, command log `4bc313e1…`. The per-K32 H12 CPU comparison
+(`k3-qsa-h12-exact-v1/report.json`, `e3e92f98…`) used the same arithmetic
+bound but sampled its own interval floor; it is not the measured device
+variant.
+
+### Integrated H13 experiment: 685.1 PP at 196K, not certified
+
+Same-ELF guarded ABBA (`18768037…`) on the selective routed-ingress stack.
+In B the selector prepares the half key image once per layer in the dead
+attention-output workspace; it does not allocate another persistent cache.
+Same original model, 32K primer, 195,880 retained +4,096, W2 7/7,
+16 matching greedy IDs against A and the 654.9 PP tape on both deep visits.
+
+| Visit | PP A → B | PP wall A → B (ms) | Selector A → B (ms) |
+|---|---:|---|---|
+| 32K primer | 700.5 → 702.9 | 5789.4 / 5905.0 → 5861.4 / 5792.7 | 287 / 288 → 274 / 270 |
+| 196K first | 673.4 → **685.1** | 6068.0 / 6097.0 → 6021.4 / 5935.8 | 881 / 876 → 770 / 754 |
+| 196K repeat | 667.7 → **682.6** | 6121.6 / 6147.7 → 6049.4 / 5952.1 | 890 / 885 → 777 / 761 |
+
+Deep paired wall savings 47/161 ms first, 72/196 ms repeat. Means still
+need **127 / 149 ms** less to reach 700 PP. Guard `[]`, min free VRAM
+2,426.5 MiB, serving restored. `k3-qsa-h13-integrated-v2-result{,-guard}`,
+`COMPLETE`, report `080a9f33…`. The first driver's wrong expectation that
+32K would decline was corrected; v1 is not a timing series. V2 holds
+both arms on the same input root to measure this one change; neither
+ordered-ID equality on this tape nor the ideal integer bound establishes
+cross-policy snapshot compatibility. No default, certification or cutover.
+
+### Eliminating the GDN Z round trip (paid leaf)
+
+Reuse the original S64 resident Q5_K Z projection, but place it after the
+unchanged recurrence. A tiny `(token,head)` RMS image allows its epilogue to
+emit the final FP16 B2 input to `ssm_out` directly. This removes one FP32
+Z store and load and adds one raw-Y read for the RMS pass. In the full L0
+GDN replay (original banks, seeded inputs), all B2/out/state/history bits
+and padding match; the Z image remains untouched. Guarded paired savings
+**0.917 / 0.904 ms** at T4095/LD4160, **0.761 / 0.715 ms** at LD4096,
+**0.632 / 0.568 ms** at T2047/LD4160. No wall extrapolation. Evidence:
+`k3-gdn-z-retire-v1-result{,-guard}/COMPLETE`. This is not the previously
+rejected concurrent Z/recurrence launch.
+
+The next leaf puts the existing wave RMS reduction into the Z tile, which
+already covers a complete head. This also removes the raw-Y read for the
+separate RMS pass. Exact guarded paired savings at T4095/LD4160 were
+**1.453 / 1.446 ms** (LD4096 **1.500 / 1.422 ms**); at T2047/LD4160
+**0.786 / 0.668 ms**. `k3-gdn-z-retire-v2-result{,-guard}/COMPLETE`.
+
+### Integrated Z retirement: 692.3 first, 690.1 repeat
+
+Same-ELF guarded ABBA on the original gfx1103 model; both arms enable the
+experimental H13 selector. Only B retires Z. The witness reports all 30
+GDN layers in B and none in A. The 32K primer remains noisy, so use the
+matched deep results, not the best single request.
+
+| Visit | PP A → B | PP wall A → B (ms) | Remaining mean cut to 700 |
+|---|---:|---|---:|
+| 32K primer | 678.0 → 672.9 | 6227.7 / 5854.1 → 5747.8 / 6426.5 | — |
+| 196K first | 684.7 → **692.3** | 5973.3 / 5990.7 → 5908.7 / 5924.7 | 65.0 ms |
+| 196K repeat | 680.7 → **690.1** | 6012.5 / 6021.3 → 5939.0 / 5930.9 | 83.5 ms |
+
+Across GDN projection, conv, recurrence and out, the paid first-at-depth
+phase drops **39 / 64 ms**; Z moving between counters is not a 250 ms saving.
+All 16 near-cap IDs still match the original B tape, with W2 7/7 and the
+same finish on both visits. Guard `[]`, serving restored.
+`k3-gdn-z-retire-integrated-v4-result{,-guard}/COMPLETE`, report `5c168af3…`,
+ELF `87578269…`. Earlier v1–v3 admission/witness failures are not timing
+series. As for H13 above, this is a timing comparison on a fixed root, not
+cross-policy certification. **Sustained 700 PP is not yet demonstrated.**
+
+### Skip cold selector branches: a small effect, not the remaining wall cut
+
+Tested lazy query-fragment loads only after endpoint classification and a
+GPU compact fallback-pair queue (256 CTAs instead of 4096 for 128 queries,
+including the queue pass and all fallback work). On six real tapes with
+H13 both preserve admitted results and ordered IDs. Deep paired spread is
+larger than the change. Prepared H13 medians on L0/5/9 are
+**2.37/2.96/2.30 ms** original and **2.33/2.90/2.27 ms** compact, but the
+paired split control also falls; no consistent improvement in relative
+savings. Lazy loading alone and the combined arm do not show consistent
+benefits either. No stack change. `k3-qsa-cold-branches-v1-result{,-guard}`,
+`COMPLETE`, command log `efc9cd00…`, guard `[]`.
+
+### Original compact IQ3 bytes: sign XOR does not remove a material layer cost
+
+With the selective K128/alternating K64 path as control, the packed-half
+sign-XOR decoder keeps original weights and exact H/Dm/combine on all
+three near-cap banks. The clean settled pairs save **0.14–0.21 ms** on L0
+IQ3_XXS and **0.14–0.15 ms** on L8 IQ3_S, with no change on L16 IQ4_XS.
+Pre-expanding the magnitude grid into FP16 LDS instead loses **2.53–2.61 ms**
+and **0.60–0.67 ms**, respectively. No integration. Evidence:
+`k3-compact-sign-xor-v1/COMPLETE`, `e3af9215…`.
+
+### Selector endpoint shortcuts do not buy a material deep gain
+
+Summing the four positive error envelopes before ReLU on the same six
+R2 tapes increased deep L0/L5/L9 fallback rows from **0/3/0** to
+**11/18/0** for H13, even with zero additional WMMA error. Likewise,
+split **0/1/0→9/12/0**. H13 mean candidates rose from **2062/3009/2708**
+to **2812/3454/2789**. Do not replace the tight endpoint with that sum.
+`k3-qsa-h13-aggregate-v1/report.json`, `a3f37881…`.
+
+The subsequent GPU test used the sum *only* for wave-wide early rejection
+and computed original tight endpoints for surviving waves. It also tried
+computing the lower endpoint only for waves with at least one upper hit.
+Both retained ordered IDs on all six tapes, with the same H13 candidate
+counts reported. Settled relative timing was mixed for the coarse
+rejector and neutral/slower for lower-only deferral; neither produced a
+material control-relative deep win. No integration.
+`k3-qsa-h13-reject-v1-result{,-guard}/COMPLETE`, command `554c9d0c…`.
+
+### Donor screen: dense raster and HC residual recompute
+
+The Gufo `2f9d7842` hypotheses were tested with local kernels rather than
+its architecture-specific thresholds. Changing only CTA mapping, the
+4095-token L0 Q5_K fused QKV/conv + GDN recurrence + Z→B2 + output chain
+lost **8.05–8.19 ms** with 512-token groups and **10.68–10.69 ms** with
+1024-token groups. Four-row interleave at 512 lost **0.29–0.36 ms**.
+The original Q6_K L3 Q projection also lost with all three maps
+(**1.07–1.13 ms** for the best alternative). Q6_K QSA-out alone saved
+**0.42–0.45 ms** with interleave, or ~4 ms at ten calls before interactions.
+T2047 does not change the conclusion. Same ELF, unchanged epilogues and
+buffers; exact outputs, recurrence state, history, and canaries. No dense
+stack change. `k3-dense-raster-v1-result{,-guard}/COMPLETE`, pairs `2ef9c7bd…`.
+
+The three-arm HC leaf charges two successive residual transitions with
+both D4/K1 consumers and ordered BF16 slot combine in each. Original Q6_K
+and norm weights, near-cap L16 slot order, seeded residuals, Dm and route
+weights; the intervening attention and routed matmuls are not timed. A is
+the current FP32 carry + BF16 bridge. B carries BF16 across layers and
+keeps the bridge. C recomputes the rounded bridge in FFN K1 and retirement.
+B/C match **bitwise** on both final carries and all four D4/K1 products;
+C never writes the bridge. T4095, two transitions: **37.288 / 34.702 /
+34.842 ms** median. C loses **0.03–0.21 ms/pair** to B in every round,
+so do not port recompute. T2047 C and B differ by about 0.02 ms/pair.
+B's own **2.59 ms/pair** saving versus A is a distinct narrower-carry
+result, not credit for removing the bridge or a numerical qualification.
+`k3-hc-carry-recompute-v1-result{,-guard}/COMPLETE`, `104af07b…`.
+
+### Additional eliminated alternatives
+
+- Exact 16-row-specialized spans remove inactive predicates without
+  changing the output widths; settled costs rise **6.30–6.45 / 6.70–6.84 /
+  6.96–7.02 ms** on L0/8/16 original banks. `k3-exact-span-bins-v1/COMPLETE`,
+  `f1d3dadd…`.
+- Embedding four key scales in the H13 prepared half image removes FP32
+  tile FMAs but did not show a consistent win against unscaled H13 on
+  six real selector tapes, including key preparation. Ordered IDs match;
+  rounding of the key image does not bound the hardware WMMA error.
+  `k3-qsa-h13-keyscale-v1-result{,-guard}/COMPLETE`, `8be1ca31…`.
+
+### Materialized compact carry improves the integrated experimental frontier
+
+The next guarded same-ELF ABBA retains the BF16 attention→FFN bridge and
+changes only the 37 interior inter-layer transitions. It leaves the PLE,
+entry and final-layer residual in stock form. At each depth B witnesses
+74 compact writes and 37 successor attention K1 reads. All arms retain
+H13, exact GDN Z retirement and the existing routed stack.
+
+| Visit | PP A → B | PP wall A → B (ms) | Remaining mean cut to 700 |
+|---|---:|---|---:|
+| 32K primer | 686.9 → 704.1 | 5720.6 / 6206.3 → 5725.2 / 5910.1 | — |
+| 196K first | 692.4 → **696.8** | 5888.7 / 5942.5 → 5913.4 / 5843.2 | 26.9 ms |
+| 196K repeat | 689.1 → **693.7** | 5915.1 / 5972.2 → 5934.0 / 5875.5 | 53.3 ms |
+
+B wins one pair and loses one at each deep visit. Both arms repeat all
+16 original greedy IDs, W2 7/7 and finish. One B request exceeds 700 PP;
+neither deep mean does. This is timing from the same existing root, not
+qualification of the changed carry or H13. Guard `[]`, serving restored.
+`k3-hc-bf16-carry-paid-v1-result{,-guard}/COMPLETE`, report `d0ed258c…`,
+ELF `41249f34…`.
+
+### Two-key rescore and compact INT8 Dm do not improve their paid chains
+
+Two keys per Wave32 preserve the original FP32 rescore reduction tree,
+post-cut scores/classes and ordered IDs. Both arms use prepared H13 on
+six real selector tapes, split arithmetic on synthetic edge fixtures.
+The paired settled deep results are neutral or slower (typically
+0.02–0.12 ms per 128 queries slower); no stack change.
+`k3-qsa-h13-two-rescore-v1-result{,-guard}/COMPLETE`, command `4aafacd2…`.
+
+Existing Down retirement can write INT8 Dm and a FP32 scale per 16 or 32
+columns directly instead of BF16, and ordered vector4 combine can decode
+in place. This saves 37.5% or 43.75% of Dm bytes, respectively, including
+scales. On the original near-cap L0/L8/L16 banks it did not reduce the
+settled GU→Down→combine cost: neutral or +0.03–0.27 ms. H is bitwise, Dm
+relative RMS is 0.48–0.64%, and combined RMS 0.37–0.52% (diagnostic unequal
+weights, actual assignments). Canary and guard checks pass. The first
+ABBA A in each run is cold and not evidence for a 6 ms improvement.
+No stack change. `k3-dm-group-i8-v1/COMPLETE`, `630f9016…`.
+
+Splitting packed FP16 WMMA sums into two or four contiguous K parts removes
+the full-K accumulation premise. Each part uses separate registers; one
+FP32 fold precedes original SiLU/BF16 retirement. With selective K128/K64
+ingress in both arms, two parts save only **0.06–0.13 / 0.12 / 0.01–0.04 ms**
+settled on L0/8/16. Relative RMS is **0.34–0.42% H** and **0.41–0.51% Dm**.
+Four parts reduce those errors to 0.20–0.29% and 0.30–0.39%, but cost
+**5.02–5.15 / 7.20–7.22 / 7.41–7.47 ms**. Same three original banks,
+physical T4095, no nonfinite values, exact canaries, clean guard. No
+integration. `k3-half-split-k-v1/COMPLETE`, `7132d066…`.
+
+### Reproducing the current frontier
+
+The routed span/ingress, selector, GDN and HC implementations and relink
+scripts are preserved on `phoenix-nxm` in `k3-carry-frontier-source-v1/`
+(source bundle `e66746bf…`, 44 per-file hashes). These are private overlays
+on the pinned native build, not a patch promoted to default dispatch.
+`k3-carry-key-v1` (`b3a4ad6a…`) adds distinct H13 and BF16-carry policy
+revisions to the snapshot key. Its runner `k3-carry-key-prime-v1/lease.sh`
+prepares independent 32K and 196K roots and admits four fresh-worker
+first/repeat timings. Do not reuse the old root to report same-policy
+qualification, and do not infer an H13 certificate from matched IDs.
+
+### Independent roots confirm determinism, not 700 PP
+
+The new H13 + carry policy independently built both prefixes from a
+4,096-token starting step (50.6 / 299.3 s including the separate setup and
+SAVE). Four fresh workers each did the 32K primer, 196K first and 196K repeat
+in the same order. Model, PLE, T4096, cache capacity and W2 are unchanged.
+
+| Visit | PP wall (ms) | PP (mean wall) | Remaining mean cut to 700 |
+|---|---|---:|---:|
+| 32,976 / +4,096 | 5861.3 / 5860.1 / 5823.1 / 5915.5 | 698.38 | — |
+| 195,880 / +4,096 first | 5988.2 / 5984.1 / 5953.2 / 5981.4 | **685.33** | 125.8 ms |
+| 195,880 / +4,096 repeat | 6042.2 / 6017.5 / 5993.9 / 5996.3 | **681.25** | 161.1 ms |
+
+Deep TTFT 6.021–6.056 s first and 6.062–6.110 s repeat. All eight deep runs
+match all 16 greedy IDs and W2 7/7, finish `length`; the first ID differs
+from the fixed-root speed screen, and the 32K 32-ID lists still match.
+Not a matched old/new root timing pair: combine, PLE and GDN buckets also
+move, so do not ascribe the elapsed difference to snapshot-key hashing or
+carry alone. H13 is still experimental. Guard `[]`, serving restored.
+`k3-carry-key-prime-v1-result{,-guard}/COMPLETE`, report `aae691f9…`.
+
+### Factored GDN recurrence loses when paid
+
+Four-token factored decay uses a single state rescale per window,
+incremental products and renormalized deltas, with a uniform veto if
+the product would be too small. On the gfx1103 FP32 VOPD leaf with
+synthetic recurrence inputs, guarded T4095 recurrence is
+**10.311 → 12.245 ms**, recurrence + B2 **12.374 → 14.348 ms**, and
+T2047 recurrence **5.228 → 6.250 ms** (9 quartets each). The CPU FP64
+oracle, canaries, same-cut B2 and repeat pass. Arbitrary split cuts
+change the factored result (129 of the checked normalized FP16 words
+on the dense T33 fixture, 10 on the coordinate fixture); the stock
+control still matches. Neither a speed nor an exact-arithmetic candidate.
+`k3-gdn-factor4-v1/{COMPLETE,guard-v3}`, command `d070942c…`.
+
+### Coalesced H13 operand layout does not beat the matched selector
+
+Interleaving aligned vector8 pieces across each set of 16 queries or keys
+keeps the existing H13 operand bits and WMMA sequence. The corrected test
+pays preparation in both arms, covers partially filled tiles and inline
+key fallback, and matches all checked pre-/post-cut records, ordered IDs
+and canaries on six original R2 tapes. In settled deep quartets, the
+Q-only variant is **+0.036 / +0.001 / +0.085 ms** per 128 queries by
+median (L0/5/9); interleaving the key image where allocated is
+**+0.035 / −0.002 / +0.081 ms**. Not selected. This is parity to the
+experimental H13 implementation, not a certificate for its arithmetic.
+`k3-qsa-h13-ingress-layout-v1-result-v2{-guard}/COMPLETE`, command
+`cd656108…` (guard lives in the `-guard` sibling).
+
+### Larger raw Engram row cache closes most of the same-tape gap
+
+With the independent H13/carry roots and unchanged ELF, ABBA compares
+32,768 and 262,144 cached raw Q8_0 rows. The larger bound adds **37.2 MiB**
+of row payload at full occupancy, plus metadata. Each fresh process does
+its 32K primer, then the deep visit and its repeat. On this recipe the
+primer and deep append share most fresh tokens: this is not a cold arbitrary
+append or evidence that different primers give the same cache hits.
+
+| Visit | PP A → B | PP wall A → B (ms) |
+|---|---:|---|
+| 32K primer | 704.8 → 510.5 | 5707.9 / 5915.6 → 10232.6 / 5813.0 |
+| 196K first | 696.1 → **700.80** | 5863.8 / 5904.7 → 5826.7 / 5862.8 |
+| 196K repeat | 692.7 → **698.76** | 5896.0 / 5929.7 → 5847.6 / 5876.1 |
+
+B wins both deep pairs by **37/42 ms** and **48/54 ms** on repeat.
+The combine bucket (which includes host Engram wait) drops from 227/275
+and 238/287 ms to 216/218 ms. The primer has one 4.5 s combine outlier
+and no speed claim. The deep repeat mean still needs **10.4 ms** for 700.
+All IDs, W2 7/7 and finish match the earlier same-policy receipts; guard
+`[]`, original service restored. `k3-carry-key-cache-v1-result{,-guard}/`
+(result in the plain directory), report `dd17a7d2…`.
+
+### Hoist original K256 headers across K64 stages only on the winning bank
+
+Register-held IQ4_XS or Q4_K header loads are reused across the four
+K64 stages of the same K256 block. Payload bytes and FP32 accumulation
+order are unchanged. The paid GU→Down→ordered combine leaf matches all
+H/Dm/combine bits and canaries on the three original banks. After the
+first cold quartet, IQ4_XS GU→Q4_K Down (L16) saves **1.31–1.37 ms** per
+call; mixed banks L0 and L8 differ by less than **0.08 ms**. A separate
+centered IQ4 lookup (no sign-byte XOR) saves **0.09–0.25 ms** on L16
+alone; not stacked. Integration test is limited to IQ4_XS→Q4_K and
+BN64/128; BN32 and other type pairs stay on their original dispatch.
+`k3-k256-headers-v1/{COMPLETE,guard-L16-header/}` with no guard stops.
+
+**Dispatch correction:** the original integrated worker hoists only GU.
+The Q4_K Down branch was misplaced in the GU lambda, unreachable with
+IQ4_XS GU. The per-layer trace checked selection, not both kernel launches.
+The two-role result above is a leaf measurement only. This also applies to
+the header baseline used by the PLE experiments below.
+
+The selected type pair covers **L16–31**, using
+262,144 cached rows in both arms. With the own-policy roots and a shared-tape
+32K primer, counterbalanced ABBA+BAAB confirms the routed phase reduction
+at deep first and repeat, without confirming a reliable repeat wall gain.
+
+| Order | 196K first A → B | 196K repeat A → B |
+|---|---:|---:|
+| ABBA | 700.91 → 703.23 PP | 699.84 → 696.89 PP |
+| BAAB | 701.87 → 705.14 PP | 697.42 → 699.41 PP |
+
+B first is 5810.2/5838.9/5818.3/5799.3 ms; repeat is
+5842.4/5912.6/5857.4/5855.4 ms. All expected 16 layer selections, all
+deep IDs/W2 and guard checks pass. Both repeat means remain below 700;
+first-visit improvements do not close this gate. Receipts
+`k3-k256-headers-paid-v1{,-baab}-result/COMPLETE`, report `186b1f73…` /
+`165e88e0…`, ELF `b56ac219…`.
+
+### Deduplicate Engram key/value projection work, not the residual
+
+Within a PLE subbatch an identical input trigram has the same Engram
+embedding. The candidate builds and uploads a representative map, applies
+key/value projection only to representatives, and reads those results
+indirectly in each token's gate and residual update. This leaves query
+projection, convolution, and residual arithmetic token-specific. The deep
+T4095 bulk subbatch has **3,288** representatives. A checked 134,479,872-byte
+PLE residual+history witness hashes identically to the control
+(`a384dafb…`); all subsequent token IDs and W2 offers/accepts agree on the
+same-policy roots. Both arms include the routed header hoist and the larger
+raw row cache. The guard stops list is empty; the running service was restored.
+
+First ABBA at 195,880 + 4,096: **695.56 → 700.40 PP** first (5915.5/5862.0
+→ 5812.2/5883.9 ms), **699.45 → 700.55 PP** repeat (5872.0/5840.0 →
+5825.8/5867.9 ms). PLE is −2 to −29 ms in both matched deep pairs per
+visit; whole-wall pairs split and the 32K primer regresses in this quartet
+(**720.90 → 710.65 PP**). Two means above 700 in one quartet are not alone
+sustained confirmation. `k3-ple-unique-v1-result{,-guard}/COMPLETE`,
+report `c1f517cb…`.
+
+The independent BAAB confirms **698.97 → 707.23 PP** first and
+**697.26 → 701.34 PP** repeat. PLE falls by **21–27 ms** first and
+**22–28 ms** repeat; all four matched wall pairs improve. The combined
+eight-worker result is:
+
+| Visit | Control → deduplicated PP | B wall (ms) | B TTFT (s) | B TG (tok/s) |
+|---|---:|---|---:|---:|
+| 32K primer | 717.63 → 718.10 | 5780.4 / 5747.1 / 5630.5 / 5657.7 | 5.804–5.938 | 31.51–37.55 |
+| 196K first | 697.26 → **703.80** | 5812.2 / 5883.9 / 5780.5 / 5802.7 | 5.850–5.957 | 39.76–40.38 |
+| 196K repeat | 698.36 → **700.94** | 5825.8 / 5867.9 / 5847.9 / 5832.6 | 5.896–5.939 | 39.54–39.71 |
+
+Both quartet means exceed 700 on both deep visits. Three of four B workers
+exceed 700 individually on each visit; the repeat mean has only **7.9 ms**
+of margin. This meets the experimental milestone on the shared-tape
+recipe, not a per-worker minimum or arbitrary cold append. The final
+routed matrix phase is **1090–1105 ms** first vs **1211–1212 ms** in the
+original 654.9 PP stack (~9–10% lower); those are full-stack observations,
+not an isolated wall attribution. The matched span/ingress/header ablations
+above isolate the routed changes. PLE is an independent saving for the last
+part of the wall gap. Repeat across own roots verifies the recipe's 16 IDs
+and W2 7/7, not compatibility with the earlier stack. BAAB guard `[]`,
+report `d2ca3649…`, `k3-ple-unique-v1-baab-result{,-guard}/COMPLETE` on the
+same ELF `bde9a6fa…`. H13 stays experimental and lacks a release-grade
+hardware arithmetic certificate.
+
+The header+deduplication implementation and replay scripts are retained in
+`k3-ple-frontier-source-v1/source.tar.gz` (`8c3ed0df…`), on the laptop in
+this campaign's run directory. The archive has source and receipts, not
+model or snapshots; it complements the earlier carry stack source archive.
+
+A separate downstream PLE experiment removed the gated FP32 image, keeping
+one row's rounded products in registers for RMS and recomputing the current
+product at convolution retirement. Its dilated-convolution CTA also kept
+prior tap values in registers across four tokens of the same residue class.
+It dispatched on the actual 4,095-row deep panel but **failed the required
+full residual/history hash equality** against deduplication alone, without
+a guard hardware stop. The driver rejected it before timing; the change is
+not priced or carried forward. The divergence was not isolated to one of
+the two kernel changes. `k3-ple-compact-postops-v1-result/witness.json`.
+
+To reproduce the confirmed shared-tape ABBA on `phoenix-nxm`, from the
+campaign run directory, with its pinned inputs and binaries still present:
+
+```sh
+systemd-run --user --wait --collect --pipe --working-directory="$PWD" \
+  -E K3_HEADER_FIXED=1 -E K3_AB_ORDER=0110 \
+  -E K3_RUN_SUFFIX="-repro-$(date +%Y%m%d-%H%M%S)" \
+  python3 -B lease-v3/run.py k3-ple-unique-v1/guarded.sh
+```
+
+This wrapper refuses a busy GPU rather than queueing, charges the full 32K
+primer, and uses the immutable H13/carry roots. The original C7 roots and
+rollback have not been relinked, overwritten, or repointed.
+
+### Change the primer, not the measured append
+
+With `bde9a6fa…` fixed in both arms, advance only the primer's append by
+4,096 positions in the fixture. The two primers share 999 of the original
+3,289 distinct trigrams including the end token. In a new ABBA, the same
+195,880 + 4,096 request goes from **704.92 to 684.86 PP** (5827.8/5793.4
+to 5979.5/5982.1 ms), then **701.00 to 699.95** on repeat. All eight deep
+visits match 16 IDs, W2 7/7 and finish. First combine (including the host
+join) grows from 216–225 to 354–357 ms; PLE grows from 82–96 to 144–146 ms.
+Routed matrix time is 1094–1103 vs 1091–1093 ms. This isolates a sensitivity
+to primer content, not a pure disk latency measurement. The repeat is not
+another new append. `k3-ple-warmth-holdout-v1-result/COMPLETE`, report
+`e394beda…`, guard `[]`.
+
+The compact postops retry explicitly carried `fmaf` through gated RMS
+instead of relying on unrolled contraction. It changed the candidate digest
+but still failed residual/history equality (`695bb57e…` vs `a384dafb…`).
+The guard records command failure, no hardware stop. No performance claim.
+`k3-ple-compact-postops-v2-result/witness.json`.
+
+### Specialize K256 reuse by the two actual routed roles
+
+Keep original banks and add IQ3 header reuse, a centered IQ4 lookup and,
+in a second arm, a compile-time unrolled K256 quartet. L16's leaf control
+hoists **both** headers; L0/L8 controls use activation staging alone.
+Settled savings over three quartets after the cold one (ms per full
+GU→Down→ordered combine, negative means slower):
+
+| Actual tape | Reuse | Reuse + unroll |
+|---|---:|---:|
+| L0 IQ3_XXS → IQ3_S | 1.232–1.287 | −0.945 to −0.914 |
+| L8 IQ3_S → IQ4_XS | 0.043–0.073 | −0.001 to 0.059 |
+| L16 IQ4_XS → Q4_K | 0.028–0.038 | 0.325–0.385 |
+
+H, Dm and combine bit-identical, canaries intact, all six guards clean.
+Use reuse only for L0's pair, unroll only for L16's pair. No L8 change.
+`k3-k256-constant-quartet-v1/COMPLETE` (`f5acdb52…`).
+
+### Count both launches in the integrated worker
+
+`k3-role-pair-v1` relinks the same H13/carry/unique stack with a separate
+Down dispatch. Control keeps the actual GU-only hoist, not the two-role
+leaf. The candidate uses IQ3 reuse on eight layers and the fully unrolled
+IQ4_XS→Q4_K quartet on sixteen. Counters increment **after each specialized
+launch**, separately by role. On every visit the driver requires both tile
+counts to equal all eligible BN64/128 tiles in B. In A it requires zero
+specialized Down tiles, GU only for the sixteen IQ4_XS layers. The small
+BN32 tails, other type pairs and ordered slot reduction are untouched.
+
+ABBA with the original 32K primer: **699.54→704.03** first,
+**697.24→702.66** repeat. Routed matrix ms **1097/1099→1071/1081** first
+and **1098/1103→1074/1085** repeat. One repeat pair regresses **8.3 ms**
+wall. The primer is noisy (one control matrix interval 1587 ms). Minimum
+sampled free VRAM **2427.4 MiB**. All 16 deep IDs, W2 7/7 and finish match
+within policy. Versus the historical 654.9 PP stack the first deep greedy
+ID changes at index **0** (16→40); these are different arithmetic and
+snapshot policies. `k3-role-pair-v1-result/COMPLETE`, report `e8ec5d80…`,
+ELF `a24b5cb2…`, guard `[]`.
+
+No shared/routed GPU fork was tried. The available selected-kernel PMC
+report (`native-deep-pmc-v1-analysis2/report.json`, `39cd9d33…`) covers
+1,305 dispatches but has missing VALU samples even for routed kernels and
+one routed wave-count discrepancy. Wave counts, L2 hit and LDS conflict
+ratios do not demonstrate spare issue slots or UMA throughput during K3.
+The timeline's joint router+shared bucket is not independent evidence of
+an exposed shared chain. A new concurrent stream would charge scratch and
+a join without an established resource opportunity.
+
+### Two-role confirmation on own roots: 706.81 / 705.29 PP
+
+Reversing the worker order to BAAB gives **702.28→709.61** first and
+**700.92→707.93** repeat. Same `a24b5cb2…` ELF, one changed switch
+(`STRATA_PRIVATE_K3_PAIR`), shared-tape 32K primer, 262,144 raw cache rows,
+H13 and compact carry on their own roots, unique PLE in both arms. The
+following pools all eight workers (four per arm), using 4,096 divided by
+mean PP wall, not the best order. TTFT and TG are separate observations.
+RESTORE is outside PP and TTFT (2.704–2.732 s first, 2.634–3.368 s repeat
+for the deep B visits).
+
+| Visit | A → B PP | All B PP wall times (ms) | B TTFT (s) | B TG (tok/s) |
+|---|---:|---|---|---|
+| 32K primer | 676.57 → 716.93 | 5636.1 / 5965.5 / 5617.2 / 5634.2 | 5.788–6.267 | 19.47–37.44 |
+| 195,880 first | 700.91 → **706.81** | 5786.6 / 5849.2 / 5755.0 / 5789.4 | 5.825–5.917 | 40.02–40.32 |
+| 195,880 repeat | 699.08 → **705.29** | 5774.5 / 5884.0 / 5772.3 / 5799.4 | 5.838–5.952 | 39.63–39.71 |
+
+Both orders clear 700 on both deep means, with 56.4/43.9 ms pooled
+margin. Four of four first visits and three of four repeats clear it
+individually. Both roles passed the launch audit for each eligible span
+in all 24 selected layers. First/repeat routed matrix savings in paired
+workers were **17–27 / 18–28 ms**; including the combine bucket they were
+**9–40 / 8–39 ms**. Combine includes a host join, not just the ordered
+reduction. Against the older 654.9/650.2 stack, first matrix plus combine
+went from 1460 ms to 1288–1309 ms, repeat from 1469–1473 to 1291–1314 ms.
+That cross-policy comparison is not the marginal effect of the last kernel.
+All 16 deep IDs, W2 7/7 and finish match the own-root reference on every
+visit. Minimum sampled free VRAM across orders 2427.4 MiB. BAAB receipt
+`k3-role-pair-v1-baab-result/COMPLETE`, `3ac46849…`, guard `[]`.
+
+A separate shifted-primer ABBA on the preceding GU-only stack replaced
+Engram submission and collection with 32 blocking direct readers writing
+sharded output and publishing cache entries. First deep PP **679.92→650.13**,
+repeat **703.27→701.49**. The 29,152 read jobs took 446–454 ms in the reader pool
+including copies. Matching IDs and W2, clean guard. Reject this queue replacement;
+`k3-ple-bulk-v1-result/COMPLETE`, `78b8f6e5…`.
+
+For the **two-role** worker (not the older deduplication ablation), run
+from `agentops-k123-qual-20261210` on `phoenix-nxm` with the pinned ELF,
+fixtures and own-key roots. Use `1001` instead of `0110` for BAAB and a
+fresh suffix per run. Do not start a second unit until the first exits.
+
+```sh
+systemd-run --user --wait --collect --pipe --working-directory="$PWD" \
+  -E K3_AB_ORDER=0110 -E K3_RUN_SUFFIX="-repro-$(date +%Y%m%d-%H%M%S)" \
+  python3 -B lease-v3/run.py k3-role-pair-v1/guarded.sh
+```
+
+### Shifted-primer check of the two-role stack
+
+Keep the original deep append but shift the 32K primer's input by 4,096.
+With the two-role path fixed, A gathers the whole panel. B starts GPU PLE
+on 2,304 tokens while gathering the remaining 1,791, deduplicating within
+each slice. The full deep residual and history match byte for byte
+(134,479,872 bytes, `a384dafb…`), as do 16 deep IDs and W2 7/7. Guard `[]`,
+service active. `k3-ple-first-slice-v1-result/COMPLETE`, `fe60b56d…`.
+
+ABBA: **683.20→691.61** first, **699.19→699.93** repeat. First combine
+including the join falls from 363/358 to 218/221 ms, but PLE rises from
+133/152 to 206/223 ms. Wall saves 71.5/74.4 ms first and +35.8/−23.4 ms
+repeat. Primer regresses 718.91→698.01 with a noisy B. This is a partial
+win on new content, not a 700 PP holdout or a reason to split every panel.
+Keep the unsplit two-role recipe for the confirmed warm result.
+
+The supplemental `k3-role-frontier-source-v1/source.tar.gz` (`7a396b58…`)
+contains the two-role kernel, build and run drivers, comparator receipts,
+shifted-primer experiments and audit. It was copied from `phoenix-nxm` to
+the same local campaign path and its SHA-256 verified. A clean extraction
+passed the file manifest and `python3 -B k3-role-frontier-source-v1/audit.py
+--offline` reproduced the live audit output without the ELF. This checks
+archived evidence, not a standalone rebuild; the pinned native build and
+model inputs remain on the laptop. No production dispatch change.
