@@ -2458,3 +2458,20 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Revisit:** show a materially tighter admissible upper bound for missing
   contributions and charge its own work before writing a device variant.
 - **Evidence:** [Mid-dot selector screen](H-qwen4-uma-agentops-gfx1103/README.md#mid-dot-selector-rejection--no-skip-opportunity).
+
+### H-phoenix-native-prefill-phase-budget — one leaf cannot close the 900 PP gap
+
+- **Verdict:** estimate from recorded measurements, not a speedup or a hardware limit.
+- **Conditions:** two qprep-on `6d6c5ba1…` arms, original weights, low-power gfx1103,
+  32,976/195,880 retained and +2,048/+4,096 fresh; separate R2 pad counts remain
+  a different recipe.
+- **Result:** +4096 needs **344/894 ms** less wall time to reach 700 PP and
+  **1,644/2,194 ms** less for 900 PP (32K/196K). At 196K, subtracting the entire
+  measured routed phase would still leave only **742 PP**. Its useful math per
+  measured second is 6.71 TF/s; the GDN projections account for 7.40 (QKV+Z)
+  and 4.97 (out), versus a register-only FP16 roof of 16.115 TF/s. These are not
+  kernel-issue rates and savings cannot be added across experiments.
+- **Revisit:** use same-recipe shape and route evidence; price changed dataflow
+  including staging and downstream work. Leave the throughput and AgentOps quality
+  gates independent.
+- **Evidence:** [Routed work and budget](H-qwen4-uma-agentops-gfx1103/README.md#routed-work-and-router-membership-on-fixed-inputs).

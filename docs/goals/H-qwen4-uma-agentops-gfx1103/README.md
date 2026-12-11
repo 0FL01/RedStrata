@@ -1437,6 +1437,33 @@ FP16 and reading them once costs **118.4–118.6 GB logical write + read**. Do n
 assume a 4× opportunity from tail padding or count a full global expansion as free.
 `agentops-k123-qual-20261210/routed-work-price-v2.json` (CPU model, not new GPU timing).
 
+**Budget on the later qprep native stack.** Recomputed the two qprep-on arms
+of `6d6c5ba1…` from the exact GPU phase receipts, on the original 780M low-power
+profile. `+2048` and `+4096` include one fresh verifier row outside the GPU trunk
+panel. This is a calculation on measured times, not a new speed measurement.
+
+| Retained / fresh | PP | Milliseconds to remove for 700 PP | For 900 PP | For 1,000 PP |
+|---|---:|---:|---:|---:|
+| 32,976 / 2,048 | 664.2 | 158 | 808 | 1,036 |
+| 32,976 / 4,096 | 661.2 | 344 | 1,644 | 2,099 |
+| 195,880 / 2,048 | 596.0 | 511 | 1,161 | 1,389 |
+| 195,880 / 4,096 | 607.2 | 894 | 2,194 | 2,649 |
+
+At 195,880/+4096, accounting for useful operations on the original shapes gives
+**7.40 TF/s** for GDN QKV+Z, **4.97 TF/s** for GDN out and **6.71 TF/s** for
+routed GU+down (both in the gate/up timing bucket). These ratios charge the
+whole respective phase but omit extra operations and padding; they are not
+achieved instruction rates. The **16.115 TF/s** register-only microbenchmark is
+not a GEMM target. Even subtracting the entire measured routed phase from the
++4096 wall time would give just **742 PP** at 196K (827 at 32K); subtracting
+attention or selector alone gives **696** or **722 PP** there. These are
+illustrations, not additive speedup estimates. The separate R2 counts above
+cannot be used as if they were the qprep worker's routes. For 900–1000 PP,
+measure changes that remove substantial work across phases; do not extend a
+small epilogue or tail sweep just because its leaf improved.
+`agentops-k123-qual-20261210/native-phase-budget-v3-result/report.json`
+(`b81c2bd4…`; input hashes and inherited guard receipts in the calculator).
+
 On the separate 2,048-row C++ source panel, observing ordered top-eight IDs and rounded
 selected weights reproduced uninstrumented full logits and generation in all eight
 native FP32-Dm factor combinations. The repeated all-on trace matched byte for byte.
