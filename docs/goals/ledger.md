@@ -2770,14 +2770,48 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Revisit:** solve both indexed gather streams or widen actual layer
   coverage with a materially different layout before paying for integration.
 
+### H-phoenix-native-k3-wide-iq3s — fewer tiles, below the paid gate
+
+- **Verdict:** hold. Extending the serial 128-token GU to IQ3_S does not
+  clear 1.5 ms per tested layer. Do not extrapolate to IQ4_XS GU.
+- **Result:** **MICRO** 780M, same original L8/196K 4,095-row route and
+  activation tape as the IQ3_S sign-pair experiment. GU tiles 666→425,
+  155 VGPRs, 24,576 B LDS, no scratch. GU + unchanged IQ4_XS FP32 Down
+  saves **1.255 ms** paired median (1.212–1.286 ms); H/Dm and guarded
+  transition cases exact. No paid BF16 combine or E2E.
+- **Evidence:** [native LDS layout screens](H-qwen4-uma-agentops-gfx1103/README.md#native-lds-layout-screens-qk2-clears-the-gate-iq3_s-sign-pairs-do-not).
+
+### H-phoenix-native-qk-iu4-digits — a faster opcode is not a faster PV chain
+
+- **Verdict:** hold before HIP. This estimate covers packed sparse QK,
+  not the previously measured routed Q4_K IU4 down path.
+- **Result:** **EST** pack two signed nibbles of a signed Q8 code into the
+  idle GQA rows. K needs the physical Q4 lane swizzle; the centered low
+  Q digit requires an exact `8 * sum(K)` correction. At the measured
+  register-only IU8/IU4 roofs, the examined L9 panel's QK matrix work
+  alone projects **8.87→4.77 ms**; even that ideal **4.1 ms** saving is
+  less than the **8 ms/layer** review gate before packing, correction,
+  softmax and PV. A 12-bit variant issues two IU4 WMMAs, above the single
+  IU8 issue-only time. No operator-quality or throughput claim.
+- **Revisit:** show a reduction in full attention work, not an IU4 TOPS
+  extrapolation or a downgrade to one-byte Q without a quality case.
+
 ### H-phoenix-native-hc-bridge — selective BF16 moves enough bytes at T4095
 
-- **Verdict:** prepare opt-in native integration, not deployment.
+- **Verdict:** positive 32K integrated screen, mixed attributed phase gain;
+  hold private. No 196K screen or cutover yet.
 - **Result:** **MICRO** D4 write, original Q6_K upmix, D4 write with seeded
   finite inputs, **13.250→11.822 ms** at T4095 (paired 1.422 ms),
   **6.695→5.912 ms** at T2047. Original FP32 final residual preserved as a
   format; relative L2 change 0.1523% for the short fixture. CPU RNE shadow,
   FP64 samples and both D4 canaries passed.
-- **Revisit:** price the admitted 38 pairs with the actual Q8 consumers
-  and live headroom. New BF16 policy requires its own compatible roots.
-- **Evidence:** [paid HC bridge and limits](H-qwen4-uma-agentops-gfx1103/README.md#compact-hc-bridge-clears-the-long-panel-leaf-gate).
+- **E2E:** same-ELF 32,976/+4096 gfx1103 ABBA with 38 admitted pairs and
+  actual native Q8 consumers: **665.1→675.5 PP**; PP wall saved **142/47 ms**,
+  TTFT **168/266 ms**, HC read+combine **−6/+59 ms**. Other phases also moved.
+  +8 declined, same-policy IDs and W2 repeated, cross-policy first ID differs,
+  guard `[]`. No standalone gain booked at 196K.
+- **Revisit:** combine with a materially faster native package before paying
+  a deep ladder solely for this bridge. Use its own numerical key and root;
+  check cuts, short tools, vision and real task quality before release.
+- **Evidence:** [leaf](H-qwen4-uma-agentops-gfx1103/README.md#compact-hc-bridge-clears-the-long-panel-leaf-gate),
+  [32K integrated result](H-qwen4-uma-agentops-gfx1103/README.md#native-hc-bridge-priced-at-32k-phase-gain-not-isolated).

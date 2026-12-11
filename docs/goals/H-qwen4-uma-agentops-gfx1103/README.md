@@ -1708,6 +1708,17 @@ IQ3_S GU, not IQ3_XXS or IQ4_XS GU. Do not retry sign padding on this signal
 alone. `agentops-k123-qual-20261210/k3-l8-sign-pair-paid-v1-result{,-guard}`
 (log `8c1907b9…`, guard `[]`).
 
+The separate serial 128-token IQ3_S GU lowered the same L8 workload from
+666 to 425 GU tiles. The original weights, actual routes and X, and the same
+IQ4_XS FP32 Down were retained. All output and guard checks matched, including
+64/65/95/127/128/129/230 transitions. The wide kernel used 155 VGPRs and
+24,576 B LDS, with no spill. Six paid pairs saved **1.255 ms** median
+(1.212–1.286 ms), short of the **1.5 ms** integration gate. This is not a
+measurement of IQ4_XS GU, the BF16 stack's full routed phase, or narrow
+appends. No extension into the engine.
+`agentops-k123-qual-20261210/k3-gu128-iq3s-l8-price-v2-result/guard-L8-gu/command.log`
+(`3801c399…`, main and corner guards `[]`).
+
 ### QK2 skew on the full native stack
 
 The low-power gfx1103 same-ELF ABBA reused the authenticated combined
@@ -1761,6 +1772,37 @@ inputs for native Q8 consumers, and explicitly key the BF16 recipe. Do not
 make the BF16 decision depend on a new performance-only T threshold.
 `agentops-k123-qual-20261210/hc-bridge-paid-v2-result{,-guard}`
 (ELF `c84895cd…`, log `a68bf12b…`, guard `[]`).
+
+### Native HC bridge: priced at 32K, phase gain not isolated
+
+The first worker that reached admission failed before prefill. The private
+host gate incorrectly treated `gr_unfused()` as forbidding native HC;
+`q4_lite` sets it at compile time for the **generic** path. Native HC uses a
+separate fused read/write branch. The corrected host checks that branch's
+conditions and still rejects the explicit unfused override. The correction
+relinks only the host prefill object; it keeps the paid bridge GPU bodies,
+QK2 skew and interval selector. The dense MMQ cache is admitted before READY.
+
+Low-power gfx1103 same-ELF ABBA, retained 32,976 / fresh 4,096 (physical
+T4095), each arithmetic policy on its own root. Separate witness requests
+check **38** compact pairs including their K1 Q6 and both Q8 D4 consumers;
++8 takes stock HC. The new B root took **59.1 s**, not charged to append PP.
+
+| Arm | PP | Prefill wall (ms) | TTFT (ms) | HC read + combine (ms) | TG |
+|---|---:|---:|---:|---:|---:|
+| Stock skew | 665.1 | 6178 / 6138 | 6360 / 6507 | 1278 / 1309 | 35.69 / 24.70 |
+| BF16 bridge | 675.5 | 6036 / 6091 | 6192 / 6240 | 1284 / 1250 | 34.17 / 36.18 |
+
+Both pairs improved PP and TTFT, but paired HC+combine savings were **−6 /
++59 ms**. Both B legs also had 25–29 ms less GDN output time despite no
+change to that kernel. Treat this as a positive screen, not proof of the
+whole wall gain from bridge traffic. Same-policy IDs/W2/finish repeated;
+first cross-policy ID differs at index 0. No quality, vision, 196K or
+same-policy chunk qualification. Guard `[]`, minimum sampled free VRAM
+**2,428 MiB**, production restarted. Keep the candidate private; a new
+196K root ladder is not warranted solely for this mixed phase result.
+`agentops-k123-qual-20261210/native-hc-bridge-skew-screen-v3-result{,-guard}`
+(report `b0e090e2…`, ELF `2fc528c3…`).
 
 ### Q5 column bands: decoding once did not pay for the repeated X sweeps
 
