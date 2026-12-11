@@ -2511,3 +2511,89 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   from moving scale to P with a new numerical policy.
 - **Evidence:** `u1-pv-scale-on-p-cpu-v1/report.json` (`1bcc61c0…`),
   [goal](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+
+### H-phoenix-native-qk2-interval-stack — deep wall win, 32K not established
+
+- **Verdict:** accept as a private deep-append R&D baseline, not a cutover.
+- **Conditions:** one `da2570cd…` ELF, low-power gfx1103 ABBA, format and
+  placement unchanged; authenticated own-policy roots and separately paid setup.
+- **Result:** +4096 over 195,880 retained **614.9 → 634.8 PP**; prefill wall
+  **−197/−222 ms**, TTFT **−253/−226 ms**, IDs differ from index 0 across
+  arithmetic policies. At 32,976 retained, selector and attention improve but
+  wall pairs split and TTFT worsens. Short +8 dispatch declines; not a
+  short-append speed result. No service quality inference.
+- **Evidence:** [native combined screen](H-qwen4-uma-agentops-gfx1103/README.md#native-two-digit-qk-plus-certified-interval-selector).
+
+### H-phoenix-native-static-dataflow-triage — no device spend on these layouts
+
+- **Verdict:** static opportunity screens, **not** measured losses. Do not book
+  latency or extrapolate a platform limit.
+- **U1 raw PV LDS:** local staging leaves global V unchanged. LDS stores
+  **32 → 9 KiB** per query/head/rank64, but B-fragment decode moves behind the
+  wait; modeled extra issue **4.1–5.3 ms** per deep L9 versus an illustrative
+  **5.4 ms** of saved peak-rate LDS service. No ~50 ms append case without
+  evidence of an occupancy step or exposed V LDS stalls.
+  `U1-pv-raw-local-price-v1.md` (private artifact).
+- **U1 canonical rank128:** same K/V and WMMA work with query-local arithmetic,
+  **165 → 68** CTA fences at width 2051 (52 with additional overlap), LDS
+  **17,760 → 17,408 B**. For 125 ms deep attention savings the modeled
+  exposed saving per removed fence arrival is ~119–130 wave-cycle equivalents
+  (102–112 with overlap); not corroborated by the paid rank64 ISA alone.
+  Reopen if measured stalls/residency can cover the gap.
+  `U1-rank128-static-price-v1.md` (private artifact).
+- **K3 token-major Dm:** incumbent compact combine already preloads slot IDs;
+  D128 striping reduces pages per combine wave **8 → 1** but fans out expert
+  down stores **64 → up to 512 pages/panel**. It saves no mandatory bytes; the
+  favorable modeled saving is <1 ms/layer. Price an actual stalled consumer
+  first, not another scattered epilogue based on the old generic combine.
+- **GDN out fixed split-K:** same S128 math/loads/decode/WMMAs, no added resident
+  waves; two independent 8-wave CTAs become one 16-wave CTA with **33,792 B**
+  vs 16,896 B LDS and ~64 MiB more logical LDS at T4095. The favorable
+  ownership-only estimate gives **0%** at T4095, before the final reduction.
+  Reopen only on proven exposed dependency stalls and a viable schedule.
+  `gfx1103-gdn-khalf-static.N2IP8jiN/README.md` (private artifact).
+
+### H-phoenix-u1-absolute-k16 — fixed tiles erase sparse-pair savings
+
+- **Verdict:** no HIP run under the frozen 10% opportunity gate.
+- **Conditions:** laptop CPU model, all ten original R2 L0–L9
+  195,880/4,095 physical prefill row captures, both adjacent-query offsets.
+- **Result:** canonical absolute K16 consumes **1.399–1.400×** the stock
+  issued K16 count; a fixed absolute sparse tail consumes **2.073×**. Retaining
+  a query-local rank tail saves **3.6%** of K16 issues, but costs **5.3–6.1%**
+  more under all three charged work mixes; even with free control and softmax
+  the proxy saves only **2.64%**. Counts/proxies, not latency or numerical proof.
+- **Revisit:** show a materially denser canonical shared region before coding.
+  `agentops-k123-qual-20261210/u1-absolute-k16-deep-cpu-v1/raw.jsonl`
+  (`fd213e04…`; both phases, per-layer counts and capture identity).
+
+### H-phoenix-hc-upmix-two-cohorts — sharing weight fragments loses occupancy
+
+- **Verdict:** reject this 256-token CTA. Not the earlier wave-owned kernel.
+- **Conditions:** original L0 Q6_K attention/FFN HC weights and norm,
+  seeded activations, same gfx1103 ELF, six alternating ABBA/BAAB quartets, all four
+  output images or the three half-format images. Stock 128-token CTA.
+- **Result:** all FP32/BF16/FP16/low-BF16 bits, tail/null output cases and
+  signed zeros match. At T4095 without FP32 output, attention/FFN
+  **4.252 → 4.544 / 4.340 → 4.608 ms**; with FP32 **4.639 → 5.211 /
+  4.653 → 5.251 ms**. All T2047 medians also regress. LDS unchanged
+  **17,408 B**, no spills; **72 → 106 VGPRs**, reported occupancy **12 → 9**.
+- **Revisit:** demonstrate shared fragments without doubling live output
+  accumulators, not a second run with the same storage. Production unchanged.
+- **Evidence:** `agentops-k123-qual-20261210/hc-wave-cohorts-v2-result-guard/command.log`
+  (`e81fe20e…`); matching `COMPLETE` and build ISA in `hc-wave-cohorts-v1-result`.
+
+### H-phoenix-qsa-f16-integer-lattice — conditional exactness, missing hardware proof
+
+- **Verdict:** no certified HIP path yet. The lattice differs from multiplying
+  general real-valued half operands under a provisional forward-error bound.
+- **Condition:** widening the original K8 codes is lossless. With query codes
+  rounded to integer-valued half and capped at 8192, every exact K16 partial
+  sum is bounded by **16,646,144**; the two K16 sums may be rounded once
+  when joined. The proof still needs WMMA to preserve representable products
+  and partial sums. RDNA3 documentation gives F32 C/D and RN-even but does not
+  specify the required internal precision. Tapes/canaries cannot certify it.
+- **Opportunity, not measured:** **64 → 32** WMMA issues per full key/query
+  tile, ~137 ms of register-only roofline difference for 196K/+4096.
+  A 12.5–12.8 MB raw-half image must be built once per layer, not per
+  128-query sub-batch. Keep the existing certified split-IU8/interval path.

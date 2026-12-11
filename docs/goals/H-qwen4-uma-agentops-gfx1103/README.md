@@ -1494,6 +1494,33 @@ model. The FP16 cast leaves 60,948 input elements subnormal: verify actual GPU
 behavior before assuming the CPU result transfers. This locates an operand-rounding
 effect, not the cause of a task failure or a GPU timing. `router-real-margin-v1/report.json`.
 
+### Native two-digit QK plus certified interval selector
+
+Guarded same-ELF ABBA on low-power `gfx1103`, original weights, Q8_0 Engram,
+200K Q4_0 and T4096. `da2570cd…` links the separately measured two-digit QK and
+interval selector objects. A uses the original qprep roots; B creates its
+own roots via the same native GEN ladder (329 s one-time preparation outside
+PP/TTFT). Neither loads the other policy's state. At the near-cap root, +8
+fresh declined both paths and +4096 issued both. PP is fresh divided by mean
+prefill wall; adjacent pairs give the ranges below. RESTORE is separate.
+
+| Retained / fresh | PP A → B | PP wall savings, first / second pair | TTFT savings | Selector / attention phase savings |
+|---|---:|---:|---:|---:|
+| 32,976 / 4,096 | 643.8 → 646.7 | −62 / +120 ms | −52 / −67 ms | 31–32 / 65–70 ms |
+| 195,880 / 4,096 | 614.9 → 634.8 | +197 / +222 ms | +253 / +226 ms | 111–112 / 76 ms |
+
+32K does **not** show a repeatable wall win: one combine bucket rose by 195 ms
+and one B decode leg fell to 18.32 TG (other legs 36.43–36.79). At 196K TG
+ranges overlap (34.49–38.82 vs 36.24–37.85), and live host `MemAvailable`
+samples stayed above 17.7 GiB. Generated IDs match across both 32K arms, differ
+at index 0 at 196K, and repeat within each policy. Both depths keep the tested
+W2 counts and finish; this is not task quality or a lifecycle matrix. **About
+601 / 1,901 ms** more at the candidate's ~6.452 s near-cap wall time is needed
+for 700 / 900 PP. The phase savings are measured together, not a sum of
+isolated leaf reports. Keep both sets of roots for follow-up R&D; no deploy.
+`agentops-k123-qual-20261210/native-qk2-interval-stack-screen-v1/report.json`
+(`48478d27…`, guard `[]`) and `native-qk2-interval-stack-link-v1/relink.json`.
+
 ### Full-vocabulary check on fixed long histories
 
 Deployed C7 versus `c0d57332…` with **large-panel-only BF16**, not the new
