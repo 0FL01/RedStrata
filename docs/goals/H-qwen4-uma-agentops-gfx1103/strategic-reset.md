@@ -1507,3 +1507,39 @@ receipts clean. No changes to the frozen worker or its qualification.
   CTAs by KV head saved −0.26 to +0.28 ms, shifted nibble dot and quad
   transpose both lost on every layer. Retain the byte layout as a private
   building block, not a measured improvement to whole GEN.
+
+### Arithmetic and power screens on Q
+
+`rc1-kpower-result/report.json`: sample sysfs every 50 ms, excluding 200 ms
+at each end of prefill. Both primers, two 195,880 + 4,096 visits each. Same
+IDs and W2 as frozen Q; prefill 5608/5635 and 5707/5604 ms. Per-visit means
+2232–2255 MHz, 28.8–29.9 W reported average power, 82.8–85.9% GPU busy;
+peak edge 63°C. These are whole-pass samples, **not** evidence that shared
+and routed can run concurrently in their specific windows.
+
+- `rc1/kgdn/result4-guard/command.log`: synthetic nonzero state, recurrence
+  plus FP16 B2, FP64 oracle and split/tail checks. Median ms, T4095/LD4096:
+  Q VOPD 11.912, ping-pong 16-row WY in LDS 12.884, compensated 12.968,
+  precomputed WY 7.614. T2047/LD4160: 5.624, 6.379, 6.294, 4.084.
+  The legacy WY **operator** is worth testing with raw output into native
+  Z retirement. Prior forced-ID flips still apply; the changed premise is
+  a separately versioned arithmetic policy, not equivalence to sequential Q.
+- `rc1-kmini/COMPLETE`: T4095 real IDs, original banks, synthetic unequal
+  slot weights. One-byte clipped signed E4M3, no group scales, saved median
+  0.422/0.426/0.311 ms across GU through ordered combine (L0/8/16) but
+  **0.947/0.964/0.967 relative L2 error** versus BF16 combine. CPU decoding
+  and ordered FMA agreed with GPU, not with BF16. Reject this range; a clean
+  guard and matching codec are not sufficient. Cause not isolated.
+- `rc1-{kwide,kjoint}-result/report.json`: CPU work estimates only, 128 rows
+  per L0/5/9 at 49,003 and 8,277 keys. Replacing four K32 scales with one
+  K128 on the byte operand raised deep L5 fallback rows from 1 to 50
+  (wide query) or 81 (wide key); K64 still had 5 or 16. Instead exploit
+  `sum relu(q_i·k) = max_A (sum_{i in A} q_i)·k`: each subset shares one
+  key error. Use the maximum of 16 query-sum norms and separately the
+  maximum of 16 query-error-sum norms. With split IU8 this took deep mean
+  candidate counts **2037/2958/2666 → 1959/1794/1754**, no fallback rows on
+  any tape. Evaluating all 16 scores per key gave 1577/1717/1726. Even
+  that expensive control left 1/57/15 deep fallbacks with byte-only queries.
+  All observed intervals contained their references, and admitted rows
+  matched ordered IDs. Not a device proof or a GPU timing. Try a single
+  joint radius per pair, paying for the subset norms once per query.

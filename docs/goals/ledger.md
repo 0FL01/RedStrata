@@ -3999,3 +3999,15 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   but raises VGPR and saves only 0.002–0.083 ms/deep 128, loses shallow.
 - **Revisit:** different reuse across tiles or fewer selector dot products,
   not just fewer atomics. [Private controls and receipts](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#first-1000-pp-screens-against-q).
+
+### H-phoenix-q-1k-operators — common-key bound and precomputed WY
+
+- **Verdict:** partial, low-power gfx1103 with Q. Six tapes support one
+  radius for all 16 ReLU subsets, not byte-only queries or coarser scale
+  groups. Deep L5 2958 → 1794 mean candidates (CPU), still needs outward
+  arithmetic and paid scan. Precomputed WY saves 4.30 ms per synthetic
+  T4095 recurrence vs Q incl B2; reject ping-pong WY with or without extra
+  compensation. Test raw WY with Z retirement as a new arithmetic policy,
+  not as an exact substitute. Reject unscaled clipped E4M3 routed output:
+  ordered combine relative error exceeds 94% on all three tapes.
+- **Evidence:** [arithmetic and power screens](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#arithmetic-and-power-screens-on-q).
