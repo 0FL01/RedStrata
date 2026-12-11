@@ -1895,6 +1895,37 @@ No append or quality inference. Both guards `[]`, production active.
 (`COMPLETE` `ec3f3e68…`, probe `487e31f0…`, Z log `9ce1396c…`) and
 `q5-subnormal-wave-census-v1-result/census.log` (`53d98eec…`).
 
+### Signed-subnormal K3 decode saves 1.20 ms on one real layer
+
+The IQ3_S magnitude and sign can form the FP16 operand directly instead
+of building and re-centering a signed byte. With `grid << 4`, lift the
+original scale by `2^20` and keep the packed FMA and FP32 WMMA order. A
+CPU census rechecks the full original L8 Gate and Up banks. Gate has two
+over-cap K32 scales in 8,388,608; Up has none. Experts 43 and 118 own
+the exceptions and account for **365 routed rows / seven of 666 tiles**
+in the real 196K/+4096 capture. Stable-pack just the descriptors. The
+exception suffix goes through the stock GU entry without hot-loop votes;
+both arms use the same grouped table and unchanged IQ4_XS Down.
+
+The first device build produced NaNs on every fast row. Clang narrowed
+the lifted multiplier to FP16 *before* multiplying it by the base scale;
+even the smallest factor `2^20` is then infinite. This is a compilation
+error in the proposed dataflow, not a permitted rounding difference.
+An explicit FP32 multiply with a VGPR materialization emits
+`v_fma_mix_f32` followed by RN16 conversion. Check the actual code:
+nominal FP32 C++ operands are not enough.
+
+The corrected same-ELF guarded L8 ABBA/BAAB verifies all H and Dm bits
+and untouched holes in both layouts plus isolated writes from each GU
+cohort. It keeps **107 VGPRs**, no scratch and **15,360 → 13,312 B LDS**.
+The full GU+Down chain saves paired median **1.197 ms** (six quartets,
+**1.173–1.240 ms**); extra descriptor packing costs **1.93 µs** on the
+host, and the second GU launch is paid. Below the **1.5 ms/layer** gate:
+no integration, extrapolation to other formats, or append gain. Guard
+`[]`, production active. `agentops-k123-qual-20261210/native-k3-denorm-p4-v2-result`
+(`COMPLETE` `da8608bc…`, guard `command.log` `a696aee4…`); rejected first
+build is separate under `native-k3-denorm-p4-v1-result-guard`.
+
 ### Routed activation reuse hits the register limit
 
 The native K3 BN64 IQ3_S gate/up kernel already stages X once per CTA,

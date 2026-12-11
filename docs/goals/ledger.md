@@ -2937,3 +2937,16 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   additive savings for a **>8 ms net** gate, before new P scaling/digits,
   V transpose and reconstruction. Accuracy thresholds were not tested.
 - **Evidence:** [native arithmetic triage](H-qwen4-uma-agentops-gfx1103/README.md#stop-two-more-native-arithmetic-screens-before-gpu).
+
+### H-phoenix-native-k3-iq3s-subnormal — real L8 gain below the gate
+
+- **Verdict:** no integration. Original IQ3_S p4, unchanged FP16 operand
+  math and IQ4_XS Down, real T4095 196K L8, two actual GU launches.
+- **Result:** 659 fast tiles, seven stock fallback tiles. Corrected GPU
+  code matches H/Dm bits and guards; **1.197 ms** paired full-chain gain
+  plus **1.93 µs** extra host packing, short of the **1.5 ms** gate.
+- **Reusable finding:** the initial Clang 24 build narrowed the lifted
+  odd factor itself to FP16, yielding Inf and all-NaN fast outputs. Check
+  emitted operand precision; explicit FP32 VGPR materialization fixes
+  this case. Do not retry the same precision/shift or infer append PP.
+- **Evidence:** [signed-subnormal K3 price](H-qwen4-uma-agentops-gfx1103/README.md#signed-subnormal-k3-decode-saves-120-ms-on-one-real-layer).
