@@ -2597,3 +2597,48 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   tile, ~137 ms of register-only roofline difference for 196K/+4096.
   A 12.5–12.8 MB raw-half image must be built once per layer, not per
   128-query sub-batch. Keep the existing certified split-IU8/interval path.
+
+### H-phoenix-native-k3-odd-iu8-k256 — activation error blocks the wide dot
+
+- **Verdict:** no HIP run for K256 one-byte operands under the frozen numerical gate.
+- **Conditions:** laptop CPU replay of 4,095 original 196K L0 input rows and
+  actual routes, 16 stratified experts, original IQ3_XXS GU / IQ3_S down;
+  independent ggml decode plus FP64 chain.
+- **Result:** pooled H/down relative RMS **0.0330/0.0410%** for the K3 FP16 model,
+  **0.755/2.486%** with A8 alone, **0.970/2.648%** for the full variant. Fixed
+  and adaptive odd-code shifts coincide; no clipping or nonfinite outputs.
+  The A8-only arm already fails **0.2/0.3%**. No regression in speed was measured.
+- **Revisit:** materially different activation representation, not a second
+  weight-shift sweep at K256. [Evidence](H-qwen4-uma-agentops-gfx1103/README.md#routed-leaves-driven-by-real-196k-appends).
+
+### H-phoenix-native-gdn-quad4c — recurrence improves, package not selected
+
+- **Verdict:** hold this separately keyed FP32 recurrence. No deep re-prime
+  or cutover based on a small attributable phase gain and lower observed TG.
+- **Conditions:** B2 norm in both arms, same-ELF low-power gfx1103 32K/+4096 ABBA,
+  actual 4095 batched rows, own retained policy roots; leaf uses T1025/T4097.
+- **Result:** FP64 and split oracle pass, non-identical arithmetic. Recurrence
+  **404/390 → 367/369 ms**, but concurrent changes in other phases prevent
+  attributing the full PP difference; TG **36.58/36.55 → 22.62/29.82**.
+  Within-policy IDs/W2 deterministic; cross-policy first difference at index 0.
+- **Evidence:** [GDN leaf and native screen](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+
+### H-phoenix-native-deep-dispatch-budget — actual bottlenecks after QK2 and interval
+
+- **Verdict:** live dispatch attribution only. Profiling adds ~582 ms to
+  prefill wall and does not price a candidate.
+- **Conditions:** `da2570cd…`, low-power gfx1103, own 195,880-token root,
+  +4,096 fresh, all 16 greedy IDs and W2 7/7 match the untraced control.
+- **Result:** split-IU8 collect alone **668 ms** (320 dispatches, 144 VGPR),
+  qk2 attention **753 ms** (10). K3 GU and down **795/400 ms**; GU128's
+  measured exact layer format covers only 8 of 40. HC D4 writer already
+  avoids the proposed global FP16 round trip, and the stock Q5 GDN out
+  still spends **274 ms** in 30 nonresident calls. The S128 leaf's measured
+  delta extrapolates to just ~11 ms before integration.
+- **Static stop for direct Q6 K16 A8:** even granting free A8 setup and full
+  ISA issue, per-K16 scale reconstruction cannot be shared across the Q
+  and out operands. The most favorable L3 Q+out extrapolation is ~279 ms
+  with ~132 ms of unchanged WMMA issue and over 3.47B added issue slots.
+  No HIP run. Reopen only if scales can move out of K16 without the routed
+  K256 failure mode, or materially less work is needed.
+- **Evidence:** [native dispatch trace](H-qwen4-uma-agentops-gfx1103/README.md#native-near-cap-dispatch-trace-after-the-qsa-stack).

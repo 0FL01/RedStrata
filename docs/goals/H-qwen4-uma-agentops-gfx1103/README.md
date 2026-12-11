@@ -530,6 +530,24 @@ Keep the paid serial GU128 mechanism distinct: halving this cohort's decode
 work did not pay for the extra handoff and lost residency.
 `k3-native-cohort-paid-v2-result/guard/command.log` (`063d3d26…`), guard `[]`.
 
+**One signed byte per IQ3 K256 block failed the numerical screen.** Using the
+original IQ3_XXS gate/up and IQ3_S down, 4,095 captured 196K L0 activation rows
+and the frozen 16-expert sample, the independent ggml/FP64 reference gave the
+following pooled relative RMS errors for H / chained down:
+
+| Operand policy | H / down relative RMS error |
+|---|---:|
+| K3 FP16 model | 0.0330% / 0.0410% |
+| K256 A8 alone, original dequantized weights | 0.755% / 2.486% |
+| K256 A8 + shifted odd IQ3 codes | 0.970% / 2.648% |
+
+Adaptive shifts chose exactly the fixed shifts on this sample. There was no
+activation clipping, nonfinite output or FP16 H saturation; A8 alone already
+misses the 0.2% / 0.3% gate. Do not spend GPU time on this K256 scheme or try
+another odd-weight shift to solve an activation error. This does not price a
+different activation precision or bound task quality. Laptop CPU receipt:
+`agentops-k123-qual-20261210/k3-odd-iu8-cpu-v1-result/report.json` (`87218ea5…`).
+
 ### Integrated dense stack — confirmed on long appends
 
 Same-ELF R4 ABBA on `phoenix-nxm` (`90d6e11b…`, gfx1103/ROCm 10.2,
@@ -1521,6 +1539,45 @@ isolated leaf reports. Keep both sets of roots for follow-up R&D; no deploy.
 `agentops-k123-qual-20261210/native-qk2-interval-stack-screen-v1/report.json`
 (`48478d27…`, guard `[]`) and `native-qk2-interval-stack-link-v1/relink.json`.
 
+### Native near-cap dispatch trace after the QSA stack
+
+A guarded `rocprofv3` kernel trace of `da2570cd…`, original low-power gfx1103
+recipe, reused the authenticated combined-policy 195,880-token root and
+processed +4,096 fresh (4,095 batched rows). All 16 greedy IDs and the 7/7
+W2 counts match the unprofiled combined run. The GEN envelope contains
+19,271 dispatches, including decode, and 6,839.66 ms of kernel interval union.
+The profiler raised prefill wall time from about 6.449 to 7.031 s. Use the
+trace to choose operators, not to price PP, TG or cumulative wall savings.
+
+| Dispatch group | Count | Summed kernel time |
+|---|---:|---:|
+| QSA split-IU8 collect (144 VGPR) / exact rescore | 320 / 320 | 668 / 143 ms |
+| QSA two-digit QK attention (136 VGPR, 17,920 B LDS) | 10 | 753 ms |
+| K3 paired GU / BF16 down / combine | 40 / 40 / 40 | 795 / 400 / 99 ms |
+| HC D4 writer / fused Q6 upmix | 78 / 80 | 348 / 333 ms |
+| GDN fused QKV / register-held Z / nonresident Q5 out / recurrence | 30 each | 533 / 258 / 274 / 327 ms |
+
+K3 GU spans all three dispatched formats: 16 type-21, 16 type-23 and eight
+IQ3_XXS (type-18). The existing GU128 leaf covers only those eight layers;
+~1.35 ms saved per eligible layer on the real L0 replay would leave a large
+append mostly unchanged. GDN out still dispatches the stock nonresident
+BN128 body even when QKV/Z are resident. The Q5 S128 leaf already measured
+9.463 → 9.089 ms at T4096 with exact GPU bits; taking that to all 30 GDN
+layers is only an ~11 ms opportunity before integration, not a milestone.
+
+Source inspection confirms that the HC D4 writer already emits the shared
+Q8 product input without a normalized FP16 round trip through global memory.
+Moving RMS outside the two projections still requires group-scale reconstruction;
+there is no global transpose to subtract from this trace. The Q8_0 down/inject
+chain must be priced together with the actual writer before it can claim a win.
+The current direct Q6 K16 A8 proposal likewise adds more scale/conversion/FMA
+issue than register-held plane decoding removes, even if activation packing
+is free. Neither opportunity estimate is a measured regression.
+
+`agentops-k123-qual-20261210/native-deep-trace-v1-result/report.json`
+(`1a3877c5…`, raw trace `d0858332…`, guard `[]`). The uninstrumented
+same-policy reference is still **634.8 PP**; the gaps to 700/900 are **601/1,901 ms**.
+
 ### Full-vocabulary check on fixed long histories
 
 Deployed C7 versus `c0d57332…` with **large-panel-only BF16**, not the new
@@ -2123,8 +2180,20 @@ and the same B2 output norm, `quad4c` beat `vopd_perm` in seven ABBA quartets:
 12.569 → 11.894 ms at T4097 and 3.795 → 3.538 ms at T1025 (paired 1.057× / 1.073×).
 The short run had clock ramp across quartets. FP64 and canary checks passed and each
 arm reproduced across the tested split; the two arms' FP32 states are **not**
-bit-identical on general inputs. Not yet an integrated speed or quality result.
+bit-identical on general inputs.
 `native-gdn-quad4c-{oracle-v1,b2-4097-v1,b2-1025-v1}` guard logs.
+
+The same-ELF 32K screen (`13da4544…`) used separately prepared own-policy roots
+(B preparation 59.7 s) and +4,096 fresh, of which 4,095 entered batched prefill.
+GDN recurrence fell from **404/390 to 367/369 ms**; aggregate **611.2 → 642.4 PP**
+and TTFT savings of **200/35 ms** include unrelated GDN-out/PLE/combine movement.
+Do not credit the full wall difference to recurrence. TG fell from **36.58/36.55
+to 22.62/29.82**. Each policy repeated its 32 IDs and 15/15 W2 counts, with
+cross-policy divergence at index 0. Minimum free VRAM was 2,427.9 MiB. Keep the
+private arithmetic and receipt, but do not pay for a separate deep root ladder
+for this isolated 21–37 ms phase win. No cutover or quality conclusion.
+`agentops-k123-qual-20261210/quad4c-native-32k-screen-v3/report.json`
+(`d9574134…`, guard `[]`).
 
 ### How much exact QSA rescoring can a two-sided interval avoid?
 
