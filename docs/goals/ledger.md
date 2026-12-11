@@ -2079,6 +2079,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   the new kernel. The +4096 SAVE bodies matched at both depths, and both cross-key
   refusals preserved live state. This is a separate correctness result; native
   qprep timings above do not establish C7 speed or tool TTCC.
+- **C7 price, no cutover:** 196K/+2048 and +4096 saved 48/48 and 77/72 ms in
+  the selector (same-ELF mirrored halves), but deployed/off/on PP was
+  **452.7/452.7/448.2** and **475.0/464.2/476.7** respectively. The gate required
+  a wall win at both widths. The inactive 32K/+512 control also had a 450 ms
+  outlier. Do not retry this transfer unchanged or count the phase win as TTCC.
 
 ### H-phoenix-qprep-fused — preserve the two precise RoPE orders
 

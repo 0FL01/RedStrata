@@ -1747,6 +1747,26 @@ This verifies dispatch and parity, not a C7 speedup or a tool-task result.
 Receipts: `c7-interval-authentic-c7-trace-v1/witness.json` and
 `c7-deep-interval-carrier-parity-v1/parity.json`; both guards `[]`.
 
+**C7 timing: keep the deployed selector.** Mirrored ABC/CBA on the same laptop,
+without the ordered-list dump: A = deployed C7, B/C = the same new ELF off/on.
+PP is fresh tokens divided by mean prefill wall time. Disk restore is separate.
+
+| Restored append | A (tok/s) | B (tok/s) | C (tok/s) | C minus B selector time, first / second half |
+|---|---:|---:|---:|---:|
+| 196K + 512 sampled (not issued) | 375.6 | 374.7 | 374.2 | 0 / 0 ms |
+| 196K + 2048 | 452.7 | 452.7 | 448.2 | −48 / −48 ms |
+| 196K + 4096 | 475.0 | 464.2 | 476.7 | −77 / −72 ms |
+
+The selector itself won in both halves. At +2048, however, **prefill wall time**
+changed by +133.0 / −42.5 ms versus off. At +4096 the on arm beat deployed C7
+by only 8.6 / 50.9 ms. Negative controls also varied without a launch: the
+32K/+512 sampled on arm took 1221.8 / 1676.0 ms versus off 1225.0 / 1225.8.
+Do not attribute that outlier or the 32K swings to the interval kernel. The
+predeclared wall-speed gate at **both** deep widths failed. No C7 cutover or
+follow-on lifecycle run for this build; no live tool TTCC measured. Generated
+IDs and W2 still matched. Receipt: `c7-deep-interval-price-v1/report.json` and
+per-process `raw.json`; guard `[]`.
+
 ### Paying for rank-band sharing in sparse QK
 
 On the actual layer-9 196K/+4096 selection (4,095 query rows), two queries can share
