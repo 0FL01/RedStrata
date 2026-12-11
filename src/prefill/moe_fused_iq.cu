@@ -23,6 +23,7 @@
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/core/emulate.hpp"
+#include "strata/core/phoenix_exact.hpp"
 
 #if defined(__HIPCC__)
 #include "moe_f16_common.cuh"
@@ -43,6 +44,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <type_traits>
 
 namespace strata::prefill::fused {
 namespace {
@@ -1444,9 +1446,11 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
 namespace {
 typedef _Float16 rm_h16 __attribute__((ext_vector_type(16)));
 typedef float rm_f8 __attribute__((ext_vector_type(8)));
+typedef uint32_t rm_u8 __attribute__((__vector_size__(32)));
 
 __device__ __forceinline__ rm_f8 rm_wmma_f16(rm_h16 a, rm_h16 b, rm_f8 c) {
-#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__)
     return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a, b, c);
 #else
     (void) a; (void) b; (void) c;
@@ -1454,6 +1458,683 @@ __device__ __forceinline__ rm_f8 rm_wmma_f16(rm_h16 a, rm_h16 b, rm_f8 c) {
 #endif
 }
 
+__device__ __forceinline__ __attribute__((convergent)) void rm_sync_lds() {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__)
+    asm volatile("s_waitcnt lgkmcnt(0)" ::: "memory");
+    __builtin_amdgcn_s_barrier();
+    asm volatile("" ::: "memory");
+#else
+    __syncthreads();
+#endif
+}
+
+__device__ __forceinline__ uint32_t rm_swap_halves(uint32_t v) {
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__)
+    uint32_t old;
+    asm("" : "=v"(old));
+    return uint32_t(__builtin_amdgcn_permlanex16(int(old), int(v), 0x76543210, 0xfedcba98, false, false));
+#else
+    return uint32_t(__shfl_xor(int(v), 16, 32));
+#endif
+}
+
+__device__ __forceinline__ _Float16 rm_sat_f16(float f) {
+    return (_Float16) __float2half_rn(isnan(f) ? f : fminf(fmaxf(f, -65504.0f), 65504.0f));
+}
+
+__device__ __forceinline__ void rm_codes_to_halves(uint32_t codes, __half2 magic, __half2 scale2, __half2 bias2,
+                                                   __half2& lo, __half2& hi) {
+    constexpr uint32_t kHalfMagic = 0x64646464u;
+    const uint32_t p0 = __builtin_amdgcn_perm(codes, kHalfMagic, 0x01050004u);
+    const uint32_t p1 = __builtin_amdgcn_perm(codes, kHalfMagic, 0x03070206u);
+    lo = __hfma2(__hadd2(__builtin_bit_cast(__half2, p0), magic), scale2, bias2);
+    hi = __hfma2(__hadd2(__builtin_bit_cast(__half2, p1), magic), scale2, bias2);
+}
+
+// Per-stage raw quantized weight words for BK=2 subblocks (64 K elements), loaded 1 stage ahead.
+template <int WT>
+struct RmStageW {
+    uint32_t w0[2];
+    uint32_t w1[2];
+    uint32_t meta[2];
+    uint4 q4_0;
+    uint4 q4_1;
+};
+
+template <int WT>
+__device__ __forceinline__ void rm_fetch_w(RmStageW<WT>& dst, const uint8_t* w_row, int kb0, int f_c) {
+    constexpr int BS = block_bytes(WT);
+    const int sb = kb0 >> 3;
+    const int ib0 = kb0 & 7;
+    const uint8_t* bp = w_row + (size_t) sb * BS;
+    if constexpr (WT == T_IQ3_XXS) {
+        const uint32_t d16 = ld16(bp);
+#pragma unroll
+        for (int b = 0; b < 2; ++b) {
+            const int ib = ib0 + b;
+            dst.w0[b] = ld32(bp + 2 + 8 * ib + 4 * f_c);
+            dst.w1[b] = ld32(bp + 66 + 4 * ib);
+            dst.meta[b] = d16;
+        }
+    } else if constexpr (WT == T_IQ3_S) {
+        const uint32_t d16 = ld16(bp);
+#pragma unroll
+        for (int b = 0; b < 2; ++b) {
+            const int ib = ib0 + b;
+            dst.w0[b] = ld32(bp + 2 + 8 * ib + 4 * f_c);
+            dst.w1[b] = ld16(bp + 74 + 4 * ib + 2 * f_c) | ((uint32_t) bp[66 + ib] << 16);
+            const uint32_t sc4 = (bp[106 + (ib >> 1)] >> (4 * (ib & 1))) & 15u;
+            dst.meta[b] = d16 | (sc4 << 16);
+        }
+    } else if constexpr (WT == T_IQ4_XS) {
+        const uint32_t d16 = ld16(bp);
+        const uint32_t sh = ld16(bp + 2);
+        const uint8_t sl_byte = bp[4 + (ib0 >> 1)];
+        const uint32_t ls0 = (sl_byte & 15u) | (((sh >> (2 * ib0)) & 3u) << 4);
+        const uint32_t ls1 = ((sl_byte >> 4) & 15u) | (((sh >> (2 * (ib0 + 1))) & 3u) << 4);
+        dst.meta[0] = d16 | (ls0 << 16);
+        dst.meta[1] = d16 | (ls1 << 16);
+        __builtin_memcpy(&dst.q4_0, bp + 8 + 16 * ib0, 16);
+        __builtin_memcpy(&dst.q4_1, bp + 8 + 16 * (ib0 + 1), 16);
+    } else {  // T_Q4_K
+        __builtin_memcpy(&dst.q4_0, bp, 16);  // dm + scales[12]
+        __builtin_memcpy(&dst.q4_1, bp + 16 + 32 * (ib0 >> 1) + 16 * f_c, 16);
+    }
+}
+
+// Decode 16 weights for subblock (kb0 + kb) half `f_c` directly into VGPRs and exchange peer K16 via v_permlanex16.
+template <int WT, bool CenteredIq4 = false>
+__device__ __forceinline__ void rm_decode_k16_pair(
+        const RmStageW<WT>& src, int kb0, int kb, int f_c, bool row_live,
+        const uint8_t* __restrict__ sgrid, const uint32_t (&kv)[4], const uint4* __restrict__ ssign,
+        rm_h16& a_lo, rm_h16& a_hi) {
+    uint32_t q[4];
+    float scale = 0.0f, bias = 0.0f;
+    if constexpr (WT == T_IQ3_XXS) {
+        const uint32_t* g = reinterpret_cast<const uint32_t*>(sgrid);
+        const uint32_t wq = src.w0[kb];
+        const uint32_t w2 = src.w1[kb];
+#pragma unroll
+        for (int l = 0; l < 2; ++l) {
+            const uint32_t i0 = (wq >> (16 * l)) & 255u;
+            const uint32_t i1 = (wq >> (16 * l + 8)) & 255u;
+            const int ll = 2 * f_c + l;
+            signed8t(g[i0], g[i1], ssign[(w2 >> (7 * ll)) & 127u], q[2 * l], q[2 * l + 1]);
+        }
+        scale = row_live ? (half_at(src.meta[kb]) * (float) (2 * (w2 >> 28) + 1) * 0.25f) : 0.0f;
+    } else if constexpr (WT == T_IQ3_S) {
+        const uint32_t* g = reinterpret_cast<const uint32_t*>(sgrid);
+        const uint32_t wq = src.w0[kb];
+        const uint32_t sg = src.w1[kb] & 0xFFFFu;
+        const uint32_t qh = (src.w1[kb] >> 16) & 255u;
+#pragma unroll
+        for (int l = 0; l < 2; ++l) {
+            const int ll = 2 * f_c + l;
+            const uint32_t i0 = ((wq >> (16 * l)) & 255u) | ((qh << (8 - 2 * ll)) & 256u);
+            const uint32_t i1 = ((wq >> (16 * l + 8)) & 255u) | ((qh << (7 - 2 * ll)) & 256u);
+            signed8t(g[i0], g[i1], ssign[(sg >> (8 * l)) & 255u], q[2 * l], q[2 * l + 1]);
+        }
+        scale = row_live ? (half_at(src.meta[kb]) * (float) (1 + 2 * (src.meta[kb] >> 16))) : 0.0f;
+    } else if constexpr (WT == T_IQ4_XS) {
+        const uint4 raw = (kb == 0) ? src.q4_0 : src.q4_1;
+        const uint32_t rw[4] = {raw.x, raw.y, raw.z, raw.w};
+        const unsigned sh = 4u * unsigned(f_c);
+#pragma unroll
+        for (int k = 0; k < 4; ++k) q[k] = table16_one(rw[k] >> sh, kv);
+        const int ls = int(src.meta[kb] >> 16);
+        scale = row_live ? (half_at(src.meta[kb]) * float(ls - 32)) : 0.0f;
+    } else {  // T_Q4_K
+        const int sb32 = (kb0 & 7) + kb;
+        const uint4 h = src.q4_0;
+        const unsigned shift = 8u * (unsigned(sb32) & 3u);
+        const uint32_t sc_b = h.y >> shift;
+        const uint32_t mn_b = h.z >> shift;
+        uint32_t sc, mn;
+        if (sb32 < 4) {
+            sc = sc_b & 0x3Fu;
+            mn = mn_b & 0x3Fu;
+        } else {
+            const uint32_t pk = h.w >> shift;
+            sc = (pk & 0x0Fu) | ((sc_b & 0xC0u) >> 2u);
+            mn = ((pk >> 4u) & 0x0Fu) | ((mn_b & 0xC0u) >> 2u);
+        }
+        const __half2 dm = __builtin_bit_cast(__half2, h.x);
+        scale = row_live ? (__low2float(dm) * float(sc)) : 0.0f;
+        bias  = row_live ? -(__high2float(dm) * float(mn)) : 0.0f;
+        const unsigned nsh = 4u * unsigned(kb);
+        q[0] = (src.q4_1.x >> nsh) & 0x0F0F0F0Fu;
+        q[1] = (src.q4_1.y >> nsh) & 0x0F0F0F0Fu;
+        q[2] = (src.q4_1.z >> nsh) & 0x0F0F0F0Fu;
+        q[3] = (src.q4_1.w >> nsh) & 0x0F0F0F0Fu;
+    }
+    constexpr float kMagic = (WT == T_Q4_K) ? -1024.0f : -1152.0f;
+    const __half2 magic = __floats2half2_rn(kMagic, kMagic);
+    const __half2 scale2 = __floats2half2_rn(scale, scale);
+    const __half2 bias2 = __floats2half2_rn(bias, bias);
+    __half2 hh[8];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t c = (WT == T_Q4_K || CenteredIq4) ? q[i] : (q[i] ^ 0x80808080u);
+        rm_codes_to_halves(c, magic, scale2, bias2, hh[2 * i], hh[2 * i + 1]);
+    }
+    rm_u8 own, peer;
+    __builtin_memcpy(&own, &hh[0], 32);
+#pragma unroll
+    for (int i = 0; i < 8; ++i) peer[i] = rm_swap_halves(own[i]);
+    a_lo = __builtin_bit_cast(rm_h16, own);
+    a_hi = __builtin_bit_cast(rm_h16, peer);
+}
+
+// The two measured header schedules use the same staged activations. IQ3
+// only reuses metadata, while the IQ4_XS / Q4_K pair also unrolls the K256 steps.
+enum class RmStagePlan { single, staged, direct_k128, reuse_header, unroll_k256 };
+
+template <int WT>
+__device__ __forceinline__ void rm_fetch_reused_header(
+        RmStageW<WT>& dst, const uint8_t* w_row, int kb0, int f_c, uint4& header) {
+    const int ib0 = kb0 & 7;
+    const uint8_t* bp = w_row + size_t(kb0 >> 3) * block_bytes(WT);
+    if constexpr (WT == T_IQ3_S || WT == T_IQ3_XXS) {
+        if (ib0 == 0) {
+            header.x = ld16(bp);
+            if constexpr (WT == T_IQ3_S) {
+                header.y = ld32(bp + 66);
+                header.z = ld32(bp + 70);
+                header.w = ld32(bp + 106);
+            }
+        }
+        uint32_t qh = 0, sc = 0;
+        if constexpr (WT == T_IQ3_S) {
+            qh = (ib0 < 4 ? header.y : header.z) >> (8 * (ib0 & 3));
+            sc = (header.w >> (4 * ib0)) & 255u;
+        }
+#pragma unroll
+        for (int b = 0; b < 2; ++b) {
+            const int ib = ib0 + b;
+            dst.w0[b] = ld32(bp + 2 + 8 * ib + 4 * f_c);
+            dst.meta[b] = header.x;
+            if constexpr (WT == T_IQ3_XXS) {
+                dst.w1[b] = ld32(bp + 66 + 4 * ib);
+            } else {
+                dst.w1[b] = ld16(bp + 74 + 4 * ib + 2 * f_c) | (((qh >> (8 * b)) & 255u) << 16);
+                dst.meta[b] |= ((sc >> (4 * b)) & 15u) << 16;
+            }
+        }
+    } else if constexpr (WT == T_Q4_K) {
+        if (ib0 == 0) __builtin_memcpy(&header, bp, 16);
+        dst.q4_0 = header;
+        __builtin_memcpy(&dst.q4_1, bp + 16 + 32 * (ib0 >> 1) + 16 * f_c, 16);
+    } else {
+        static_assert(WT == T_IQ4_XS);
+        if (ib0 == 0) {
+            uint2 h;
+            __builtin_memcpy(&h, bp, 8);
+            header.x = h.x;
+            header.y = h.y;
+        }
+        const uint32_t d16 = header.x & 65535u;
+        const uint32_t sh = header.x >> 16;
+        const uint32_t sl = (header.y >> (4 * ib0)) & 255u;
+        dst.meta[0] = d16 | (((sl & 15u) | (((sh >> (2 * ib0)) & 3u) << 4)) << 16);
+        dst.meta[1] = d16 | (((sl >> 4) | (((sh >> (2 * (ib0 + 1))) & 3u) << 4)) << 16);
+        __builtin_memcpy(&dst.q4_0, bp + 8 + 16 * ib0, 16);
+        __builtin_memcpy(&dst.q4_1, bp + 24 + 16 * ib0, 16);
+    }
+}
+
+// Eight wave32 groups compute 64 gate/up pairs, keeping quantized weights
+// in registers. X uses a padded LDS tile shared by all waves.
+template <int WT, int BN = 64, RmStagePlan Plan = RmStagePlan::single>
+__global__ void __launch_bounds__(256) moe_role_gu_silu_wmma_kernel(
+        const strata::kernels::NativeExpertRoles* __restrict__ roles,
+        const RoleTile* __restrict__ tiles,
+        const uint16_t* __restrict__ X_f16,
+        const int32_t* __restrict__ src_dev,
+        _Float16* __restrict__ H_f16,
+        int64_t K, int64_t n_ff, size_t gu_row) {
+    static_assert(BN == 32 || BN == 64 || BN == 128);
+    constexpr int BK = 2;
+    constexpr bool kDirect = Plan == RmStagePlan::direct_k128;
+    constexpr bool kUnroll = Plan == RmStagePlan::unroll_k256;
+    constexpr bool kReuseHeader = kUnroll || Plan == RmStagePlan::reuse_header;
+    constexpr bool kPingPong = kReuseHeader || Plan == RmStagePlan::staged;
+    constexpr bool kCenteredIq4 = kUnroll && WT == T_IQ4_XS;
+    constexpr int AK = kDirect ? 4 : BK;
+    constexpr int kRows = 64;
+    constexpr int kTokTiles = BN / 16;
+    constexpr int kActStride = BN + 1;
+    constexpr int kActWords = AK * 4 * kActStride;
+    constexpr int kOutStride = kRows + 8;                // 72 halves = 16 B aligned
+    constexpr int GB = grid_bytes(WT) > 0 ? grid_bytes(WT) : 16;
+    constexpr int SGN = (WT == T_IQ3_XXS || WT == T_IQ3_S) ? sign_entries(WT) : 1;
+
+    __shared__ __align__(16) uint8_t sgrid[GB];
+    __shared__ __align__(16) uint4 ssign[SGN];
+    union SharedBuf {
+        uint4 act[(kPingPong ? 2 : 1) * kActWords];
+        _Float16 h_out[BN][kOutStride];
+    };
+    __shared__ __align__(16) SharedBuf smem;
+
+    const int tid = int(threadIdx.x);
+    const int wave = tid >> 5;       // 0..7
+    const int lane = tid & 31;
+    const int sub_lane = lane & 15;
+    const int half_id = lane >> 4;
+    const int f_c = half_id ^ (sub_lane & 1);
+
+    const RoleTile rt = tiles[blockIdx.y];
+    const int r_block = int(blockIdx.x) * kRows;
+    if (r_block >= n_ff || rt.nrows <= 0) return;
+
+    if constexpr (grid_bytes(WT) > 0) {
+        const uint32_t* gs = reinterpret_cast<const uint32_t*>(grid_src<WT>());
+        for (int i = tid; i < grid_bytes(WT) / 4; i += 256) reinterpret_cast<uint32_t*>(sgrid)[i] = gs[i];
+    }
+    if constexpr (SGN > 1) {
+        for (int i = tid; i < SGN; i += 256) ssign[i] = sign_entry(i, SGN == 128);
+    }
+    uint32_t kv[4] = {0, 0, 0, 0};
+    if constexpr (WT == T_IQ4_XS) {
+#pragma unroll
+        for (int k = 0; k < 16; ++k) {
+            const int code = kvalues_iq4nl[k] + (kCenteredIq4 ? 128 : 0);
+            kv[k >> 2] |= uint32_t(uint8_t(code)) << (8 * (k & 3));
+        }
+    }
+
+    const int live_tok_tiles = min(kTokTiles, (rt.nrows + 15) / 16);
+    const int num_kb = int(K / 32);
+    const strata::kernels::NativeExpertRoles er = roles[rt.expert];
+    const int row = r_block + wave * 8 + (sub_lane & 7);
+    const bool row_live = row < int(n_ff);
+    const uint8_t* w_row = (sub_lane < 8 ? er.gate : er.up) + size_t(row_live ? row : (int(n_ff) - 1)) * gu_row;
+
+    constexpr int kActFetch = (BN * AK * 4) / 256;
+    const __half* a_src[kActFetch];
+    int a_slot[kActFetch];
+    const __half* x_h = reinterpret_cast<const __half*>(X_f16);
+#pragma unroll
+    for (int i = 0; i < kActFetch; ++i) {
+        const int chunk = tid + i * 256;
+        const int t = chunk / (AK * 4);
+        const int sub = chunk % (AK * 4);
+        const int src = (t < rt.nrows) ? src_dev[rt.row0 + t] : -1;
+        a_src[i] = (src >= 0) ? (x_h + size_t(src) * size_t(K) + sub * 8) : nullptr;
+        a_slot[i] = sub * kActStride + t;
+    }
+
+    uint4 header{};
+    RmStageW<WT> sb0, sb1;
+    uint4 a_data[kActFetch];
+#pragma unroll
+    for (int i = 0; i < kActFetch; ++i) a_data[i] = make_uint4(0u, 0u, 0u, 0u);
+
+    auto fetch_stage = [&](RmStageW<WT>& dst, int kb0) {
+        if constexpr (kReuseHeader) rm_fetch_reused_header<WT>(dst, w_row, kb0, f_c, header);
+        else rm_fetch_w<WT>(dst, w_row, kb0, f_c);
+#pragma unroll
+        for (int i = 0; i < kActFetch; ++i) {
+            if (a_src[i] != nullptr)
+                a_data[i] = *reinterpret_cast<const uint4*>(a_src[i] + kb0 * 32);
+        }
+    };
+
+    rm_f8 acc[kTokTiles];
+#pragma unroll
+    for (int j = 0; j < kTokTiles; ++j)
+        acc[j] = rm_f8{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+
+    auto compute_stage = [&](const RmStageW<WT>& src, int kb0, int act_i = 0) {
+        const uint4* raster = smem.act + act_i * 8 * kActStride + (kPingPong ? (kb0 / BK) % 2 * kActWords : 0);
+#pragma unroll
+        for (int kb = 0; kb < BK; ++kb) {
+            rm_h16 a_lo, a_hi;
+            rm_decode_k16_pair<WT, kCenteredIq4>(src, kb0, kb, f_c, row_live, sgrid, kv, ssign, a_lo, a_hi);
+#pragma unroll
+            for (int j = 0; j < kTokTiles; ++j) {
+                asm volatile("" ::: "memory");
+                if (j >= live_tok_tiles) continue;
+                const uint4* frag = raster + ((kb * 4) * kActStride) + (j * 16) + sub_lane;
+                uint4 b[4];
+#pragma unroll
+                for (int q = 0; q < 4; ++q) b[q] = frag[q * kActStride];
+                rm_h16 b_lo, b_hi;
+                __builtin_memcpy(&b_lo, &b[0], 32);
+                __builtin_memcpy(&b_hi, &b[2], 32);
+                acc[j] = rm_wmma_f16(a_lo, b_lo, acc[j]);
+                acc[j] = rm_wmma_f16(a_hi, b_hi, acc[j]);
+            }
+        }
+    };
+
+    auto run_stage = [&](const RmStageW<WT>& cur, RmStageW<WT>& nxt, int kb0) {
+        const int offset = kPingPong ? (kb0 / BK) % 2 * kActWords : 0;
+#pragma unroll
+        for (int i = 0; i < kActFetch; ++i) smem.act[a_slot[i] + offset] = a_data[i];
+        rm_sync_lds();
+        if (kb0 + BK < num_kb) fetch_stage(nxt, kb0 + BK);
+        __builtin_amdgcn_sched_barrier(0);
+        compute_stage(cur, kb0);
+        if constexpr (!kPingPong) rm_sync_lds();
+    };
+
+    if constexpr (kDirect) {
+        // Read a full K128 activation strip directly into LDS before issuing the two K64 steps.
+        for (int kb0 = 0; kb0 < num_kb; kb0 += AK) {
+#pragma unroll
+            for (int i = 0; i < kActFetch; ++i) {
+                const uint4 x = a_src[i] ? *reinterpret_cast<const uint4*>(a_src[i] + kb0 * 32)
+                                         : make_uint4(0, 0, 0, 0);
+                smem.act[a_slot[i]] = x;
+            }
+            rm_fetch_w<WT>(sb0, w_row, kb0, f_c);
+            rm_sync_lds();
+            rm_fetch_w<WT>(sb1, w_row, kb0 + BK, f_c);
+            __builtin_amdgcn_sched_barrier(0);
+            compute_stage(sb0, kb0, 0);
+            compute_stage(sb1, kb0 + BK, 1);
+            rm_sync_lds();
+        }
+    } else {
+        // The first activation barrier also publishes the weight lookup tables.
+        fetch_stage(sb0, 0);
+        if constexpr (kUnroll) {
+            for (int block = 0; block < num_kb / 8; ++block) {
+#pragma unroll
+                for (int k = 0; k < 8; k += 2 * BK) {
+                    const int kb0 = block * 8 + k;
+                    run_stage(sb0, sb1, kb0);
+                    if (kb0 + BK < num_kb) run_stage(sb1, sb0, kb0 + BK);
+                }
+            }
+        } else {
+            for (int kb0 = 0; kb0 < num_kb; kb0 += 2 * BK) {
+                run_stage(sb0, sb1, kb0);
+                if (kb0 + BK < num_kb) run_stage(sb1, sb0, kb0 + BK);
+            }
+        }
+        // The final activation read must retire before reusing the LDS for outputs.
+        if constexpr (kPingPong) rm_sync_lds();
+    }
+
+    // SwiGLU combines the two halves of the accumulator before coalesced FP16 stores.
+#pragma unroll
+    for (int j = 0; j < kTokTiles; ++j) {
+        if (j >= live_tok_tiles) continue;
+        const int lt = j * 16 + sub_lane;
+        _Float16* out_row = &smem.h_out[lt][wave * 8];
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const float g = acc[j][i];
+            const float u = acc[j][i + 4];
+            out_row[2 * i + half_id] = rm_sat_f16((g / (1.0f + __expf(-g))) * u);
+        }
+    }
+    rm_sync_lds();
+
+    const bool vec8_ok = (r_block + kRows <= n_ff) && ((n_ff & 7) == 0);
+    if (vec8_ok) {
+        // Eight vectors per token; each vector holds eight contiguous output rows.
+#pragma unroll
+        for (int v = 0; v < BN / 32; ++v) {
+            const int idx = tid + v * 256;
+            const int lt = idx >> 3;
+            const int lr8 = (idx & 7) * 8;
+            if (lt < rt.nrows) {
+                const uint4 val = *reinterpret_cast<const uint4*>(&smem.h_out[lt][lr8]);
+                *reinterpret_cast<uint4*>(H_f16 + size_t(rt.row0 + lt) * size_t(n_ff) + r_block + lr8) = val;
+            }
+        }
+    } else {
+        for (int idx = tid; idx < rt.nrows * kRows; idx += 256) {
+            const int lt = idx / kRows;
+            const int lr = idx % kRows;
+            if (r_block + lr < n_ff)
+                H_f16[size_t(rt.row0 + lt) * size_t(n_ff) + r_block + lr] = smem.h_out[lt][lr];
+        }
+    }
+}
+
+// Storage-only conversion from the paid gfx1103 compact Dm leaf. Round to
+// nearest even after the FP32 WMMA sums have been scattered through FP32 LDS.
+__device__ __forceinline__ uint16_t k3_bf16_dm_pack(float x) {
+    return __builtin_bit_cast(uint16_t, (__bf16)x);
+}
+__device__ __forceinline__ uint2 k3_bf16_dm_pack4(float4 x) {
+    return make_uint2(uint32_t(k3_bf16_dm_pack(x.x)) | (uint32_t(k3_bf16_dm_pack(x.y)) << 16),
+                      uint32_t(k3_bf16_dm_pack(x.z)) | (uint32_t(k3_bf16_dm_pack(x.w)) << 16));
+}
+
+// Eight wave32 groups compute 128 down outputs. Accumulators retire through
+// FP32 LDS; the compact path rounds to BF16 only at the global store.
+template <int WT, typename DmT = float, int BN = 64, RmStagePlan Plan = RmStagePlan::single>
+__global__ void __launch_bounds__(256) moe_role_down_wmma_kernel(
+        const strata::kernels::NativeExpertRoles* __restrict__ roles,
+        const RoleTile* __restrict__ tiles,
+        const _Float16* __restrict__ H_f16,
+        DmT* __restrict__ Dm,
+        int64_t n_embd, int64_t K, size_t d_row) {
+    static_assert(BN == 32 || BN == 64 || BN == 128);
+    constexpr int BK = 2;
+    constexpr bool kDirect = Plan == RmStagePlan::direct_k128;
+    constexpr bool kUnroll = Plan == RmStagePlan::unroll_k256;
+    constexpr bool kReuseHeader = kUnroll || Plan == RmStagePlan::reuse_header;
+    constexpr bool kPingPong = kReuseHeader || Plan == RmStagePlan::staged;
+    constexpr bool kCenteredIq4 = kUnroll && WT == T_IQ4_XS;
+    constexpr int AK = kDirect ? 4 : BK;
+    constexpr int BM = 128;
+    constexpr int kTokTiles = BN / 16;
+    constexpr int kActStride = BN + 1;
+    constexpr int kActWords = AK * 4 * kActStride;
+    constexpr int kOutStride = BM + 4;                   // 132 floats = 16 B aligned
+    constexpr int kFlushToks = 16;                       // 16 * 132 * 4 = 8,448 B
+    constexpr int GB = grid_bytes(WT) > 0 ? grid_bytes(WT) : 16;
+    constexpr int SGN = (WT == T_IQ3_XXS || WT == T_IQ3_S) ? sign_entries(WT) : 1;
+
+    __shared__ __align__(16) uint8_t sgrid[GB];
+    __shared__ __align__(16) uint4 ssign[SGN];
+    union SharedBuf {
+        uint4 act[(kPingPong ? 2 : 1) * kActWords];
+        float out[kFlushToks * kOutStride];
+    };
+    __shared__ __align__(16) SharedBuf smem;
+
+    const int tid = int(threadIdx.x);
+    const int wave = tid >> 5;       // 0..7
+    const int lane = tid & 31;
+    const int sub_lane = lane & 15;
+    const int half_id = lane >> 4;
+    const int f_c = half_id ^ (sub_lane & 1);
+
+    const RoleTile rt = tiles[blockIdx.y];
+    const int r_block = int(blockIdx.x) * BM;
+    if (r_block >= n_embd || rt.nrows <= 0) return;
+
+    if constexpr (grid_bytes(WT) > 0) {
+        const uint32_t* gs = reinterpret_cast<const uint32_t*>(grid_src<WT>());
+        for (int i = tid; i < grid_bytes(WT) / 4; i += 256) reinterpret_cast<uint32_t*>(sgrid)[i] = gs[i];
+    }
+    if constexpr (SGN > 1) {
+        for (int i = tid; i < SGN; i += 256) ssign[i] = sign_entry(i, SGN == 128);
+    }
+    uint32_t kv[4] = {0, 0, 0, 0};
+    if constexpr (WT == T_IQ4_XS) {
+#pragma unroll
+        for (int k = 0; k < 16; ++k) {
+            const int code = kvalues_iq4nl[k] + (kCenteredIq4 ? 128 : 0);
+            kv[k >> 2] |= uint32_t(uint8_t(code)) << (8 * (k & 3));
+        }
+    }
+
+    const int live_tok_tiles = min(kTokTiles, (rt.nrows + 15) / 16);
+    const int num_kb = int(K / 32);
+    const uint8_t* down_base = roles[rt.expert].down;
+    const int row = r_block + wave * 16 + sub_lane;
+    const bool row_live = row < int(n_embd);
+    const uint8_t* w_row = down_base + size_t(row_live ? row : (int(n_embd) - 1)) * d_row;
+
+    constexpr int kActFetch = (BN * AK * 4) / 256;
+    const __half* a_src[kActFetch];
+    int a_slot[kActFetch];
+    const __half* h_h = reinterpret_cast<const __half*>(H_f16);
+#pragma unroll
+    for (int i = 0; i < kActFetch; ++i) {
+        const int chunk = tid + i * 256;
+        const int t = chunk / (AK * 4);
+        const int sub = chunk % (AK * 4);
+        a_src[i] = (t < rt.nrows) ? (h_h + size_t(rt.row0 + t) * size_t(K) + sub * 8) : nullptr;
+        a_slot[i] = sub * kActStride + t;
+    }
+
+    uint4 header{};
+    RmStageW<WT> sb0, sb1;
+    uint4 a_data[kActFetch];
+#pragma unroll
+    for (int i = 0; i < kActFetch; ++i) a_data[i] = make_uint4(0u, 0u, 0u, 0u);
+
+    auto fetch_stage = [&](RmStageW<WT>& dst, int kb0) {
+        if constexpr (kReuseHeader) rm_fetch_reused_header<WT>(dst, w_row, kb0, f_c, header);
+        else rm_fetch_w<WT>(dst, w_row, kb0, f_c);
+#pragma unroll
+        for (int i = 0; i < kActFetch; ++i) {
+            if (a_src[i] != nullptr)
+                a_data[i] = *reinterpret_cast<const uint4*>(a_src[i] + kb0 * 32);
+        }
+    };
+
+    rm_f8 acc[kTokTiles];
+#pragma unroll
+    for (int j = 0; j < kTokTiles; ++j)
+        acc[j] = rm_f8{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+
+    auto compute_stage = [&](const RmStageW<WT>& src, int kb0, int act_i = 0) {
+        const uint4* raster = smem.act + act_i * 8 * kActStride + (kPingPong ? (kb0 / BK) % 2 * kActWords : 0);
+#pragma unroll
+        for (int kb = 0; kb < BK; ++kb) {
+            rm_h16 a_lo, a_hi;
+            rm_decode_k16_pair<WT, kCenteredIq4>(src, kb0, kb, f_c, row_live, sgrid, kv, ssign, a_lo, a_hi);
+#pragma unroll
+            for (int j = 0; j < kTokTiles; ++j) {
+                asm volatile("" ::: "memory");
+                if (j >= live_tok_tiles) continue;
+                const uint4* frag = raster + ((kb * 4) * kActStride) + (j * 16) + sub_lane;
+                uint4 b[4];
+#pragma unroll
+                for (int q = 0; q < 4; ++q) b[q] = frag[q * kActStride];
+                rm_h16 b_lo, b_hi;
+                __builtin_memcpy(&b_lo, &b[0], 32);
+                __builtin_memcpy(&b_hi, &b[2], 32);
+                acc[j] = rm_wmma_f16(a_lo, b_lo, acc[j]);
+                acc[j] = rm_wmma_f16(a_hi, b_hi, acc[j]);
+            }
+        }
+    };
+
+    auto run_stage = [&](const RmStageW<WT>& cur, RmStageW<WT>& nxt, int kb0) {
+        const int offset = kPingPong ? (kb0 / BK) % 2 * kActWords : 0;
+#pragma unroll
+        for (int i = 0; i < kActFetch; ++i) smem.act[a_slot[i] + offset] = a_data[i];
+        rm_sync_lds();
+        if (kb0 + BK < num_kb) fetch_stage(nxt, kb0 + BK);
+        __builtin_amdgcn_sched_barrier(0);
+        compute_stage(cur, kb0);
+        if constexpr (!kPingPong) rm_sync_lds();
+    };
+
+    if constexpr (kDirect) {
+        // Read a full K128 activation strip directly into LDS before issuing the two K64 steps.
+        for (int kb0 = 0; kb0 < num_kb; kb0 += AK) {
+#pragma unroll
+            for (int i = 0; i < kActFetch; ++i) {
+                const uint4 x = a_src[i] ? *reinterpret_cast<const uint4*>(a_src[i] + kb0 * 32)
+                                         : make_uint4(0, 0, 0, 0);
+                smem.act[a_slot[i]] = x;
+            }
+            rm_fetch_w<WT>(sb0, w_row, kb0, f_c);
+            rm_sync_lds();
+            rm_fetch_w<WT>(sb1, w_row, kb0 + BK, f_c);
+            __builtin_amdgcn_sched_barrier(0);
+            compute_stage(sb0, kb0, 0);
+            compute_stage(sb1, kb0 + BK, 1);
+            rm_sync_lds();
+        }
+    } else {
+        // The first activation barrier also publishes the weight lookup tables.
+        fetch_stage(sb0, 0);
+        if constexpr (kUnroll) {
+            for (int block = 0; block < num_kb / 8; ++block) {
+#pragma unroll
+                for (int k = 0; k < 8; k += 2 * BK) {
+                    const int kb0 = block * 8 + k;
+                    run_stage(sb0, sb1, kb0);
+                    if (kb0 + BK < num_kb) run_stage(sb1, sb0, kb0 + BK);
+                }
+            }
+        } else {
+            for (int kb0 = 0; kb0 < num_kb; kb0 += 2 * BK) {
+                run_stage(sb0, sb1, kb0);
+                if (kb0 + BK < num_kb) run_stage(sb1, sb0, kb0 + BK);
+            }
+        }
+        // The final activation read must retire before reusing the LDS for outputs.
+        if constexpr (kPingPong) rm_sync_lds();
+    }
+
+    // Coalesced float4 LDS epilogue (16 tokens x 128 floats = 512 float4s -> 2/thread per tile)
+    const bool vec4_ok = (r_block + BM <= n_embd) && ((n_embd & 3) == 0);
+    auto store_token_tile = [&](int j) {
+        float* row_out = &smem.out[sub_lane * kOutStride + wave * 16];
+#pragma unroll
+        for (int i = 0; i < 8; ++i) row_out[2 * i + half_id] = acc[j][i];
+        rm_sync_lds();
+        const int t0 = j * 16;
+        if (vec4_ok) {
+#pragma unroll
+            for (int v = 0; v < 2; ++v) {
+                const int idx = tid + v * 256;
+                const int lt = idx >> 5;
+                const int lr4 = (idx & 31) * 4;
+                const int r_loc = t0 + lt;
+                if (r_loc < rt.nrows) {
+                    const float4 val = *reinterpret_cast<const float4*>(&smem.out[lt * kOutStride + lr4]);
+                    DmT* dst = Dm + size_t(rt.row0 + r_loc) * size_t(n_embd) + r_block + lr4;
+                    if constexpr (std::is_same_v<DmT, uint16_t>) {
+                        *reinterpret_cast<uint2*>(dst) = k3_bf16_dm_pack4(val);
+                    } else {
+                        *reinterpret_cast<float4*>(dst) = val;
+                    }
+                }
+            }
+        } else {
+            for (int idx = tid; idx < 16 * BM; idx += 256) {
+                const int lt = idx / BM;
+                const int lr = idx % BM;
+                const int r_loc = t0 + lt;
+                if (r_loc < rt.nrows && r_block + lr < n_embd) {
+                    const float v = smem.out[lt * kOutStride + lr];
+                    const size_t dst = size_t(rt.row0 + r_loc) * size_t(n_embd) + r_block + lr;
+                    if constexpr (std::is_same_v<DmT, uint16_t>) Dm[dst] = k3_bf16_dm_pack(v);
+                    else Dm[dst] = v;
+                }
+            }
+        }
+        rm_sync_lds();
+    };
+    if constexpr (BN == 64) {
+        for (int j = 0; j < live_tok_tiles; ++j) store_token_tile(j);
+    } else {
+#pragma unroll
+        for (int j = 0; j < kTokTiles; ++j) {
+            if (j >= live_tok_tiles) break;
+            store_token_tile(j);
+        }
+    }
+}
+
+// The older explicit role-WMMA override remains unchanged outside the Phoenix recipe.
 template <int WT>
 __device__ __forceinline__ void rm_decode32_to_f16(
         const uint8_t* __restrict__ wrow, int k_tile,
@@ -1505,7 +2186,7 @@ __device__ __forceinline__ void rm_decode32_to_f16(
 // 32N x 64K tile: HALF the VGPRs (~112 vs ~200 -> 2x occupancy), HALF the barriers (32 vs 64 for K=2048),
 // double-buffered bank-conflict-free LDS ([32][72]), 128 routed rows/block, 32 WMMAs/wave/barrier!
 template <int WT>
-__global__ void __launch_bounds__(128) moe_role_gu_silu_wmma_kernel(
+__global__ void __launch_bounds__(128) moe_role_gu_silu_legacy_kernel(
         const strata::kernels::NativeExpertRoles* __restrict__ roles,
         const RoleTile* __restrict__ tiles,
         const uint16_t* __restrict__ X_f16,
@@ -1646,7 +2327,7 @@ __global__ void __launch_bounds__(128) moe_role_gu_silu_wmma_kernel(
 // 32N x 128K tile: ONLY 4 barriers for all K=512, HALF the VGPRs (V~100 vs V=240 -> 2-3x occupancy),
 // double-buffered bank-conflict-free LDS ([32][136]), 128 routed rows/block, 32 WMMAs/wave/barrier!
 template <int WT>
-__global__ void __launch_bounds__(128) moe_role_down_wmma_kernel(
+__global__ void __launch_bounds__(128) moe_role_down_legacy_kernel(
         const strata::kernels::NativeExpertRoles* __restrict__ roles,
         const RoleTile* __restrict__ tiles,
         const _Float16* __restrict__ H_f16,
@@ -1769,6 +2450,92 @@ __global__ void __launch_bounds__(128) moe_role_down_wmma_kernel(
         }
     }
 }
+template <typename Launch>
+void dispatch_role_type(int type, Launch launch) {
+    switch (type) {
+        case T_IQ3_XXS: return launch(std::integral_constant<int, T_IQ3_XXS>{});
+        case T_IQ3_S: return launch(std::integral_constant<int, T_IQ3_S>{});
+        case T_IQ4_XS: return launch(std::integral_constant<int, T_IQ4_XS>{});
+        case T_Q4_K: return launch(std::integral_constant<int, T_Q4_K>{});
+        default:
+            std::fprintf(stderr, "routed WMMA: unsupported weight type %d\n", type);
+            std::exit(1);
+    }
+}
+
+#if defined(STRATA_PHOENIX_FRONTIER)
+// Only the two measured format pairs use header reuse. IQ3_S -> IQ4_XS
+// stays on the direct K128 activation strip; the narrow span stays single-buffered.
+template <int WT, bool GateUp, bool Wide, typename Launch>
+void dispatch_k3_plan(const NativeGeom& g, Launch launch) {
+    using Plan = RmStagePlan;
+    if constexpr (!Wide) {
+        launch(std::integral_constant<Plan, Plan::single>{});
+    } else {
+        if constexpr (GateUp ? WT == T_IQ3_XXS : WT == T_IQ3_S) {
+            if (g.gu_type == T_IQ3_XXS && g.d_type == T_IQ3_S)
+                return launch(std::integral_constant<Plan, Plan::reuse_header>{});
+        }
+        if constexpr (GateUp ? WT == T_IQ4_XS : WT == T_Q4_K) {
+            if (g.gu_type == T_IQ4_XS && g.d_type == T_Q4_K)
+                return launch(std::integral_constant<Plan, Plan::unroll_k256>{});
+        }
+        if constexpr (GateUp ? WT == T_IQ3_S : WT == T_IQ4_XS) {
+            if (g.gu_type == T_IQ3_S && g.d_type == T_IQ4_XS)
+                return launch(std::integral_constant<Plan, Plan::direct_k128>{});
+        }
+        launch(std::integral_constant<Plan, Plan::staged>{});
+    }
+}
+
+struct RmCompactLaunch {
+    const strata::kernels::NativeExpertRoles* roles;
+    const NativeGeom& geom;
+    const uint16_t* x;
+    const int32_t* src;
+    _Float16* h;
+    uint16_t* dm;
+    int64_t n_embd;
+    int64_t n_ff;
+    cudaStream_t stream;
+
+    template <int BN, bool Wide = (BN != 32)>
+    void gate_up(const RoleTile* tiles, int count) const {
+        if (count == 0) return;
+        const dim3 grid((unsigned) ((n_ff + 63) / 64), (unsigned) count);
+        dispatch_role_type(geom.gu_type, [&](auto type) {
+            constexpr int WT = decltype(type)::value;
+            dispatch_k3_plan<WT, true, Wide>(geom, [&](auto plan) {
+                moe_role_gu_silu_wmma_kernel<WT, BN, decltype(plan)::value><<<grid, 256, 0, stream>>>(
+                    roles, tiles, x, src, h, n_embd, n_ff, geom.gu_row);
+            });
+        });
+    }
+
+    template <int BN, bool Wide = (BN != 32)>
+    void down(const RoleTile* tiles, int count) const {
+        if (count == 0) return;
+        const dim3 grid((unsigned) ((n_embd + 127) / 128), (unsigned) count);
+        dispatch_role_type(geom.d_type, [&](auto type) {
+            constexpr int WT = decltype(type)::value;
+            dispatch_k3_plan<WT, false, Wide>(geom, [&](auto plan) {
+                moe_role_down_wmma_kernel<WT, uint16_t, BN, decltype(plan)::value><<<grid, 256, 0, stream>>>(
+                    roles, tiles, h, dm, n_embd, n_ff, geom.d_row);
+            });
+        });
+    }
+};
+
+void require_k3_frontier(int n_tiles, int64_t n_embd, int64_t n_ff) {
+    // K256 GGUF blocks; both LDS schedules read complete stages with no K tail.
+    if (!core::phoenix_prefill_policy().frontier || n_tiles < 0 || n_embd <= 0 || n_ff <= 0 ||
+        n_embd % 256 != 0 || n_ff % 256 != 0) {
+        std::fprintf(stderr, "routed K3 requires the Phoenix frontier policy and K256-aligned expert dimensions\n");
+        std::exit(1);
+    }
+}
+#endif  // STRATA_PHOENIX_FRONTIER
+
 }  // namespace
 #endif
 
@@ -1801,55 +2568,82 @@ void experts_role_wmma_f16(const strata::kernels::NativeExpertRoles* layer_roles
     if (n_tiles <= 0) return;
     const cudaStream_t s = (cudaStream_t) stream;
     _Float16* h_f16 = reinterpret_cast<_Float16*>(h_buf);
-    const dim3 grid_gu((unsigned) ((n_ff + 31) / 32), (unsigned) n_tiles);
-    switch (g.gu_type) {
-        case T_IQ3_XXS:
-            moe_role_gu_silu_wmma_kernel<T_IQ3_XXS><<<grid_gu, 128, 0, s>>>(
+    const bool paired = core::phoenix_prefill_policy().mixed;
+    const int gu_rows = paired ? 64 : 32;
+    const dim3 grid_gu((unsigned) ((n_ff + gu_rows - 1) / gu_rows), (unsigned) n_tiles);
+    dispatch_role_type(g.gu_type, [&](auto type) {
+        if (paired) {
+            moe_role_gu_silu_wmma_kernel<decltype(type)::value><<<grid_gu, 256, 0, s>>>(
                 layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
-            break;
-        case T_IQ3_S:
-            moe_role_gu_silu_wmma_kernel<T_IQ3_S><<<grid_gu, 128, 0, s>>>(
+        } else {
+            moe_role_gu_silu_legacy_kernel<decltype(type)::value><<<grid_gu, 128, 0, s>>>(
                 layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
-            break;
-        case T_IQ4_XS:
-            moe_role_gu_silu_wmma_kernel<T_IQ4_XS><<<grid_gu, 128, 0, s>>>(
-                layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
-            break;
-        case T_Q4_K:
-            moe_role_gu_silu_wmma_kernel<T_Q4_K><<<grid_gu, 128, 0, s>>>(
-                layer_roles, tiles, x_f16, src_dev, h_f16, n_embd, n_ff, g.gu_row);
-            break;
-        default:
-            std::fprintf(stderr, "experts_role_wmma_f16: unsupported gu_type %d\n", g.gu_type);
-            std::exit(1);
-    }
-    const dim3 grid_d((unsigned) ((n_embd + 63) / 64), (unsigned) n_tiles);
-    switch (g.d_type) {
-        case T_IQ3_XXS:
-            moe_role_down_wmma_kernel<T_IQ3_XXS><<<grid_d, 128, 0, s>>>(
+        }
+    });
+    const int d_rows = paired ? 128 : 64;
+    const dim3 grid_d((unsigned) ((n_embd + d_rows - 1) / d_rows), (unsigned) n_tiles);
+    dispatch_role_type(g.d_type, [&](auto type) {
+        if (paired) {
+            moe_role_down_wmma_kernel<decltype(type)::value><<<grid_d, 256, 0, s>>>(
                 layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
-            break;
-        case T_IQ3_S:
-            moe_role_down_wmma_kernel<T_IQ3_S><<<grid_d, 128, 0, s>>>(
+        } else {
+            moe_role_down_legacy_kernel<decltype(type)::value><<<grid_d, 128, 0, s>>>(
                 layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
-            break;
-        case T_IQ4_XS:
-            moe_role_down_wmma_kernel<T_IQ4_XS><<<grid_d, 128, 0, s>>>(
-                layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
-            break;
-        case T_Q4_K:
-            moe_role_down_wmma_kernel<T_Q4_K><<<grid_d, 128, 0, s>>>(
-                layer_roles, tiles, h_f16, dm, n_embd, n_ff, g.d_row);
-            break;
-        default:
-            std::fprintf(stderr, "experts_role_wmma_f16: unsupported d_type %d\n", g.d_type);
-            std::exit(1);
-    }
+        }
+    });
     ck(cudaGetLastError(), "experts_role_wmma_f16");
 #else
     (void) layer_roles; (void) g; (void) tiles; (void) n_tiles; (void) x_f16;
     (void) src_dev; (void) h_buf; (void) dm; (void) n_embd; (void) n_ff; (void) stream;
     std::fprintf(stderr, "experts_role_wmma_f16: not built for gfx11 WMMA\n");
+    std::exit(1);
+#endif
+}
+
+void experts_role_k3_bf16_dm(const strata::kernels::NativeExpertRoles* layer_roles, const NativeGeom& g,
+                             const RoleTile* tiles, int n_tiles, const uint16_t* x_f16, const int32_t* src_dev,
+                             void* h_buf, uint16_t* dm, int64_t n_embd, int64_t n_ff, void* stream) {
+#if defined(__HIPCC__) && defined(STRATA_PHOENIX_FRONTIER)
+    if (n_tiles == 0) return;
+    require_k3_frontier(n_tiles, n_embd, n_ff);
+    const RmCompactLaunch launch{layer_roles, g, x_f16, src_dev, reinterpret_cast<_Float16*>(h_buf),
+                                 dm, n_embd, n_ff, (cudaStream_t) stream};
+    launch.gate_up<64, false>(tiles, n_tiles);
+    launch.down<64, false>(tiles, n_tiles);
+    ck(cudaGetLastError(), "experts_role_k3_bf16_dm");
+#else
+    (void) layer_roles; (void) g; (void) tiles; (void) n_tiles; (void) x_f16;
+    (void) src_dev; (void) h_buf; (void) dm; (void) n_embd; (void) n_ff; (void) stream;
+    std::fprintf(stderr, "experts_role_k3_bf16_dm: not built for the Phoenix frontier\n");
+    std::exit(1);
+#endif
+}
+
+void experts_role_k3_bf16_span(const strata::kernels::NativeExpertRoles* layer_roles, const NativeGeom& g,
+                               const RoleTile* tiles, int n_tiles, int n32, int n64, const uint16_t* x_f16,
+                               const int32_t* src_dev, void* h_buf, uint16_t* dm, int64_t n_embd, int64_t n_ff,
+                               void* stream) {
+#if defined(__HIPCC__) && defined(STRATA_PHOENIX_FRONTIER)
+    require_k3_frontier(n_tiles, n_embd, n_ff);
+    if (n32 < 0 || n64 < 0 || n32 > n_tiles || n64 > n_tiles - n32) {
+        std::fprintf(stderr, "experts_role_k3_bf16_span: invalid tile counts\n");
+        std::exit(1);
+    }
+    if (n_tiles == 0) return;
+    const int n128 = n_tiles - n32 - n64;
+    const RmCompactLaunch launch{layer_roles, g, x_f16, src_dev, reinterpret_cast<_Float16*>(h_buf),
+                                 dm, n_embd, n_ff, (cudaStream_t) stream};
+    launch.gate_up<32>(tiles, n32);
+    launch.gate_up<64>(tiles + n32, n64);
+    launch.gate_up<128>(tiles + n32 + n64, n128);
+    launch.down<32>(tiles, n32);
+    launch.down<64>(tiles + n32, n64);
+    launch.down<128>(tiles + n32 + n64, n128);
+    ck(cudaGetLastError(), "experts_role_k3_bf16_span");
+#else
+    (void) layer_roles; (void) g; (void) tiles; (void) n_tiles; (void) n32; (void) n64; (void) x_f16;
+    (void) src_dev; (void) h_buf; (void) dm; (void) n_embd; (void) n_ff; (void) stream;
+    std::fprintf(stderr, "experts_role_k3_bf16_span: not built for the Phoenix frontier\n");
     std::exit(1);
 #endif
 }

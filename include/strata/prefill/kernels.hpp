@@ -11,6 +11,11 @@
 #include <cstdint>
 
 namespace strata::prefill {
+#if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
+void launch_gdn_quad2c_vopd(float* state, const float* h, const float* gate, const float* beta,
+                           float* y, int64_t T, void* stream);
+#endif
+
 
 // ---- hyper-connection (n_embd 2560, hc 4, hc_lr 320)
 /// xn[t, c*2560 + d] = R[t,c,d] * rsqrt(mean_d R[t,c,:]^2 + eps) * w_norm[c*2560 + d]; also its BF16 image.
@@ -72,13 +77,20 @@ void gdn_gates(const float* ab, const float* dt, const float* ssm_a, float* gate
 /// the L2 norm of the q and k heads of every token.  h: [T, C].
 void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream);
 /// The recurrence over the chunk, state in registers; y16[t] = rmsnorm(o) * gamma * sigmoid(z) in FP16 (what the
-/// out projection reads); y is FP32 scratch.
+/// out projection reads). y is FP32 recurrence scratch and normally returns the normalized FP32 image.
+/// allow_fp16_only permits the qualified Phoenix opt-in to leave y raw instead; y must still be allocated.
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
                     const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream,
-                    int64_t ld16 = 0);   // ld16: y16's row stride (0 = 6144; S23 STRATA_PF_PAD pads it)
+                    int64_t ld16 = 0, bool allow_fp16_only = false);   // ld16: y16's row stride (0 = HV * S)
 #if defined(STRATA_PHOENIX_GDN_QUAD2C)
 /// Whether the process leaves unchunked prefill GDN to the qualified hardware's default policy.
 bool gdn_prefill_phoenix_quad2c_requested();
+/// Opt-in norm policy, effective only for the qualified half-only prompt consumer.
+bool gdn_prefill_phoenix_wave_norm_requested();
+#if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
+/// Session-key revision of the qualified quad2c profile: 1 = incumbent, 2 = experimental VOPD.
+int gdn_prefill_phoenix_quad2c_revision();
+#endif
 #endif
 /// The kernels behind gdn_recurrence, for the parity test: 0 = the column-split kernels + the norm kernel (or the
 /// one-block-per-head kernel under STRATA_GDN_REC_HEADS), 1 = four lanes per column (no barrier per token) + the grid-stride norm, 2 = the
@@ -108,6 +120,9 @@ void gather_rows16(const uint16_t* x16, const int32_t* src, uint16_t* dst16, int
 /// bo[t, :] = shared[t, :] * sigmoid(sg[t]) + sum_k w[t, k] * D[slot[t, k], :]
 void moe_combine(const float* D, const int32_t* slot, const float* w, const float* shared, const float* sg, float* bo,
                  int64_t T, void* stream, const float* row_sd = nullptr);
+/// The mapped K3 compact Dm path: BF16 input rows, the same FP32 ordered combine.
+void moe_combine_bf16_dm(const uint16_t* Dm, const int32_t* slot, const float* w, const float* shared,
+                         const float* sg, float* bo, int64_t T, void* stream);
 /// --peer-device's prompt share as sums: bo[t, :] = (sum over the k with slot[t, k] < rows_local of w[t, k] *
 /// D[slot[t, k], :], in k order) + peer[t, :] + shared[t, :] * sigmoid(sg[t]).  `peer` (the peer's per-token sums)
 /// may be mapped host memory.

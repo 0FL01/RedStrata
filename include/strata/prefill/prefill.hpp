@@ -251,6 +251,8 @@ public:
     void set_cpu_pool(kernels::cpu::ExpertPool* pool);
     /// Direct mapped GGUF expert role pointers owned by FileExpertSource (UMA-native prefill, STRATA_UMA_MOE_WMMA=1).
     void set_gguf_gpu_roles(const kernels::NativeExpertRoles* roles);
+    /// Whether this workspace and every layer support direct-role WMMA, before binding request-specific pointers.
+    bool supports_gguf_role_wmma() const;
     /// With STRATA_PREFILL_CPU_SHARE set and `applies` (a pool will be set): the chunks staged after their routing - the
     /// only ones the share applies to - go up to STRATA_PREFILL_CPU_SHARE_MAX tokens (default 3072) instead of 1024.
     /// Before any `bytes_needed` (the ring and the small-chunk buffers follow the limit); `init` also sets it.

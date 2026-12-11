@@ -116,6 +116,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND STRATA_HIP_ARCH_LIST STREQUAL "gfx1103
       set_property(SOURCE src/prefill/kernels.cu src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_HC_ORDERED_RMS=1)
       # Only this compiler/target combination was checked against the unchunked FP32 reference.
       set_property(SOURCE src/prefill/kernels.cu src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_GDN_QUAD2C=1)
+      if(STRATA_PHOENIX_FRONTIER)
+        # The resident Q5_K projection was measured on this single qualified gfx1103 build.
+        set_property(SOURCE src/prefill/dense_quant_wmma.cu src/program/generate.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_Q5_RESIDENT=1 STRATA_PHOENIX_Q6_K128=1)
+        set_property(SOURCE src/program/generate.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS STRATA_PHOENIX_GDN_PROJ_L2=1)
+      endif()
       message(STATUS "Strata: exact-order Phoenix QSA prefill scorer and Q4_0 attention enabled (qualified LLVM 24 Release build)")
     endif()
   endif()

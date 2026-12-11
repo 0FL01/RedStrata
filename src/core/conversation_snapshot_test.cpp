@@ -361,6 +361,30 @@ int main() {
                           "K/V source reads");
                     check(parts[i]->read(want.data(),0,want.size()) && got==want,"K/V source bytes equal the image");
                 }
+                if (fmt==kKvQ4 && upto>0) {
+                    SessionKvSource clean;
+                    check(conversation_kv_source(clean,f.state,f.g,upto,index,err,true),"canonical Q4 source");
+                    check(src.sizes==clean.sizes,"Q4 tail policy changes no part sizes");
+                    const size_t row=kv_q4_bytes_per_head((int)a.head_dim);
+                    for (size_t i=0;i<5;++i) {
+                        std::vector<uint8_t> got(clean.sizes[i],0xff), want(clean.sizes[i]);
+                        check(parts[i]->read(want.data(),0,want.size()),"reference Q4 source bytes");
+                        if (i<2 && upto % a.page_size) {
+                            for (int64_t h=0;h<a.heads;++h) {
+                                const auto r=((a.cells/a.page_size-1)*a.heads+h)*a.page_size;
+                                std::memset(want.data()+(r+upto%a.page_size)*row,0,(a.cells-upto)*row);
+                            }
+                        }
+                        // Deliberately split I/O inside Q4 rows, including the last page.
+                        for (size_t at=0;at<got.size();) {
+                            const auto n=std::min(row+5,got.size()-at);
+                            check(clean.read(i,at,got.data()+at,n),"canonical Q4 chunk read");
+                            at+=n;
+                        }
+                        check(got==want,"only unconsumed Q4 cells are zeroed");
+                    }
+                    check(conversation_kv_verify(a,f.state,f.g,upto,index,fingerprint,err),"canonical Q4 source did not write state");
+                }
                 SessionKvSource none;
                 check(!conversation_kv_source(none,f.state,f.g,-1,index,err),"K/V source rejects an invalid extent");
             }

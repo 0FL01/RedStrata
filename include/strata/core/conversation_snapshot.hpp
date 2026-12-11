@@ -43,9 +43,10 @@ bool conversation_kv_restore_prefix(const ConversationKv& image, const QsaState&
 bool conversation_kv_verify(const ConversationKv& image, const QsaState& state, const ModelGeometry& g,
                             int64_t upto, bool include_index, uint64_t& fingerprint, std::string& error);
 // Disk save without a host copy: the layer's authoritative K/V as a streamed source (same bytes and metadata as
-// conversation_kv_save).  Caller synchronizes the device first and keeps the state untouched while it is read.
+// conversation_kv_save, unless zero_q4_tail masks unconsumed Q4 cells in the last page). Caller synchronizes
+// the device first and keeps the state untouched while it is read.
 bool conversation_kv_source(SessionKvSource& source, const QsaState& state, const ModelGeometry& g,
-                            int64_t upto, bool include_index, std::string& error);
+                            int64_t upto, bool include_index, std::string& error, bool zero_q4_tail = false);
 // Validate a streamed K/V layer's metadata against `state` and build a direct-to-device sink (no GPU writes yet).
 bool conversation_kv_sink(SessionKvSink& sink, const SessionKvMeta& meta, const QsaState& state,
                           const ModelGeometry& g, int64_t upto, bool include_index, std::string& error);
@@ -110,7 +111,7 @@ bool conversation_snapshot_save(SavedConversation& image, const ConversationView
 bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
                                    const ConversationView& view, const SessionState& session,
                                    const ModelGeometry& g, const QsaState* draft, std::string& error,
-                                   bool indexed_draft = false);
+                                   bool indexed_draft = false, bool zero_q4_tail = false);
 bool conversation_snapshot_validate(const SavedConversation& image, const SessionState& session,
                                     const ModelGeometry& g, const QsaState& draft, std::string& error);
 enum class ConversationRestore { restored, invalid, transfer_failed };

@@ -1,3 +1,6 @@
+#include <cstddef>
+#include <type_traits>
+#include "strata/kernels/qsa_interval_prefill.hpp"
 // src/kernels/cuda/qsa_select.cu - see include/strata/kernels/qsa_select.hpp.
 #include "strata/core/emulate.hpp"
 #include "strata/core/sm75_series.hpp"
@@ -3099,6 +3102,16 @@ __device__ __forceinline__ void p1_parallel_desc_pick(int h_d, int d, int above,
     }
 }
 
+// Full scan bounds (and valid exact dead scores) are nonnegative. Normalize -0.
+// BF16 truncates the low bits towards zero; adding 0xffff before truncation
+// rounds the upper endpoint up, including a finite FP32 endpoint rounding to +inf.
+__device__ __forceinline__ uint32_t p1_pack_endpoints(float lo, float hi) {
+    const uint32_t l = __float_as_uint(lo) & 0x7fffffffu;
+    const uint32_t h = __float_as_uint(hi) & 0x7fffffffu;
+    return (l >> 16) | ((h + 0xffffu) & 0xffff0000u);
+}
+
+template <bool PackEndpoints>
 __global__ void __launch_bounds__(256) p1_sample_select_kernel(
         const int32_t* __restrict__ steps, const uint32_t* __restrict__ sk_g,
         P1QMeta* __restrict__ meta, P1Candidate* __restrict__ cand) {
@@ -3149,7 +3162,9 @@ __global__ void __launch_bounds__(256) p1_sample_select_kernel(
             if (wtail > 0 && meta[qi].dead_score >= L) {
                 meta[qi].cert_cells = wtail;
                 meta[qi].n_cand = 1;
-                cand[(size_t) qi * P1_CAP + 0] = {order_key(meta[qi].dead_score), bid};
+                const float ds = meta[qi].dead_score;
+                cand[(size_t) qi * P1_CAP + 0] = {
+                    PackEndpoints ? p1_pack_endpoints(ds, ds) : order_key(ds), bid};
             }
         }
     }
@@ -3243,6 +3258,78 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_scan_collect_kernel(
     if (is_owner && loc_cert) atomicAdd(&meta[my_qi].cert_cells, loc_cert);
 }
 
+#if defined(STRATA_WMMA_GFX11)
+// Only dispatched with the experimental WMMA scan. One CTA/query, two endpoint
+// histograms in the same buckets. The low/high 16-bit counters (and their
+// prefix sums) cannot carry: each histogram has total weight <= R * P1_CAP.
+__global__ void __launch_bounds__(256) p1_interval_cut_kernel(
+        const int32_t* __restrict__ steps, P1QMeta* __restrict__ meta,
+        const P1Candidate* __restrict__ cand) {
+    static_assert(R * P1_CAP <= 16384, "packed signed histogram prefix sum");
+    const int qi = (int) blockIdx.x, t = threadIdx.x, warp = t >> 5;
+    const int32_t* st = steps + qi * kStepCount;
+    const int nkv = st[kStepNKv], bid = st[kStepNBid], width = st[kStepWidth];
+    P1QMeta* m = meta + qi;
+    // Each admitted full block increments the low word once. The high
+    // word counts certified full blocks, NOT cells. The optional dead tail
+    // was counted separately by the sample pass and occupies slot zero.
+    static_assert(P1_MAXB < 65536, "no carry between packed counts");
+    __shared__ int count, certified;
+    if (t == 0) {
+        const uint32_t packed = (uint32_t) m->n_cand;
+        count = m->n_cand = int(packed & 65535u);
+        certified = m->cert_cells += R * int(packed >> 16);
+        m->ns = 0;
+    }
+    __syncthreads();
+    const int n = count;
+    if (nkv <= width || width == 0 || m->invalid || m->scan_invalid || n <= 0 ||
+        n > P1_CAP || certified < width) return;
+
+    const float L = m->L;
+    const int base = (int) (__float_as_uint(L) >> 16);
+    __shared__ int hist[8][256], s_scan[9], s_lo, s_hi;
+#pragma unroll
+    for (int w = 0; w < 8; ++w) hist[w][t] = 0;
+    __syncthreads();
+    const auto* row = cand + (size_t) qi * P1_CAP;
+    for (int i = t; i < n; i += 256) {
+        const P1Candidate c = row[i];
+        const int l = min(255, max(0, (int) (c.key & 65535u) - base));
+        const int h = min(255, max(0, (int) (c.key >> 16) - base));
+        const int w = p1_block_weight(c.b, bid, nkv);
+        if (l == h) atomicAdd(&hist[warp][l], w | (w << 16));
+        else {
+            atomicAdd(&hist[warp][l], w);
+            atomicAdd(&hist[warp][h], w << 16);
+        }
+    }
+    __syncthreads();
+    const int b = 255 - t;
+    int v = 0, total = 0;
+#pragma unroll
+    for (int w = 0; w < 8; ++w) v += hist[w][b];
+    const int excl = p1_scan256(v, s_scan, total);
+    const int incl = excl + v;
+    if ((excl & 65535) < width && (incl & 65535) >= width) s_lo = b;
+    if ((excl >> 16) < width && (incl >> 16) >= width) s_hi = b;
+    __syncthreads();
+    // Lift the clamped lower edge to the original certified L. The clamped
+    // highest upper bucket is unbounded. Empty strict groups (incl. flat rows)
+    // leave ns=0, so no rescore wave dispatches to endpoint classification.
+    const bool some_skip = __syncthreads_or((b > s_hi && (v & 65535)) ||
+                                             (b < s_lo && (v >> 16)));
+    if (t == 0 && some_skip) {
+        const uint32_t l_edge = (uint32_t) (base + s_lo) << 16;
+        const uint32_t u_edge = (s_hi == 255 ? 0x7f80u : (uint32_t) (base + s_hi)) << 16;
+        m->q2[0] = __uint_as_float(max(__float_as_uint(L), l_edge));
+        m->q2[1] = __uint_as_float(u_edge);
+        m->ns = 1;
+    }
+}
+#endif
+
+template <bool IntervalCut>
 __global__ void __launch_bounds__(128) p1_rescore_kernel(
         const float* __restrict__ pooled, const float* __restrict__ dead,
         const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
@@ -3260,8 +3347,31 @@ __global__ void __launch_bounds__(128) p1_rescore_kernel(
     const auto* src = reinterpret_cast<const float4*>(q_idx + (size_t) qi * 512);
 #pragma unroll
     for (int h = 0; h < 4; ++h) qr[h] = src[h * 32 + lane];
+    bool classify = false;
+    uint32_t cut_lo = 0u, cut_hi = 0u;
+    if constexpr (IntervalCut) {
+        classify = meta[qi].ns != 0;
+        if (classify) {
+            cut_lo = __float_as_uint(meta[qi].q2[0]);
+            cut_hi = __float_as_uint(meta[qi].q2[1]);
+        }
+    }
     for (int j = j0; j < n; j += (int) gridDim.x * 4) {
         P1Candidate* c = cand + (size_t) qi * P1_CAP + j;
+        if constexpr (IntervalCut) {
+            if (classify) {
+                const uint32_t packed = __builtin_amdgcn_readfirstlane(c->key);
+                // Positive score bits are monotone, including the +inf edge.
+                const bool all_in = (packed << 16) > cut_hi;
+                const bool all_out = (packed & 0xffff0000u) < cut_lo;
+                // Every winner fits, no loser fits; only unchanged numeric
+                // keys can straddle the weighted/tie cutoff in old refine.
+                if (all_in || all_out) {
+                    if (lane == 0) c->key = all_in ? 0xffffffffu : 0u;
+                    continue;
+                }
+            }
+        }
         const int b = c->b;
         const float4 k = reinterpret_cast<const float4*>(b == bid ? dead : pooled + (size_t) b * IDX_DIM)[lane];
         float s = phoenix_score(k, qr, lane);
@@ -4126,6 +4236,7 @@ __global__ void __launch_bounds__(128) p1_wmma_q_prep_kernel(
     }
 }
 
+template <bool PackEndpoints>
 __global__ void __launch_bounds__(128, 6) p1_wmma_scan_collect_batch_kernel(
         const int8_t* __restrict__ kd, const QsaQ8Meta* __restrict__ km,
         const int8_t* __restrict__ q_packed, const float* __restrict__ qe,
@@ -4262,11 +4373,209 @@ __global__ void __launch_bounds__(128, 6) p1_wmma_scan_collect_batch_kernel(
         if (lo_s >= L) cert += R;
         if (up_s >= L) {
             const int pos = atomicAdd(&meta[qi].n_cand, 1);
-            if (pos < P1_CAP) cand[(size_t) qi * P1_CAP + pos] = {0u, b};
+            if (pos < P1_CAP) cand[(size_t) qi * P1_CAP + pos] = {
+                PackEndpoints ? p1_pack_endpoints(lo_s, up_s) : 0u, b};
         }
     }
     if (cert) atomicAdd(&meta[qi].cert_cells, cert);
 }
+// Key-owned scan over signed query digits; preserve the exact rescore order.
+#if STRATA_SEL_GFX11
+// Source I from our own 16-lane half. Controls repeat nibble I for each dest lane.
+template <int I>
+__device__ __forceinline__ uint32_t p1_tx_get(uint32_t x) {
+    static_assert(I >= 0 && I < 8);
+    constexpr uint32_t ctl = I * 0x11111111u;
+    return (uint32_t) __builtin_amdgcn_permlane16(0, x, ctl, ctl, false, false);
+}
+
+template <int I>
+__device__ __forceinline__ float p1_tx_getf(float x) {
+    return __uint_as_float(p1_tx_get<I>(__float_as_uint(x)));
+}
+#endif
+
+__global__ void __launch_bounds__(128, 6) p1_wmma_scan_collect_transposed_interval_kernel(
+        const int8_t* __restrict__ kd, const QsaQ8Meta* __restrict__ km,
+        const int8_t* __restrict__ q_packed, const float* __restrict__ qe,
+        const float* __restrict__ qs, const int32_t* __restrict__ steps,
+        int nq, int reach, P1QMeta* __restrict__ meta, P1Candidate* __restrict__ cand) {
+#if STRATA_SEL_GFX11
+    const int t = threadIdx.x, lo = t & 15, hi = (t >> 4) & 1, w = t >> 5;
+    const int q0 = (int) blockIdx.x * 16;
+    const int b0 = ((int) blockIdx.y * 4 + w) * 16;
+    const int kb = b0 + lo;
+    // Input fragments still name query q0+lo; packet owners are arranged for
+    // output rows 2*i+hi. Each half-wave contains two copies (lo&7).
+    const int packet_q = q0 + 2 * (lo & 7) + hi;
+    int bid = 0;
+    if (packet_q < nq) {
+        const int32_t* st = steps + packet_q * kStepCount;
+        if (st[kStepNKv] > st[kStepWidth] && meta[packet_q].invalid == 0) {
+            bid = st[kStepNBid];
+            if (bid > reach) {
+                atomicOr(&meta[packet_q].scan_invalid, 1);
+                bid = 0;
+            }
+        }
+    }
+    const uint32_t qactive = __ballot_sync(0xffffffffu, bid > 0);
+    int max_bid = bid;
+    max_bid = max(max_bid, __shfl_xor_sync(0xffffffffu, max_bid, 16));
+#pragma unroll
+    for (int o = 4; o > 0; o >>= 1) max_bid = max(max_bid, __shfl_xor_sync(0xffffffffu, max_bid, o));
+    // Load each 16-query panel once for the four key waves. Interleave
+    // K16 fragments by query so each lane group reads adjacent LDS banks.
+    __shared__ p1_wmma_i4 panel[64][16];
+    const int row = t >> 3;
+    const bool live = (qactive >> ((row >> 1) | ((row & 1) << 4))) & 1u;
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const int col = 8 * j + (t & 7);
+        p1_wmma_i4 v = {};
+        if (live) v = *reinterpret_cast<const p1_wmma_i4*>(q_packed + (q0 + row) * 1024 + col * 16);
+        panel[col][row ^ (col & 7)] = v;
+    }
+    __syncthreads();
+    if (b0 >= max_bid) return;
+    const bool kv = kb < reach && kb < max_bid;
+
+    // Phase 1: the only live FP32 matrix tile is four head vectors. Query
+    // metadata is not live here. Only ONE key scale pair crosses adjacent groups.
+    sel_f8 hdot[4] = {};
+    uint32_t pair = 0u, bad_scale = 0u;
+#pragma unroll 1
+    for (int g = 0; g < 4; ++g) {
+        if ((g & 1) == 0) {
+            pair = kv ? (g == 0 ? km[kb].s01 : km[kb].s23) : 0u;
+            const bool bad = (pair & 0x80008000u) != 0u ||
+                             (pair & 0x7c00u) == 0x7c00u ||
+                             (pair & 0x7c000000u) == 0x7c000000u;
+            bad_scale |= (uint32_t) bad;
+            if (bad) pair = 0u;
+        }
+        const float sg = __half2float(__ushort_as_half((uint16_t) (pair >> ((g & 1) * 16))));
+        p1_wmma_i4 key0 = {}, key1 = {};
+        if (kv) {
+            const int8_t* kp = kd + (size_t) kb * 128 + g * 32;
+            key0 = *reinterpret_cast<const p1_wmma_i4*>(kp);
+            key1 = *reinterpret_cast<const p1_wmma_i4*>(kp + 16);
+        }
+        auto accum_head = [&](int h, sel_f8& acc) {
+            const int col = h * 16 + g * 2;
+            const auto ql0 = panel[col][lo ^ (col & 7)], ql1 = panel[col + 1][lo ^ ((col + 1) & 7)];
+            const auto qh0 = panel[col + 8][lo ^ (col & 7)], qh1 = panel[col + 9][lo ^ ((col + 1) & 7)];
+            p1_wmma_i8 cl = {}, ch = {};
+            // Same signed integer arithmetic and K16 ordering; D now names
+            // (query=2*i+hi, key=lo), versus (key=2*i+hi, query=lo).
+            cl = p1_wmma_i32_iu8(ql0, key0, cl);
+            ch = p1_wmma_i32_iu8(qh0, key0, ch);
+            cl = p1_wmma_i32_iu8(ql1, key1, cl);
+            ch = p1_wmma_i32_iu8(qh1, key1, ch);
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+                const int dot = cl[i] + 256 * ch[i];
+                // q_s is factored until after the four groups. With exact
+                // power-of-two q_s and the normal-or-zero lattice, this is RN-identical.
+                acc[i] = __fmaf_rn((float) dot, sg, acc[i]);
+            }
+        };
+        accum_head(0, hdot[0]);
+        accum_head(1, hdot[1]);
+        accum_head(2, hdot[2]);
+        accum_head(3, hdot[3]);
+    }
+
+    // Phase 2: one coalesced key c_b/norm pair and one query packet load per
+    // lane. Broadcast packet scalars with VALU permutes; no N^2 global reads.
+    float2 cert = {};
+    if (kv) {
+        const auto* key_meta = reinterpret_cast<const char*>(km + kb);
+        __builtin_memcpy(&cert, key_meta + offsetof(QsaQ8Meta, c_b), sizeof(cert));
+    }
+    const float cb = cert.x, kn = cert.y;
+    // Check once per key and query, not for each of the 8 x 4 endpoints.
+    // Ordered comparisons reject NaN/Inf. With valid half scales (<2^16),
+    // |digit| <= 128 and K=128, the reconstructed dot before qs is <2^47.
+    // qs <= 2^32, E < 2^67 and the four-head sum < 2^83. Outliers
+    // invalidate the row and go through the full-score fallback.
+    constexpr float bound = 0x1p32f;
+    const bool good_key = !bad_scale && cb >= 0 && cb <= bound && kn >= 0 && kn <= bound;
+    const float pL = bid > 0 ? meta[packet_q].L : 0.0f;
+    float pnorm[4] = {}, pextra[4] = {}, ps[4] = {};
+    uint32_t pinfo = (uint32_t) bid;
+    if (bid > 0) {
+        // Both float arrays are 16-byte aligned by the existing scratch carve;
+        // q2 starts at the aligned P1QMeta row. No change to packing or strides.
+        float qnorm[4], qerr[4];
+        __builtin_memcpy(qnorm, meta[packet_q].q2, sizeof(qnorm));
+        __builtin_memcpy(qerr, __builtin_assume_aligned(qe + (size_t) packet_q * 4, 16), sizeof(qerr));
+        __builtin_memcpy(ps, __builtin_assume_aligned(qs + (size_t) packet_q * 4, 16), sizeof(ps));
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float nq0 = qnorm[h];
+            const float e = qerr[h];
+            pnorm[h] = nq0;
+            pextra[h] = __fmaf_rn(__fadd_rn(nq0, e), 32.0f / 16777216.0f, e);
+            if (!(nq0 >= 0 && nq0 <= bound && e >= 0 && e <= bound && ps[h] > 0 && ps[h] <= bound))
+                pinfo |= 0x80000000u;
+        }
+    }
+    const uint32_t before = (1u << lo) - 1u;
+    auto collect = [&](auto ri) {
+        constexpr int i = decltype(ri)::value;
+        const uint32_t info = p1_tx_get<i>(pinfo);
+        const bool present = kv && (uint32_t) kb < (info & 0x7fffffffu);
+        const float L = p1_tx_getf<i>(pL);
+        bool ok = good_key && !(info & 0x80000000u);
+        float lo_s = 0.0f, up_s = 0.0f;
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float qnorm = p1_tx_getf<i>(pnorm[h]);
+            const float extra = p1_tx_getf<i>(pextra[h]);
+            const float sf = p1_tx_getf<i>(ps[h]);
+            const float v = __fmul_rn(hdot[h][i], sf);
+            float E = __fmaf_rn(kn, extra, __fmul_rn(cb, qnorm));
+            E = __fmaf_rn(E, 1.00002f, 1e-18f);
+            lo_s = __fadd_rn(lo_s, fmaxf(0.0f, __fsub_rn(v, E)));
+            up_s = __fadd_rn(up_s, fmaxf(0.0f, __fadd_rn(v, E)));
+        }
+        lo_s = fmaxf(0.0f, __fmaf_rn(lo_s, 1.0f - P1_GAMMA_SUM, -1e-18f));
+        up_s = __fmaf_rn(up_s, 1.0f + P1_GAMMA_SUM, 1e-18f);
+        const int qi = q0 + 2 * i + hi;
+        if (present && !ok) atomicOr(&meta[qi].scan_invalid, 1);
+
+        // The transpose puts 16 different keys of one query in adjoining
+        // lanes. Use a single cert add and a contiguous slot reservation for
+        // those lanes, so the new ownership does not serialize 16 same-address
+        // atomics. Ordering within the admitted multiset has no semantic role.
+        const bool take = present && ok && up_s >= L;
+        const uint32_t cv = (__ballot_sync(0xffffffffu, present && ok && lo_s >= L) >> (16 * hi)) & 0xffffu;
+        const uint32_t hits = __ballot_sync(0xffffffffu, take);
+        const uint32_t my_hits = (hits >> (16 * hi)) & 0xffffu;
+        if (hits) {  // Uniform. Keep both source lanes available for the base broadcast.
+            uint32_t pos = 0u;
+            if (lo == 0 && my_hits) {
+                const unsigned delta = __popc(my_hits) | (unsigned(__popc(cv)) << 16);
+                pos = atomicAdd(reinterpret_cast<unsigned*>(&meta[qi].n_cand), delta) & 65535u;
+            }
+            pos = p1_tx_get<0>(pos) + __popc(my_hits & before);
+            if (take && pos < P1_CAP) cand[(size_t) qi * P1_CAP + pos] = {p1_pack_endpoints(lo_s, up_s), kb};
+        }
+    };
+    collect(std::integral_constant<int, 0>{});
+    collect(std::integral_constant<int, 1>{});
+    collect(std::integral_constant<int, 2>{});
+    collect(std::integral_constant<int, 3>{});
+    collect(std::integral_constant<int, 4>{});
+    collect(std::integral_constant<int, 5>{});
+    collect(std::integral_constant<int, 6>{});
+    collect(std::integral_constant<int, 7>{});
+#else
+    __trap();
+#endif
+}
+
 #endif  // STRATA_WMMA_GFX11
 
 __global__ void __launch_bounds__(SCORE_WARPS * 32) p1_qreg_fallback_batch_kernel(
@@ -4390,17 +4699,17 @@ bool qsa_select_phoenix_q8_bound(const float* pooled, const int8_t* q8_data, con
     const auto* qm = static_cast<const QsaQ8Meta*>(q8_meta);
     if (nq == 1) {
         p1_sample_prep_score_kernel<1><<<32, 256, 0, st>>>(q8_data, qm, dead, q_idx, steps, max_blocks, cap, meta, sk);
-        p1_sample_select_kernel<<<1, 256, 0, st>>>(steps, sk, meta, cand);
+        p1_sample_select_kernel<false><<<1, 256, 0, st>>>(steps, sk, meta, cand);
         p1_scan_collect_kernel<1><<<128, SCORE_WARPS * 32, 0, st>>>(q8_data, qm, q_idx, steps, max_blocks, meta, cand);
-        p1_rescore_kernel<<<dim3(256, 1), 128, 0, st>>>(pooled, dead, q_idx, steps, meta, cand);
+        p1_rescore_kernel<false><<<dim3(256, 1), 128, 0, st>>>(pooled, dead, q_idx, steps, meta, cand);
         p1_refine_kernel<<<1, 256, 0, st>>>(steps, max_blocks, cap, meta, cand, ids);
         p1_qreg_fallback_kernel<1><<<256, SCORE_WARPS * 32, 0, st>>>(pooled, dead, q_idx, steps, max_blocks, cap, meta, scores);
         p1_topk_wide_fallback_kernel<<<1, TK_T, 0, st>>>(scores, steps, max_blocks, cap, meta, ids);
     } else {
         p1_sample_prep_score_kernel<2><<<32, 256, 0, st>>>(q8_data, qm, dead, q_idx, steps, max_blocks, cap, meta, sk);
-        p1_sample_select_kernel<<<2, 256, 0, st>>>(steps, sk, meta, cand);
+        p1_sample_select_kernel<false><<<2, 256, 0, st>>>(steps, sk, meta, cand);
         p1_scan_collect_kernel<2><<<128, SCORE_WARPS * 32, 0, st>>>(q8_data, qm, q_idx, steps, max_blocks, meta, cand);
-        p1_rescore_kernel<<<dim3(256, 2), 128, 0, st>>>(pooled, dead, q_idx, steps, meta, cand);
+        p1_rescore_kernel<false><<<dim3(256, 2), 128, 0, st>>>(pooled, dead, q_idx, steps, meta, cand);
         p1_refine_kernel<<<2, 256, 0, st>>>(steps, max_blocks, cap, meta, cand, ids);
         p1_qreg_fallback_kernel<2><<<256, SCORE_WARPS * 32, 0, st>>>(pooled, dead, q_idx, steps, max_blocks, cap, meta, scores);
         p1_topk_wide_fallback_kernel<<<2, TK_T, 0, st>>>(scores, steps, max_blocks, cap, meta, ids);
@@ -4415,10 +4724,10 @@ bool qsa_select_phoenix_q8_bound(const float* pooled, const int8_t* q8_data, con
 #endif
 }
 
-bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_data, const void* q8_meta,
-                                       void* q8_scratch, const float* dead, const float* q_idx, const int32_t* steps,
-                                       int64_t nq, int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores,
-                                       int64_t scores_rows, int32_t* ids, void* stream, int64_t active_blocks) {
+static bool p1_batch_impl(const float* pooled, const int8_t* q8_data, const void* q8_meta,
+        void* q8_scratch, const float* dead, const float* q_idx, const int32_t* steps,
+        int64_t nq, int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores,
+        int64_t scores_rows, int32_t* ids, void* stream, int64_t active_blocks, bool mapped_interval) {
 #if defined(__HIPCC__) && defined(STRATA_PHOENIX_QSA_EXACT)
     static const bool prefill_p1_on = [] {
         const char* v = std::getenv("STRATA_PHOENIX_QSA_Q8_PREFILL");
@@ -4527,7 +4836,11 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
     const int rescore_blocks = nq <= 4 ? 128 : (nq <= 16 ? 64 : 32);
 
 #if defined(STRATA_WMMA_GFX11)
+    bool interval_cut = false;
     if (use_wmma_scan) {
+        // Only the explicit mapped direct-prefill entry may opt in. The outer
+        // dispatcher already checked qualified integrated gfx1103 and scratch.
+        interval_cut = mapped_interval && nq >= 16 && active_blocks >= 8192;
         auto* q_packed = reinterpret_cast<int8_t*>(base + meta_bytes + cand_bytes + sk_bytes);
         auto* qe = reinterpret_cast<float*>(base + meta_bytes + cand_bytes + sk_bytes + qpacked_bytes);
         float* qs = qe + (size_t) nq * 4;
@@ -4537,19 +4850,33 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
         p1_wmma_q_prep_kernel<<<dim3((unsigned) nq, 4), 128, 0, st>>>(q_idx, q_packed, qe, qs, meta);
         p1_wmma_sample_score_kernel<<<dim3((unsigned) ((nq + 15) / 16), (unsigned) ((n_sample_tiles + 3) / 4)), 128, 0, st>>>(
             q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, sk);
-        p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
-        p1_wmma_scan_collect_batch_kernel<<<dim3((unsigned) ((nq + 15) / 16), (unsigned) ((reach + 63) / 64)), 128, 0, st>>>(
-            q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, cand);
+        const dim3 scan_grid((unsigned) ((nq + 15) / 16), (unsigned) ((reach + 63) / 64));
+        if (interval_cut) {
+            p1_sample_select_kernel<true><<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
+            p1_wmma_scan_collect_transposed_interval_kernel<<<scan_grid, 128, 0, st>>>(
+                q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, cand);
+            p1_interval_cut_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, meta, cand);
+        } else {
+            p1_sample_select_kernel<false><<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
+            p1_wmma_scan_collect_batch_kernel<false><<<scan_grid, 128, 0, st>>>(
+                q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, cand);
+        }
     } else
 #endif
     {
         p1_sample_prep_score_batch_kernel<<<dim3(32, (unsigned) n_groups4), 256, 0, st>>>(
             q8_data, qm, dead, q_idx, steps, (int) nq, max_blocks, cap, meta, sk);
-        p1_sample_select_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
+        p1_sample_select_kernel<false><<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
         p1_scan_collect_batch_kernel<<<dim3((unsigned) n_groups4, (unsigned) scan_blocks), SCORE_WARPS * 32, 0, st>>>(
             q8_data, qm, q_idx, steps, (int) nq, max_blocks, meta, cand);
     }
-    p1_rescore_kernel<<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
+#if defined(STRATA_WMMA_GFX11)
+    if (interval_cut) {
+        p1_rescore_kernel<true><<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
+            pooled, dead, q_idx, steps, meta, cand);
+    } else
+#endif
+    p1_rescore_kernel<false><<<dim3((unsigned) rescore_blocks, (unsigned) nq), 128, 0, st>>>(
         pooled, dead, q_idx, steps, meta, cand);
     p1_refine_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, max_blocks, cap, meta, cand, ids);
     p1_qreg_fallback_batch_kernel<<<dim3((unsigned) n_groups2, 64), SCORE_WARPS * 32, 0, st>>>(
@@ -4565,9 +4892,26 @@ bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_dat
 #else
     (void) pooled; (void) q8_data; (void) q8_meta; (void) q8_scratch; (void) dead; (void) q_idx; (void) steps;
     (void) nq; (void) max_blocks; (void) cap; (void) s; (void) scores; (void) scores_rows; (void) ids;
+    (void) mapped_interval;
     (void) stream; (void) active_blocks;
     return false;
 #endif
+}
+
+bool qsa_select_phoenix_q8_bound_batch(const float* pooled, const int8_t* q8_data, const void* q8_meta,
+        void* q8_scratch, const float* dead, const float* q_idx, const int32_t* steps,
+        int64_t nq, int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores,
+        int64_t scores_rows, int32_t* ids, void* stream, int64_t active_blocks) {
+    return p1_batch_impl(pooled, q8_data, q8_meta, q8_scratch, dead, q_idx, steps, nq, max_blocks, cap,
+        s, scores, scores_rows, ids, stream, active_blocks, false);
+}
+
+bool qsa_select_phoenix_q8_bound_batch_mapped_interval(const float* pooled, const int8_t* q8_data, const void* q8_meta,
+        void* q8_scratch, const float* dead, const float* q_idx, const int32_t* steps,
+        int64_t nq, int64_t max_blocks, int64_t cap, const QsaShapes& s, float* scores,
+        int64_t scores_rows, int32_t* ids, void* stream, int64_t active_blocks) {
+    return p1_batch_impl(pooled, q8_data, q8_meta, q8_scratch, dead, q_idx, steps, nq, max_blocks, cap,
+        s, scores, scores_rows, ids, stream, active_blocks, true);
 }
 
 }  // namespace strata::kernels

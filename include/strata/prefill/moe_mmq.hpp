@@ -114,9 +114,14 @@ bool run_dense_q6k(const void* w, int64_t w_rows, int64_t w_cols, const void* xq
 bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq, int64_t rows, float* dst,
                    int64_t ld_dst, void* stream);
 /// Opt-in (STRATA_PHOENIX_HC_WRITE_Q8=1): gr_write_norm_rs (f16img=2) straight into D4 Q8_1 activation blocks for
-/// the next half's Q8_0 HC down/inject without writing or reading xn16.  Exact bits on gfx1103.  false: not launched.
+/// the next half's Q8_0 HC down/inject without writing or reading xn16. The stock mode (no Rb) is exact on gfx1103.
+/// In the admitted frontier policy, Rb holds the BF16 residual: store to Rb on bridge-out, restore to R on bridge-in,
+/// or update Rb in place when R is null. False means no kernel was launched.
 bool gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm, float eps,
-                         float* rs_out, void* xq, int64_t T, int64_t N, int64_t HC, void* stream);
+                         float* rs_out, void* xq, int64_t T, int64_t N, int64_t HC, void* stream,
+                         uint16_t* Rb = nullptr, bool bridge_in = false);
+/// True only for the enabled frontier policy on a supported device.
+bool hc_bridge_device();
 /// Opt-in (STRATA_PHOENIX_HC_SILU_Q8=1): gr_silu_f16 straight into D4 Q8_1 activation blocks for HC up (Q6_K, K=256)
 /// without writing or reading lo16.  Exact bits on gfx1103.  false: not launched.
 bool gr_silu_d4(const float* lo, void* xq, int64_t T, int64_t LR, int64_t HC, void* stream);

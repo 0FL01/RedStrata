@@ -48,6 +48,20 @@ generation and its donor checks remain part of that qualification. The controlli
 [phoenix_role_mmq.cmake](../cmake/phoenix_role_mmq.cmake) and
 [prefill_iq1m_mmq.cmake](../cmake/prefill_iq1m_mmq.cmake).
 
+### Qwen4 mixed prefill on Phoenix (opt-in)
+
+For the 780M experiment, use the qualified Release build above with `-DSTRATA_GEOMETRY=q4_lite`,
+`-DSTRATA_PREFILL_MMQ=ON`, `-DSTRATA_MMQ_KQUANTS=ON` and `-DSTRATA_PHOENIX_FRONTIER=ON`.
+Use the pinned HIP compiler directly, without a launcher. This build switch is off by default.
+It does not select mixed arithmetic at runtime. Use the [tested worker settings](goals/H-qwen4-uma-agentops-gfx1103/strategic-reset.md#reproducing-the-opt-in-worker)
+together, including the `STRATA_PHOENIX_FRONTIER=1` environment variable. Startup checks for native
+W2, mapped text roles and a full prompt workspace before accepting requests.
+
+This policy changes arithmetic and can change generated tokens. It uses split integer digits for
+QSA candidate selection, not the experimental FP16 H13 scan. Keep a separate slot directory for
+each policy. Rebuild the prompt cache from the original inputs; do not rename a C7 session or
+edit its fingerprint. To roll back, restore the previous worker, settings and slot directory together.
+
 ## Setup
 
 On Linux, `./setup.sh --backend hip` selects AMD explicitly. It uses a suitable system ROCm

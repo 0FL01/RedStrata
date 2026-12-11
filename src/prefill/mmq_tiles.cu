@@ -2,6 +2,7 @@
 // routed experts' actual column tiles: llama.cpp's own MMQ tile body (mul_mat_q_process_tile, ggml-cuda mmq.cuh, MIT)
 // with the block -> (expert, column offset) map read from a list instead of blockIdx.y/z over a group's max_rows.
 #include "strata/prefill/moe_mmq.hpp"
+#include "strata/core/phoenix_exact.hpp"
 
 #include "common.cuh"
 #include "mmq.cuh"
@@ -601,6 +602,68 @@ __global__ void __launch_bounds__(256) gr_write_norm_rs_d4_kernel(float* __restr
     }
 }
 
+#include "hc_bridge_d4.inl"
+
+// Update and normalize the compact residual in place, without touching the FP32 spill buffer.
+__global__ void __launch_bounds__(256) gr_write_norm_rs_d4_carry_kernel(uint16_t* __restrict__ Rb, const float* __restrict__ bo,
+                                                                  const float* __restrict__ inj, int64_t inj_ld,
+                                                                  const float* __restrict__ w, float eps,
+                                                                  float* __restrict__ rs_out,
+                                                                  block_q8_1_mmq* __restrict__ y, int ne1) {
+    // A CTA owns the four HC rows of one token. Each lane holds four
+    // adjacent RMS stripes; XOR 4/2/1 across lanes replaces 16/8/4 in
+    // the scalar tree, then the last two levels are local to the lane.
+    __shared__ float part[4][8];
+    const int c = threadIdx.x / 64, a = threadIdx.x % 64, t = blockIdx.x;
+    const int row = t * 4 + c;
+    uint16_t* residual = Rb + row * 2048;
+    const float sc = 2.0f * p3::sigm(inj[t * inj_ld + c] / 4.0f);
+    float v[8][4], ss[4] = {};
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+        const int d = (k * 64 + a) * 4;
+        uint16_t bits[4];
+        float u[4];
+        __builtin_memcpy(bits, residual + d, sizeof(bits));
+        __builtin_memcpy(u, bo + t * 2048 + d, sizeof(u));
+#pragma unroll
+        for (int p = 0; p < 4; ++p) {
+            const float x = fmaf(u[p], sc, __uint_as_float(uint32_t(bits[p]) << 16));
+            uint32_t b = __float_as_uint(x);
+            b += 0x7fffu + ((b >> 16) & 1u);
+            bits[p] = uint16_t(b >> 16);
+            v[k][p] = __uint_as_float(b & 0xffff0000u);
+            ss[p] = __fmaf_rn(v[k][p], v[k][p], ss[p]);
+        }
+        __builtin_memcpy(residual + d, bits, sizeof(bits));
+    }
+#pragma unroll
+    for (int o = 4; o; o >>= 1) {
+#pragma unroll
+        for (int p = 0; p < 4; ++p) ss[p] += __shfl_xor(ss[p], o, 32);
+    }
+    if (!(a & 7)) part[c][a / 8] = (ss[0] + ss[2]) + (ss[1] + ss[3]);
+    __syncthreads();
+    float sum = part[c][a & 7];
+#pragma unroll
+    for (int o = 4; o; o >>= 1) sum += __shfl_xor(sum, o, 32);
+    const float rs = rsqrtf(sum / 2048.0f + eps);
+    if (!a) rs_out[row] = rs;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+        const int d = (k * 64 + a) * 4;
+        float z[4];
+        __builtin_memcpy(z, w + c * 2048 + d, sizeof(z));
+#pragma unroll
+        for (int p = 0; p < 4; ++p) {
+            float x = v[k][p] * rs * z[p];
+            asm("" : "+v"(x));  // Preserve separate FP32 multiply and FP16 conversion.
+            z[p] = __half2float(__ushort_as_half(p3::hf(x)));
+        }
+        p3::quant_d4_4(make_float4(z[0], z[1], z[2], z[3]), y, (c * 16 + d / 128) * ne1 + t, d % 128);
+    }
+}
+
 // Opt-in (STRATA_PHOENIX_HC_SILU_Q8=1): exact gr_silu_f16 (LR=256, HC=4) fused with quantize_mmq_q8_1_f16_kernel<D4>
 // in registers (64 threads = 2 wave32s per token, 4 values per thread = 256 values = 2 Q8_1 blocks).
 __global__ void __launch_bounds__(64) gr_silu_d4_kernel(const float* __restrict__ lo, block_q8_1_mmq* __restrict__ y,
@@ -836,12 +899,31 @@ bool run_q8_narrow(const void* w, int64_t w_rows, int64_t w_cols, const void* xq
     return true;
 }
 
+bool hc_bridge_device() {
+    return core::phoenix_prefill_policy().frontier && is_phoenix_gfx1103();
+}
+
 bool gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm, float eps,
-                         float* rs_out, void* xq, int64_t T, int64_t N, int64_t HC, void* stream) {
-    if (!R || !bo || !inj || !w_norm || !rs_out || !xq || N != 2048 || HC != 4 || T <= 0 || T > INT_MAX / 4 ||
+                         float* rs_out, void* xq, int64_t T, int64_t N, int64_t HC, void* stream,
+                         uint16_t* Rb, bool bridge_in) {
+    if ((!R && !Rb) || !bo || !inj || !w_norm || !rs_out || !xq || N != 2048 || HC != 4 || T <= 0 || T > INT_MAX / 4 ||
         inj_ld < HC || !is_phoenix_gfx1103()) return false;
-    gr_write_norm_rs_d4_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(
-        R, bo, inj, inj_ld, w_norm, eps, rs_out, (block_q8_1_mmq*) xq, (int) T);
+    if (Rb && (!core::phoenix_prefill_policy().frontier || T < 64 || T > 4096 ||
+               (reinterpret_cast<uintptr_t>(Rb) & 15u) != 0)) return false;
+    if (bridge_in && !Rb) return false;
+    if (!R) {
+        gr_write_norm_rs_d4_carry_kernel<<<(unsigned) T, 256, 0, (cudaStream_t) stream>>>(
+            Rb, bo, inj, inj_ld, w_norm, eps, rs_out, (block_q8_1_mmq*) xq, (int) T);
+    } else if (Rb && bridge_in) {
+        gr_write_norm_rs_d4_bridge_in_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(
+            R, Rb, bo, inj, inj_ld, w_norm, eps, rs_out, (block_q8_1_mmq*) xq, (int) T);
+    } else if (Rb) {
+        gr_write_norm_rs_d4_bridge_out_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(
+            R, Rb, bo, inj, inj_ld, w_norm, eps, rs_out, (block_q8_1_mmq*) xq, (int) T);
+    } else {
+        gr_write_norm_rs_d4_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(
+            R, bo, inj, inj_ld, w_norm, eps, rs_out, (block_q8_1_mmq*) xq, (int) T);
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "prefill gr_write_norm_rs_d4: launch failed: %s\n", cudaGetErrorString(e));
@@ -868,7 +950,8 @@ bool run_tiles_narrow_r(const TileLaunch&, int, const void*, int, void*) { retur
 bool run_dense_q6k(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
 bool run_q8_narrow(const void*, int64_t, int64_t, const void*, int64_t, float*, int64_t, void*) { return false; }
 bool gr_write_norm_rs_d4(float*, const float*, const float*, int64_t, const float*, float, float*, void*, int64_t,
-                         int64_t, int64_t, void*) { return false; }
+                         int64_t, int64_t, void*, uint16_t*, bool) { return false; }
+bool hc_bridge_device() { return false; }
 bool gr_silu_d4(const float*, void*, int64_t, int64_t, int64_t, void*) { return false; }
 #endif
 

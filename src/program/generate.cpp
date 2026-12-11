@@ -1,3 +1,5 @@
+#include "strata/kernels/qsa_u1_qk2_policy.hpp"
+#include "strata/kernels/qsa_interval_prefill.hpp"
 #include "strata/core/logit_bias.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
@@ -18,6 +20,9 @@
 #include "strata/platform/memory.hpp"
 #include "strata/core/arch_defaults.hpp"
 #include "strata/core/phoenix_exact.hpp"
+#if defined(STRATA_PHOENIX_QSA_QPREP)
+#include "strata/prefill/qsa_qprep.hpp"
+#endif
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/dma_batch.hpp"
 #include "strata/core/device.hpp"
@@ -2968,6 +2973,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: --kv must be fp16, int8, q4_0 or k8v4\n");
         return 2;
     }
+    if (strata::core::phoenix_env_one("STRATA_PHOENIX_FRONTIER") &&
+        (!strata::kernels::u1_qk2_requested() || !o.serve)) {
+        std::fprintf(stderr, "strata: Phoenix frontier requires a qualified gfx1103 serve build\n");
+        return 2;
+    }
     strata::core::qsa_set_kv_int8(o.kv == "int8");
     strata::core::qsa_set_kv_q4(o.kv == "q4_0");   // PR #21: 4-bit codes after a Hadamard rotation (kv_q4.hpp)
     // STRATA_KV_ROT=1: INT8 K/V through the Hadamard rotation --kv q4_0 already uses. Opt-in: first-token KL to
@@ -5451,10 +5461,26 @@ int main(int argc, char** argv) {
                              CUDART_VERSION / 1000, CUDART_VERSION % 1000 / 10, rt / 1000, rt % 1000 / 10);
         }
 #endif
-        if (const char* retired = strata::core::phoenix_exact_override(
-                strata::kernels::qsa_prefill_phoenix_exact_policy(dev))) {
-            std::fprintf(stderr, "strata: %s is retired in the qualified exact Phoenix profile; remove the override "
-                                 "and prefill old approximate sessions again\n", retired);
+        const auto& arithmetic = strata::core::phoenix_prefill_policy();
+        const bool phoenix = strata::kernels::qsa_prefill_phoenix_exact_policy(dev);
+#if !defined(STRATA_PREFILL_FUSED)
+        // Both admitted mapped text routes are built with HIP's prefill library.
+        // A build without it cannot become eligible by registering the GGUF shards.
+        if (arithmetic.mixed) {
+            std::fprintf(stderr, "strata: mixed Phoenix prefill requires a HIP build with STRATA_PREFILL_MMQ=ON\n");
+            return 2;
+        }
+#endif
+        if (arithmetic.mixed && (!phoenix || multi_gpu || !native_live_prefix || o.spec != 2 || o.batch != 0 ||
+                                 o.peer_device >= 1 || o.kv != "q4_0" || g.family != strata::ModelFamily::Qwen4Exp ||
+                                 g.n_layers != 40 || g.n_embd != 2048 || g.n_expert != 256 || g.n_expert_used != 8 ||
+                                 g.n_mtp_layers != 1)) {
+            std::fprintf(stderr, "strata: mixed Phoenix prefill requires single-device gfx1103 Qwen4 native W2 with Q4_0 KV\n");
+            return 2;
+        }
+        if (const char* incompatible = strata::core::phoenix_exact_override(phoenix)) {
+            std::fprintf(stderr, "strata: %s is incompatible with the selected Phoenix prefill profile; remove the override\n",
+                         incompatible);
             return 2;
         }
         const std::string e = strata::core::device_code_error();
@@ -7980,8 +8006,8 @@ int main(int argc, char** argv) {
         return false;
 #endif
     };
-    const char* uma_pf = std::getenv("STRATA_UMA_MOE_WMMA");
-    const bool uma_prompt_requested = uma_pf && uma_pf[0] == '1';
+    const auto& prefill_arithmetic = strata::core::phoenix_prefill_policy();
+    const bool uma_prompt_requested = prefill_arithmetic.routed_wmma;
     if (o.serve) {
         if (o.spec < 2 || o.prefill_chunk <= 0 ||
             (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {
@@ -8748,10 +8774,43 @@ int main(int argc, char** argv) {
         // disk identity because images use the ordinary mixed graph and CPU/GPU quantize differently.
         const uint64_t gguf_image_placement = gguf_gpu_roles ? fnv1a(host_res.data(), host_res.size() * sizeof(host_res[0])) : 0;
         if (gguf_validation_failed) return 1;
+        if (prefill_arithmetic.mixed) {
+            if (!text_prefill_roles || (uma_prompt_requested && !sp.supports_gguf_role_wmma())) {
+                std::fprintf(stderr, "strata serve: mixed Phoenix prefill requires mapped expert roles\n");
+                return 2;
+            }
+            std::fprintf(stderr, "strata serve: Phoenix prefill recipe v%d dense=%s q4-attention=%s routed=%s; "
+                                 "prefill chunk=%lld short-read=%lld; tail/image fallbacks enabled\n",
+                         prefill_arithmetic.revision, prefill_arithmetic.dense_wmma ? "f16-wmma" : "legacy",
+                         prefill_arithmetic.q4_wmma ? "u1-f16-wmma" : "legacy",
+                         uma_prompt_requested ? "paired-f16-wmma" : "legacy", (long long) sp.chunk(),
+                         (long long) o.short_read);
+        }
+        static const bool message_checkpoint = [] {
+            const char* e = std::getenv("STRATA_CACHE_MESSAGE_BOUNDARY");
+            return e != nullptr && std::atoi(e) != 0;
+        }();
         constexpr int64_t serve_context_slack = 8;
 #if defined(STRATA_USE_HIP) && defined(__linux__)
         bool qsa_policy_device_known = true;
         const bool phoenix_exact_qsa = strata::kernels::qsa_prefill_phoenix_exact_policy(primary_device, &qsa_policy_device_known);
+#if defined(STRATA_PHOENIX_FRONTIER)
+        if (strata::kernels::u1_qk2_requested()) {
+            const auto& qs = ss.qsa_states[ss.qsa_primary()];
+            const bool compatible = qsa_policy_device_known && phoenix_exact_qsa && !multi_gpu && stages.empty() &&
+                g.family == strata::ModelFamily::Qwen4Exp && prefill_arithmetic.mixed && prefill_arithmetic.q4_wmma &&
+                text_prefill_roles && uma_prompt_requested && sp.supports_gguf_role_wmma() &&
+                std::getenv("STRATA_PROMPT_ATTN_OLD") == nullptr && o.kv == "q4_0" &&
+                qs.kv_mode == 0 && qs.kv_q4 && qs.kv_rot && !qs.kv_hybrid && qs.n_pages == qs.n_slots &&
+                std::min<int64_t>(qs.max_cells, o.max_context - serve_context_slack - 2) >
+                    strata::kernels::kU1Qk2MinPos;
+            if (!compatible || !strata::kernels::arm_u1_qk2(primary_device, strata::core::qsa_shapes(g))) {
+                std::fprintf(stderr, "strata serve: u1_qk2 rejected at boot (device/packed-Q4/mixed-roles/policy)\n");
+                return 2;
+            }
+            std::fprintf(stderr, "strata serve: effective %s=1\n", strata::kernels::kU1Qk2Key);
+        }
+#endif
         const int phoenix_exact_qsa_mode = [&] {
             if (!phoenix_exact_qsa) return 0;
             const char* simt = std::getenv("STRATA_SELECT_SIMT");
@@ -8784,6 +8843,22 @@ int main(int argc, char** argv) {
         constexpr bool phoenix_w2 = false;
 #endif
 #endif
+        const bool hc_bridge_key = strata::core::phoenix_hc_bridge_requested();
+        if (hc_bridge_key) {
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN) && defined(STRATA_PHOENIX_ROLE_MMQ)
+            if (!phoenix_w2 || multi_gpu || !text_prefill_roles || !prefill_arithmetic.dense_wmma || phoenix_prompt_f16 ||
+                !strata::core::phoenix_env_one("STRATA_HC_FUSE_F16") ||
+                !strata::core::phoenix_env_one("STRATA_PHOENIX_HC_WRITE_Q8") ||
+                !strata::core::phoenix_env_one("STRATA_DENSE_MMQ") ||
+                !strata::core::phoenix_env_one("STRATA_DENSE_MMQ_F16_DIRECT") || o.prefill_head_alias) {
+                std::fprintf(stderr, "hc-bridge admission: requires the pinned native W2 mixed-text role policy\n");
+                return 1;
+            }
+#else
+            std::fprintf(stderr, "hc-bridge admission: missing native gfx1103 build policy\n");
+            return 1;
+#endif
+        }
         bool no_pcie_lane = false;   // set below: the serve graphs record no PCIe lane
         {   // STRATA_NO_PCIE_LANE=1 (opt-in in serve: a request's strata_tune pcie_frac could otherwise ask for the lane),
             // one GPU, --pcie-frac 0 without the balance model: the window graphs record no PCIe lane
@@ -9143,6 +9218,9 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back("direct_gguf_image_placement", (int64_t) gguf_image_placement);
                 }
 #if defined(STRATA_USE_HIP) && defined(__linux__)
+                // Immutable effective worker policy, after boot admission; no shape-derived or ghost key.
+                if (strata::kernels::u1_qk2_requested())
+                    c.switches.emplace_back(strata::kernels::kU1Qk2Key, 1);
 #if defined(STRATA_PHOENIX_HC_ORDERED_RMS)
                 const char* hc_fp16 = std::getenv("STRATA_HC_FUSE_F16");
                 if (!phoenix_w2 && hc_fp16 && hc_fp16[0] == '1')
@@ -9152,12 +9230,31 @@ int main(int argc, char** argv) {
                 // SAVE already excludes layer splits. The single prompt device can use the new default
                 // even without W2 or direct role admission; do not alias its old key before qualification.
                 if (phoenix_exact_qsa && strata::prefill::gdn_prefill_phoenix_quad2c_requested()) {
+#if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
+                    c.switches.emplace_back("phoenix_gdn_quad2c", strata::prefill::gdn_prefill_phoenix_quad2c_revision());
+#else
                     c.switches.emplace_back("phoenix_gdn_quad2c", 1);
+#endif
+                    if (strata::prefill::gdn_prefill_phoenix_wave_norm_requested())
+                        c.switches.emplace_back("phoenix_gdn_wave_norm", 1);
                 }
 #endif
                 // Ordinary workers also use this scorer and can save. Their old fingerprints did not distinguish
                 // WMMA, tiled SIMT, and warp scoring, so none of those untagged files can be certified here.
                 if (phoenix_exact_qsa && !phoenix_w2) c.switches.emplace_back("phoenix_qsa_select", phoenix_exact_qsa_mode);
+#if defined(STRATA_PHOENIX_QSA_QPREP)
+                // Separate key from selector, K1 and K3. Request/chunk fallback keeps the worker's key.
+                if (prefill_arithmetic.frontier && phoenix_exact_qsa && strata::prefill::qsa_qprep_requested(
+                        prefill_arithmetic.mixed, prefill_arithmetic.dense_wmma, uma_prompt_requested && text_prefill_roles))
+                    c.switches.emplace_back("phoenix_qsa_qprep_w1_large", 1);
+#endif
+                // Key the experimental worker, not transient request width/placement.
+                // Even an image or too-short append on this worker retains its key.
+                if (prefill_arithmetic.frontier && phoenix_exact_qsa && c.kv == "q4_0" && o.native_qsa_indexer &&
+                    strata::kernels::qsa_interval_prefill_requested(prefill_arithmetic.mixed,
+                        prefill_arithmetic.dense_wmma, uma_prompt_requested && text_prefill_roles)) {
+                    c.switches.emplace_back("phoenix_qsa_interval_rescore_v1", 1);
+                }
 #if defined(STRATA_NATIVE_NEXTN)
                 if (phoenix_w2) {
                     // This policy does not certify request-time CPU share, placement or loan decisions.
@@ -9194,6 +9291,9 @@ int main(int argc, char** argv) {
                     const bool serial_gdn = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;
                     const bool head_gdn = !serial_gdn && mode("STRATA_GDN_HEAD") != 0;
                     const int gdn_pp = head_gdn ? mode("STRATA_GDN_PP") : 0;
+                    const bool q4_attn_wmma = (!phoenix_exact_qsa || prefill_arithmetic.mixed) &&
+                                              ss.qsa_states[ss.qsa_primary()].kv_q4 && prefill_arithmetic.q4_wmma;
+                    const bool gdn_chunked_sw = !phoenix_exact_qsa && !serial_gdn && mode("STRATA_GDN_CHUNKED") != 0;
                     c.switches.insert(c.switches.end(), {
                         {"phoenix_w2_state_revision", 1},
                         {"phoenix_prefill_chunk", phoenix_prompt_chunk},
@@ -9216,11 +9316,38 @@ int main(int argc, char** argv) {
                         {"phoenix_prompt_f16_io", phoenix_prompt_f16},
                         {"phoenix_bf16x2", bf16x2 == 1 ? 1 : bf16x2 != 0 ? 2 : 0},
                         {"phoenix_qsa_select", qsa_select_mode},
-                        {"phoenix_q4_attention_wmma", phoenix_exact_qsa ? 0 : ss.qsa_states[ss.qsa_primary()].kv_q4 && one("STRATA_ATTN_Q4_WMMA")},
-                        {"phoenix_gdn_chunked", phoenix_exact_qsa ? 0 : !serial_gdn && mode("STRATA_GDN_CHUNKED") != 0},
+                        {"phoenix_q4_attention_wmma", q4_attn_wmma},
+                        {"phoenix_gdn_chunked", gdn_chunked_sw},
                         {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
                         {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
                     });
+                    if (hc_bridge_key) c.switches.emplace_back("phoenix_hc_bf16_bridge_revision", 1);
+                    if (prefill_arithmetic.frontier) c.switches.emplace_back("phoenix_frontier_split_iu8", 1);
+                    if (prefill_arithmetic.mixed) {
+                        c.switches.emplace_back("phoenix_mixed_prefill_revision", prefill_arithmetic.revision);
+#if defined(STRATA_PHOENIX_GDN_PROJ_L2)
+                        if (prefill_arithmetic.gdn_proj_l2) c.switches.emplace_back("phoenix_gdn_proj_l2", 1);
+#endif
+#if defined(STRATA_PHOENIX_Q5_RESIDENT)
+                        if (prefill_arithmetic.q5_resident_wmma) c.switches.emplace_back("phoenix_q5_resident_wmma", 1);
+#endif
+#if defined(STRATA_PHOENIX_Q6_K128)
+                        if (prefill_arithmetic.q6_k128_wmma) c.switches.emplace_back("phoenix_q6_k128_wmma", 1);
+#endif
+                        if (prefill_arithmetic.frontier && text_prefill_roles && strata::core::phoenix_k3_bf16_dm_requested())
+                            c.switches.emplace_back("phoenix_k3_bf16_dm_large", 1);
+                        c.switches.emplace_back("phoenix_uma_moe_wmma", uma_prompt_requested);
+                        c.switches.emplace_back("phoenix_dense_quant_wmma", prefill_arithmetic.dense_wmma);
+                        // These worker-level cuts can move a short segment between the
+                        // batched arithmetic and verifier windows. Request-local cuts
+                        // still form part of the actual, not an arbitrary, prompt plan.
+                        const bool turn_cuts = o.prompt_cache > 0 && o.turn_token >= 0;
+                        c.switches.emplace_back("phoenix_turn_token", turn_cuts ? o.turn_token : -1);
+                        c.switches.emplace_back("phoenix_tail_role_token",
+                                                turn_cuts ? std::max<int64_t>(-1, o.tail_role_token) : -1);
+                        c.switches.emplace_back("phoenix_prompt_cache_root", turn_cuts ? o.prompt_cache_root : 0);
+                        c.switches.emplace_back("phoenix_message_checkpoint", turn_cuts && message_checkpoint);
+                    }
                     if (dense_mmq && native_pack && !o.native_shards.empty()) {
                         // The persistent Gemm keeps its first outcome across relayout. The head-alias path
                         // instead destroys that Gemm around each prompt, so it cannot make this guarantee.
@@ -10951,6 +11078,18 @@ int main(int argc, char** argv) {
                     }
                 }).detach();
         }
+#if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN) && defined(STRATA_PHOENIX_ROLE_MMQ)
+        if (hc_bridge_key) {
+            // Same persistent PromptWorkspace as session identity. Admit before
+            // any GEN so the first coherent B root needs no priming workaround.
+            const int64_t rows = sp.admit_qwen4_dense_mmq();
+            if (rows < o.prefill_chunk || rows < 4096) {
+                std::fprintf(stderr, "hc-bridge startup: requires full dense MMQ workspace, rows=%lld\n", (long long) rows);
+                return 1;
+            }
+            std::fprintf(stderr, "hc-bridge startup: admitted dense MMQ rows=%lld\n", (long long) rows);
+        }
+#endif
         std::printf("READY %lld stop\n", (long long) o.max_context);   // "stop": this engine honours STOP
         std::fflush(stdout);
         std::string line;
@@ -11935,7 +12074,8 @@ int main(int argc, char** argv) {
                         std::vector<strata::core::SessionKvSource> sources;
                         // the live running state comes off the device in one synchronous copy
                         blocking("capture", sl.state_bytes == UINT64_MAX ? 0 : sl.state_bytes);
-                        if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, disk_draft, err, o.native_mtp) ||
+                        if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, disk_draft, err,
+                                                                        o.native_mtp, prefill_arithmetic.mixed) ||
                             (o.native_mtp && !native_nextn.snapshot_state_save((int64_t) live.size(), meta.native_draft, err))) {
                             refuse(err, strata::core::SessionError::io);
                             continue;
@@ -12125,6 +12265,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             const bool geni = line.rfind("GENI ", 0) == 0;
+
             if (!geni && line.rfind("GEN ", 0) != 0) {
                 std::printf("ERR expected: GEN <max_new> <id,id,...> or GENI <max_new> <file> <id,id,...>\n");
                 continue;
@@ -13960,10 +14101,6 @@ int main(int argc, char** argv) {
                         if (i >= o.prompt_cache_root) root_at = i;
                         break;
                     }
-            static const bool message_checkpoint = [] {
-                const char* e = std::getenv("STRATA_CACHE_MESSAGE_BOUNDARY");
-                return e != nullptr && std::atoi(e) != 0;
-            }();
             // Only add a snapshot; the existing token and image checks still decide reuse.
             const int64_t message_at = message_checkpoint && !multi_gpu && o.prompt_cache > 0
                 ? strata::program::message_checkpoint_boundary(ids, resume, turn_at, o.turn_token) : -1;

@@ -1,5 +1,6 @@
 // src/kernels/cuda/qsa_decode_attn.cu - see include/strata/kernels/qsa_decode_attn.hpp.
 #include "strata/kernels/qsa_decode_attn.hpp"
+#include "strata/core/phoenix_exact.hpp"
 #include "strata/kernels/qsa_select.hpp"
 #include "strata/core/sm75_series.hpp"
 #include "strata/core/geometry.hpp"
@@ -1035,11 +1036,11 @@ void launch_merge(int v2, const float* part_acc, const float* part_m, const floa
 
 #if defined(STRATA_WMMA_GFX11) && defined(__HIPCC__)
 bool q4_wmma_requested() {
-    static const bool on = [] { const char* v = std::getenv("STRATA_ATTN_Q4_WMMA"); return v && v[0] == '1'; }();
-    if (!on) return false;
+    const auto& policy = strata::core::phoenix_prefill_policy();
+    if (!policy.q4_wmma) return false;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) { (void) cudaGetLastError(); return false; }
-    return !qsa_prefill_phoenix_exact_policy(device);
+    return policy.mixed == qsa_prefill_phoenix_exact_policy(device);
 }
 #endif
 
@@ -1629,7 +1630,9 @@ __global__ void __launch_bounds__(128) attn_prefill_q4_wmma_kernel(
     const float* q_ptr = q + q_off;
     float* out_ptr = attn + q_off;
     ids += (size_t) z * (size_t) cap;
-    const int n_ids = __ldg(step + (size_t) z * kStepCount + kStepWidth);
+    step += (size_t) z * kStepCount;
+    const int n_ids = min(cap, __ldg(step + kStepWidth));
+    const int n_kv = __ldg(step + kStepNKv);
 
     // LDS (padded strides to eliminate 16-way bank conflicts; sk_w aliases sv_w):
     //   sq_h[16][HD + 8]       = 8,448 B (stride 528B = 132 banks == 4 mod 32)
@@ -1682,8 +1685,10 @@ __global__ void __launch_bounds__(128) attn_prefill_q4_wmma_kernel(
             long long r = -1;
             if (t < n_here) {
                 const int cell = ids[c0 + t];
-                const long long page = (long long) p.page_table[cell / page_size];
-                if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
+                if ((unsigned) cell < (unsigned) n_kv) {
+                    const long long page = (long long) p.page_table[cell / page_size];
+                    if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
+                }
             }
             srow[t] = r;
         }

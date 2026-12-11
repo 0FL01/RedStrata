@@ -154,6 +154,46 @@ __global__ void broadcast_batch_kernel(const float* value, const float* gate, fl
     const size_t t = i / D, d = i % D;
     gated[i] = __fmul_rn(value[t * N + d % N], gate[t * H + d / N]);
 }
+#if defined(STRATA_PHOENIX_FRONTIER)
+__global__ void gate_unique_kernel(const float* key, const float* query, float* gate,
+                                   float scale, const int32_t* owner) {
+    const size_t query_row = blockIdx.x;
+    const size_t key_row = size_t(owner[query_row / H]) * H + query_row % H;
+    // SUM_ROWS selects 512 threads for four rows on the target GPU. Preserve
+    // its eight partial lanes and materialized MUL rounding (never a dot FMA).
+    float sums[8] = {};
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const int d = threadIdx.x + j * 512;
+        const float p = d < N ? __fmul_rn(key[key_row * N + d], query[query_row * N + d]) : 0.0f;
+        sums[j] += p;
+    }
+    float sum = 0;
+#pragma unroll
+    for (int j = 0; j < 8; ++j) sum += sums[j];
+    __shared__ float partials[32];
+    sum = warp_sum(sum);
+    const int lane = threadIdx.x % 32;
+    if (!lane) partials[threadIdx.x / 32] = sum;
+    __syncthreads();
+    sum = lane < 16 ? partials[lane] : 0.0f;
+    sum = warp_sum(sum);
+    if (threadIdx.x == 0) {
+        const float s = __fmaf_rn(scale, sum, 0.0f); // ggml SCALE's zero bias
+        const float mag = sqrtf(fmaxf(fabsf(s), 1e-6f));
+        const float sign = float((s > 0.0f) - (s < 0.0f));
+        gate[query_row] = 1.0f / (1.0f + expf(-__fmul_rn(sign, mag)));
+    }
+}
+__global__ void broadcast_unique_batch_kernel(const float* value, const float* gate, float* gated,
+                                              int T, const int32_t* owner) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= size_t(T) * D) return;
+    const size_t t = i / D, d = i % D;
+    gated[i] = __fmul_rn(value[size_t(owner[t]) * N + d % N], gate[t * H + d / N]);
+}
+#endif
+
 // the dilated conv (taps 9, 6, 3 tokens back and this one) and the residual; a tap before the chunk reads the history
 __global__ void conv_residual_batch_kernel(const float* history, const float* normalized, const uint16_t* weights,
                                            float* hidden, const float* gated, int T) {
@@ -271,6 +311,28 @@ void native_ple_postops_batch(float* key, float* hidden, const float* value, flo
     history_batch_kernel<<<D / 256, 256, 0, st>>>(history, query_norm, T);
     launch_check();
 }
+
+#if defined(STRATA_PHOENIX_FRONTIER)
+void native_ple_postops_unique(float* key, float* hidden, const float* value, float* history, const PleWeights& w,
+                              float* query_norm, float* gated, float* gate, int T, int U,
+                              const int32_t* owner, void* stream) {
+    if (!stream || T <= 0 || U <= 0 || U > T || T > std::numeric_limits<int>::max() / H ||
+        !owner || !key || !hidden || !value || !history || !query_norm || !gated || !gate ||
+        !w.norm_key || !w.norm_query || !w.norm_conv || !w.conv1d_f16)
+        throw std::invalid_argument("native PLE unique postops: invalid batch or null input");
+    auto st = static_cast<cudaStream_t>(stream);
+    const unsigned rows = unsigned(T) * H;
+    const unsigned blocks = unsigned((size_t(T) * D + 255) / 256);
+    rms_rep_kernel<<<unsigned(U) * H, 1024, 0, st>>>(key, w.norm_key, key);
+    rms_rep_kernel<<<rows, 1024, 0, st>>>(hidden, w.norm_query, query_norm);
+    gate_unique_kernel<<<rows, 512, 0, st>>>(key, query_norm, gate, 1.0f / std::sqrt(float(N)), owner);
+    broadcast_unique_batch_kernel<<<blocks, 256, 0, st>>>(value, gate, gated, T, owner);
+    rms_rep_kernel<<<rows, 1024, 0, st>>>(gated, w.norm_conv, query_norm);
+    conv_residual_batch_kernel<<<blocks, 256, 0, st>>>(history, query_norm, w.conv1d_f16, hidden, gated, T);
+    history_batch_kernel<<<D / 256, 256, 0, st>>>(history, query_norm, T);
+    launch_check();
+}
+#endif
 
 void native_ple_postops_batch_snap(float* key, float* hidden, const float* value, float* history, const PleWeights& w,
                                    float* query_norm, float* gated, float* gate, int T, float* snap, void* stream) {

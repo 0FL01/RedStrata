@@ -64,7 +64,11 @@ public:
     bool try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm,
                                  float eps, float* rs_out, const uint16_t* xn16, int64_t T, int64_t N, int64_t HC,
                                  int next_down_type, int64_t next_down_n, int64_t next_down_k,
-                                 int next_inj_type, int64_t next_inj_n, int64_t next_inj_k);
+                                 int next_inj_type, int64_t next_inj_n, int64_t next_inj_k,
+                                uint16_t* Rb = nullptr, bool bridge_in = false);
+    // Observe the existing workspace only; never allocate extra memory for this policy.
+    bool hc_bridge_ready(const uint16_t* X, int64_t T, const uint16_t* Rb, size_t rb_bytes) const;
+    bool hc_bridge_consume_q8(const uint16_t* X, const void* W, float* Y, int64_t T, int64_t N);
     /// Opt-in (STRATA_PHOENIX_HC_SILU_Q8=1): gr_silu_f16 straight into the dense-MMQ D4 workspace for HC up Q6_K
     /// (`lo16` is used only as cache key, never written).  false: nothing launched.
     bool try_gr_silu_d4(const float* lo, const uint16_t* lo16, int64_t T, int64_t LR, int64_t HC, int up_type,
@@ -112,7 +116,7 @@ private:
     uint16_t* tc_x_ = nullptr;
     int64_t tc_x_elems_ = 0;
     bool native_mmq(const uint16_t* X, int ggml_type, const void* W_blocks, float* Y, int64_t T, int64_t N, int64_t K,
-                    int64_t ldy, bool reuse_xq = false);
+                    int64_t ldy, bool reuse_xq = false, bool require_cached_xq = false);
     void* mmq_ctx_ = nullptr;
     void* mmq_buf_ = nullptr;
     int64_t mmq_cap_rows_ = 0;

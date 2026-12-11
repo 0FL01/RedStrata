@@ -1,6 +1,9 @@
 // src/ngram/ple_reader.cpp - see include/strata/ngram/ple_reader.hpp.
 #include "strata/ngram/ple_reader.hpp"
 #include "strata/platform/aux_cpus.hpp"
+#if defined(STRATA_PHOENIX_FRONTIER)
+#include "strata/core/phoenix_exact.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -467,7 +470,23 @@ PleReader::Ticket PleReader::issue(const uint32_t* rows, size_t n, uint8_t* out_
     std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.offset < b.offset; });
     ts.pending = (uint32_t) jobs.size();
     const bool has_jobs = ts.pending > 0;
-    for (Job& j : jobs) m.queue.push_back(std::move(j));
+#if defined(STRATA_PHOENIX_FRONTIER)
+    // On the 780M host, interleaving sorted runs beat both sequential and
+    // unsorted large Engram reads. Each job still owns its scatter addresses.
+    if (jobs.size() > 4096 && core::phoenix_prefill_policy().frontier) {
+        constexpr size_t stripes = 32;
+        const size_t n_jobs = jobs.size();
+        for (size_t i = 0; i < (n_jobs + stripes - 1) / stripes; ++i) {
+            for (size_t band = 0; band < stripes; ++band) {
+                const size_t index = band * n_jobs / stripes + i;
+                if (index < (band + 1) * n_jobs / stripes) m.queue.push_back(std::move(jobs[index]));
+            }
+        }
+    } else
+#endif
+    {
+        for (Job& j : jobs) m.queue.push_back(std::move(j));
+    }
     if (m.threaded) {
         lk.unlock();
         if (has_jobs) {

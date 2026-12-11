@@ -1,5 +1,6 @@
 // src/prefill/gemm.cu - see include/strata/prefill/gemm.hpp.
 #include "strata/prefill/gemm.hpp"
+#include "strata/prefill/dense_quant_wmma.hpp"
 #include "strata/kernels/dequant_bf16.hpp"
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
 #include "strata/prefill/moe_mmq.hpp"
@@ -986,7 +987,7 @@ bool Gemm::try_native_hc_norm_d4(const float* R, const float* norm, float eps, f
 }
 #endif
 bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int64_t T, int64_t N, int64_t K,
-                      int64_t ldy, bool reuse_xq) {
+                      int64_t ldy, bool reuse_xq, bool require_cached_xq) {
     if (!dense_mmq_enabled() || mmq_failed_ || !mmq::fits(type, N)) return false;
     // The pin loads full 256-value K chunks. Dense weights do not have a guaranteed zero tail after a partial row.
     if (T <= 0 || K <= 0 || K > kDenseMmqMaxK || K % 256 != 0) return false;
@@ -1016,6 +1017,8 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
 #endif
     const bool can_reuse = reuse_xq && T <= R && mmq_last_x_ == X && same_layout &&
                            mmq_last_t_ == T && mmq_last_k_ == K;
+    // Strict HC bridge input is a published D4 image; xn16 never held these values.
+    if (require_cached_xq && (!can_reuse || mmq_last_type_ != type)) return false;
     if (!can_reuse) mmq_last_x_ = nullptr;
 
     for (int64_t r0 = 0; r0 < T; r0 += R) {
@@ -1103,11 +1106,13 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
 bool Gemm::try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm,
                                    float eps, float* rs_out, const uint16_t* xn16, int64_t T, int64_t N, int64_t HC,
                                    int next_down_type, int64_t next_down_n, int64_t next_down_k,
-                                   int next_inj_type, int64_t next_inj_n, int64_t next_inj_k) {
+                                   int next_inj_type, int64_t next_inj_n, int64_t next_inj_k, uint16_t* Rb, bool bridge_in) {
 #if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
     static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_HC_WRITE_Q8"); return e && e[0] == '1'; }();
     constexpr int kQ8_0 = 8;
     if (!on || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !xn16 ||
+        dense_quant_wmma_handles(next_down_type, T, next_down_n, next_down_k) ||
+        dense_quant_wmma_handles(next_inj_type, T, next_inj_n, next_inj_k) ||
         next_down_type != kQ8_0 || next_down_k != N * HC || next_down_k > kDenseMmqMaxK || next_down_k % 256 != 0 ||
         next_inj_type != kQ8_0 || next_inj_k != N * HC || T <= 0 || mmq_failed_ || !dense_mmq_enabled() ||
         !dense_mmq_direct(xn16) || !mmq::fits(next_down_type, next_down_n) || !mmq::fits(next_inj_type, next_inj_n))
@@ -1115,7 +1120,7 @@ bool Gemm::try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, 
     if (!mmq_buf_ && admit_dense_mmq(xn16) == 0) return false;
     if (T > mmq_cap_rows_) return false;
     mmq_last_x_ = nullptr;
-    if (!mmq::gr_write_norm_rs_d4(R, bo, inj, inj_ld, w_norm, eps, rs_out, mmq_buf_, T, N, HC, stream_)) return false;
+    if (!mmq::gr_write_norm_rs_d4(R, bo, inj, inj_ld, w_norm, eps, rs_out, mmq_buf_, T, N, HC, stream_, Rb, bridge_in)) return false;
     auto* bounds = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(mmq_buf_) + dense_mmq_bounds(mmq_cap_rows_));
     mmq::set_bounds(bounds, static_cast<int32_t>(T), stream_);
     mmq_last_type_ = next_down_type;
@@ -1126,10 +1131,30 @@ bool Gemm::try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, 
 #else
     (void) R; (void) bo; (void) inj; (void) inj_ld; (void) w_norm; (void) eps; (void) rs_out; (void) xn16;
     (void) T; (void) N; (void) HC; (void) next_down_type; (void) next_down_n; (void) next_down_k;
-    (void) next_inj_type; (void) next_inj_n; (void) next_inj_k;
+    (void) next_inj_type; (void) next_inj_n; (void) next_inj_k; (void) Rb; (void) bridge_in;
     return false;
 #endif
 }
+
+#if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
+bool Gemm::hc_bridge_ready(const uint16_t* X, int64_t T, const uint16_t* Rb, size_t rb_bytes) const {
+    constexpr int q8 = 8;
+    const char* write = std::getenv("STRATA_PHOENIX_HC_WRITE_Q8");
+    if (!write || write[0] != '1' || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") ||
+        !X || !Rb || T < 64 || T > 4096 || !mmq_buf_ || !mmq_ctx_ || mmq_failed_ || T > mmq_cap_rows_ ||
+        !dense_mmq_enabled() || !dense_mmq_direct(X) || !mmq::hc_bridge_device() ||
+        !mmq::fits(q8, 256) || !mmq::fits(q8, 4) ||
+        dense_quant_wmma_handles(q8, T, 256, 8192) || dense_quant_wmma_handles(q8, T, 4, 8192)) return false;
+    const auto a = reinterpret_cast<uintptr_t>(Rb), b = reinterpret_cast<uintptr_t>(mmq_buf_);
+    const size_t mmq_bytes = dense_mmq_bounds(mmq_cap_rows_) + 256;
+    return a < b ? b - a >= rb_bytes : a - b >= mmq_bytes;
+}
+
+bool Gemm::hc_bridge_consume_q8(const uint16_t* X, const void* W, float* Y, int64_t T, int64_t N) {
+    if (!X || !W || !Y || (N != 256 && N != 4) || !mmq_buf_ || !dense_mmq_direct(X)) return false;
+    return native_mmq(X, 8, W, Y, T, N, 8192, N, true, true);
+}
+#endif
 
 bool Gemm::try_gr_silu_d4(const float* lo, const uint16_t* lo16, int64_t T, int64_t LR, int64_t HC, int up_type,
                           int64_t up_n, int64_t up_k) {
@@ -1137,6 +1162,7 @@ bool Gemm::try_gr_silu_d4(const float* lo, const uint16_t* lo16, int64_t T, int6
     static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_HC_SILU_Q8"); return e && e[0] == '1'; }();
     constexpr int kQ6_K = 14;
     if (!on || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !lo16 ||
+        dense_quant_wmma_handles(up_type, T, up_n, up_k) ||
         up_type != kQ6_K || up_k != LR || up_k > kDenseMmqMaxK || up_k % 256 != 0 || T <= 0 || mmq_failed_ ||
         !dense_mmq_enabled() || !dense_mmq_direct(lo16) || !mmq::fits(up_type, up_n))
         return false;
@@ -1190,6 +1216,9 @@ void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float*
                   int64_t ldy, float beta, int64_t ldx, bool reuse_xq) {
     if (!reuse_xq) mmq_last_x_ = nullptr;
 #ifdef STRATA_USE_HIP
+    if (try_dense_quant_wmma_f16(X, ggml_type, W_blocks, Y, T, N, K, ldy, beta, ldx, stream_)) {
+        return;
+    }
     // S23 (opt-in STRATA_PF_PAD=1, with STRATA_PF_GEMM=1 on chunks of STRATA_PF_SWITCH_MIN_T+ tokens): the weight
     // dequantized into the scratch with row stride K + 64 halves, so no 4 KB-multiple stride camps on the memory
     // channels (gemm_probe8: K 6144 19 -> 29 TFLOPS from W alone, 35 with X padded too).  Bitwise the same products.

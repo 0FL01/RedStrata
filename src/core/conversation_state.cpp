@@ -309,7 +309,7 @@ bool conversation_snapshot_save(SavedConversation& image, const ConversationView
 
 bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
                                    const ConversationView& view, const SessionState& ss, const ModelGeometry& g,
-                                   const QsaState* draft, std::string& error, bool indexed_draft) {
+                                   const QsaState* draft, std::string& error, bool indexed_draft, bool zero_q4_tail) {
     if (!view_validate(view, ss, g, error) || !sync(error)) return false;
     SavedConversation captured;
     captured.geometry = geometry_key(g);
@@ -321,8 +321,8 @@ bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionK
     const size_t layers = owned_qsa(ss);
     std::vector<SessionKvSource> out(layers + (draft ? 1 : 0));
     for (size_t j = 0; j < layers; ++j)
-        if (!conversation_kv_source(out[j], owned(ss, j), g, upto, true, error)) return false;
-    if (draft && !conversation_kv_source(out.back(), *draft, g, upto, indexed_draft, error)) return false;
+        if (!conversation_kv_source(out[j], owned(ss, j), g, upto, true, error, zero_q4_tail)) return false;
+    if (draft && !conversation_kv_source(out.back(), *draft, g, upto, indexed_draft, error, zero_q4_tail)) return false;
     meta = std::move(captured);
     sources = std::move(out);
     return true;

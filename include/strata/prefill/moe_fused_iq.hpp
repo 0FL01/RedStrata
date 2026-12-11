@@ -46,6 +46,21 @@ void experts_role_wmma_f16(const strata::kernels::NativeExpertRoles* layer_roles
                            const RoleTile* tiles, int n_tiles, const uint16_t* x_f16, const int32_t* src_dev,
                            void* h_buf, float* dm, int64_t n_embd, int64_t n_ff, void* stream);
 
+/// Phoenix frontier only: the paired K3 path stores Down as contiguous BF16 bits.
+/// Both expert dimensions must be K256-aligned; callers must qualify the gfx1103 device.
+/// This entry point requires ordinary tiles of at most 64 routed rows.
+void experts_role_k3_bf16_dm(const strata::kernels::NativeExpertRoles* layer_roles, const NativeGeom& g,
+                             const RoleTile* tiles, int n_tiles, const uint16_t* x_f16, const int32_t* src_dev,
+                             void* h_buf, uint16_t* dm, int64_t n_embd, int64_t n_ff, void* stream);
+
+/// Same BF16 output, with tiles bucketed by row count: first n32 tiles up to 32 rows,
+/// then n64 tiles with 33–64 rows, then the remaining tiles with 65–128 rows.
+/// Bucketing changes only launch order, not each tile's original routed row0.
+void experts_role_k3_bf16_span(const strata::kernels::NativeExpertRoles* layer_roles, const NativeGeom& g,
+                               const RoleTile* tiles, int n_tiles, int n32, int n64, const uint16_t* x_f16,
+                               const int32_t* src_dev, void* h_buf, uint16_t* dm, int64_t n_embd, int64_t n_ff,
+                               void* stream);
+
 /// enabled() (STRATA_PF_FUSED=1 on sm_80+), and the kernels cover this gate/up and down pair on this device.
 bool native_supported(int gu_type, int d_type);
 

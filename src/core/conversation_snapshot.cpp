@@ -6,6 +6,7 @@
 #include "conversation_copy.hpp"
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
@@ -328,7 +329,7 @@ bool conversation_kv_part_sizes(const QsaState& st, const ModelGeometry& g, int6
 }
 
 bool conversation_kv_source(SessionKvSource& out, const QsaState& st, const ModelGeometry& g,
-                            int64_t upto, bool index, std::string& error) {
+                            int64_t upto, bool index, std::string& error, bool zero_q4_tail) {
     Layout l{};
     if (!layout(st, g, upto, index, l, error) || !valid(st, l, upto, error)) return false;
     SessionKvSource s;
@@ -337,10 +338,41 @@ bool conversation_kv_source(SessionKvSource& out, const QsaState& st, const Mode
     s.sizes = {l.data, l.value_data, l.scales, l.value_scales, l.pooled};
     const auto src = pools(st);
     const auto sizes = s.sizes;
+    const size_t live_slots = size_t(upto % l.page_size);
+    // Q4 pools lay out rows as [page][head][slot][packed head]. The last page
+    // can contain speculative writes or bytes left by a different session.
+    const size_t row_bytes = zero_q4_tail && st.kv_q4 && live_slots
+        ? size_t(strata::kernels::kv_q4_bytes_per_head(int(g.head_dim))) : 0;
+    const size_t head_bytes = size_t(l.page_size) * row_bytes;
+    const size_t live_bytes = live_slots * row_bytes;
+    const size_t tail_page = l.data - size_t(g.n_head_kv) * head_bytes;
     auto why = std::make_shared<std::string>();
-    s.read = [src, sizes, why](size_t part, size_t offset, void* dst, size_t n) {
+    s.read = [src, sizes, why, tail_page, head_bytes, live_bytes](size_t part, size_t offset, void* dst, size_t n) {
         if (part >= 5 || offset > sizes[part] || n > sizes[part] - offset) { *why = "K/V read out of range"; return false; }
-        return transfer(dst, src[part] ? static_cast<const uint8_t*>(src[part]) + offset : nullptr, n, *why);
+        const auto* pool = static_cast<const uint8_t*>(src[part]);
+        if (!head_bytes || part > 1 || offset + n <= tail_page || !pool || !dst)
+            return transfer(dst, pool ? pool + offset : nullptr, n, *why);
+        auto* out = static_cast<uint8_t*>(dst);
+        while (n) {
+            size_t take;
+            if (offset >= tail_page) {
+                const size_t slot = (offset - tail_page) % head_bytes;
+                if (slot >= live_bytes) {
+                    take = std::min(n, head_bytes - slot);
+                    std::memset(out, 0, take);
+                } else {
+                    take = std::min(n, live_bytes - slot);
+                    if (!transfer(out, pool + offset, take, *why)) return false;
+                }
+            } else {
+                take = tail_page - offset;
+                if (!transfer(out, pool + offset, take, *why)) return false;
+            }
+            offset += take;
+            out += take;
+            n -= take;
+        }
+        return true;
     };
     s.error = [why] { return *why; };
     out = std::move(s);

@@ -35,6 +35,13 @@ void native_ple_postops(const float* projected_key, const float* hidden,
 void native_ple_postops_batch(float* key, float* hidden, const float* value, float* history, const PleWeights& w,
                               float* query_norm, float* gated, float* gate, int T, void* stream);
 
+#if defined(STRATA_PHOENIX_FRONTIER)
+/// Expand U projected trigrams via owner[T] before applying ordered convolution history.
+void native_ple_postops_unique(float* key, float* hidden, const float* value, float* history, const PleWeights& w,
+                              float* query_norm, float* gated, float* gate, int T, int U,
+                              const int32_t* owner, void* stream);
+#endif
+
 /// The verify window: native_ple_postops_batch whose norms divide by the column count at run time, exactly as
 /// native_gr_rms_norm_weighted (the per-token path's) does, so every value is bitwise that of T native_ple_postops
 /// calls with the history advanced after each; it also writes `snap` (T x 9 x 10240): the history after each token,

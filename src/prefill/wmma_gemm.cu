@@ -17,6 +17,9 @@
 //       2. gemm_wmma_16x16_1w: 1 wave (32 threads), 16T x 16N x 16K tile, zero LDS/barriers, for small T/N.
 
 #include "wmma_gemm.h"
+#if defined(STRATA_PHOENIX_FRONTIER)
+#include "strata/core/phoenix_exact.hpp"
+#endif
 
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
@@ -294,12 +297,6 @@ bool strata_wmma_gemm_f16(const uint16_t* X, const uint16_t* W, float* Y,
     return strata_wmma_gemm_dispatch<_Float16>(X, W, Y, T, N, K, ldy, beta, stream);
 }
 
-bool strata_wmma_gemm_bf16(const uint16_t* X, const uint16_t* W, float* Y,
-                           int64_t T, int64_t N, int64_t K, int64_t ldy, float beta,
-                           void* stream) {
-    return strata_wmma_gemm_dispatch<__bf16>(X, W, Y, T, N, K, ldy, beta, stream);
-}
-
 // ===========================================================================
 // S23 (opt-in STRATA_PF_GEMM=1): the prompt projections' FP16 GEMM on gfx11 (gfx1151: 30-33 TFLOPS on the 16K-row
 // projection shapes where the tuned hipBLASLt reaches 25-27; s23/gemm_probe4.hip).  Block 128 x BN (BN 256 or 128),
@@ -316,14 +313,14 @@ __device__ __forceinline__ h16 frag(const _Float16* p) {
     const uint32_t w[8] = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w};
     return __builtin_bit_cast(h16, w);
 }
-template <int BN, int WN>
-__global__ void __launch_bounds__(256) kernel(const _Float16* __restrict__ X, const _Float16* __restrict__ W,
+template <int BN, int WN, typename ElemT = _Float16>
+__global__ void __launch_bounds__(256) kernel(const ElemT* __restrict__ X, const ElemT* __restrict__ W,
                                               float* __restrict__ Y, int M, int N, int K, int ldy, int accumulate,
                                               int ldx, int ldw) {
 #if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__)
     constexpr int TN = WN / 16, NB = BN / 64;
-    __shared__ __align__(16) _Float16 sA[2][BM][LDK];
-    __shared__ __align__(16) _Float16 sB[2][BN][LDK];
+    __shared__ __align__(16) ElemT sA[2][BM][LDK];
+    __shared__ __align__(16) ElemT sB[2][BN][LDK];
     const int tid = threadIdx.x, lane = tid & 31, wave = tid >> 5, l16 = lane & 15, hi = lane >> 4;
     const int wm = wave & 1, wn = wave >> 1;
     const int num_m = (M + BM - 1) / BM, num_n = (N + BN - 1) / BN, b = blockIdx.x;
@@ -335,6 +332,9 @@ __global__ void __launch_bounds__(256) kernel(const _Float16* __restrict__ X, co
     };
     auto ldB = [&](int k0, int r) -> uint4 {
         return *reinterpret_cast<const uint4*>(W + (size_t) min(n0 + r, N - 1) * ldw + k0 + 8 * sq);
+    };
+    auto read_frag = [](const ElemT* p) {
+        return __builtin_bit_cast(typename WmmaTraits<ElemT>::vec_t, frag(reinterpret_cast<const _Float16*>(p)));
     };
     f8 acc[4][TN];
     for (int i = 0; i < 4; ++i) for (int j = 0; j < TN; ++j) acc[i][j] = f8{0, 0, 0, 0, 0, 0, 0, 0};
@@ -353,15 +353,15 @@ __global__ void __launch_bounds__(256) kernel(const _Float16* __restrict__ X, co
         }
 #pragma unroll
         for (int ks = 0; ks < BK; ks += 16) {
-            h16 a[4], bb[TN];
+            typename WmmaTraits<ElemT>::vec_t a[4], bb[TN];
 #pragma unroll
-            for (int i = 0; i < 4; ++i) a[i] = frag(&sA[buf][64 * wm + 16 * i + l16][ks]);
+            for (int i = 0; i < 4; ++i) a[i] = read_frag(&sA[buf][64 * wm + 16 * i + l16][ks]);
 #pragma unroll
-            for (int j = 0; j < TN; ++j) bb[j] = frag(&sB[buf][WN * wn + 16 * j + l16][ks]);
+            for (int j = 0; j < TN; ++j) bb[j] = read_frag(&sB[buf][WN * wn + 16 * j + l16][ks]);
 #pragma unroll
             for (int i = 0; i < 4; ++i)
 #pragma unroll
-                for (int j = 0; j < TN; ++j) acc[i][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a[i], bb[j], acc[i][j]);
+                for (int j = 0; j < TN; ++j) acc[i][j] = WmmaTraits<ElemT>::mma(a[i], bb[j], acc[i][j]);
         }
         if (more) {
             const int nb = buf ^ 1;
@@ -573,6 +573,56 @@ __global__ void __launch_bounds__(256) kernel_hcdown(const uint16_t* __restrict_
 }
 
 }  // namespace pfg
+
+#if defined(STRATA_PHOENIX_FRONTIER)
+// A single BF16 output column. The weight row is uniform across the wave;
+// only column zero is stored. Preserve the stock K16 accumulation order.
+__global__ void phoenix_gate_bf16(const uint16_t* X, const uint16_t* W, float* Y, int T) {
+    using Traits = WmmaTraits<__bf16>;
+    const int row = blockIdx.x * 16, lane = threadIdx.x;
+    const auto* x = X + min(row + (lane & 15), T - 1) * 2048;
+    v8fp32 acc = {};
+#pragma unroll 8
+    for (int k = 0; k < 2048; k += 16) {
+        Traits::vec_t a, b;
+        __builtin_memcpy(&a, x + k, sizeof(a));
+        __builtin_memcpy(&b, W + k, sizeof(b));
+        acc = Traits::mma(a, b, acc);
+    }
+    if ((lane & 15) == 0) {
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const int r = row + 2 * i + (lane >> 4);
+            if (r < T) Y[r] = acc[i];
+        }
+    }
+}
+#endif
+
+bool strata_wmma_gemm_bf16(const uint16_t* X, const uint16_t* W, float* Y,
+                           int64_t T, int64_t N, int64_t K, int64_t ldy, float beta,
+                           void* stream) {
+#if defined(STRATA_PHOENIX_FRONTIER)
+    // PLE key/value and narrow router/indexer projections. At N=512 the
+    // existing 64x64 path is faster. Both keep one ordered K16 chain.
+    if (T >= 128 && T <= 4096 && K == 2048 && beta == 0 && (ldy == 0 || ldy == N) &&
+        (N == 1 || N == 128 || N == 256 || N == 2048 || N == 8192) && X && W && Y &&
+        !((uintptr_t(X) | uintptr_t(W)) & 15u) && strata::core::phoenix_prefill_policy().frontier &&
+        strata_wmma_gfx11_device()) {
+        const auto s = static_cast<hipStream_t>(stream);
+        if (N == 1) {
+            phoenix_gate_bf16<<<(T + 15) / 16, 32, 0, s>>>(X, W, Y, int(T));
+        } else {
+            const unsigned grid = unsigned(((T + 127) / 128) * ((N + 255) / 256));
+            pfg::kernel<256, 64, __bf16><<<grid, 256, 0, s>>>(
+                reinterpret_cast<const __bf16*>(X), reinterpret_cast<const __bf16*>(W), Y,
+                int(T), int(N), 2048, int(N), 0, 2048, 2048);
+        }
+        return true;
+    }
+#endif
+    return strata_wmma_gemm_dispatch<__bf16>(X, W, Y, T, N, K, ldy, beta, stream);
+}
 
 bool strata_pf_hcdown_bf16(const uint16_t* X, int64_t ldx, const uint16_t* Wd, const uint16_t* Wi, int64_t nd,
                            int64_t ni, float* lo, float* inj, int64_t T, int64_t K, void* stream) {
