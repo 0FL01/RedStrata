@@ -2203,8 +2203,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   matched the unsplit reference at r=1,15,63; unchanged r=64 and real +241
   controls matched (two restores each). The production cap-4096 move to **3840**
   then matched cap 2048 across five comparisons, including a 199,985-ID final
-  state and first-layer ordered QSA selection. Checkpoint/STOP is a separate
-  gate; no inference about separate GENs or throughput.
+  state and first-layer ordered QSA selection. At the 32,976 root, mid-prefill
+  STOP/live retry matched uninterrupted IDs/W2 and full SAVE at both caps;
+  the subsequent native sibling rewind also matched. **Do not share v1 state:**
+  on the same cap-4096 key, inactive legacy cadence 3968 vetoed the move and
+  changed the second ID and committed body. No checkpoint was actually stored.
+  `native-gen-tail-stop-native-v2/`, clean guard. No separate-GEN or speed claim.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 

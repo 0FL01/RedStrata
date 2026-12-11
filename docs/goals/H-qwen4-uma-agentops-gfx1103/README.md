@@ -1282,6 +1282,24 @@ SAVE payload, eight generated IDs, W2 counts and finish. The header config keys
 remain distinct. This is an internal-panel correctness test, not a timing run
 or evidence for separate GENs. `native-gen-tail-prod-cap-v1/report.json`, guard `[]`.
 
+**In-flight STOP and live retry, 32,976 retained tokens.** With `ae002b99` and
+cadence zero, STOP during the moved first panel at caps 2048/4096 kept exactly
+34,768/36,816 tokens. Neither cancellation emitted a token or offered a draft.
+Retry read the remaining 320 tokens without restoring the root. Both retries
+matched the uninterrupted run's eight IDs, W2 counts (1/5 and 3/3), and entire
+SAVE file. At cap 4096 a sibling rewound from 37,143 to the real 37,135 mark;
+its eight IDs, W2 (2/4) and full SAVE also matched after retry.
+
+The cadence control exposed a **snapshot policy collision** in this experimental
+scheduler. On the same wire and same restored cap-4096 parent, changing only
+`--prompt-cache-every` from 0 to 3968 moved the split from 3840+319 back to
+4096+63. Both files had config key `dec784fcf268d9e2` and no legacy checkpoints;
+the second generated ID was 3172 vs 628 and the committed payloads differed.
+Native W2 serve sets legacy cache capacity to zero: `checkpoint_at` then returns
+without saving, but the scheduler still consults the requested interval. Do not
+promote or share borrow-v1 snapshots. This is not a defect in deployed C7.
+`native-gen-tail-stop-native-v2/report.json` (`9354c14a…`), guard `[]`.
+
 ### Routed work and router membership on fixed inputs
 
 The 40-layer R2 routed captures distinguish issued 16-row WMMA tiles from the
