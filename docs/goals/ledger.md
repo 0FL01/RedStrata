@@ -1843,15 +1843,23 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 
 ### H-phoenix-typed-result-first-gen — observed native admission, not inferred from HTTP
 
-- **Verdict:** live short synthetic evidence on the 780M, not a release sample.
+- **Verdict:** live short synthetic and real long multi-result dev evidence on the 780M;
+  not a release sample.
 - **Conditions:** one typed lookup, exact C7 streaming reader, private text-only
   `e5109b54`; answer-room splitting disabled only for the diagnostic. Six mock
   cases passed before live inference, including negative joins.
 - **Result:** raw next HTTP body, actual typed result bytes, native owned first
   GEN/DONE and SSE join; `365 +49`, all 99 result bytes entirely fresh. The clean
   guard and an `admitted_synthetic_first_gen` receipt are separate checks. No change
-  in production. Bind longer and multi-result trajectories before making a
-  release-bank claim. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
+  in production.
+- **Real 128K repair:** C7 with the deployed reader, high effort, answer-room
+  enabled. The passing repair’s first tool return retained **131,891** and
+  read **3,384** IDs. Both dispatched payloads and their ordered envelopes
+  were fresh. Five raw HTTP requests joined first GEN/DONE and SSE on one
+  owned worker; no orphans. This does not price TTCC or show a wrapped
+  multi-result turn. `repair-first-gen-live-v1-result/report.json`
+  (`1dabe3bf…`), guard `[]`. Bind the same admission checks to the independent
+  evaluation runner before any release-bank claim. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
 
 ### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
 

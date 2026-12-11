@@ -2206,6 +2206,20 @@ admission, not general multi-result or release-bank coverage and not a PP/TTCC
 comparison. `synthetic-first-gen-live-v2-result/{join.json,client.json,native.jsonl}`
 (`join.json` `70f4da53…`), guard `[]`; production restored.
 
+The same evidence chain now covers a **real 128K dev repair**, with the
+normal high-effort and answer-room settings, on C7 with the deployed reader
+and private `e5109b54`. The cold intake read 131,800 IDs. The first return
+carried two actual results (5,739 and 602 bytes, including the red public
+test). Its first native GEN retained **131,891** IDs and read **3,384**; both
+ordered envelopes were entirely in that fresh slice. Later turns retained
+135,405 / 135,851 / 136,056 and read 293 / 17 / 109. All five raw HTTP bodies
+joined their owned first native GEN/DONE and SSE receipts, with no orphan
+ingress or unverified tool return. The repair passed. This is one instrumented
+dev trajectory, not paired TTCC or independent quality evidence; there was
+only one GEN per request, so this run does not demonstrate a wrapped
+multi-result turn. `repair-first-gen-live-v1-result/report.json`
+(`1dabe3bf…`), guard `[]`; production restored.
+
 Use the uninstrumented HTTP path for the paired long archive timing matrix.
 Grade the answer independently of cache admission, charge RESTORE to TTCC,
 and keep valid cold/miss trajectories in the denominator. Match the exact
