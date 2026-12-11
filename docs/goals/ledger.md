@@ -2103,6 +2103,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   a resident-vs-v2 gain or generalize the one-shot private mark. Recover timing
   attribution, then test bounded retention/isolation and STOP/retry before
   promotion. `qk2-role-resident-cut-v1-result/report.json` (`0d812806…`), guard `[]`.
+- **The mount interval, not the rewind copy, dominates the traced replay:**
+  same authenticated branch, IDs/STOP and grade. Query PP 13.288 s: request
+  through mount 10.180 s (16.344 ms in the rewind scope), prompt pass 3.096 s.
+  TTCC 23.38 s; the previous replay was 17.20 s. Split the mount at the commit
+  wait, matching/parking and rewind boundaries, with CPU/fault/I/O counters,
+  before treating RAM or disk as the faster strategy. No deployment change.
+  `qk2-role-resident-timing-v1-result/report.json` (`41d83bd4…`), guard `[]`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

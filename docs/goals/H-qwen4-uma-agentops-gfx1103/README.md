@@ -1872,6 +1872,23 @@ parking/isolation, near-cap headroom, and recovery across disk RESTORE if
 proposed. `qk2-role-resident-cut-v1-result/report.json` (`0d812806…`), guard `[]`;
 production C7 unchanged.
 
+**A request-level trace locates most of the delay outside the rewind copy.**
+Replayed only the same resident branch on `phoenix-nxm`, replacing a host
+translation unit to add timestamps and leaving the GPU objects alone. The warm
+full SAVE, native warm/query/tool wires, emitted IDs and STOP counts matched;
+65,536 tokens were reused, the +241 return was verified, and the task passed.
+Query prefill took **13.288 s** and TTCC **23.38 s**. From native request entry
+through state mount took **10.180 s**, including only **16.344 ms** in the
+rewind scope itself. The actual 304-row prompt pass took **3.096 s** (GPU event
+timeline **3.090 s**, versus 0.761 s in the preceding run); lend and draft
+context took less than 1 ms combined. The event timeline includes waits and
+cannot attribute the longer pass to GDN arithmetic. The next discriminator is
+to split the mount interval at the existing commit wait, match/park decisions,
+rewind entry and exit, and to record worker CPU time, fault counts and I/O in
+that same request. No resident-vs-disk speed claim or cache-policy cutover.
+`qk2-role-resident-timing-v1-result/report.json` (`41d83bd4…`), guard `[]`;
+production C7 restarted unchanged.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
