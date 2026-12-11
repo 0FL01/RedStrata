@@ -1895,6 +1895,51 @@ No append or quality inference. Both guards `[]`, production active.
 (`COMPLETE` `ec3f3e68…`, probe `487e31f0…`, Z log `9ce1396c…`) and
 `q5-subnormal-wave-census-v1-result/census.log` (`53d98eec…`).
 
+### Routed activation reuse hits the register limit
+
+The native K3 BN64 IQ3_S gate/up kernel already stages X once per CTA,
+but all eight waves issue the same LDS X loads. A four-wave CTA with two
+disjoint output groups per wave reuses each X fragment for both groups;
+the K16 FP32 accumulation order, route slots and Down stay unchanged.
+The original 196K L8 capture has 4,095 input rows and 666 tiles. From its
+route counts the candidate removes about **4.00–4.45 GiB of wave-local LDS
+requests** after deduplicating lane addresses within each wave, not DRAM
+traffic. It also doubles the FP32 accumulator state per lane, from four
+to eight groups of eight floats.
+
+The pinned Clang 24 gfx1103 build emits **189 VGPRs and five estimated
+waves/SIMD**, missing the predeclared ≤168 and ≥6 gates. Stock uses 107
+VGPRs. The laptop stopped at device assembly; no GPU timing or numerical
+pass for this layout. A larger output tile keeping the same extra
+accumulators does not address the demonstrated limit. Reopen only with
+materially shorter accumulator or decode-stage lifetimes.
+`agentops-k123-qual-20261210/k3-xreuse4-price-v1-result/{build.log,k3-leaf.s}`.
+
+### Stop two more native arithmetic screens before GPU
+
+- **Factored FP32 GDN decay:** remove one multiply per entry on three rows
+  of each four-row window by carrying a shared scale. Of the 64 current
+  update multiplies per row in the saved `vopd_perm` token loop, 27 are
+  already paired (eight multiply/multiply and eleven mixed pairs). Only
+  **45 issue slots** per admitted row would come out before rescheduling.
+  The estimate over the measured 327 ms recurrence is **28–41 ms**, or
+  **46 ms** with optimistic re-pairing, before reciprocal, output scale,
+  a veto, and register pressure. The existing synthetic deep-decay gate
+  range would admit only ~45% rather than 75% of rows under independent
+  draws; this is not a measured model histogram. Below the 50 ms gate;
+  no new recurrence or GPU run. Baseline ISA:
+  `gdn-quad2c-vopd.dhDCD2/clang24/vopd.s`, blocks `.LBB1_46`–`.LBB1_49`.
+- **IU4 probability/value only:** keep QK2 and causal rank order; scale
+  probabilities by the original per-cell V block scale, encode both
+  signed digits in the two halves of the output rows, and feed raw
+  signed V nibbles. On the deep L9 rank count, the register-only rates
+  and an ideal compact LDS transpose price at most **~8.5 ms gross**
+  in this model, treating both sources as fully exposed and additive.
+  The gate is >8 ms/layer *net*. The price still owes new probability
+  scaling and packing, the V fragment transpose, and two-digit output
+  reconstruction. No evidence of that margin, no CPU accuracy result
+  and no HIP run. This does not price IU4 QK or exact panel skipping.
+
 ### Native layout opportunity screens that did not warrant HIP work
 
 - **PV low-mass rank64 skips:** even granted a free final softmax

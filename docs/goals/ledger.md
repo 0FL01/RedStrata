@@ -2910,3 +2910,30 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   rare per wave but present in every QKV and out tensor; a fallback vote is
   not free. No more Q5 shifts or integrated replays on this evidence.
 - **Evidence:** [opcode, original-weight census and Z price](H-qwen4-uma-agentops-gfx1103/README.md#packed-fp16-subnormal-operands-work-but-the-q5-z-gain-is-small).
+
+### H-phoenix-native-k3-xreuse4 — X reuse doubles accumulator pressure
+
+- **Verdict:** no device launch. Four-wave BN64 IQ3_S with two output
+  groups per wave cuts repeated LDS X addresses, but pinned gfx1103
+  device compilation uses **189 VGPRs / five estimated waves per SIMD**
+  (stock 107 VGPRs), outside the ≤168 / ≥6 gate. Do not select or infer
+  output parity from the unchanged per-output K16 order.
+- **Revisit:** shorter live accumulator or decode ranges without extra
+  product traffic, not a larger CTA retaining the same live state.
+- **Evidence:** [native K3 register screen](H-qwen4-uma-agentops-gfx1103/README.md#routed-activation-reuse-hits-the-register-limit).
+
+### H-phoenix-native-gdn-factored-decay — VOPD reduces the removable issue cost
+
+- **Verdict:** static stop. With 45 removable issue slots per admitted
+  row and 75% ideal admission, the 327 ms recurrence gives **28–41 ms**,
+  or **46 ms** with optimistic re-pairing, before reciprocal and control.
+  Below the **50 ms** gate. The deep gate fixture is not a model histogram.
+- **Evidence:** [native arithmetic triage](H-qwen4-uma-agentops-gfx1103/README.md#stop-two-more-native-arithmetic-screens-before-gpu).
+
+### H-phoenix-native-pv-iu4-digits — native issue roof does not pay for packing
+
+- **Verdict:** static stop against QK2 + skew, not a measured regression.
+  Deep L9 optimistic **~8.5 ms gross** at peak rates and fully exposed
+  additive savings for a **>8 ms net** gate, before new P scaling/digits,
+  V transpose and reconstruction. Accuracy thresholds were not tested.
+- **Evidence:** [native arithmetic triage](H-qwen4-uma-agentops-gfx1103/README.md#stop-two-more-native-arithmetic-screens-before-gpu).
