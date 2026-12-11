@@ -2742,3 +2742,42 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Revisit:** show a more useful index/load dataflow or overlapping LDS
   latency, not merely a different lookup width. Keep half scale, native
   WMMA order, and FP32 accumulation; don't port legacy MMQ.
+
+
+### H-phoenix-native-qk2-lds-skew — aligned query/PV LDS layout clears the leaf gate
+
+- **Verdict:** retain in the near-cap R&D stack. Integrated phase and paired
+  prefill wall gains; no broad TTFT win or cutover. Identical query-local arithmetic.
+- **Result:** **MICRO** same-ELF L9 **73.660→64.886 ms** at 196K and
+  **72.986→63.991 ms** at 32K, actual 4,095 distinct ranks with synthetic Q/KV.
+  All ten same paid-object near-cap replays save **89.732 ms** summed paired
+  medians, every full panel exact. Original 48 real outputs, fallback/poison
+  and signed digits also checked. Same registers, explicit LDS and retry ISA.
+- **E2E:** same-ELF low-power gfx1103 195,880/+4096 ABBA, retained own-key
+  prefixes: **616.6→625.1 PP**, QSA attention **771/773→680/680 ms**, prefill
+  wall **52/129 ms** saved. TTFT mixed; 32K aggregate regressed, with one
+  positive pair. IDs/W2/finish and full near-cap SAVE hashes match, +8
+  declines, guard `[]`. No phase or wall gains booked across unmatched runs.
+- **Evidence:** [native LDS layout screens](H-qwen4-uma-agentops-gfx1103/README.md#native-lds-layout-screens-qk2-clears-the-gate-iq3_s-sign-pairs-do-not).
+
+### H-phoenix-native-k3-sign-pair — narrower gather, small paid gain
+
+- **Verdict:** hold under the frozen 1.5 ms/layer gate, despite exact GPU bits.
+- **Result:** **MICRO** original L8 IQ3_S GU + stock IQ4_XS Down, real 196K
+  4,095-row input and 256-expert bank, **0.844 ms** median paid saving. The
+  sign gather shrinks b128→b64, LDS 15,360→13,312 B, 107 VGPRs unchanged;
+  the two grid lookups remain. No basis to multiply conflict% by GPU time.
+- **Revisit:** solve both indexed gather streams or widen actual layer
+  coverage with a materially different layout before paying for integration.
+
+### H-phoenix-native-hc-bridge — selective BF16 moves enough bytes at T4095
+
+- **Verdict:** prepare opt-in native integration, not deployment.
+- **Result:** **MICRO** D4 write, original Q6_K upmix, D4 write with seeded
+  finite inputs, **13.250→11.822 ms** at T4095 (paired 1.422 ms),
+  **6.695→5.912 ms** at T2047. Original FP32 final residual preserved as a
+  format; relative L2 change 0.1523% for the short fixture. CPU RNE shadow,
+  FP64 samples and both D4 canaries passed.
+- **Revisit:** price the admitted 38 pairs with the actual Q8 consumers
+  and live headroom. New BF16 policy requires its own compatible roots.
+- **Evidence:** [paid HC bridge and limits](H-qwen4-uma-agentops-gfx1103/README.md#compact-hc-bridge-clears-the-long-panel-leaf-gate).

@@ -1663,6 +1663,105 @@ kernels. The high detected L2 hit ratio does not prove which tensors hit.
 `agentops-k123-qual-20261210/gfx1103-pmc-cal-v2-result{,-guard}` and
 `native-deep-pmc-v1-analysis2/report.json` (`39cd9d33…`, raw `58147e83…`).
 
+### Native LDS layout screens: QK2 clears the gate, IQ3_S sign pairs do not
+
+The QK2 leaf keeps the two-digit QK, rank-64 softmax and ordered FP16 PV
+unchanged. Its low query plane now has a 68- instead of 64-dword head
+stride; eight distinct low fragments no longer start on the same bank
+quad. The expanded V tile keeps its existing footprint using an aligned
+gap between producer lane halves and a fixed rank-K8 swap for the two
+consumer fragments. On gfx1103 both arms use 129 live VGPRs, 17,760 B
+explicit LDS, zero scratch, the same WMMA/barrier counts and unchanged
+stock retry. The native `ds_load_b128` count goes from 12 to 20 static
+sites as fragment reads become aligned. These address changes do not
+by themselves establish the fraction of time previously lost to banks.
+
+| Exact same-ELF QK2 test | Stock → skew | Paired median saving |
+|---|---:|---:|
+| L9, 32,976 retained +4,096 | 72.986 → 63.991 ms | 9.013 ms |
+| L9, 195,880 retained +4,096 | 73.660 → 64.886 ms | 8.795 ms |
+| All ten layers, 195,880 retained +4,096 | 8.205–9.284 ms saved per layer | 89.732 ms sum |
+
+Timing uses all 4,095 distinct real rank rows per layer with synthetic Q and
+physical Q4 K/V, including the conditional stock retry dispatch. It is not
+a model wall saving. A separate replay of 48 actual rows across both depths
+matched all stock and QK2 bits in the retained reference; full ranked panels,
+split/tail canaries, mapped future poison and both fallback reasons also
+passed. The first ten-layer replay accidentally included the old one-digit
+driver via the inherited include path. It failed cross-arm parity before
+timing. The corrected run pins the tested host fixture and both paid device
+objects and rejects a one-digit witness. Both successful runs have guard
+`[]`. This is enough to price the layout on the native engine, not to adopt
+it on the leaf alone.
+`agentops-k123-qual-20261210/qk2-lds-skew-price-v2-result/report.json`
+(`25d2c73e…`) and `qk2-lds-skew-ten-v2-result/report.json` (`200118a4…`).
+
+For K3 IQ3_S GU, the two-dword sign table moved the byte prebias to CTA
+setup. The compiled gather narrowed from b128 to b64 (eight sites), LDS
+fell from **15,360 to 13,312 B**, and 107 VGPRs and zero scratch held. On
+original L8 weights and the actual near-cap input (4,095 rows, 246 active
+experts, 666 tiles), all H and unchanged IQ4_XS FP32 Down bits/canaries
+matched. Paid GU+Down saved **0.844 ms** median, 0.802–0.880 ms across six
+ABBA/BAAB pairs. This is a leaf win below the **1.5 ms** integration gate;
+the actual native stack's BF16 Down+combine was not priced. The scope is
+IQ3_S GU, not IQ3_XXS or IQ4_XS GU. Do not retry sign padding on this signal
+alone. `agentops-k123-qual-20261210/k3-l8-sign-pair-paid-v1-result{,-guard}`
+(log `8c1907b9…`, guard `[]`).
+
+### QK2 skew on the full native stack
+
+The low-power gfx1103 same-ELF ABBA reused the authenticated combined
+recipe's own roots; no new numerical mode, snapshot retag or weight change.
+A separate dispatch witness confirmed all ten skew launches at near-cap
+(T4095 physically) and decline at +8. The timed arms ran without these
+per-layer witnesses. All generated IDs, W2 counts, finish status and both
+full near-cap SAVE hashes matched; guard `[]`, minimum sampled free VRAM
+**2,429 MiB** and production active after the test.
+
+| Retained / fresh | PP stock → skew | QSA attention saved | Prefill wall saved | TTFT saved |
+|---|---:|---:|---:|---:|
+| 32,976 / 4,096 | 673.7 → 665.8 | −22 / +102 ms | −246 / +103 ms | −415 / +103 ms |
+| 195,880 / 4,096 | 616.6 → 625.1 | +91 / +93 ms | +52 / +129 ms | +55 / −143 ms |
+
+Near-cap QSA attention moved **771/773 → 680/680 ms**. Both pairs improved
+prefill wall; TTFT did not consistently improve. Near-cap decode speed was
+39.95/19.30 TG for stock and 39.30/19.59 for skew. The slow decode legs in
+both arms also had the long combine interval (337/703 vs 352/707 ms);
+this co-occurrence does not identify a kernel or a cause. At 32K one skew
+leg also had slower routed/combine work, so neither the leaf price nor the
+positive second pair establishes an E2E gain there. Retain the skew as a
+same-policy near-cap R&D component, not a cutover. Report the matched
+616.6→625.1 PP result separately from the earlier 634.84 PP combined run;
+adding 92 ms of phase savings to that earlier result is not a measurement.
+`agentops-k123-qual-20261210/native-qk2-lds-skew-stack-v1-result{,-guard}`
+(report `83dcf405…`, ELF `616b6595…`).
+
+### Compact HC bridge clears the long-panel leaf gate
+
+On the 780M, the paid same-ELF chain is **D4 write → Q6_K upmix → D4 write**,
+with original L0 FFN weights and successor norm and seeded inputs. It rounds
+only the attention-to-FFN residual bridge to BF16; FP32 final R, both full D4
+products and the original upmix/FP32 sum stay. The chosen-format shadow,
+sampled FP64, canaries, signed-zero and rounding ties passed. Fixed-input
+final R relative L2 change was **0.1523%** on the short numerical fixture.
+
+| Rows | Stock → compact bridge | Paired median saving (range) |
+|---:|---:|---:|
+| 33 | 0.310 → 0.298 ms | 0.012 ms (0.011–0.015) |
+| 2,047 | 6.695 → 5.912 ms | 0.773 ms (0.623–0.801) |
+| 4,095 | 13.250 → 11.822 ms | 1.422 ms (1.367–1.493) |
+
+Only T4095 exceeds the 1.25 ms leaf gate. Actual native admission suggests
+38 pairs, L1–L38; ~54 ms is an extrapolation, not booked. The two Q8
+products, answer-producing model trajectories, and scratch alias/headroom
+were not checked by the leaf, which uses a separate area for the compact
+bridge and frozen `lo16`/injections/BO. Before pricing the stack, pre-admit
+both writers and the Q6 upmix for the complete pair, preserve fresh D4
+inputs for native Q8 consumers, and explicitly key the BF16 recipe. Do not
+make the BF16 decision depend on a new performance-only T threshold.
+`agentops-k123-qual-20261210/hc-bridge-paid-v2-result{,-guard}`
+(ELF `c84895cd…`, log `a68bf12b…`, guard `[]`).
+
 ### Q5 column bands: decoding once did not pay for the repeated X sweeps
 
 A guarded same-ELF low-power gfx1103 replay with the original layer-0
