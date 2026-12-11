@@ -2185,8 +2185,22 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 ### H-phoenix-span-restore — reuse the running span digest only on explicit RESTORE
 
 - **Partial:** on the same retained C7 196K file, CPU two-pass reader **1,868–1,888 →
-  1,708–1,717 ms** across opposing quartets; 32K ranges overlap. Do not book a GPU
-  restore or live-hit TTCC gain. [Reader, inputs and remaining gate](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
+  1,708–1,717 ms** across opposing quartets; 32K ranges overlap.
+- **Paid full RESTORE:** 196K greedy **2702/2979 → 2442/2486 ms**, sampled
+  **2670/3111 → 2370/2491 ms**. 32K noisy. IDs/W2/tape and committed state
+  match; 32K cross-order whole SAVE differs only in the unconsumed cell and
+  payload checksum (matched between A/B in each order). All eight corrupt
+  file refusals leave the live full SAVE unchanged. Not normal warm-hit PP
+  or graded TTCC; STOP/retry and park/isolation still pending.
+  [Receipts and limits](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
+
+### H-phoenix-qsa-row-scale — one key scale fails the 196K candidate-cap gate
+
+- **Stop before HIP:** keep both IU8 query digits, reduce K8 to one scale per
+  pooled K128 row. CPU pricing on six authenticated tapes finds 196K L5
+  failures at the candidate-cap or confidence gate **1 → 16/128**; the other
+  five tapes were zero in both arms. No device gain or exactness claim.
+  [Receipt](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
 
 ### H-phoenix-native-gen-seam — boot policy keys do not make histories interchangeable
 

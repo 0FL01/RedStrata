@@ -1071,6 +1071,47 @@ GPU state. Validate full RESTORE, error atomicity and continuation before changi
 production; there is no corresponding work on an ordinary warm tool return.
 Receipt: `agentops-k123-qual-20261210/stream-parent-price-v1/{provenance.json,price.log}`.
 
+**Full explicit RESTORE on C7, not a live-hit gain.** Against the deployed ELF,
+use the same authenticated archive parents +111 fresh native query IDs, fixed
+32-token continuations, greedy and sampled. Two restores per arm on `phoenix-nxm`
+(gfx1103, ROCm 10.2, low-power, Btrfs) gave:
+
+| Parent / sampler | RESTORE wall ms A → B | RESTORE + first token ms A → B |
+|---|---:|---:|
+| 196K greedy | 2702 / 2979 → 2442 / 2486 | 3206 / 3486 → 2947 / 2993 |
+| 196K sampled | 2670 / 3111 → 2370 / 2491 | 3182 / 4769 → 2874 / 3460 |
+| 32K greedy | 577 / 549 → 541 / 496 | 1512 / 1040 → 1463 / 990 |
+| 32K sampled | 536 / 557 → 2642 / 521 | 2294 / 1064 → 3134 / 1080 |
+
+32K does not have a reliable price. At 196K, greedy GEN-only first token
+stayed at 503–507 ms: the measured gain is in RESTORE, not PP or decoding.
+IDs, W2 counts, finish and admitted tape agreed in all 16 branches. The strict
+full-SAVE gate failed at 32K across opposite sampler orders, then offline
+review verified all 16 saved hashes and located the only 32K changes in the
+unconsumed cell 33,151 (both K/V heads, ten trunk layers and NextN) and the
+payload checksum. The committed state matched; full files matched between A
+and B within each sampler order at 32K and across all arms at 196K. This does
+not establish canonical dormant bytes. A separate guarded run refused all
+eight corrupt header/payload inputs before transfer, preserving each live
+full SAVE byte for byte. Pass-2 mutation is covered by the host file tests,
+not the live refusal test. Confirm STOP/retry and park/isolation before a
+cutover. The controls are fixed sampler diagnostics from a real query, not
+the HTTP task's TTCC. No deployment change.
+
+Receipts under `agentops-k123-qual-20261210`: `c7-stream-restore-abba-v1/report.json`
+(`1170bc5b…`, exited on the full-SAVE gate, no GPU faults),
+`c7-stream-diff-v1/comparison.txt` (`72c1f0ae…`), and
+`c7-stream-reject-only-v1/report.json` (`3289444a…`, guard `[]`).
+
+**Single-scale pooled-key shortcut: stop before HIP.** Keep both query digits
+but use one K8 scale across each 128-coordinate pooled key, instead of four
+scales. On the six authenticated 32K/196K selector tapes (L0/5/9, 128 queries
+per tape), the CPU price model on 196K L5 raised rows past the candidate-cap
+or confidence gate from 1 to 16. The other five tapes had no modeled retries
+in either arm. The extra fallbacks break the pre-registered gate despite the
+cheaper integer reconstruction; this is not a measured GPU result. Receipt:
+`agentops-k123-qual-20261210/qsa-row-scale-price-v1/raw.jsonl` (`6d726a23…`).
+
 ### Does disabling proposals change the target output on the tested appends?
 
 On C7 and `c0d57332` large-panel BF16 separately, restore each worker's own prefix
