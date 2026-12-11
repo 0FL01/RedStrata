@@ -26,6 +26,11 @@ LM-head still owe their own exact contracts. The historical exact work below rem
   never pass their descriptors to the command. A busy lock means no job was started.
   Keep the GPU guard inside the lease. After an SSH disconnect, reconcile the unit and
   its receipt rather than resubmitting. Never remove a lock file to bypass a live lock.
+  The supervisor replaces the legacy script's lock preamble before running it: the
+  preamble in the source is not evidence that the worker is blocked. Require a
+  completed result as well as a clean guard; an interrupted unit can leave an
+  empty stop-reasons file. After a cancellation, check the service independently
+  and run the HIP health guard before restarting it if the worker left it stopped.
   On Dec 11 an orphaned process in a closed campaign SSH session retained both locks.
   The private `agentops-k123-qual-20261210/lease-v3/` runner was checked on the original
   inodes: a competing invocation exited 75, the child inherited neither descriptor,
@@ -1787,6 +1792,26 @@ explanation. Do not bypass the exact-prefix check. Test a new ordinary
 v2 snapshot at a genuinely shared, already scheduled cut before changing
 production behavior. `qk2-role-resident-control-v1-result/report.json`
 (`72ccfb6e…`), raw GEN/DONE, worker trace, guard `[]`.
+
+**Restore at a known common cut instead of the tip.** On the same low-power
+780M, a private build saved an ordinary v2 at 65,536, the end of the existing
+`[61,440, 65,536)` chunk. It added no prefill split or verify window. The
+original 65,736-ID warm request, generated IDs and STOP writes matched, and the
+65,768-token parent SAVE was byte-identical to both earlier runs. Restored the
+earlier file explicitly, then replayed the same 65,841-ID query wire. The exact
+prefix check kept **65,536** and filled **305**, not 65,841. Query prefill fell
+from **98.21 s** (no-RESTORE miss) to **0.745 s**. All 332 query output IDs and
+its STOP write matched; the verified +241 tool return took 0.661 s prefill.
+The task passed file, symbol, value and evidence: **11.91 s TTCC** including
+0.945 s RESTORE, vs **108.55 s** without RESTORE and **114.62 s** restoring
+the late tip. Writing the separate 573,993,884-byte file during warm-up cost
+0.856 s, outside TTCC. This is one dev trajectory with an explicitly chosen
+branch point, not an automatic cache hit or a production file-format change.
+Don't guess a match from the saved length. Preserve exact IDs, model policy
+and complete trunk/NextN state at the earlier cut. Next price a bounded resident
+copy there alongside the current last-turn mark, without losing either on normal
+continuations. `qk2-role-disk-cut-v2-result/report.json` (`eb4054c2…`),
+`query-native.json` (`a4d4ad1c…`), guard `[]`; deployed C7 was restarted unchanged.
 
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same

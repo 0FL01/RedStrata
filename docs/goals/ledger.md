@@ -2084,6 +2084,16 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   65,841-token read (98.21 s PP). Warm +241 return 668 ms PP; correct
   completion 108.55 s. Keeping the current mark or tuning RESTORE alone cannot
   recover this hit. `qk2-role-resident-control-v1-result/`, guard `[]`.
+- **Earlier ordinary v2 restores the exact prefix:** same gfx1103 dev request,
+  saved at the existing 65,536-row cut without another prefill or verifier seam.
+  Warm IDs, STOP and full tip SAVE unchanged; query wire and all 332 output IDs
+  matched. **65,536 cached +305 fresh, 745 ms query PP, 11.91 s correct TTCC**
+  including 945 ms explicit RESTORE (resident miss: 98.21 s query PP, 108.55 s
+  TTCC; tip restore: 114.62 s TTCC). Independent file 574 MB / 856 ms at warm-up.
+  Don't infer automatic or cross-policy reuse. Practical next test: a separately
+  budgeted resident branch cut alongside the normal turn mark; validate lifecycle
+  before exposing earlier-ancestor recovery. `qk2-role-disk-cut-v2-result/`,
+  `report.json` SHA `eb4054c2…`, guard `[]`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
