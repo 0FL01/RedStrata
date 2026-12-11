@@ -1484,3 +1484,26 @@ PP uses mean prefill time. GEN wall and TTFT exclude the separate RESTORE.
 IDs, W2 and finish repeated within each policy. The first 34-ID GEN in
 each process was noisy: Q prefill 673/351 ms, restore 481/2217 ms. Keep
 the wall regression. Both guarded jobs completed with no stop reasons.
+
+## First 1,000 PP screens against Q
+
+Private ROCm 10.2 probes on the same low-power 780M. All three guard
+receipts clean. No changes to the frozen worker or its qualification.
+
+- `rc1-kscan-result/{isa,report}.json`: one reservation per query per
+  16 keys and lane-owned query metadata. Same ordered IDs on six tapes.
+  Static atomic sites 17 → 3, permlane16 120 → 24, but 117 → 153 VGPR.
+  At 49,003 keys, saving per 128 queries is 0.0392/0.0831/0.0017 ms
+  (layers 0/5/9); at 8,277 keys all three lose 0.001–0.018 ms. No switch.
+- `rc1-kpack-result/paired.txt`: 128-token Q5_K projection, persistent
+  byte codes plus two FP16 parameters per 32 weights, original GGUF bank.
+  Without/with subnormal lift (`S64`/`S128`, both 128 tiles) T4095 goes
+  7.837 → 10.481 / 8.121 → 10.193 ms. T2047 also slower on average.
+  This already loses before paying for conversion or extra residency.
+- `rc1-klive-result/{report.json,COMPLETE}`: replay inside real 195,880 +
+  4,096 GEN, eight observations per arm on each of L0/5/9. Every output
+  byte, 16 greedy IDs and W2 agree with Q. Median QK2 ms **54.824/53.272/
+  55.043 → 54.138/52.485/54.204** for byte-wide V transpose in LDS. Grouping
+  CTAs by KV head saved −0.26 to +0.28 ms, shifted nibble dot and quad
+  transpose both lost on every layer. Retain the byte layout as a private
+  building block, not a measured improvement to whole GEN.

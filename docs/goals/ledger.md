@@ -3988,3 +3988,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   32,976 + 34 wall regresses 484 ms despite higher PP. Do not equate
   throughput with restored-task latency or infer the cause from two legs.
 - **Evidence:** [widths and paired repair](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#loaded-repair-and-restored-widths-on-q).
+
+### H-phoenix-q-1k-ingress — reduce work, not only instruction counts
+
+- **Verdict:** partial (gfx1103, frozen Q `b7c76aa2`, low-power). Live
+  QK2 byte transpose saves 0.69–0.84 ms per observed deep layer with exact
+  bytes. Reject shifted dot and quad transpose; KV grouping mixed. Avoid
+  9-bit resident Q5 expansion at this reuse: 2.07–2.64 ms slower at T4095
+  before packing. Query-owned IU8 reservation cuts atomic sites to three
+  but raises VGPR and saves only 0.002–0.083 ms/deep 128, loses shallow.
+- **Revisit:** different reuse across tiles or fewer selector dot products,
+  not just fewer atomics. [Private controls and receipts](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#first-1000-pp-screens-against-q).
