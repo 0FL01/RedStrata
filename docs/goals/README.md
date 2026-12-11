@@ -8,7 +8,7 @@ measurements, reviews and artifact locations. This index does not reopen their e
 ## Phoenix Qwen4 AgentOps performance — active
 
 [AgentOps end-to-end performance of UD-IQ3_S on the 780M (`gfx1103`)](H-qwen4-uma-agentops-gfx1103/README.md):
-native session isolation, certified W2 decode, and mixed-precision prefill toward 900–1,000 PP, with
+native session isolation, certified W2 decode, and mixed-precision prefill targeting **1,000 PP at 195,880 + 4,096**, with
 real-tool append performance and task quality as release gates. The deployed exact path remains the control. The
 [December 11 strategic reset](H-qwen4-uma-agentops-gfx1103/strategic-reset.md) records the current integrated frontier.
 

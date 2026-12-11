@@ -1,7 +1,7 @@
 # Native prefill strategic reset (2026-12-11)
 
-**Status: active R&D, not a cutover.** Target sustained **700+ PP** on long appends,
-then establish whether **900–1,000 PP** is viable on the Radeon 780M (`gfx1103`,
+**Status: active R&D, not a cutover.** **Target: 1,000 PP**
+on the Radeon 780M (`gfx1103`,
 Ryzen 7 7840HS, ROCm 10.2, low-power). Choose the faster arithmetic first and
 then make it reproducible. Leave exact C7 (`d4ed5996` streaming RESTORE) as the
 control/rollback. Do not treat unused leaf thresholds as release requirements.
@@ -31,6 +31,24 @@ without further approval for this campaign. Keep the GPU guard, lease,
 rollback and the low-power comparison conditions. Commit and push verified
 changes to `origin/main` as work progresses; an opt-in commit is not itself
 a deployment or evidence of release quality.
+
+**Operator update (2026-12-12 01:56 UTC+3):** continue to **1,000 PP**
+on the same 195,880 + 4,096 workload. Require 4,096 ms or less for each
+primer's first and repeat means, without phase timing, on real restored
+roots with the full fresh append. A shorter prompt, a reused answer or a
+leaf projection is not a result. The earlier 700+ release and deployment
+remain a separate milestone. Keep that frozen binary unchanged during
+qualification. Use the same quality and state gates for any later cutover.
+
+Against Q paired first / repeat this takes another **1,567 / 1,537 ms**
+off wall. Even after the shifted primer alone it takes **1,623 ms** off
+first. Q's first traced worker spent 1,063 ms in routed projections,
+276 in combine, 794 in selection, 541 in attention, 562 in recurrence,
+508 + 375 in GDN projections and 442 in QSA projections. These timings
+are not additive savings. Pursue independent reductions in the cost of
+weight delivery, recurrence and certified selection; compare the combined
+worker, not extrapolated peaks. Do not retry Q/K CTA grouping or assume a
+resource reserve for shared/routed overlap.
 
 **Frozen Q** ([`b7c76aa2`](https://github.com/0FL01/RedStrata/commit/b7c76aa2), split IU8 selector):
 [719.98 / 725.38 PP on fresh roots and 723.29 / 727.17 PP paired](#frozen-q-against-deployed-c7)
