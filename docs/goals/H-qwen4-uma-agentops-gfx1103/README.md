@@ -1578,6 +1578,28 @@ is free. Neither opportunity estimate is a measured regression.
 (`1a3877c5…`, raw trace `d0858332…`, guard `[]`). The uninstrumented
 same-policy reference is still **634.8 PP**; the gaps to 700/900 are **601/1,901 ms**.
 
+### Resident Q5 GDN output on the combined QSA stack
+
+A same-ELF guarded ABBA (`054f6b3a…`, low-power gfx1103) compared stock
+BN128 versus register-held S128 on the existing two-digit QK + interval
+recipe. No new roots or snapshot tags; both paths use the same FP16 operands
+and ordered FP32 accumulation. Only GDN out changes; +8 at the near-cap root
+verified decline in both arms. Greedy IDs, W2 and finish matched in every arm;
+the two retained full near-cap SAVEs also had identical hashes.
+
+| Retained / fresh | PP stock → S128 | GDN out reduction | Prefill wall savings, first / second pair |
+|---|---:|---:|---:|
+| 32,976 / 4,096 | 681.5 → 635.2 | 11 / 15 ms | −27 / −848 ms |
+| 195,880 / 4,096 | 613.5 → 612.3 | 11 / 8 ms | −18 / −8 ms |
+
+Near-cap TTFT was 23 / 8 ms slower in the paired arms. The much larger
+32K spread is not attributable to a slower GDN out operator. This run's
+stock absolute PP differs from the earlier combined-stack screen; compare
+within each ABBA, not across dates. **Do not select S128:** the expected
+small phase gain is real, but neither depth improved paired wall or TTFT.
+`agentops-k123-qual-20261210/native-q5out-stack-v1b-result/report.json`
+(`8054eb07…`, guard `[]`, production confirmed active afterward).
+
 ### Full-vocabulary check on fixed long histories
 
 Deployed C7 versus `c0d57332…` with **large-panel-only BF16**, not the new

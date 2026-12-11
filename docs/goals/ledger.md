@@ -2642,3 +2642,16 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   No HIP run. Reopen only if scales can move out of K16 without the routed
   K256 failure mode, or materially less work is needed.
 - **Evidence:** [native dispatch trace](H-qwen4-uma-agentops-gfx1103/README.md#native-near-cap-dispatch-trace-after-the-qsa-stack).
+
+### H-phoenix-native-q5-out-s128 — paid phase gain, no append win
+
+- **Verdict:** no selection or deployment. Same-arithmetic leaf and
+  integrated phase gain, not an end-to-end speedup.
+- **Conditions:** low-power gfx1103, same `054f6b3a…` ELF, native two-digit
+  QK + interval, own-policy restored roots, 32,976 and 195,880 retained,
+  +4,096 fresh ABBA, +8 near-cap decline.
+- **Result:** GDN out saves **8–15 ms** in every pair. Near-cap wall is
+  **18 / 8 ms slower**, 32K **27 / 848 ms slower**, with lower TTFT in neither
+  pair. IDs, W2, finish and compared full near-cap SAVEs match.
+- **Revisit:** material operator/dataflow change, not another end-to-end
+  repeat for ~11 ms. [Evidence](H-qwen4-uma-agentops-gfx1103/README.md#resident-q5-gdn-output-on-the-combined-qsa-stack).
