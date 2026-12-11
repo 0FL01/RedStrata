@@ -3962,3 +3962,19 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   and TG 23.03 → 22.25. At 32K original, IDs first differ at 0; shifted
   and deep match. STOP/retry and incompatible snapshot rejection passed.
 - [Conditions, receipts and timings](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#frozen-q-against-deployed-c7).
+
+### H-phoenix-q-archive — RESTORE alone still cannot recover a divergent rendered turn
+- **Verdict:** material dev regression, not evidence about the independent suite.
+  Frozen Q (`b7c76aa2`) vs deployed C7, same 780M, `high`, seeds 0/42,
+  64K +241 and 193K +3,487, authenticated own parents. C7 solved 4/4,
+  Q 3/4. Both Q 64K queries restored 65,768 tokens but matched 65,733;
+  both paid 65,841 fresh instead of C7's 111. TTCC including RESTORE
+  17.43/18.10 → 105.20/109.13 s. On 193K both queries and returns were
+  warm, seed 0 improved 28.61 → 26.77 s, seed 42 failed evidence alone
+  after normal stop (29.68 s). Text, image and tool smoke passed.
+- Do not change prefix equality, tune on this archive or attribute the grade
+  to a particular kernel. A resident-only mark is gone after disk RESTORE.
+  Test binding a bounded mark to the validated SAVE and price its lifetime
+  independently of task grades. `rc1-archive-result/{paired.json,B/worker.log,
+  B/smoke.json,COMPLETE}`, guard `[]`. The initial Q warm request had a
+  97.70 s decode outlier (18 windows); separate from the query miss.

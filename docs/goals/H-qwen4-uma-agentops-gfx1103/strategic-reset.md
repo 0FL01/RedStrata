@@ -1433,3 +1433,28 @@ at temperatures 0 and 0.7, seed 42. Receipts under
 `agentops-k123-qual-20261210`: `rc1-{fresh4,life2,pair}-result/COMPLETE`,
 `rc1/frozen.json`, `rc1/changed.sha256`. These are worker controls, not
 an assessment of correct task completion.
+
+## Frozen Q: restored dev tool loop
+
+`rc1-archive-result/COMPLETE`, same deployment frontend, Qwen4, `high`,
+seeds 0/42, 130 s deadlines; exact C7 and `b7c76aa2` Q each prepared and
+restored their own warm session. The table charges restore, query and tool
+return to time to correct completion, not the initial warm request.
+
+| Depth / fresh tool IDs | Seed | Tool PP C7 → Q | TTCC C7 → Q (s) |
+|---|---:|---:|---:|
+| 65,536 / 241 | 0 | 308 → 398 | 17.43 → 105.20 |
+| 65,536 / 241 | 42 | 308 → 400 | 18.10 → 109.13 |
+| 193,000 / 3,487 | 0 | 431 → 640 | 28.61 → 26.77 |
+| 193,000 / 3,487 | 42 | 446 → 635 | 30.24 → wrong evidence after 29.68 |
+
+Q returned no visible content in the 64K warm turn. Its next canonical
+request shared 65,733 of the 65,768 restored IDs. Reusing the whole state
+would have been wrong. Reading 65,841 IDs again accounts for 94.10/90.46 s
+of TTCC. The separate warm request also had 97.70 s decode for 33 emitted
+IDs, including a large verifier wait; cause not established. At 193K both
+queries reused 193,239 IDs. The miss had correct file, symbol and value,
+but not evidence. All four Q tool returns reused their live query prefix.
+Text → vision → text, tool call and follow-up smoke passed. Guard clean.
+This repeats a known dev failure, not a population test. Do not select new
+arithmetic by replaying the family. See `H-phoenix-q-archive` in the ledger.
