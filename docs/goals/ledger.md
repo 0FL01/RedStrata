@@ -2048,6 +2048,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   tool results were warm. At 193K successful +3,487 appends took **6.26/6.03 s**.
   Keep failed grades and query misses in TTCC; a fast tool return does not repay
   a cold query. [Paired cases](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+- The 64K stock render dropped an assistant turn with empty visible content.
+  Keeping it in a CPU replay still missed the saved prefix by three IDs. Don't
+  enable empty-turn replay or relax token equality to recover that hit.
+- **Distinct-rank pricing:** at 196K L9, 4,095 captured rank rows, synthetic
+  Q/K/V: median **81.30 / 65.11 / 74.35 ms** for FP16 / one-byte / two-digit
+  (32K: **80.02 / 64.18 / 73.40 ms**). The accuracy gain on real operands is
+  not free; neither this timing nor the oracle is a task result.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

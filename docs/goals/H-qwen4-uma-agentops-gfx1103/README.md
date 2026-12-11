@@ -1642,6 +1642,25 @@ match on restore. One reused dev family, no release noninferiority claim.
 `rowdepth-one-byte-archive-dev-v1/{paired.json,frontiers.json}` (paired SHA
 `8fd9dbad…`), guard `[]`.
 
+Offline reconstruction on the laptop replayed the hash-matched 64K public query
+through the pinned frontend, including its JSON wire key order. The stock render
+extended A's entire 65,779-ID SAVE. In B it filtered the historical assistant
+turn with empty visible content; first mismatch at ID 65,733 (saved 74455,
+rendered 846), matching the live cache trace. `STRATA_KEEP_EMPTY_TURNS=1` alone
+would **not** solve this: it extended the match to 65,765, still three IDs short
+of the saved frontier. This last result is a CPU counterfactual, not a live hit.
+`rowdepth-64k-parent-v2/result.json`.
+
+**Price of the second signed Q digit.** Used all 4,095 distinct captured L9 rank
+rows at each depth, synthetic Q/K/V with identity page mapping, six timed legs
+per arm. Median GPU milliseconds, stock FP16 / one-byte / two-digit: **81.30 /
+65.11 / 74.35** at 196K and **80.02 / 64.18 / 73.40** at 32K. All arms used
+the authenticated device objects; a host-only relink first repeated the separate
+48-real-row oracle. The second digit improved that oracle and was faster than
+FP16 on these ranks, but cost about 9 ms over one byte. Not full-engine PP or
+any evidence that it fixes the archive miss. Receipts `qk2-ranked-real48-v2/`
+and `qk2-ranked-l9-v1/raw-price.json` (`f17115c5…`), both guards `[]`.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
