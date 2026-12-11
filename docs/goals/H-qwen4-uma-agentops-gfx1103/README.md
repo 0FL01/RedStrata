@@ -1684,6 +1684,28 @@ These are native worker continuations, not measured tool TTCC or task grades.
 Receipts: `qk2-integrated-real48-v2/abi.json` (`de9febe3…`) and
 `qk2-rowdepth-serve-abba-v1/report.json` (`9d5d63a4…`), both guards `[]`.
 
+**Two-digit QK on real archive tool turns:** same `018223df…` ELF off/on, each
+with its own saved parents; frontend `e5109b54`, high effort, same four dev
+cases and historical C7 control as the one-byte test. Seconds to correct
+completion including explicit RESTORE (not initial parent construction):
+
+| Archive / returned lines | Seed | C7 | FP16 | Two-digit |
+|---|---:|---:|---:|---:|
+| 65,536 / 12 | 0 | 17.33 | 18.30 | 114.62 |
+| 65,536 / 12 | 42 | 18.12 | failed before tool return | 117.96 |
+| 193,000 / 160 | 0 | 28.61 | 19.65 | 26.67 |
+| 193,000 / 160 | 42 | 29.61 | 28.42 | wrong evidence |
+
+Both two-digit 64K queries restored 65,768 tokens but reused **zero** and read
+65,841 in 102.62/99.20 s. Their subsequent warm +241 tool returns took just
+669/658 ms. At 193K both queries reused 193,239; +3,487 took 6.33/6.26 s.
+Seed 42 got the file, symbol and value right but not the required evidence;
+its 29.92 s elapsed time is **not** TTCC. The policy trades one failure for
+another (3/4 each vs historical C7 4/4). Do not roll it out: the real-operand
+accuracy and +4,096 PP improvements did not fix the cold query or establish
+better task completion. This is one reused dev family, not a release sample.
+Receipt `qk2-two-digit-archive-dev-v1/paired.json` (`e8b86d0d…`), guard `[]`.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the

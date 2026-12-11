@@ -2062,6 +2062,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   cross-key refusals passed; generated IDs differed across policies on four
   workloads. Price actual tool trajectories; numerical accuracy and a faster
   attention kernel do not establish lower TTCC. `qk2-rowdepth-serve-abba-v1/`.
+- **Two-digit real archive turns:** FP16 and two-digit each solved 3/4, with
+  different failures (historical C7 4/4). Both two-digit 64K queries reread
+  65,841 IDs after a successful RESTORE: **114.62/117.96 s** to correct
+  completion despite sub-0.67 s tool returns. Both 193K returns were warm;
+  seed 42 supplied incorrect evidence. Don't promote on operator accuracy,
+  append PP, or pass count alone. `qk2-two-digit-archive-dev-v1/paired.json`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
