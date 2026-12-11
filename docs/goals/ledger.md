@@ -2198,7 +2198,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   match; 32K cross-order whole SAVE differs only in the unconsumed cell and
   payload checksum (matched between A/B in each order). All eight corrupt
   file refusals leave the live full SAVE unchanged. Not normal warm-hit PP
-  or graded TTCC; STOP/retry and park/isolation still pending.
+  or graded TTCC.
+- **196K lifecycle:** sampled STOP after 5 IDs, retry from the exact turn
+  mark, unrelated cold diagnostic, then exact unpark at 196,992. IDs and
+  W2 matched, and full SAVEs matched A/B and uninterrupted/retry/parked.
+  Qualifies the one-file reader separately from mixed-precision inference.
   [Receipts and limits](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-a-restored-parent-not-a-live-cache-hit).
 
 ### H-phoenix-qsa-row-scale — one key scale fails the 196K candidate-cap gate

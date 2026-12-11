@@ -1094,9 +1094,19 @@ and B within each sampler order at 32K and across all arms at 196K. This does
 not establish canonical dormant bytes. A separate guarded run refused all
 eight corrupt header/payload inputs before transfer, preserving each live
 full SAVE byte for byte. Pass-2 mutation is covered by the host file tests,
-not the live refusal test. Confirm STOP/retry and park/isolation before a
-cutover. The controls are fixed sampler diagnostics from a real query, not
-the HTTP task's TTCC. No deployment change.
+not the live refusal test. The controls are fixed sampler diagnostics from
+a real query, not the HTTP task's TTCC.
+
+**196K lifecycle gate passed.** Reused the retained sampled real-query branch
+on the deployed C7 and the one-file relink `b6f8a4b7…`. Each stopped after 5
+emitted IDs, rewound to the final prompt row, and retried with the same 32 IDs
+and W2 counts (13/17) as the uninterrupted reference. An unrelated 13-ID
+request reused none of the deep branch. The next fixed diagnostic append
+unparked exactly 196,992 tokens and reached the same 197,032-token SAVE as
+the uninterrupted continuation. Full SAVEs were byte-identical across the
+readers and across uninterrupted/retry and uninterrupted/parked controls.
+`c7-stream-lifecycle-v2-result/report.json` (`8c66742c…`), guard `[]`. This
+qualifies the reader separately from mixed-precision inference.
 
 Receipts under `agentops-k123-qual-20261210`: `c7-stream-restore-abba-v1/report.json`
 (`1170bc5b…`, exited on the full-SAVE gate, no GPU faults),

@@ -1331,7 +1331,8 @@ struct KvSpan {
     size_t part = 0;
     uint64_t file_offset = 0;
     size_t size = 0;
-    uint64_t digest = 0;
+    SessionHasher entry_hash;
+    uint64_t exit_digest = 0;
 };
 
 bool get_payload_streaming(In& in, SavedConversation& s, std::vector<SessionKvMeta>& kv_metas,
@@ -1372,17 +1373,16 @@ bool get_payload_streaming(In& in, SavedConversation& s, std::vector<SessionKvMe
             if (sz > in.left) return in.fail("truncated session file");
             in.left -= sz;
             if (sz) {
-                SessionHasher span_hash(0);
+                const SessionHasher entry_hash = in.hash;
                 if (!in.f->consume((size_t) sz, [&](const uint8_t* p, size_t c) {
                         in.hash.update(p, c);
-                        span_hash.update(p, c);
                         return true;
                     })) {
                     in.kind = in.f->kind();
                     in.error = "session file: read error: " + in.f->error();
                     return false;
                 }
-                spans.push_back({li, part, off, (size_t) sz, span_hash.digest()});
+                spans.push_back({li, part, off, (size_t) sz, entry_hash, in.hash.digest()});
             }
         }
     }
@@ -1485,8 +1485,8 @@ bool read_streaming_impl(
         return false;
     }
 
-    // Pass 2: stream K/V spans directly into device sinks through the same 16 MiB O_DIRECT buffer, re-hashing
-    // each span against its Pass-1 digest to detect any concurrent same-inode modification between passes.
+    // Pass 2: replay each span from its Pass-1 payload hash state (including pending bytes) and compare the
+    // digest at the same endpoint. This checks the transferred bytes without a second K/V hash in Pass 1.
     f.progress.reset();
     for (const KvSpan& sp : spans) {
         if (f.pos() != sp.file_offset) {
@@ -1498,7 +1498,7 @@ bool read_streaming_impl(
         }
         size_t part_off = 0;
         auto& sink = sinks[sp.layer];
-        SessionHasher pass2_hash(0);
+        SessionHasher pass2_hash = sp.entry_hash;
         const bool ok = f.consume(sp.size, [&](const uint8_t* ptr, size_t n) {
             pass2_hash.update(ptr, n);
             transferred = true;
@@ -1514,7 +1514,7 @@ bool read_streaming_impl(
             if (error.empty()) error = "session file: streaming read failed: " + f.error();
             return false;
         }
-        if (pass2_hash.digest() != sp.digest) {
+        if (pass2_hash.digest() != sp.exit_digest) {
             st.error = SessionError::io;
             error = "session file: K/V payload changed during streaming restore";
             return false;
