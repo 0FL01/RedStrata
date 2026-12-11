@@ -1524,12 +1524,13 @@ and routed can run concurrently in their specific windows.
   The legacy WY **operator** is worth testing with raw output into native
   Z retirement. Prior forced-ID flips still apply; the changed premise is
   a separately versioned arithmetic policy, not equivalence to sequential Q.
-- `rc1-kmini/COMPLETE`: T4095 real IDs, original banks, synthetic unequal
-  slot weights. One-byte clipped signed E4M3, no group scales, saved median
-  0.422/0.426/0.311 ms across GU through ordered combine (L0/8/16) but
-  **0.947/0.964/0.967 relative L2 error** versus BF16 combine. CPU decoding
-  and ordered FMA agreed with GPU, not with BF16. Reject this range; a clean
-  guard and matching codec are not sufficient. Cause not isolated.
+- `rc1-kmini/COMPLETE`: **invalid**, including timing. The replay generator
+  changed the BN64 vector store but left the separate BN128 store writing
+  BF16 (`rc1-kmini/moe_fused_iq.experiment.cu:2653`). Combine then read
+  unwritten byte values. This explains why the CPU decoder and ordered
+  FMA agreed but output differed by >94%. Do not conclude anything about
+  E4M3 range from this run. Check both stores and vary the byte sentinel
+  before timing any replacement.
 - `rc1-{kwide,kjoint}-result/report.json`: CPU work estimates only, 128 rows
   per L0/5/9 at 49,003 and 8,277 keys. Replacing four K32 scales with one
   K128 on the byte operand raised deep L5 fallback rows from 1 to 50

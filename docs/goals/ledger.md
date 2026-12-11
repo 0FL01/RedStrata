@@ -4008,6 +4008,7 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   arithmetic and paid scan. Precomputed WY saves 4.30 ms per synthetic
   T4095 recurrence vs Q incl B2; reject ping-pong WY with or without extra
   compensation. Test raw WY with Z retirement as a new arithmetic policy,
-  not as an exact substitute. Reject unscaled clipped E4M3 routed output:
-  ordered combine relative error exceeds 94% on all three tapes.
+  not as an exact substitute. **Withdraw** the E4M3 result in `6f536e4b`:
+  generated BN128 Down still wrote BF16. Require both store sites and
+  a second fill pattern; the previous CPU oracle shared unwritten bytes.
 - **Evidence:** [arithmetic and power screens](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#arithmetic-and-power-screens-on-q).
