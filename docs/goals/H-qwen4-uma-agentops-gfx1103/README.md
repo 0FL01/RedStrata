@@ -1244,6 +1244,16 @@ a test of moving its own boundary. STOP/retry during the move, checkpoint-trigge
 decline and separate GEN seams remain distinct tests.
 `agentops-k123-qual-20261210/native-gen-tail-depth-v1/{roots,report}.json`, guard `[]`.
 
+**Moving the production-width boundary also matched.** On the same two roots and
+`ae002b99…`, a single GEN with `4096+r` batched rows was run twice per cap
+from RESTORE. At 32K and r=1,15,63 the cap-4096 schedule used `3840 + (256+r)`;
+cap 2048 used `2048 + 1792 + (256+r)`. At r=64 neither cap borrowed rows.
+At the 195,880-ID root the r=1 test ended at **199,985 saved IDs**. All five
+comparisons matched the first QSA layer's ordered selection and steps, complete
+SAVE payload, eight generated IDs, W2 counts and finish. The header config keys
+remain distinct. This is an internal-panel correctness test, not a timing run
+or evidence for separate GENs. `native-gen-tail-prod-cap-v1/report.json`, guard `[]`.
+
 ### Routed work and router membership on fixed inputs
 
 The 40-layer R2 routed captures distinguish issued 16-row WMMA tiles from the

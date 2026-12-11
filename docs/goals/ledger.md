@@ -2146,8 +2146,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   including four formerly failing tails; off reproduced the old ELF, with four
   clean cross-key refusals. At 32,976 and 195,880 committed IDs, the move also
   matched the unsplit reference at r=1,15,63; unchanged r=64 and real +241
-  controls matched (two restores each). Still test moving the cap-4096 boundary
-  itself and checkpoint/STOP; no inference about separate GENs.
+  controls matched (two restores each). The production cap-4096 move to **3840**
+  then matched cap 2048 across five comparisons, including a 199,985-ID final
+  state and first-layer ordered QSA selection. Checkpoint/STOP is a separate
+  gate; no inference about separate GENs or throughput.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
