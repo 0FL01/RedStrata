@@ -2041,6 +2041,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   both key refusals preserved state, four of nine cross-policy ID sequences
   differed. No task grade; don't transfer the gain to two-digit QK.
   [Append sizes and controls](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
+- **One-byte QK on real tool tasks:** one reused archive family, two depths × two
+  seeds: FP16 3/4, one-byte 4/4, historical C7 4/4. Both 64K one-byte queries
+  restored the same valid parent but could not extend it: 65,841 fresh IDs,
+  ~99 s prefill, **112.73/110.01 s** to correct completion. The subsequent +241
+  tool results were warm. At 193K successful +3,487 appends took **6.26/6.03 s**.
+  Keep failed grades and query misses in TTCC; a fast tool return does not repay
+  a cold query. [Paired cases](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

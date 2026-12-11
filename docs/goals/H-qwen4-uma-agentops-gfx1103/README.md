@@ -1615,6 +1615,33 @@ matched. First differing ID (zero-based): 32K/+34 **10**, sampled512 **0**,
 state effects. No grade or TTCC, no rollout; price the distinct two-digit policy
 separately. `rowdepth-int8qk-qual-v1/report.json` (`c1bafbe0…`), guard `[]`.
 
+**One-byte QK on real archive tool turns.** Same `f9e6e0f1` ELF and frontend
+`e5109b54`, separate saved parents, high effort, 130 s deadline. A is FP16 QK;
+B changes only QK to one signed byte at depth. C7 is the historical control on
+the same ingress, not a simultaneous timing arm. Seconds to correct completion,
+including explicit RESTORE (not including initial archive construction):
+
+| Retained archive / returned source lines | Seed | C7 | A | B |
+|---|---:|---:|---:|---:|
+| 65,536 / 12 | 0 | 17.33 | 18.34 | 112.73 |
+| 65,536 / 12 | 42 | 18.12 | wrong tool behavior; no result | 110.01 |
+| 193,000 / 160 | 0 | 28.61 | 19.37 | 18.97 |
+| 193,000 / 160 | 42 | 29.61 | 28.84 | 24.39 |
+
+B solved 4/4, A 3/4, historical C7 4/4. The two 64K B cases share one
+warm parent, not two independent cache failures. Both RESTOREs succeeded at
+65,768 tokens. The next query matched only the first 65,733 IDs; the worker
+had no rewind mark or parked match, read all 65,841 query IDs and spent
+99.49/99.09 s in prefill. The warm assistant had empty visible content in B,
+versus `OK` in A. The subsequent **tool result** was warm in both B cases:
+241 fresh IDs in 666/663 ms. At 193K B reused 193,239 on the query and read
+3,487 fresh on each return in 6.26/6.03 s (A: 6.36/6.30 s). These are request
+and worker metrics, not proof of identical native suffixes or parent states.
+Do not promote B on pass count or append PP alone; do not bypass the token
+match on restore. One reused dev family, no release noninferiority claim.
+`rowdepth-one-byte-archive-dev-v1/{paired.json,frontiers.json}` (paired SHA
+`8fd9dbad…`), guard `[]`.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
