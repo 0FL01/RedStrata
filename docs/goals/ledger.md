@@ -2110,6 +2110,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   wait, matching/parking and rewind boundaries, with CPU/fault/I/O counters,
   before treating RAM or disk as the faster strategy. No deployment change.
   `qk2-role-resident-timing-v1-result/report.json` (`41d83bd4…`), guard `[]`.
+- **The second traced mount is dominated by the folded-commit fence:** same
+  qk2 branch, wires/IDs/STOP and grade. Mount 594 ms: `ver.wait_commit` 580 ms
+  (558 ms thread CPU, no new thread faults or block I/O), rewind and release
+  13.7 ms, matching/park <1 ms. Query PP 1.640 s and TTCC 11.77 s, vs the
+  separate explicit earlier-v2 11.91 s. Not an attribution of the prior
+  10.180 s mount or a RAM-vs-disk ranking. Check whether a repeated folded
+  flush really has work and retain the commit/error fence where necessary.
+  `qk2-role-resident-timing-v2-result/report.json` (`c7ce9eb3…`), guard `[]`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

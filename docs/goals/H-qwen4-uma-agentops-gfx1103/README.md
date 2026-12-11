@@ -1919,6 +1919,26 @@ that same request. No resident-vs-disk speed claim or cache-policy cutover.
 `qk2-role-resident-timing-v1-result/report.json` (`41d83bd4…`), guard `[]`;
 production C7 restarted unchanged.
 
+**The folded-commit fence dominated the mount on a second traced replay.**
+On the same low-power 780M, the warm full SAVE, native warm/query/tool wires,
+IDs and STOP writes again matched. The query reused 65,536 tokens and read
+305; the +241 tool return and all four grade checks passed. Query prefill was
+**1.640 s**, including **0.594 s** to mount and **1.034 s** in the 304-row prompt
+pass (1.027 s GPU event timeline). Of the mount, **0.580 s** elapsed inside the
+request-entry `ver.wait_commit` with folded GDN enabled, vs **13.7 ms** for the
+rewind scope including buffer release. Matching and the generic park path
+combined took less than 1 ms. The worker thread accumulated 0.558 s of CPU
+inside the fence with no increase in its page faults or block I/O; this does
+not distinguish a HIP busy wait from GPU execution, or identify the cause of
+the earlier 10.180 s mount. Correct TTCC was **11.77 s** without explicit
+RESTORE, numerically close to 11.91 s for the separate earlier-v2 run. The three
+resident runs span **11.77–23.38 s**; do not rank RAM and disk using those
+unpaired measurements. A successful GEN and an intervening SAVE already call
+`wait_commit`; check whether the repeated folded flush is empty before trying
+to elide work. Keep the existing asynchronous-commit safety fence for dirty or
+unknown state. `qk2-role-resident-timing-v2-result/report.json` (`c7ce9eb3…`),
+worker phase trace, guard `[]`; C7 with the streaming reader restarted unchanged.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
