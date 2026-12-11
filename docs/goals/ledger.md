@@ -2078,6 +2078,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   completion despite sub-0.67 s tool returns. Both 193K returns were warm;
   seed 42 supplied incorrect evidence. Don't promote on operator accuracy,
   append PP, or pass count alone. `qk2-two-digit-archive-dev-v1/paired.json`.
+- **Same miss without RESTORE:** two-digit seed 0 reproduced the historical
+  65,768-token SAVE byte-for-byte. The canonical query matched 65,733 tokens;
+  the resident mark was at 65,735, so the exact check still required a full
+  65,841-token read (98.21 s PP). Warm +241 return 668 ms PP; correct
+  completion 108.55 s. Keeping the current mark or tuning RESTORE alone cannot
+  recover this hit. `qk2-role-resident-control-v1-result/`, guard `[]`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

@@ -1774,6 +1774,20 @@ accuracy and +4,096 PP improvements did not fix the cold query or establish
 better task completion. This is one reused dev family, not a release sample.
 Receipt `qk2-two-digit-archive-dev-v1/paired.json` (`e8b86d0d…`), guard `[]`.
 
+**The 64K miss also happens without RESTORE.** Replayed two-digit seed 0
+on the same gfx1103 worker build, with the original warm and query HTTP
+bodies. The live parent saved byte-for-byte identically to the historical
+65,768-token file. With no RESTORE in between, the incoming query matched
+65,733 IDs. The live mark was at 65,735, already past the first changed ID;
+parking the tip didn't make it reusable. The query still read all 65,841
+IDs (98.21 s prefill), then the +241 tool append reused 66,172 (668 ms
+prefill). The task passed in 108.55 s, excluding warm construction. This
+rules out loss of the current RAM mark on RESTORE as a sufficient
+explanation. Do not bypass the exact-prefix check. Test a new ordinary
+v2 snapshot at a genuinely shared, already scheduled cut before changing
+production behavior. `qk2-role-resident-control-v1-result/report.json`
+(`72ccfb6e…`), raw GEN/DONE, worker trace, guard `[]`.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
