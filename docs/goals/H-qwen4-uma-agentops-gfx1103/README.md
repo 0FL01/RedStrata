@@ -1609,6 +1609,25 @@ under run-order drift despite both quartet means improving. Keep this as a
 working leaf, not a native dispatch change. Receipt:
 `agentops-k123-qual-20261210/p1-transposed-price-v1-result/` (`72020249…`, guard `[]`).
 
+### Coalescing packed selector Q does not remove much selector time
+
+Only the packed-query scratch changed: prep writes K16 fragments contiguously
+across each 16-query group, and sample and collect use matching readers.
+The arithmetic, candidate bounds, and existing scratch size are unchanged.
+At fixed K16 the full wave goes from 16 to 2 distinct 128 B line addresses,
+but visits the same distinct query lines over the full loop. On gfx1103 the
+scan kept the same 77 static VM instructions, 16 IU8 WMMAs, zero LDS/scratch,
+and used 143 instead of 144 VGPRs. The complete-selector ABBA/BAAB at
+196K saved **0.074 / 0.093 / 0.049 ms** in pooled medians on the six-capture
+screen's three deep layers. All are below the **0.3125 ms** integration
+threshold; at 32K/L0 the median instead regressed from 1.347 to 1.528 ms
+with substantial run-order drift. Both layouts matched ordered FP32
+selection and each other's metadata and bounds, including compact tails,
+poison and forced overflow. Per-instruction address coalescing is not a
+read-byte or elapsed-time estimate. No integrated price.
+`agentops-k123-qual-20261210/p1-query-scratch-tile-v1-result/report.json`
+(`3e2da03b…`, guard `[]`).
+
 ### Wave64 WMMA and the selector integer-lattice counterexample
 
 Two gfx1103 objects in one guarded ELF used the actual wave32 and wave64
@@ -1785,6 +1804,19 @@ would need to price the actual 4,095-row gather at fixed cache capacity
 before another engine test. Guard `[]`, production active.
 `agentops-k123-qual-20261210/native-ple-width-v1-result/report.json`
 (`39d1410f…`, paired run inputs and guard in `COMPLETE`).
+
+Native Linux AIO with 256 outstanding reads passed a four-page `O_DIRECT`
+read/byte check on the original Btrfs Q8_0 file. It was **slower** in a
+same-ELF CPU-only `PleReader::issue/collect` ABBA on the real 4,095-row
+panel and its two predecessor IDs. Each first panel requested 65,520 rows
+and paid 45,380 reads; first/straddle/last/out-of-range checks and raw and
+FP32 decoded hashes matched. Compared with 16 blocking readers, time to
+first full decoded panel was **585.9→862.5 / 591.4→829.2 ms**; repeat was
+**175.8→253.5 / 175.1→255.9 ms**. This is a fixed matched probe/cache/idle
+setup, not the server's live cache state or GPU prefill wall. The AIO
+facility is available, but this schedule does not warrant engine work.
+`agentops-k123-qual-20261210/native-ple-aio-price-v2-result/COMPLETE`
+(`84a04505…`, production stayed active).
 
 ### Native layout opportunity screens that did not warrant HIP work
 

@@ -2670,6 +2670,19 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   traffic without reopening rejected precision tiers; don't repeat the same leaf.
 - **Evidence:** [native interval transpose](H-qwen4-uma-agentops-gfx1103/README.md#key-owned-native-interval-scan-a-leaf-win-below-the-integration-gate).
 
+### H-phoenix-p1-packed-query-tiling — fewer query line addresses, small leaf gain
+
+- **Verdict:** no integration; same certified output, below the paid gate.
+- **Result:** on gfx1103, six real 128-query tapes plus tails, poison and
+  overflow, prep/sample/collect share a tiled Q view with exact metadata,
+  fallback and ordered FP32 IDs. Full-wave Q line addresses per load
+  **16→2**, but the same full-loop distinct lines and 77 static VM ops.
+  The full deep selector median gains **0.074/0.093/0.049 ms**, below
+  **0.3125 ms**. 32K L0 showed large order drift and a slower pooled median.
+- **Revisit:** address executed scan work, not another Q-only stride
+  retune. No price claim for combining this with the key-owned transpose.
+- **Evidence:** [coalesced Q](H-qwen4-uma-agentops-gfx1103/README.md#coalescing-packed-selector-q-does-not-remove-much-selector-time).
+
 ### H-phoenix-native-k3-f16-odd-k256 — moving the base scale pays for another accumulator
 
 - **Verdict:** no HIP for the full BN64 proposal. Static price, not a GPU loss.
@@ -2830,9 +2843,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   **58.9/41.4 ms**; 150 ms required in both first pairs. All IDs, W2,
   finish, admitted panel and original bounded Q8_0 representation match;
   guard `[]`, production active. Same-tape repeat is not a new tool result.
-- **Revisit:** price a different bounded direct queue on the original
-  full gather before any new engine run; do not infer savings from the
-  host timer or repeat queue-width sweeps.
+- **CPU screen:** bounded Linux AIO with 256 outstanding requests works
+  on the original file but loses **238–277 ms first**, **78–81 ms repeat**
+  to 16 blocking threads in the same actual 4,095-row gather; matched raw
+  and decoded hashes and 45,380 reads in each first panel. Not GPU wall.
+- **Revisit:** only with a dataflow that cuts genuinely required IO or
+  overlaps the first gather; don't repeat queue-width sweeps or integrate
+  this AIO schedule on facility support alone.
 - **Evidence:** [dispatch gap and paired screening](H-qwen4-uma-agentops-gfx1103/README.md#the-first-near-cap-append-waits-for-the-engram-gather).
 
 ### H-phoenix-native-pv-small-mass — negligible whole panels are rare across GQA heads
