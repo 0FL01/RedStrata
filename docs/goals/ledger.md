@@ -2031,8 +2031,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   stock and paid integer rows, with no numeric retries. Using both halves of
   the WMMA rows for two signed digits of the *same* query lowered p95 relative
   head error to **0.01358%** in the CPU screen vs **0.02398%** for device FP16
-  and **0.32984%** for device one-digit. Price the compiled two-digit arithmetic;
-  do not infer task success or reuse the one-digit speedup.
+  and **0.32984%** for device one-digit. Compiled two-digit p95 **0.01341%**,
+  worst **0.02008%** on those 768 heads; no numeric retries. Price actual distinct
+  ranks before integration; do not infer task success or reuse one-digit timing.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
@@ -2097,6 +2098,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Counterevidence:** seed 42 native rejected a locale tool batch which C7 solved.
   C7 watchdog aborted retry prefill (no terminal usage), not a quality loss or a
   valid timing pair. No release inference. [Attempts and guard](H-qwen4-uma-agentops-gfx1103/README.md#large-public-test-results-on-128k-and-184k-repair-packets).
+- **BF16 repair ablation:** turning off U1 alone on `c0d57332` recovered seed-42
+  locale and passed all four attempts. It cost about 60/48 s on locale/retry at
+  seed 0 against the historical U1-on successes. Keep both success and TTCC:
+  the faster attention setting is not a reliable winner across these dev tasks.
 
 ### H-phoenix-span-restore — reuse the running span digest only on explicit RESTORE
 
@@ -2211,6 +2216,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   Mean 130 s failure-capped cost including RESTORE: **21.54 / 51.89 / 25.98 s**;
   historical controls, not timing ABBA. Test other workflows, not a depth cutoff
   fitted to this family. [Receipts and limits](H-qwen4-uma-agentops-gfx1103/README.md#u1-off-on-the-full-restored-archive-panel).
+- **Historical return matching:** C7 vs `101` matched result bytes and fresh width
+  on 14/14 warm returns (51.039 vs 43.528 s summed prompt time), but no full public
+  return request matched. Faster processing of those results did not remove the
+  near-cap wrong answer. These records do not bind every native result span.
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.

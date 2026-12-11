@@ -947,6 +947,14 @@ reused family does not qualify it over C7. This run used normal request metrics,
 not private per-ID tool-span instrumentation. Receipt:
 `agentops-k123-qual-20261210/native-real-archive-wide-101-v1/paired.json`, guard `[]`.
 
+The retrospective join (`wide-101-frontiers-v1.json`) distinguishes the first query
+from the tool return. C7 and `101` sent identical public queries in 12/14 cases but
+identical full return requests in **0/14**. All 14 warm returns matched in tool result
+bytes and fresh token count; summed prompt time on those turns was **51.039 → 43.528 s**.
+The saved parent token lists matched at 65,536 and 131,072, not at 193,000. For C7 vs
+`111`, only 11/14 returns matched on bytes and width. These are historical trajectories,
+not matched native states, verified native spans, or a timing ABBA.
+
 ### Two long-context repair workflows with real tool returns
 
 Cold upstream source packets followed by actual edits, visible tests and hidden grading;
@@ -1013,6 +1021,17 @@ eviction is established. Keep the watchdog and attribute a recurrence on the
 blocked stream; zero observed eviction reports without a listener proves nothing.
 `repair-batch-join-v3/report.json` retains all eight original grades, including the
 missing terminal usage; no rerun substituted for the aborted attempt.
+
+**Attention ablation on the repair tasks.** On the same `c0d57332` ELF, leave K1,
+K3 and large-panel BF16 routed storage on and disable U1 (`101`). All four cold
+initial requests and their first native GEN matched the historical native `111`
+inputs. Both seeds passed both tasks. Locale / retry TTCC was **296.89 / 392.11 s**
+at seed 0 and **250.89 / 376.80 s** at seed 42. U1 off recovered the seed-42
+locale failure, but was slower on both seed-0 successes and on seed-42 retry.
+The C7 watchdog abort remains an infrastructure failure, not a fourth C7 timing.
+Do not infer identical subsequent requests from equal ingress. Unlike the archive
+ablation above, this one uses **BF16**, not FP32 routed storage. Receipts:
+`agentops-k123-qual-20261210/repair-101-bf16-v1-s{0,42}/report.json`, both guards `[]`.
 
 ### Paying for a restored parent, not a live cache hit
 
@@ -1552,9 +1571,14 @@ softmax and the original PV. Per-head relative L2 vs FP64 on the 768 real heads:
 | Original FP16 (device) | 0.010390% | 0.023983% | 0.044275% |
 | One signed byte (device) | 0.14021% | 0.32984% | 0.86411% |
 | Two signed digits (**CPU proxy**) | 0.005452% | 0.013580% | 0.020085% |
+| Two signed digits (device) | **0.005470%** | **0.013413%** | **0.020080%** |
 
-This clears the predeclared gate for a device comparison. It is not a GPU
-speedup, a task-quality result, or a change to the certified selector. Receipts:
+On the three-arm GPU replay, stock reproduced all 48 original operator outputs
+and the one-digit arm reproduced all 48 earlier device outputs. The two-digit arm
+needed no numeric retry and differed from its own CPU proxy by at most 1.044e−5
+relative head L2. This clears the numerical gate for timing with distinct ranked
+queries; it is not itself a speedup, a task result or a selector change. Device
+receipts: `qk2-real-operator-v1/{report.json,two-digit.json}`, guard `[]`. Earlier receipts:
 `int8qk-v2b-retry`, `int8qk-v2-real-reconcile/report.json` (both GPU guards `[]`),
 `u1-splitdigit-cpu-price-v1/report.json` (`3b1c25eb…`).
 
