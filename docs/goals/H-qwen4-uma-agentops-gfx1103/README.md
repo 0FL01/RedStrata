@@ -518,6 +518,18 @@ All timed changes are leaves, not service speedups. Down/combine results
 price both kernels, not just halved output bytes. Raw receipts:
 `agentops-k123-qual-20261210/{k3-real/real-196K-L0-v2,r2-routed-paid-v2-guard}`.
 
+**Sharing decoded GU fragments between two wave groups lost.** The 32-output-pair
+cohort uses one set of IQ3_XXS decoded K16 fragments for two 64-token groups via
+LDS. On the original 196K/+4096 L0 operands (4,095 captured rows, 32,760 routes,
+256 expert weights; stock IQ3_S down), the paid chain rose **30.877 → 44.420 ms**
+in six alternating ABBA/BAAB quartets. The corner and real full-bank replays
+matched H and Dm bits, including holes, with no nonfinite outputs or canary
+writes. On-device resource queries reported **101 → 183 VGPRs**, **12,288 →
+15,424 B LDS**, zero scratch and **4 → 2** active blocks per multiprocessor.
+Keep the paid serial GU128 mechanism distinct: halving this cohort's decode
+work did not pay for the extra handoff and lost residency.
+`k3-native-cohort-paid-v2-result/guard/command.log` (`063d3d26…`), guard `[]`.
+
 ### Integrated dense stack — confirmed on long appends
 
 Same-ELF R4 ABBA on `phoenix-nxm` (`90d6e11b…`, gfx1103/ROCm 10.2,
@@ -2068,6 +2080,17 @@ half-rounded K/V gave p95 **0.02083%** on these heads. Do not spend GPU time on
 this variant under the same criterion. This does not identify why a live tool call
 changed or price integer QK. `u1-compensated-cpu-price-v1/report.json`.
 
+**Moving V scale into split probabilities did not clear the frozen screen.**
+On the same 48 retained operand rows (768 heads), with each QK held fixed, the
+CPU rank-64 proxy splits FP32 `P*d` across the unused same-head WMMA rows and
+uses exact signed V nibbles. PV-only p95 relative error falls from **0.01300 →
+0.000097%** with FP16 QK and **0.01341 → 0.000094%** with two-digit QK. Against
+full FP64 on the stored operands, p95 changes **0.02405 → 0.02081%** and
+**0.01358 → 0.00128%**, respectively. The FP16-QK arm misses the predeclared
+15% full-reference hurdle (13.47%). Keep both results; do not lower the gate,
+turn numbers into a quality claim or GPU-time this accuracy variant.
+`u1-pv-scale-on-p-cpu-v1/report.json` (`1bcc61c0…`); no GPU work.
+
 **Four-column sequential GDN** (separate arithmetic). With FP32 recurrent state
 and the same B2 output norm, `quad4c` beat `vopd_perm` in seven ABBA quartets:
 12.569 → 11.894 ms at T4097 and 3.795 → 3.538 ms at T1025 (paired 1.057× / 1.073×).
@@ -2178,6 +2201,16 @@ versus the predeclared **25%** gate at 196K. Stop before HIP; this specific
 partial-dot bound does not justify another implementation. CPU only on
 `phoenix-nxm`, `qsa-half-stage-screen-v1-result/raw.jsonl` (`589f0006…`), no
 selector output or service change.
+
+**Rejecting a whole physical K16 selector tile before scanning did not pay even
+with free bounds.** On all six original 128-query R2 captures (32K and 196K,
+L0/5/9), FP64 centroid-radius, coordinate-box and fixed H128-box summaries
+all cut **zero** stock scan waves at the reconstructed sample cutoff. Even
+bounds scored only against the exact target (without the extra requirement of
+preserving the incumbent's candidate admissions) cut zero. The CPU proxy is
+not a reproduction of device `L` at rounding ties; with zero ideal savings it
+misses the 25% screening gate before any summary/WMMA construction cost.
+`r2-qsa-physical-tile-cpu-result/price.jsonl` (`7023c582…`); no HIP variant.
 
 ### Paying for rank-band sharing in sparse QK
 

@@ -2475,3 +2475,39 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   including staging and downstream work. Leave the throughput and AgentOps quality
   gates independent.
 - **Evidence:** [Routed work and budget](H-qwen4-uma-agentops-gfx1103/README.md#routed-work-and-router-membership-on-fixed-inputs).
+
+### H-phoenix-native-routed-cohort-lds — cross-wave fragment handoff loses
+
+- **Verdict:** reject this 32-output-pair split-cohort dataflow.
+- **Conditions:** gfx1103 original IQ3_XXS GU / IQ3_S down, full real L0 bank,
+  4,095 captured rows at 196K; same-ELF alternating ABBA/BAAB.
+- **Result:** paid GU + stock down **30.877 → 44.420 ms**; H/Dm bits and
+  canaries exact, no nonfinite values. **101 → 183 VGPRs**, **4 → 2** active
+  blocks per multiprocessor. This does not invalidate the separate serial wide
+  tile or other ways to reuse weights without the shared fragment barrier.
+- **Revisit:** show lower issued handoff cost and enough resident waves, or use
+  a different mechanism, not a second run with the same LDS exchange.
+- **Evidence:** [Routed leaves](H-qwen4-uma-agentops-gfx1103/README.md#routed-leaves-driven-by-real-196k-appends).
+
+### H-phoenix-qsa-physical-tile-bound — no early selector skips on the six captures
+
+- **Verdict:** no HIP work justified on these physical K16 envelopes.
+- **Result:** all three CPU bounds (centroid-radius, coordinate box, fixed H128
+  box) cut zero waves on all six original R2 L0/5/9 captures at 32K/196K,
+  even with the looser exact-target-only criterion and no cost charged.
+  The sample cutoff is reconstructed, not a device bit capture.
+- **Revisit:** materially different grouping or a stronger bound plus a paid
+  summary/scan cost; not different rounding or a near-identical centroid.
+- **Evidence:** `r2-qsa-physical-tile-cpu-result/price.jsonl` (`7023c582…`),
+  [goal](H-qwen4-uma-agentops-gfx1103/README.md#how-much-exact-qsa-rescoring-can-a-two-sided-interval-avoid).
+
+### H-phoenix-u1-scale-on-p — lower isolated PV error, screen still not met
+
+- **Verdict:** no GPU price for this compensation variant under the frozen gate.
+- **Result:** on 768 heads (48 actual operand rows), full-reference p95
+  **0.02405 → 0.02081%** with fixed FP16 QK, **0.01358 → 0.00128%** with
+  fixed two-digit QK. The first is only **13.47%** better, below 15%; neither
+  is a service quality or speed result. Distinguish the raw-LDS layout idea
+  from moving scale to P with a new numerical policy.
+- **Evidence:** `u1-pv-scale-on-p-cpu-v1/report.json` (`1bcc61c0…`),
+  [goal](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
