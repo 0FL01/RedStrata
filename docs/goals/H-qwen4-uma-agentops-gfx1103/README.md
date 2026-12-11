@@ -21,6 +21,15 @@ LM-head still owe their own exact contracts. The historical exact work below rem
   Do not use the current workspace host for CPU-intensive work; use it only to edit, inspect,
   and orchestrate the laptop runs. Serialize laptop compilation and other CPU-heavy work with
   paid GPU measurements as well, so they do not compete for the low-power budget.
+- **Laptop job ownership:** submit one campaign job at a time as a transient user service.
+  Acquire `rdna3-prefill-next/gpu.lock` then `gpu.lock` nonblocking in the supervisor;
+  never pass their descriptors to the command. A busy lock means no job was started.
+  Keep the GPU guard inside the lease. After an SSH disconnect, reconcile the unit and
+  its receipt rather than resubmitting. Never remove a lock file to bypass a live lock.
+  On Dec 11 an orphaned process in a closed campaign SSH session retained both locks.
+  The private `agentops-k123-qual-20261210/lease-v3/` runner was checked on the original
+  inodes: a competing invocation exited 75, the child inherited neither descriptor,
+  and both locks were available again after exit.
 - **Qualification:** pair deployed C7 and the candidate on the same fixtures, with a separate
   prefix prepared under each policy. Measure TTFT, PP/TG, TTCC, route widths and GPU phases;
   verify raw IDs within each fixed policy, snapshot checks in both directions, and greedy/sampled
