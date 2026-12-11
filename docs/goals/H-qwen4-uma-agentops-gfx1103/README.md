@@ -1966,12 +1966,26 @@ not reproduce the v2 capture outlier; its cause is unknown. A separate direct
 wire test first verified the authentic warm SAVE. `GEN 0` returned a validation
 error and the full SAVE remained identical. The next probe shared 65,537 IDs,
 but reused zero after the companion expired; STOP cancelled the probe before
-any decode. This checks lifetime after a bad request, not the remaining
-before-mark mismatch and STOP-during-valid-rewind cases. The frontend also
-writes STOP on successfully drained turns; keep it distinct from cancellation.
+any decode. The frontend also writes STOP on successfully drained turns;
+keep it distinct from cancellation.
 Receipts: `qk2-near-tail-v3-result/report.json` (`4f1c4744…`) and
 `qk2-near-tail-lifecycle-v1-rejected-result/report.json` (`27b0b524…`), both
 guards `[]`, production restored. Still a private mixed-policy dev result.
+
+**The same private v3 passed before-mark rejection, unpark, and STOP/retry.**
+After the authenticated warm SAVE, a probe changed the last token before
+M=65,536. The exact LCP was **65,535**, the companion was dropped, and the
+probe reused zero before cancellation. An independent return unparked all
+65,768 tokens and reproduced the original entire SAVE. In a separate worker
+an exact probe reused M and was cancelled after the valid rewind, with no
+emitted IDs or W2 offers. Its committed trunk/NextN body at M matched the
+ordinary-v2 oracle (not dormant KV bytes or mark metadata). The original
+query then appended **305** fresh at M without a second rewind and matched
+all reference IDs, finish and W2 (**157/174**) from the ordinary-v2 replay.
+`qk2-near-tail-lifecycle-v1-{before-M,stop-retry}-result/report.json`
+(`081dbc68…`, `ac447dcd…`), both guards `[]`, deployed C7 active afterward.
+This covers the tested in-memory lifecycle; it does not persist the companion
+through RESTORE, establish a general admission policy, or qualify mixed inference.
 
 **Skipping a known-empty folded flush preserves the exact C7 lifecycle.** A
 same-ELF 196K sampled ABBA on the 780M skipped only the empty GDN fold launch.
@@ -2219,6 +2233,14 @@ dev trajectory, not paired TTCC or independent quality evidence; there was
 only one GEN per request, so this run does not demonstrate a wrapped
 multi-result turn. `repair-first-gen-live-v1-result/report.json`
 (`1dabe3bf…`), guard `[]`; production restored.
+
+The loaded-dev recorder bridge is staged separately. Six CPU mock checks on
+`phoenix-nxm` cover warm/cold reporting, wrapped first-vs-later GEN, owner and
+call swaps, request/exchange swaps, missing DONE, cross-attempt capture and an
+unfinished attempt. It consumes original raw capture bytes; no model ran, and
+no sealed cases were drawn. `loaded-native-join-v1-cpu/{check.log,input.sha256}`.
+A real dev run with the loaded recorder is still required before use in an
+independent evaluation.
 
 Use the uninstrumented HTTP path for the paired long archive timing matrix.
 Grade the answer independently of cache admission, charge RESTORE to TTCC,

@@ -1859,7 +1859,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   owned worker; no orphans. This does not price TTCC or show a wrapped
   multi-result turn. `repair-first-gen-live-v1-result/report.json`
   (`1dabe3bf…`), guard `[]`. Bind the same admission checks to the independent
-  evaluation runner before any release-bank claim. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
+  evaluation runner before any release-bank claim. The loaded-dev join passed
+  six CPU controls including later-wrap substitution and cross-attempt/worker
+  mismatches; no live attempt used that recorder yet. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
 
 ### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
 
@@ -2147,10 +2149,15 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   wires and warm SAVE: **14.04 s** TTCC, **77.1 ms** capture, **15.5 ms** rewind.
   A rejected `GEN 0` leaves the full SAVE unchanged and invalidates the mark:
   the succeeding probe has LCP 65,537 but reuses zero before being cancelled.
-  No default or RAM-vs-disk ranking; qualify mismatch before M and STOP/retry
-  across an actual rewind separately. `qk2-near-tail-v2-result` (`c78413b4…`),
+  No default or RAM-vs-disk ranking. `qk2-near-tail-v2-result` (`c78413b4…`),
   v3 (`4f1c4744…`) and `qk2-near-tail-lifecycle-v1-rejected-result`
   (`27b0b524…`) reports, guards `[]`.
+- **Private v3 lifecycle:** LCP M−1 rejects the companion and reuses zero;
+  unpark recovers the full 65,768-token SAVE byte-for-byte. STOP after a
+  valid rewind commits no generated IDs; trunk/NextN at M matches ordinary
+  v2. Retrying the real query reuses M +305 and matches IDs, finish and
+  W2 (157/174) without a second rewind. `qk2-near-tail-lifecycle-v1-{before-M,stop-retry}-result`
+  (`081dbc68…`, `ac447dcd…`), guards `[]`. No durable companion or production change.
 - **Empty fold on C7:** 196K sampled same-ELF ABBA, preserve checked stream
   and event waits. All 16 full SAVE files and IDs/W2, STOP/retry and parking
   match deployed-reader control. 22 empty waits per arm, median **0.152 →
