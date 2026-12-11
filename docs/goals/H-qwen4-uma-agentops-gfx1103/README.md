@@ -1582,6 +1582,30 @@ receipts: `qk2-real-operator-v1/{report.json,two-digit.json}`, guard `[]`. Earli
 `int8qk-v2b-retry`, `int8qk-v2-real-reconcile/report.json` (both GPU guards `[]`),
 `u1-splitdigit-cpu-price-v1/report.json` (`3b1c25eb…`).
 
+**Integrated one-byte QK at depth (not the two-digit operator).** Same `f9e6e0f1…`
+worker, qprep and BF16 routed down, integer QK off/on in ABBA. Both arms restored
+their own parents. PP below excludes the RESTORE. Same 780M low-power profile,
+physical 200K Q4 KV, native W2. These are replayed prompts, not graded tool turns.
+
+| Restored depth | +34 | +512 sampled | +2048 | +4096 |
+|---|---:|---:|---:|---:|
+| 32K, off → on (tok/s) | 135.6 → 134.2 | 476.1 → 489.4 | 627.5 → 648.4 | 659.3 → 682.1 |
+| 196K, off → on (tok/s) | 131.4 → 132.8 | 446.5 → 455.7 | 573.9 → 589.0 | 608.6 → 628.2 |
+
+At 196K/+4096 the attention phase took **855/851 → 688/685 ms** and the whole
+append **6762/6698 → 6527/6513 ms**. At 32K/+4096 attention took 866/859 →
+699/690 ms. Cold6144 below the depth gate also varied (682.7 → 702.0 tok/s)
+with identical output and state body: do **not** credit that difference to integer
+arithmetic, or the entire wall difference at depth to the kernel.
+
+Within each policy the IDs, W2 counts, finish and all four checked SAVE states
+repeated; off reproduced the prior qprep control, and both cross-key RESTOREs
+were rejected without changing state. Across policies both +4096 sequences
+matched. First differing ID (zero-based): 32K/+34 **10**, sampled512 **0**,
++2048 **0**; 196K/sampled512 **3**. The others matched. This includes parent
+state effects. No grade or TTCC, no rollout; price the distinct two-digit policy
+separately. `rowdepth-int8qk-qual-v1/report.json` (`c1bafbe0…`), guard `[]`.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the

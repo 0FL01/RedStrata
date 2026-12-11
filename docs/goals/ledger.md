@@ -2034,6 +2034,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   and **0.32984%** for device one-digit. Compiled two-digit p95 **0.01341%**,
   worst **0.02008%** on those 768 heads; no numeric retries. Price actual distinct
   ranks before integration; do not infer task success or reuse one-digit timing.
+- **Paid one-byte QK, integrated:** same-ELF ABBA, qprep + BF16 Dm, separate
+  parents. At 32K/196K +4096, **659.3→682.1 / 608.6→628.2 tok/s**; 196K
+  attention **855/851→688/685 ms**. Short +34 at 32K regressed slightly.
+  The below-gate cold control also varied. Same-policy IDs/W2/SAVEs repeated,
+  both key refusals preserved state, four of nine cross-policy ID sequences
+  differed. No task grade; don't transfer the gain to two-digit QK.
+  [Append sizes and controls](H-qwen4-uma-agentops-gfx1103/README.md#u1-on-captured-model-operands-and-three-attention-alternatives).
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or
