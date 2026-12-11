@@ -1042,6 +1042,16 @@ Do not infer identical subsequent requests from equal ingress. Unlike the archiv
 ablation above, this one uses **BF16**, not FP32 routed storage. Receipts:
 `agentops-k123-qual-20261210/repair-101-bf16-v1-s{0,42}/report.json`, both guards `[]`.
 
+The retained worker receipts also match complete tool-result suffixes, not just
+public ingress. At seed 0, C7 / `111` / `101` took **7382 / 5809 / 5975 ms**
+for the same 3,384 fresh IDs after 131,891 cached (locale), and **8213 / 6588 /
+7027 ms** for the same 3,675 after 189,250 (retry). At seed 42, C7 / `101`
+matched +3384 at 7774 / 6185 ms; `111` / `101` matched +3585 at 6386 / 6804 ms.
+Each matched suffix contains the ordered tool output from the failing public test.
+This does not imply identical hidden states or matched generation after the
+return. The failed `111` locale and aborted C7 retry have no matched return.
+`repair-101-paired-frontiers-v1.json` (`350fd88b…`); no new model runs.
+
 ### Paying for a restored parent, not a live cache hit
 
 On `phoenix-nxm`, compare two streaming readers on the **same** retained C7 archive
@@ -1300,6 +1310,15 @@ without saving, but the scheduler still consults the requested interval. Do not
 promote or share borrow-v1 snapshots. This is not a defect in deployed C7.
 `native-gen-tail-stop-native-v2/report.json` (`9354c14a…`), guard `[]`.
 
+Revision 2 (`da9d0d93`) ignores the legacy interval when checkpoint storage is
+actually disabled. On gfx1103 with one committed root ID and 4,159 real batched
+rows, the cadence-3968 worker restored the cadence-zero v2 parent. Both used
+3840+319 twice, with the same eight IDs, W2 3/3 and byte-identical complete SAVE
+(`7590e13b…`). V1 at cadence zero matched the v2 committed body. Both workers
+rejected the other revision's snapshot without changing their live state. This
+closes the reproduced key collision, not a deep STOP or quality test of v2.
+`native-tail-cadence-check-v2/report.json` (`58476c5b…`), guard `[]`.
+
 ### Routed work and router membership on fixed inputs
 
 The 40-layer R2 routed captures distinguish issued 16-row WMMA tiles from the
@@ -1552,6 +1571,18 @@ flag counter or a comparison to unquantized model weights. Receipts:
 `native-u1-real-rows-v{1,2}` (`v2/combined.json`, `v2/oracle.json`). The first run's
 196K request exceeded 200K and was refused before execution; the guarded continuation
 uses the control's 16-output budget, not a smaller context.
+
+We also ran the U1-off fallback on **the same Q, ranks and physical Q4 values**.
+The device traces show 24 `attn_chunk_x8_kernel<true>` launches with U1 off and
+24 `attn_prefill_q4_wmma_kernel` with it on; each trace separately contains 54
+runtime copies. The on arm reproduced all 48 original rows bit for bit. Against
+FP64 on the stored operands, median / p95 / worst head-relative L2 was
+**0.0000136 / 0.0000248 / 0.0000429%** for X8 versus **0.01039 / 0.02398 /
+0.04428%** for U1. X8 was closer on all 768 heads. This distinguishes the two
+operators on fixed inputs; it does not identify which step caused the 64K task
+failure. `u1-real-fallback-v2/report.json` (`5d9b8933…`), device guard `[]`.
+The initial CPU report counted runtime copies as unexpected attention launches;
+only the report parser was corrected, not the trace, kernels or outputs.
 
 On synthetic inputs (guarded same-ELF HIP event comparisons), register-held QK
 matched U1 bitwise but was 4.5–4.7% slower on sparse 196K/T512 and T2048. A K-only

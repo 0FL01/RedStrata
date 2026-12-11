@@ -2020,6 +2020,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   196K L9/4095 ranks, fewer K16 panels (528,255 → 383,210 per KV head) but higher
   paid QK+store time (29.32 → 31.74 ms); all checked scores/canaries matched.
   [Reject this union/scatter schedule](H-qwen4-uma-agentops-gfx1103/README.md#paying-for-rank-band-sharing-in-sparse-qk).
+- **Same-operand control:** the actual U1-off X8 fallback was closer to stored-Q4
+  FP64 than U1 on all 768 heads (worst head-relative L2 0.0000429 vs 0.04428%).
+  Device traces confirmed both routes; no claim about task causality or speed.
+  `u1-real-fallback-v2/report.json`, clean guard.
 - **V skip / QK:** on 48 real U1 output rows the rank-64 proxy gives all-eight-head
   zero probabilities at only 6/196,896 key/head positions. Do not rely on bulk V
   skipping. Register-held FP16 QK lost on sparse synthetic inputs; INT8 QK won a
@@ -2208,7 +2212,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   the subsequent native sibling rewind also matched. **Do not share v1 state:**
   on the same cap-4096 key, inactive legacy cadence 3968 vetoed the move and
   changed the second ID and committed body. No checkpoint was actually stored.
-  `native-gen-tail-stop-native-v2/`, clean guard. No separate-GEN or speed claim.
+  `native-gen-tail-stop-native-v2/`, clean guard. Revision 2 ignores the inactive
+  cadence: at a one-ID root and +4159 batched rows both intervals used 3840+319,
+  identical IDs/W2 and full SAVE twice; v1/v2 refused each other without mutation.
+  `native-tail-cadence-check-v2/`, clean guard. No separate-GEN or speed claim.
 - **Evidence:** [Common-root GEN boundaries](H-qwen4-uma-agentops-gfx1103/README.md#different-gen-boundaries-are-not-equivalent-even-with-fp32-routed-intermediates),
   [actual internal panels](H-qwen4-uma-agentops-gfx1103/README.md#one-gen-with-different-boot-panels--compact-dm-changes-the-arithmetic).
 
@@ -2274,6 +2281,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   on 14/14 warm returns (51.039 vs 43.528 s summed prompt time), but no full public
   return request matched. Faster processing of those results did not remove the
   near-cap wrong answer. These records do not bind every native result span.
+- **BF16 repair returns:** complete native suffix digests matched at seed 0 for
+  both real repairs across C7 / `111` / `101`. U1 off was slower than on for
+  +3384 (5975 vs 5809 ms) and +3675 (7027 vs 6588 ms), though faster than C7
+  for both. Keep the seed-42 model failure and infrastructure abort in the record;
+  equal suffixes do not prove equal prior state. `repair-101-paired-frontiers-v1.json`.
 - **Wire check:** in a separate instrumented 196,608/one-line/seed-0 run,
   C7/native **FP32** Dm both consumed all 22 result IDs in a +34 fresh GEN
   (197521/197377 reused). Their prefixes differ; not state-byte or speed parity.
