@@ -2055,6 +2055,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   Q/K/V: median **81.30 / 65.11 / 74.35 ms** for FP16 / one-byte / two-digit
   (32K: **80.02 / 64.18 / 73.40 ms**). The accuracy gain on real operands is
   not free; neither this timing nor the oracle is a task result.
+- **Two-digit integrated, gfx1103:** same qprep ELF, stock FP16 vs two-digit,
+  separate restored parents: 32K/deep +4,096 **666.0 → 674.1 / 614.3 → 622.9
+  PP**. Deep attention **851/850 → 780/780 ms**. 32K sampled +512 lost
+  **481.1 → 458.0 PP**. Nine within-policy repeats, four SAVE checks and both
+  cross-key refusals passed; generated IDs differed across policies on four
+  workloads. Price actual tool trajectories; numerical accuracy and a faster
+  attention kernel do not establish lower TTCC. `qk2-rowdepth-serve-abba-v1/`.
 - **FP16 Q/P compensation:** on the same 768 real heads, the CPU rank-64 proxy
   improves median error by 27% but p95 by only 13.4%, missing the locked 15%
   gate. Exact Q/P with half K/V has essentially the same p95. No GPU price or

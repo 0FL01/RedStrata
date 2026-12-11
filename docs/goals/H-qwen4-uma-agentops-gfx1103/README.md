@@ -1661,6 +1661,29 @@ FP16 on these ranks, but cost about 9 ms over one byte. Not full-engine PP or
 any evidence that it fixes the archive miss. Receipts `qk2-ranked-real48-v2/`
 and `qk2-ranked-l9-v1/raw-price.json` (`f17115c5…`), both guards `[]`.
 
+**Integrated two-digit QK, explicit RESTORE.** On gfx1103, the private qprep
+ELF `018223df…` linked the measured two-digit device object. The ABI replay
+matched all six stock/candidate output hashes (48 real rows, 768 query heads,
+no numeric retries). A separate nine-job serving ABBA on this same ELF changed
+only the QK policy, keeping the certified selector unchanged. Each policy used
+its own parents. PP in fresh tokens/s, FP16 off → two-digit on:
+
+| Retained tokens | +34 | +512 sampled | +2,048 | +4,096 |
+|---:|---:|---:|---:|---:|
+| 32,680 | 136.9 → 138.3 | 481.1 → 458.0 | 634.1 → 642.3 | 666.0 → 674.1 |
+| 195,584 | 131.8 → 132.7 | 450.4 → 456.1 | 578.3 → 587.4 | 614.3 → 622.9 |
+
+Deep +4,096 attention took 851/850 → 780/780 ms. The two candidate prefill
+times for 32K sampled +512 were 1,057 and 1,179 ms; retain both. The below-depth
+cold control had identical IDs and SAVE body (680.9 → 672.9 PP, no QK gain
+attributable). Both repeats matched IDs, W2 and finish within each policy on
+all nine jobs, including four checked SAVE states; both cross-policy restores
+were refused without changing the prior state. First cross-policy ID differences:
+32K +34 at index 13, deep sampled +512 at 4, deep +2,048 and +4,096 at 0.
+These are native worker continuations, not measured tool TTCC or task grades.
+Receipts: `qk2-integrated-real48-v2/abi.json` (`de9febe3…`) and
+`qk2-rowdepth-serve-abba-v1/report.json` (`9d5d63a4…`), both guards `[]`.
+
 **Compensating the two FP16 roundings did not meet the GPU screening threshold.**
 Used the otherwise duplicate eight head rows for a second, scaled half of the same
 query and probability, without changing rank order. On the 48 captured rows, the
