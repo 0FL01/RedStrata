@@ -2234,13 +2234,25 @@ only one GEN per request, so this run does not demonstrate a wrapped
 multi-result turn. `repair-first-gen-live-v1-result/report.json`
 (`1dabe3bf…`), guard `[]`; production restored.
 
-The loaded-dev recorder bridge is staged separately. Six CPU mock checks on
-`phoenix-nxm` cover warm/cold reporting, wrapped first-vs-later GEN, owner and
-call swaps, request/exchange swaps, missing DONE, cross-attempt capture and an
-unfinished attempt. It consumes original raw capture bytes; no model ran, and
-no sealed cases were drawn. `loaded-native-join-v1-cpu/{check.log,input.sha256}`.
-A real dev run with the loaded recorder is still required before use in an
-independent evaluation.
+The loaded-dev recorder is now verified on the live C7 reader with a separate
+128K dev repair. The loaded case adds an immutable typed file and uses
+status-only public tests. The original workspace failed the target checks on
+turn 1; the repaired workspace passed on turn 5 and passed the independent
+final checks. The cold intake exactly matched the pinned 131,897-ID root.
+The designated read and red test returned 322 and 283 bytes; both complete
+envelopes were in the first tool return's **131,989 retained + 181 fresh** IDs.
+All six HTTP requests joined first native GEN/DONE and SSE on one owned worker.
+No request wrapped. This is a dev adapter check, not a held-out task or a
+paired TTCC measurement. `loaded-dev-live-v3-result/report.json`
+(`8b352e9e…`), admission `admitted_loaded_dev_128k`, guard `[]`; production restored.
+
+Six CPU join checks and eight adapter checks on `phoenix-nxm` cover warm/cold
+reporting, wrapped first-vs-later GEN, owner/call/request swaps, missing DONE,
+profile/scope refusal, and unverified or unfinished attempts. Receipts:
+`loaded-native-join-v1-cpu/` and `loaded-dev-workflow-v1-cpu/`. No independent
+cases were drawn. A release evaluation still needs pinned arm policies,
+complete scheduled outcome accounting, and a loader for the independent
+workflow families.
 
 Use the uninstrumented HTTP path for the paired long archive timing matrix.
 Grade the answer independently of cache admission, charge RESTORE to TTCC,

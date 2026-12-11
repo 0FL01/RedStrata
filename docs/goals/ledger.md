@@ -1858,10 +1858,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   were fresh. Five raw HTTP requests joined first GEN/DONE and SSE on one
   owned worker; no orphans. This does not price TTCC or show a wrapped
   multi-result turn. `repair-first-gen-live-v1-result/report.json`
-  (`1dabe3bf…`), guard `[]`. Bind the same admission checks to the independent
-  evaluation runner before any release-bank claim. The loaded-dev join passed
-  six CPU controls including later-wrap substitution and cross-attempt/worker
-  mismatches; no live attempt used that recorder yet. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
+  (`1dabe3bf…`), guard `[]`.
+- **Loaded-case bridge:** exact cold root 131,897 IDs, verified result
+  **131,989 +181**, both designated read and red test envelopes fresh, six
+  joined requests, objective grade passed. Normal answer-room stayed enabled;
+  none wrapped. `loaded-dev-live-v3-result/report.json` (`8b352e9e…`), guard `[]`.
+  The mock controls reject later-wrap substitution and cross-attempt/worker
+  mismatches. Use the same evidence chain in a future independent evaluation;
+  no release-bank draw, population inference or perf claim. [Scope and receipt](H-qwen4-uma-agentops-gfx1103/README.md#live-tool-result-accounting-keep-the-evidence-levels-separate).
 
 ### H-phoenix-native-locked-v4 — faster dev tool prefill, no mean TTCC gain
 
