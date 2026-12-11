@@ -2697,3 +2697,48 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Revisit:** show a useful dataflow benefit for wave64; for a certified selector
   use an independent rigorous error bound, not ideal FP32 lattice accumulation.
 - **Evidence:** [device counterexample](H-qwen4-uma-agentops-gfx1103/README.md#wave64-wmma-and-the-selector-integer-lattice-counterexample).
+
+### H-phoenix-native-q5-nband — one decode per band is not cheaper GEMM
+
+- **Verdict:** reject bounded B256 for dense GDN QKV/Z. No B128 repeat.
+- **Conditions:** low-power gfx1103, original layer-0 Q5_K/conv, same ELF,
+  native fused resident S64 versus one reused 1 MiB FP16 band, warm ABBA/BAAB.
+- **Result:** paid full projection+conv+L2 **25.79→57.31 ms** at T4095 and
+  **12.89→29.02 ms** at T2047; all operands, outputs/history, tail guards exact.
+- **Revisit:** remove repeated X sweeps and show a useful way to reuse decoded
+  weights without forfeiting native raster/cache delivery. No E2E trial.
+- **Evidence:** [native column-band replay](H-qwen4-uma-agentops-gfx1103/README.md#q5-column-bands-decoding-once-did-not-pay-for-the-repeated-x-sweeps).
+
+### H-phoenix-native-k3-sign-permute — centered-byte fold still adds VALU
+
+- **Verdict:** no HIP for the simple register-only sign port from gfx1031.
+- **Result:** packing `128 ± grid` is exact without inter-byte borrow for the
+  admitted nonzero codebook. Two words cost at least eight vector operations
+  instead of six plus one sign-LDS read; later half conversion remains.
+  This is a static estimate, not a timed loss on gfx1103.
+- **Revisit:** price a different bank-friendly layout on native IQ3_S GU;
+  avoid attributing the gfx1031 MMQ result to this FP16 dataflow.
+
+### H-phoenix-native-pmc-banks — large QK2 and IQ3_S conflict signals
+
+- **Verdict:** scoped layout leads, no speedup claimed. Low-power gfx1103,
+  native combined 195,880 +4,096. Split-IU8 collect has no LDS; sparse
+  QK2/PV and IQ3_S GU report ~41% and ~24% bank-conflict events, versus
+  ~0.53% for IQ4_XS GU. Some counter payloads are missing and the parser
+  failed a wave-count assumption; these are not fractions of kernel time.
+- **Revisit:** change only the proven same-policy LDS layout and price the
+  whole leaf uninstrumented. Do not retry failed raw PV staging or a rank
+  policy based on a counter ratio.
+- **Evidence:** [counter controls and limits](H-qwen4-uma-agentops-gfx1103/README.md#native-memory-counters-test-the-existing-lds-layout-not-a-new-arithmetic-tier).
+
+### H-phoenix-native-iq4-xs-pair-lut — compact lookup still needs eight LDS reads
+
+- **Verdict:** no HIP for the simple pair LUT on the original byte layout.
+- **Result:** stock half decode is 64 instruction sites per lane/K32 before
+  metadata; a 1 KiB pair LUT trades about 20 VALU sites for eight dependent
+  LDS reads. The ~160-site whole loop limits that static estimate; it is not
+  a timing or occupancy prediction. Direct on-disk byte indexing pairs
+  K with K+16, not adjacent half values. A sparse 16 KiB LUT risks residency.
+- **Revisit:** show a more useful index/load dataflow or overlapping LDS
+  latency, not merely a different lookup width. Keep half scale, native
+  WMMA order, and FP32 accumulation; don't port legacy MMQ.

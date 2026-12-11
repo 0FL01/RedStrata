@@ -1630,6 +1630,55 @@ for replacing certified split-IU8. Receipt:
 `agentops-k123-qual-20261210/native-wave64-roof-v4-result{,-guard}/`
 (log `8414c7f6…`, guard `[]`).
 
+### Native memory counters: test the existing LDS layout, not a new arithmetic tier
+
+On the same `da2570cd…` near-cap recipe (195,880 retained +4,096 fresh), a
+filtered `rocprofv3` counter pass produced 1,305 selected dispatches. A
+separate gfx1103 calibration measured **0 vs 96.86%** `LDSBankConflict` for
+linear vs deliberately conflicting LDS reads, and about **1,032 vs 524,859**
+L2 miss events for repeated 64 KiB vs streaming 64 MiB inputs. These counters
+are event ratios/counts, not fractions of execution time or bytes from DRAM.
+`ALUStalledByLDS` was zero even in the forced-conflict control; do not use it.
+
+| Native operator | L2 hit ratio, reported events | LDS bank conflict, valid dispatches |
+|---|---:|---:|
+| Two-digit sparse QK + PV | 74.3% | ~41% (7/10) |
+| K3 IQ3_S paired GU | 91.7% | ~24% (13/16) |
+| K3 IQ4_XS paired GU | 87.7% | ~0.53% (16/16) |
+| Fused resident Q5 GDN QKV | 81.7% | ~0.69% (22/30) |
+| BF16 routed combine | 14.4% | no LDS |
+
+The original parser stopped on a device wave count of 32,864 for a nominal
+32,768-wave HC dispatch; counts and output were retained. Raw recovery joined
+all 1,305 kernel names/counts to the earlier trace and verified the profiler
+reached its parser only after same IDs/W2 and exact fresh count. Some
+payloads were zero despite live dispatches (including all eight IQ3_XXS GU
+and corresponding down); do not infer zero work, extrapolate absolute issue
+cost, or use profiled latency. Missing payloads are excluded from the LDS
+comparisons above, not treated as conflict-free. The guard marked the failed
+parser command; there was no new GPU fault and the HIP health probe passed.
+The usable signal is narrow: inspect banking of the **current** QK2 V/score
+layout and IQ3_S gather tables first, and measure complete uninstrumented
+kernels. The high detected L2 hit ratio does not prove which tensors hit.
+`agentops-k123-qual-20261210/gfx1103-pmc-cal-v2-result{,-guard}` and
+`native-deep-pmc-v1-analysis2/report.json` (`39cd9d33…`, raw `58147e83…`).
+
+### Q5 column bands: decoding once did not pay for the repeated X sweeps
+
+A guarded same-ELF low-power gfx1103 replay with the original layer-0
+Q5_K QKV/Z and conv weights compared resident S64 with a temporary
+**256-output-row / 1 MiB FP16 band**, reused over all tokens. The cost of
+every band expansion, GEMM and common convolution/L2/history path is included.
+At T4095, median was **25.79 → 57.31 ms**; at T2047, **12.89 → 29.02 ms**.
+Both ABBA and BAAB agree. All 25,165,824 FP16 operand bits, QKV/Z outputs and
+history matched, with intact guards. The strided T129 raw control also matched
+and passed sampled FP64 dots. The pressure model predicts repeated sweeps of
+X and loss of the stock raster, but this experiment does not isolate misses
+from launch and delivery costs. Reject this band dataflow, not transient
+staging in general. No test of narrower B128 is warranted here.
+`agentops-k123-qual-20261210/q5-nband-b256-v1-result{,-guard}` (log
+`ba052823…`, guard `[]`).
+
 ### Resident Q5 GDN output on the combined QSA stack
 
 A same-ELF guarded ABBA (`054f6b3a…`, low-power gfx1103) compared stock
