@@ -3952,3 +3952,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   vs 577–593 ms. Deep first/repeat 727.44/731.63 PP. First shifted 32K
   primer had a 1279 ms PLE outlier (211.7 MB reads, no swap-out during GEN),
   6461.5 vs 5597.6 ms on the second, both retained. Guard clean.
+
+### H-phoenix-frozen-q — both primers clear 700 on fresh and paired deep visits
+- **Verdict:** accepted for worker throughput and tested lifecycle, not a
+  quality verdict. `b7c76aa2`, 780M low-power, split IU8 (no H13), Q8
+  Engram, original split UD-IQ3_S. Untraced fresh Q 719.98/725.38 PP on
+  195,880 + 4,096. Paired C7 468.12/472.91 vs Q 723.29/727.17. Every
+  deep visit above 700; original 32K primer in paired series only 656.38
+  and TG 23.03 → 22.25. At 32K original, IDs first differ at 0; shifted
+  and deep match. STOP/retry and incompatible snapshot rejection passed.
+- [Conditions, receipts and timings](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#frozen-q-against-deployed-c7).

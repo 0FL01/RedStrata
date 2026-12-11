@@ -32,9 +32,11 @@ rollback and the low-power comparison conditions. Commit and push verified
 changes to `origin/main` as work progresses; an opt-in commit is not itself
 a deployment or evidence of release quality.
 
-**Current candidate:** [Q, split IU8 selector](#stabilizing-the-first-visit-with-a-different-primer)
-reached **727.44 first / 731.63 repeat PP** with phase timing on 195,880 +
-4,096. This is a four-worker screen, not an HTTP quality result. See the
+**Frozen Q** ([`b7c76aa2`](https://github.com/0FL01/RedStrata/commit/b7c76aa2), split IU8 selector):
+[719.98 / 725.38 PP on fresh roots and 723.29 / 727.17 PP paired](#frozen-q-against-deployed-c7)
+on 195,880 + 4,096, first / repeat, without phase timing. Every measured
+deep visit cleared 700 PP, including after a different primer. This is
+worker throughput, not an HTTP quality result. See the
 [build and worker settings](#reproducing-the-opt-in-worker). The earlier
 [706.81 / 705.29](#two-role-confirmation-on-own-roots-70681--70529-pp)
 used H13 and identical primer content. H13 has no proven hardware error
@@ -1364,3 +1366,49 @@ ELF `a95c59de…`, same traced setup and roots as P. Deep first 727.44 PP
 (5545.3/5674.2/5564.8/5738.5 ms) and repeat 731.63 PP. Same A3 IDs and W2,
 empty guard. Shifted **primer** 679.32 PP including one slow 6461.5 ms call
 (1279 ms in PLE); original primer 753.72. No swap-out during the slow call.
+
+## Frozen Q against deployed C7
+
+Dec 12, same low-power 780M and model as above. Q SHA-256
+`a95c59de2aa55a5d1c75c544ee794702acadcc1ca9072c370dd6172ea60c15ce`,
+recipe `210a267f8d9af3dac4e381ea40aa5b288174435168c6bf7e6164cb55b1e92aab`.
+Fresh Q prefix ladder, four workers, alternating original/shifted 32,976
++ 4,096 primers. Each worker restored before **each** deep append. No
+GPU timeline. First visits took 5,616.5 / 5,769.7 / 5,615.4 / 5,754.6 ms;
+repeats 5,655.6 / 5,653.7 / 5,644.2 / 5,633.4 ms. That is **719.98 /
+725.38 PP**, or **729.35 / 724.97** after original and **710.85 / 725.78**
+after shifted. The two primer rates were 757.06 and 732.03 PP. No trimming.
+
+Separate ABBA + BAAB with C7 (A) and Q (B), original on the outer two
+legs of each quartet, shifted on the inner two. Independent roots by
+policy. PP = 4,096 divided by mean PP seconds; TTFT, TG and GEN wall
+are means. RESTORE is separate from GEN. Times in ms, rates in tok/s.
+
+| Visit | Policy | PP | TTFT | TG | GEN wall | RESTORE |
+|---|---|---:|---:|---:|---:|---:|
+| 32K original | C7 | 461.16 | 9084 | 23.03 | 10367 | 881 |
+| | Q | 656.38 | 6459 | 22.25 | 7739 | 769 |
+| 32K shifted | C7 | 463.23 | 9027 | 23.55 | 10216 | 1390 |
+| | Q | 755.49 | 5578 | 36.57 | 6301 | 554 |
+| 196K first | C7 | 468.12 | 8823 | 38.25 | 9196 | 2496 |
+| | Q | 723.29 | 5738 | 39.51 | 6098 | 2411 |
+| 196K repeat | C7 | 472.91 | 8734 | 38.48 | 9104 | 2507 |
+| | Q | 727.17 | 5709 | 38.88 | 6074 | 2378 |
+
+Q first/repeat after original **730.50 / 726.25**; after shifted
+**716.22 / 728.09**. No claim of 700 PP on every 32K primer or faster
+TG on the original primer. The original primer's 32 greedy IDs first
+differ from C7 at index 0. Shifted 32 and deep 16 match. IDs, offers,
+accepts and finish repeated within policy, including against fresh Q.
+W2 15/15 on primers, 7/7 deep. Minimum free 2,429 MiB fresh and 2,428
+MiB paired. Guards clean.
+
+Both policies round-tripped 32K SAVE byte for byte, rejected the other
+key and preserved their original SAVE after rejection. On Q, STOP during
+prefill at T8217 and T10240 followed by retry reproduced IDs, W2, finish
+and SAVE hash. At 195,880 + 2,048, STOP after four tokens, retry, an
+unrelated prompt and resumption reproduced uninterrupted IDs and finish
+at temperatures 0 and 0.7, seed 42. Receipts under
+`agentops-k123-qual-20261210`: `rc1-{fresh4,life2,pair}-result/COMPLETE`,
+`rc1/frozen.json`, `rc1/changed.sha256`. These are worker controls, not
+an assessment of correct task completion.
