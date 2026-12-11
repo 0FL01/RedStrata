@@ -2681,6 +2681,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   **0.3125 ms**. 32K L0 showed large order drift and a slower pooled median.
 - **Revisit:** address executed scan work, not another Q-only stride
   retune. No price claim for combining this with the key-owned transpose.
+- **Interior/fringe-only split (static hold):** would leave the full-wave Q/K
+  reads, numerical certificate and 64 IU8 WMMAs. Budgeting 200 serialized
+  cycles/wave for removed guards/address work gives ~60 ms gross at an
+  illustrative 2.2 GHz, below 100 ms. No dynamic ISA count or HIP measurement;
+  only revisit for a proven larger cost or residency step. The interior cut
+  requires minimum committed `bid`; never elide poison/certificate tests.
 - **Evidence:** [coalesced Q](H-qwen4-uma-agentops-gfx1103/README.md#coalescing-packed-selector-q-does-not-remove-much-selector-time).
 
 ### H-phoenix-native-k3-f16-odd-k256 — moving the base scale pays for another accumulator
@@ -2878,3 +2884,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   8/24-byte payload offsets and 136-byte stride do not prove 16-byte
   alignment. No new alignment hint or HIP run.
 - **Evidence:** [native static screens](H-qwen4-uma-agentops-gfx1103/README.md#native-layout-opportunity-screens-that-did-not-warrant-hip-work).
+
+### H-phoenix-native-gdn-z-overlap — distinct streams, too little paid overlap
+
+- **Verdict:** no integration for the tested fork/join. Original L0 Q5 weights,
+  seeded input/state, same native gfx1103 device images and output consumer.
+- **Result:** end-to-end leaf ABBA/BAAB save **0.635 / 0.671 ms** at T4095
+  with LD4160, **0.675 / 0.712 ms** at LD4096, and **0.357 / 0.332 ms**
+  at T2047. Serial reorder alone is neutral. All checked output/state/history
+  bits, canaries and FP64 oracle pass. Below the **2.5 ms/pair** gate; no
+  instrumented overlap or full-engine timing inference.
+- **Evidence:** [paid GDN fork/join leaf](H-qwen4-uma-agentops-gfx1103/README.md#gdn-z-and-recurrence-overlap-only-a-small-fraction-of-their-cost).

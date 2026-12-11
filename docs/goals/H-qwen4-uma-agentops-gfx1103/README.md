@@ -1628,6 +1628,18 @@ read-byte or elapsed-time estimate. No integrated price.
 `agentops-k123-qual-20261210/p1-query-scratch-tile-v1-result/report.json`
 (`3e2da03b…`, guard `[]`).
 
+The next source screen kept the original query-owned split-IU8 arithmetic
+but separated fully visible key tiles from the causal fringe. The proposed
+interior path would still issue 64 Q fragment reads, eight K fragment reads,
+16 packed K-scale reads, eight certificate-metadata reads and 64 IU8 WMMAs
+per full wave (source counts, not dynamic ISA). Even budgeting 200 serialized
+cycles/wave for the removable checks and address work gives about **60 ms**
+at an illustrative 2.2 GHz, short of the **100 ms** gate. This is a static
+price, not a bound on elapsed time. Only revisit with measured hot control
+work or a resource tier change; an interior cut must be based on the minimum
+committed `bid`, leave the partial block on the masked path, and retain every
+numerical validity check. No HIP run for this split.
+
 ### Wave64 WMMA and the selector integer-lattice counterexample
 
 Two gfx1103 objects in one guarded ELF used the actual wave32 and wave64
@@ -1818,6 +1830,32 @@ facility is available, but this schedule does not warrant engine work.
 `agentops-k123-qual-20261210/native-ple-aio-price-v2-result/COMPLETE`
 (`84a04505…`, production stayed active).
 
+### GDN Z and recurrence overlap only a small fraction of their cost
+
+On the low-power gfx1103 a same-binary leaf used the pinned native device
+images for Q5 projection and the seam, FP32 VOPD recurrence, B2 half-only
+norm and output projection. Original L0 Q5 weights and convolution taps
+were used, with seeded activations, ready alpha/beta logits and nonzero
+history/state. The experimental side stream starts Z after the seam and
+joins before B2; the event makespan includes QKV through output. The
+separate serial reordering control uses the same operator order without
+a side stream.
+
+| Physical rows / half output stride | Paired median saving (ABBA / BAAB) |
+|---|---:|
+| 4,095 / 4,160 | +0.635 / +0.671 ms |
+| 2,047 / 4,160 | +0.357 / +0.332 ms |
+| 4,095 / 4,096 | +0.675 / +0.712 ms |
+| 4,095 / 4,160, serial reorder | +0.013 / −0.053 ms |
+
+All checked outputs, history and state matched bitwise, canaries were
+intact, and the independent FP64 Z/recurrence/normalization checks passed.
+The savings are far below **2.5 ms** in each large pair; the experiment did
+not measure actual dispatch overlap or a full append. No integration or
+follow-up trace. Guard `[]`, production active. Receipts:
+`agentops-k123-qual-20261210/native-gdn-z-overlap-v2-result{,-guard}/`
+(`COMPLETE` `875c77bf…`, raw log `d0a6f2dd…`).
+
 ### Native layout opportunity screens that did not warrant HIP work
 
 - **PV low-mass rank64 skips:** even granted a free final softmax
@@ -1843,8 +1881,8 @@ facility is available, but this schedule does not warrant engine work.
   only **63.786 ms** over 30 calls in the near-cap trace. To clear a
   1.5 ms/layer gate the fused epilogue may add at most **0.63 ms** per
   layer for the raw Y read, reductions and gated half stores; no schedule
-  establishes that margin. This does not rule out overlapping the two
-  independent existing branches without replacing B2.
+  establishes that margin. The separately priced overlap of the two branches
+  also stays below its gate, without replacing B2.
 - **K3 IQ4_XS wide loads:** archived native K3 ISA already uses b128
   payload reads at offsets 8/24; a 136-byte GGUF block does not guarantee
   16-byte alignment for both parities. The peer-duplicate loads already
