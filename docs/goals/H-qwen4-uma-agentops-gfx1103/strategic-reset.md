@@ -1912,3 +1912,42 @@ of twelve GPU events on 780M: T4095 **8.384 / 9.932 / 11.976 ms**, T2047
 and 0.00732% (inject), vs 0.12310/0.06381% for CPU simulated Q8 activations.
 No measured D4 time here, no summing to wall. Clean guard, C7 remained loaded.
 `rc1-qh1-result{,-guard}`, `rc1/qh.{hip,py,sh}`.
+
+### Putting narrow GDN gates back in the precision test (2026-12-12)
+
+Corrected a material proxy mismatch: Q8_0 GDN alpha and beta are both
+32-row projections. `dense_quant_wmma_handles` declines them. Simulating
+Q8 activations here rather than FP16 changes the HC+router result on the
+same 192 archive rows from **0.319% to 1.654%** pre-Q4 relative L2.
+The baseline now gives 2.139%, 0.202% fixing reference expert sets, 1.569%
+changing only router input, 1.708% only inject and 1.842% only down. With
+FP16 routing, changing inject alone gives 1.460% and down alone 1.656%.
+No single HC subset isolated a reliable winner. `rc1-diag-hv2`.
+
+Built two private q4_lite workers with distinct snapshot keys: HR
+`9e7661a2…` (FP16 HC down/inject and router) and HRA `5192e4f5…` (also
+GDN alpha/beta). Both keep Q8 weights and FP32 residuals and use the dead
+gate allocation for converted weights. Both passed 8,551 snapshot, 972
+validation and 214 file checks. Linked HR's actual HIP object to the two
+previous tests; all seven cases twice matched their output bytes and left
+canaries intact. With HRA, linked that worker object directly into the
+reconstruction. All 42 HC, 18 routing and 18 alpha/beta calls passed the
+FP64-on-FP16-operand check (relative L2 below 0.015%) and buffer sentinels.
+
+First 192 tokens each, 576 token-layer decisions per input. The first two
+are separate public teacher inputs, not constructed from task failures.
+Each cell gives relative L2 % **before** Q4, then differing expert sets vs
+FP64. Outside the linked operators this is still the CPU proxy, not a
+worker run. The shared scalar gate stays BF16 in this comparison.
+
+| Input | Mixed proxy | AB only | HR | HRA |
+|---|---:|---:|---:|---:|
+| C++ | 1.198 / 17 | 1.305 / 20 | **0.964 / 9** | 1.044 / 13 |
+| Prose | 1.570 / 14 | 1.337 / 10 | 0.974 / 6 | **0.655 / 1** |
+| Dev archive | 2.139 / 31 | 1.797 / 24 | 1.653 / 16 | **0.718 / 2** |
+
+HRA reduces >10% post-Q4 row errors from 30 to 7, but adding AB to HR
+**regresses C++** (three to four). Compare beyond the first attention layer
+before deciding. No inference yet about lost grades, wall time or lifecycle.
+C7 stayed up, both GPU guards empty. Receipts: `rc1-qstable-build/{v1/,}COMPLETE`,
+`rc1-{qlink2,qabc1}-result{,-guard}`, `rc1/{qstable,qabc,qabcguard}.py`.

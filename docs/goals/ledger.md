@@ -4102,3 +4102,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   overlapping 192-row dev proxy. Original-weight HC FP16 leaf pays 8.384 ms
   including conversion and injection at T4095. Separate down from inject
   before assuming that every wide projection needs replacing. [Screen](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#paying-for-upstream-precision-2026-12-12).
+- **Correction:** modeling Q8 activations for narrow GDN alpha/beta limits
+  the improvement from HC+router alone. Linking actual candidate HR+AB
+  projections into three early reconstructions cuts reference membership
+  differences 62→16/1,728 and Q4 outliers 30→7. Adding AB to HR regresses
+  C++ while improving prose and dev archive. Do not equate this with task
+  recovery. [Linked operators](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#putting-narrow-gdn-gates-back-in-the-precision-test-2026-12-12).
