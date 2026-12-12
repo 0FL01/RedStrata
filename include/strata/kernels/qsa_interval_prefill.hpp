@@ -1,17 +1,7 @@
 #pragma once
 #include "strata/kernels/qsa_select.hpp"
-#include <cstdlib>
-#include <cstring>
 
 namespace strata::kernels {
-
-inline bool qsa_interval_prefill_requested(bool mixed, bool dense_wmma, bool mapped_roles) {
-    static const bool enabled = [] {
-        const char* v = std::getenv("STRATA_PHOENIX_QSA_INTERVAL_RESCORE");
-        return v && std::strcmp(v, "1") == 0;
-    }();
-    return enabled && mixed && dense_wmma && mapped_roles && qsa_phoenix_q8_bound_requested();
-}
 
 // Private mapped direct-Q4_0 prefill entry. The stock entry remains available
 // and cannot initiate interval pruning. Normal decline/fallback semantics apply.

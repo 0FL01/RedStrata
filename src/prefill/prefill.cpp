@@ -2285,14 +2285,6 @@ bool Prefill::supports_gguf_role_wmma() const {
 }
 
 #if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN)
-#if defined(STRATA_PHOENIX_ROLE_MMQ)
-// STRATA_PHOENIX_MMQ_TILES=1: the mapped-role routed products over a compact grid of each expert's tiles
-static bool mmq_tiles_on() {
-    static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_MMQ_TILES"); return e && e[0] == '1' && !e[1]; }();
-    return on;
-}
-#endif
-
 bool Prefill::admit_gguf_role_mmq(const core::FileExpertSource& source, const std::function<bool()>& register_roles) {
 #if defined(STRATA_PHOENIX_ROLE_MMQ)
     auto& m = *impl_;
@@ -2770,8 +2762,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #else
     constexpr bool frontier = false;
 #endif
-    static const bool hc_fuse_f16_env = core::phoenix_env_one("STRATA_HC_FUSE_F16");
-    const bool hc_fuse_f16 = frontier || hc_fuse_f16_env;
+    const bool hc_fuse_f16 = frontier || arithmetic.hc_f16;
     // the PLE block batched over the chunk: the pinned postops and a BF16 or GGUF-native key (else token by token);
     // STRATA_PLE_BATCH=0 keeps the per-token block (the A/B)
     static const bool ple_batch_env = [] {
@@ -3067,13 +3058,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         const bool uma_all = arithmetic.routed_wmma && gguf_gpu_roles_ && supports_gguf_role_wmma() &&
             (arithmetic.mixed || !strata::kernels::qsa_prefill_phoenix_exact_policy(m.device));
 #if defined(STRATA_PHOENIX_QSA_QPREP)
-        const bool qprep_chunk = frontier && qsa_qprep_requested(arithmetic.mixed, arithmetic.dense_wmma, uma_all) &&
+        const bool qprep_chunk = frontier && uma_all && arithmetic.qprep &&
             T >= kQsaQprepMinTokens && g.n_embd == 2048 && g.n_head_kv == 2 &&
             strata::kernels::qsa_prefill_phoenix_exact_policy(m.device);
 #endif
 #if defined(STRATA_PHOENIX_FRONTIER)
         // BF16 Dm is only safe when all routed work for the layer stays local.
-        const bool compact_k3_chunk = frontier && uma_all && core::phoenix_k3_bf16_dm_requested() &&
+        const bool compact_k3_chunk = frontier && uma_all && arithmetic.k3_bf16_dm &&
             T >= core::kPhoenixK3Bf16DmMinRows &&
             N % 256 == 0 && kFF % 256 == 0 && !m.pp && !m.help_pp;
 #endif
@@ -3275,7 +3266,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         bool normed_f16 = false;   // STRATA_HC_FUSE_F16: xn16 holds IEEE FP16 (f16img == 2) for native HC projections
         bool normed_q8 = false;    // STRATA_PHOENIX_HC_WRITE_Q8: dense-MMQ D4 workspace already holds quantized xn16
 #if defined(STRATA_PHOENIX_ROLE_MMQ)
-        static const bool q8_reuse = [] { const char* e = std::getenv("STRATA_PHOENIX_Q8_REUSE"); return e && e[0] == '1'; }();
+        const bool q8_reuse = arithmetic.q8_reuse;
 #else
         constexpr bool q8_reuse = false;
 #endif
@@ -3407,10 +3398,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err, 0, 0, normed_q8) ||
                             !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
 #if defined(STRATA_PHOENIX_ROLE_MMQ)
-                        static const bool gr_mix_trim = [] {
-                            const char* e = std::getenv("STRATA_PHOENIX_GR_MIX_TRIM");
-                            return e && e[0] == '1';
-                        }();
+                        const bool gr_mix_trim = arithmetic.gr_mix_trim;
 #else
                         constexpr bool gr_mix_trim = false;
 #endif
@@ -3574,8 +3562,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     bool z_retire = false;
 #if defined(STRATA_PHOENIX_GDN_PROJ_L2) && defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
                     z_retire = proj_l2 && arithmetic.q5_resident_wmma &&
-                        gdn_prefill_phoenix_quad2c_requested() && gdn_prefill_phoenix_quad2c_revision() == 2 &&
-                        gdn_prefill_phoenix_wave_norm_requested() &&
+                        core::gdn_prefill_policy().quad2c() && arithmetic.vopd && arithmetic.wave_norm &&
                         (T == 2047 || T == 2048 || T == 4095 || T == 4096) &&
                         !(uintptr_t(m.hbuf) & 15u) && !(uintptr_t(wg->native_data) & 15u) &&
                         !(uintptr_t(m.mixed_h) & 15u) && !(uintptr_t(m.y_h) & 15u) &&
@@ -3744,7 +3731,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     pt.mark(kPfQsaSel, cs);
 #if defined(STRATA_PHOENIX_FRONTIER)
                     const bool use_interval = frontier && st.kv_mode == 0 && st.kv_q4 && !st.kv_int8 && !st.kv_hybrid &&
-                        strata::kernels::qsa_interval_prefill_requested(arithmetic.mixed, arithmetic.dense_wmma, uma_all);
+                        uma_all && arithmetic.interval_rescore && strata::kernels::qsa_phoenix_q8_bound_requested();
                     const auto select_batch = use_interval ? strata::kernels::qsa_select_phoenix_q8_bound_batch_mapped_interval
                                                            : strata::kernels::qsa_select_phoenix_q8_bound_batch;
 #else
@@ -4524,7 +4511,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 const int v = std::atoi(e);
                                 return v <= 0 ? 0 : std::min(v, 4);
                             }();
-                            const bool tiles = mmq_tiles_on() && mmq::tiles_supported(mmq_gt, kFF) &&
+                            const bool tiles = arithmetic.mmq_tiles && mmq::tiles_supported(mmq_gt, kFF) &&
                                                mmq::tiles_supported(mmq_dt, N);
                             int tile_n[5] = {}, tile_at[5] = {};
                             int nr_n[3] = {}, nr_at[3] = {};
@@ -4618,7 +4605,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             pt.mark(kPfGemmGU, cs);
                             if (tiles) tile_products(false);
                             else products(false);
-                            static const bool swq = [] { const char* e = std::getenv("STRATA_PHOENIX_SWIGLU_Q8"); return e && e[0] == '1'; }();
+                            const bool swq = arithmetic.swiglu_q8;
                             static const bool dbg_nan = std::getenv("STRATA_DBG_NAN") != nullptr;
                             if (!dbg_nan && swq && mmq::swiglu_quantize(m.GU, m.Hq, mmq_dt, kFF, T * K, m.cs)) {
                                 pt.mark(kPfGemmD, cs);

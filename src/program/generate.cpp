@@ -1,5 +1,4 @@
 #include "strata/kernels/qsa_u1_qk2_policy.hpp"
-#include "strata/kernels/qsa_interval_prefill.hpp"
 #include "strata/core/logit_bias.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
@@ -20,10 +19,6 @@
 #include "strata/platform/memory.hpp"
 #include "strata/core/arch_defaults.hpp"
 #include "strata/core/phoenix_exact.hpp"
-#if defined(STRATA_PHOENIX_QSA_QPREP)
-#include "strata/prefill/qsa_qprep.hpp"
-#endif
-#include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/dma_batch.hpp"
 #include "strata/core/device.hpp"
 #include "strata/core/remote_expert_opt.hpp"
@@ -8881,8 +8876,8 @@ int main(int argc, char** argv) {
         if (prefill_arithmetic.frontier) {
 #if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN) && defined(STRATA_PHOENIX_ROLE_MMQ)
             if (!phoenix_w2 || multi_gpu || !text_prefill_roles || !prefill_arithmetic.dense_wmma || phoenix_prompt_f16 ||
-                !strata::core::phoenix_env_one("STRATA_HC_FUSE_F16") ||
-                !strata::core::phoenix_env_one("STRATA_PHOENIX_HC_WRITE_Q8") ||
+                !prefill_arithmetic.hc_f16 ||
+                !prefill_arithmetic.hc_write_q8 ||
                 !strata::core::phoenix_env_one("STRATA_DENSE_MMQ") ||
                 !strata::core::phoenix_env_one("STRATA_DENSE_MMQ_F16_DIRECT") || o.prefill_head_alias) {
                 std::fprintf(stderr, "frontier admission: requires the pinned native W2 mixed-text role policy\n");
@@ -9255,20 +9250,19 @@ int main(int argc, char** argv) {
                 if (strata::kernels::u1_qk2_requested())
                     c.switches.emplace_back(strata::kernels::kU1Qk2Key, 1);
 #if defined(STRATA_PHOENIX_HC_ORDERED_RMS)
-                const char* hc_fp16 = std::getenv("STRATA_HC_FUSE_F16");
-                if (!phoenix_w2 && hc_fp16 && hc_fp16[0] == '1')
+                if (!phoenix_w2 && prefill_arithmetic.hc_f16)
                     c.switches.emplace_back("phoenix_ordered_hc_rms", 1);
 #endif
 #if defined(STRATA_PHOENIX_GDN_QUAD2C)
                 // SAVE already excludes layer splits. The single prompt device can use the new default
                 // even without W2 or direct role admission; do not alias its old key before qualification.
-                if (phoenix_exact_qsa && strata::prefill::gdn_prefill_phoenix_quad2c_requested()) {
+                if (phoenix_exact_qsa && strata::core::gdn_prefill_policy().quad2c()) {
 #if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
-                    c.switches.emplace_back("phoenix_gdn_quad2c", strata::prefill::gdn_prefill_phoenix_quad2c_revision());
+                    c.switches.emplace_back("phoenix_gdn_quad2c", prefill_arithmetic.vopd ? 2 : 1);
 #else
                     c.switches.emplace_back("phoenix_gdn_quad2c", 1);
 #endif
-                    if (strata::prefill::gdn_prefill_phoenix_wave_norm_requested())
+                    if (prefill_arithmetic.wave_norm)
                         c.switches.emplace_back("phoenix_gdn_wave_norm", 1);
                 }
 #endif
@@ -9277,15 +9271,15 @@ int main(int argc, char** argv) {
                 if (phoenix_exact_qsa && !phoenix_w2) c.switches.emplace_back("phoenix_qsa_select", phoenix_exact_qsa_mode);
 #if defined(STRATA_PHOENIX_QSA_QPREP)
                 // Separate key from selector, K1 and K3. Request/chunk fallback keeps the worker's key.
-                if (prefill_arithmetic.frontier && phoenix_exact_qsa && strata::prefill::qsa_qprep_requested(
-                        prefill_arithmetic.mixed, prefill_arithmetic.dense_wmma, uma_prompt_requested && text_prefill_roles))
+                if (prefill_arithmetic.frontier && phoenix_exact_qsa && prefill_arithmetic.qprep &&
+                    uma_prompt_requested && text_prefill_roles)
                     c.switches.emplace_back("phoenix_qsa_qprep_w1_large", 1);
 #endif
                 // Key the experimental worker, not transient request width/placement.
                 // Even an image or too-short append on this worker retains its key.
                 if (prefill_arithmetic.frontier && phoenix_exact_qsa && c.kv == "q4_0" && o.native_qsa_indexer &&
-                    strata::kernels::qsa_interval_prefill_requested(prefill_arithmetic.mixed,
-                        prefill_arithmetic.dense_wmma, uma_prompt_requested && text_prefill_roles)) {
+                    prefill_arithmetic.interval_rescore && uma_prompt_requested && text_prefill_roles &&
+                    strata::kernels::qsa_phoenix_q8_bound_requested()) {
                     c.switches.emplace_back("phoenix_qsa_interval_rescore_v1", 1);
                 }
 #if defined(STRATA_NATIVE_NEXTN)
@@ -9321,12 +9315,10 @@ int main(int argc, char** argv) {
                     if (!phoenix_exact_qsa && !old_select) {
                         qsa_select_mode = on(std::getenv("STRATA_SELECT_WMMA")) ? 2 : one("STRATA_SELECT_SIMT") ? 1 : 0;
                     }
-                    const bool serial_gdn = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;
-                    const bool head_gdn = !serial_gdn && mode("STRATA_GDN_HEAD") != 0;
-                    const int gdn_pp = head_gdn ? mode("STRATA_GDN_PP") : 0;
+                    const auto& gdn = strata::core::gdn_prefill_policy();
                     const bool q4_attn_wmma = (!phoenix_exact_qsa || prefill_arithmetic.mixed) &&
                                               ss.qsa_states[ss.qsa_primary()].kv_q4 && prefill_arithmetic.q4_wmma;
-                    const bool gdn_chunked_sw = !phoenix_exact_qsa && !serial_gdn && mode("STRATA_GDN_CHUNKED") != 0;
+                    const bool gdn_chunked_sw = !phoenix_exact_qsa && !gdn.serial && gdn.chunked;
                     c.switches.insert(c.switches.end(), {
                         {"phoenix_w2_state_revision", 1},
                         {"phoenix_prefill_chunk", phoenix_prompt_chunk},
@@ -9339,9 +9331,9 @@ int main(int argc, char** argv) {
                         {"phoenix_mmq_kquants", mmq_kq}, {"phoenix_dense_mmq", dense_mmq}, {"phoenix_routed_mmq", routed_mmq},
                         {"phoenix_dense_mmq_direct", dense_mmq && one("STRATA_DENSE_MMQ_F16_DIRECT")},
 #if defined(STRATA_PHOENIX_HC_ORDERED_RMS)
-                        {"phoenix_hc_fp16", one("STRATA_HC_FUSE_F16") ? 2 : 0},
+                        {"phoenix_hc_fp16", prefill_arithmetic.hc_f16 ? 2 : 0},
 #else
-                        {"phoenix_hc_fp16", one("STRATA_HC_FUSE_F16")},
+                        {"phoenix_hc_fp16", prefill_arithmetic.hc_f16},
 #endif
                         {"phoenix_pf_gemm", pf_gemm}, {"phoenix_pf_pad", pf_gemm && one("STRATA_PF_PAD")},
                         {"phoenix_pf_min_rows", pf_gemm && pf_min_rows ? std::max(0LL, std::atoll(pf_min_rows)) : 0},
@@ -9351,12 +9343,14 @@ int main(int argc, char** argv) {
                         {"phoenix_qsa_select", qsa_select_mode},
                         {"phoenix_q4_attention_wmma", q4_attn_wmma},
                         {"phoenix_gdn_chunked", gdn_chunked_sw},
-                        {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
-                        {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
+                        {"phoenix_gdn_head", gdn.head}, {"phoenix_gdn_columns", gdn.columns()},
+                        {"phoenix_gdn_serial", gdn.serial}, {"phoenix_gdn_conv_l2", gdn.conv_l2},
                     });
                     // Frozen Q records this compatibility marker even with FP32 residuals.
-                    if (prefill_arithmetic.frontier) c.switches.emplace_back("phoenix_hc_bf16_bridge_revision", 1);
-                    if (prefill_arithmetic.frontier) c.switches.emplace_back("phoenix_frontier_split_iu8", 1);
+                    if (prefill_arithmetic.frontier) {
+                        c.switches.emplace_back("phoenix_hc_bf16_bridge_revision", 1);
+                        c.switches.emplace_back("phoenix_frontier_split_iu8", 1);
+                    }
                     if (prefill_arithmetic.mixed) {
                         c.switches.emplace_back("phoenix_mixed_prefill_revision", prefill_arithmetic.revision);
 #if defined(STRATA_PHOENIX_GDN_PROJ_L2)
@@ -9368,19 +9362,16 @@ int main(int argc, char** argv) {
 #if defined(STRATA_PHOENIX_Q6_K128)
                         if (prefill_arithmetic.q6_k128_wmma) c.switches.emplace_back("phoenix_q6_k128_wmma", 1);
 #endif
-                        if (prefill_arithmetic.frontier && text_prefill_roles && strata::core::phoenix_k3_bf16_dm_requested())
+                        if (prefill_arithmetic.frontier && text_prefill_roles && prefill_arithmetic.k3_bf16_dm)
                             c.switches.emplace_back("phoenix_k3_bf16_dm_large", 1);
                         c.switches.emplace_back("phoenix_uma_moe_wmma", uma_prompt_requested);
                         c.switches.emplace_back("phoenix_dense_quant_wmma", prefill_arithmetic.dense_wmma);
-                        // These worker-level cuts can move a short segment between the
-                        // batched arithmetic and verifier windows. Request-local cuts
-                        // still form part of the actual, not an arbitrary, prompt plan.
-                        const bool turn_cuts = o.prompt_cache > 0 && o.turn_token >= 0;
-                        c.switches.emplace_back("phoenix_turn_token", turn_cuts ? o.turn_token : -1);
-                        c.switches.emplace_back("phoenix_tail_role_token",
-                                                turn_cuts ? std::max<int64_t>(-1, o.tail_role_token) : -1);
-                        c.switches.emplace_back("phoenix_prompt_cache_root", turn_cuts ? o.prompt_cache_root : 0);
-                        c.switches.emplace_back("phoenix_message_checkpoint", turn_cuts && message_checkpoint);
+                        // Native live-prefix serve disables legacy turn cuts. Their ordered
+                        // entries are still part of the frozen V2 fingerprint.
+                        c.switches.emplace_back("phoenix_turn_token", -1);
+                        c.switches.emplace_back("phoenix_tail_role_token", -1);
+                        c.switches.emplace_back("phoenix_prompt_cache_root", 0);
+                        c.switches.emplace_back("phoenix_message_checkpoint", 0);
                     }
                     if (dense_mmq && native_pack && !o.native_shards.empty()) {
                         // The persistent Gemm keeps its first outcome across relayout. The head-alias path

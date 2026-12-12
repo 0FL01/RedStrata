@@ -2,21 +2,11 @@
 
 #include "strata/kernels/mrope.hpp"
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 
 namespace strata::prefill {
 
 inline constexpr int64_t kQsaQprepMinTokens = 1792;
-
-inline bool qsa_qprep_requested(bool mixed, bool dense_wmma, bool mapped_wmma) {
-    if (!mixed || !dense_wmma || !mapped_wmma) return false;
-    static const bool enabled = [] {
-        const char* e = std::getenv("STRATA_PHOENIX_QSA_QPREP");
-        return e && e[0] == '1' && e[1] == '\0';
-    }();
-    return enabled;
-}
 
 struct QsaQprepShape {
     int64_t tokens, pos0, heads, dim, n_rot, qf_stride, q_stride;

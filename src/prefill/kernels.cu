@@ -15,8 +15,6 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 #include <algorithm>
-
-#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -1167,7 +1165,7 @@ cudaError_t gdn_rec_chunked(float* state, const float* h, const float* gate, con
         // STRATA_GDN_CHUNKED=2 skips the SM-count test (measurement on a card under 128 SMs: the scan then runs in
         // several waves and is expected to be slower than the default kernel; the architecture and shared-memory
         // tests stay)
-        static const bool any_sms = [] { const char* v = std::getenv("STRATA_GDN_CHUNKED"); return v != nullptr && std::atoi(v) >= 2; }();
+        const bool any_sms = core::gdn_prefill_policy().chunked >= 2;
         if (strata::cc_major_of(major) < 8 || (!any_sms && sms < HK * (S / GDV)) || (size_t) strata::smem_optin_of(smem) < kChunkScanSmem)
             return cudaErrorNotSupported;
     }
@@ -2532,12 +2530,11 @@ void gdn_gates(const float* ab, const float* dt, const float* ssm_a, float* gate
     check("gdn_gates");
 }
 void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream) {
-    static const bool serial = std::getenv("STRATA_GDN_CONV_SERIAL") != nullptr;   // the old walk (A/B)
-    if (serial || T <= CONV_TILE) {
+    const auto& gdn = core::gdn_prefill_policy();
+    if (gdn.conv_serial || T <= CONV_TILE) {
         gdn_conv_kernel<<<C / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, conv_w, h, T);
     } else {
-        static const bool fused = [] { const char* v = std::getenv("STRATA_GDN_CONVL2"); return v && std::atoi(v) != 0; }();
-        if (fused) {
+        if (gdn.conv_l2) {
             gdn_conv_l2_kernel<<<dim3(C / 128, (unsigned) ((T + CONV_TILE - 1) / CONV_TILE)), 128, 0,
                                  (cudaStream_t) stream>>>(history, qkv, conv_w, h, T, eps);
             gdn_conv_hist_kernel<<<C / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, T);
@@ -2567,13 +2564,12 @@ static void gdn_recurrence_variant_impl(int variant, float* state, const float* 
                                         void* stream, int64_t ld16, [[maybe_unused]] bool use_vopd,
                                         [[maybe_unused]] bool wave_norm) {
     if (ld16 <= 0) ld16 = (int64_t) HV * S;
-    static const bool serial = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;   // the one-block-per-head kernel (A/B)
+    const auto& gdn = core::gdn_prefill_policy();
 #if defined(__HIPCC__)
     if (variant == 0 || variant == 1) {
         // STRATA_GDN_CHUNKED=1 (opt-in): the chunked recurrence on the gfx11 matrix cores, FP16 operands (other bits;
         // a shorter chunk or another part takes the kernels below)
-        static const bool chunked = [] { const char* v = std::getenv("STRATA_GDN_CHUNKED"); return v != nullptr && std::atoi(v) != 0; }();
-        if (chunked && !serial && gdn_rec_wmma(state, h, gate, beta, z, gamma, eps, y, y16, T, (cudaStream_t) stream, ld16)) {
+        if (gdn.chunked && !gdn.serial && gdn_rec_wmma(state, h, gate, beta, z, gamma, eps, y, y16, T, (cudaStream_t) stream, ld16)) {
             check("gdn_recurrence (chunked, WMMA)");
             return;
         }
@@ -2613,15 +2609,14 @@ static void gdn_recurrence_variant_impl(int variant, float* state, const float* 
     }
     if (variant == 1) {
         if (T > 0) {
-            static const int pp = [] { const char* v = std::getenv("STRATA_GDN_PP"); return v ? std::atoi(v) : 0; }();
+            const int pp = gdn.pp;
             if (pp == 2)
                 gdn_rec_quad2c_kernel<<<HV * (S / C2CB), QTH, 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
             else if (pp)
                 gdn_rec_quad_pp_kernel<<<HV * (S / QCB), QTH, 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
             else
                 gdn_rec_quad_kernel<<<HV * (S / QCB), QTH, 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
-            static const bool noy = [] { const char* v = std::getenv("STRATA_GDN_NOY"); return v && std::atoi(v) != 0; }();
-            if (noy)
+            if (gdn.no_y)
                 gdn_out_norm_loop_kernel<false><<<(unsigned) std::min<int64_t>(T * HV, 4096), S, 0, (cudaStream_t) stream>>>(
                     z, gamma, eps, y, y16, T * HV, ld16);
             else
@@ -2634,20 +2629,18 @@ static void gdn_recurrence_variant_impl(int variant, float* state, const float* 
 #else
     (void) variant;   // the quad recurrence kernels are AMD-only
 #endif
-    if (serial || T <= 0) {
+    if (gdn.serial || T <= 0) {
         gdn_rec_kernel<<<HV, dim3(S, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, z, gamma, eps, y, y16, T, ld16);
     } else {
-        static const bool pipe = [] { const char* v = std::getenv("STRATA_GDN_PIPELINE"); return v == nullptr || std::atoi(v) != 0; }();
 #if !defined(__HIPCC__)
         // STRATA_GDN_CHUNKED=1 (opt-in): the recurrence in chunks for prompt chunks of kGdnChunkedMin+ tokens (other
         // bits; a shorter chunk, a card it does not fit or a failed scratch allocation takes the kernels below)
-        static const bool chunked = [] { const char* v = std::getenv("STRATA_GDN_CHUNKED"); return v != nullptr && std::atoi(v) != 0; }();
-        if (chunked && T >= kGdnChunkedMin && gdn_rec_chunked(state, h, gate, beta, y, T, (cudaStream_t) stream) == cudaSuccess) {
-        } else if (pipe && gdn_keyhead_ok())   // the value heads of a key head in one thread (same bits)
+        if (gdn.chunked && T >= kGdnChunkedMin && gdn_rec_chunked(state, h, gate, beta, y, T, (cudaStream_t) stream) == cudaSuccess) {
+        } else if (gdn.pipeline && gdn_keyhead_ok())   // the value heads of a key head in one thread (same bits)
             gdn_rec_kh_kernel<<<HK * NCB, dim3(CB, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
         else
 #endif
-        if (pipe)   // the software-pipelined loads (same bits)
+        if (gdn.pipeline)   // the software-pipelined loads (same bits)
             gdn_rec_cols_pipe_kernel<<<HV * NCB, dim3(CB, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
         else
             gdn_rec_cols_kernel<<<HV * NCB, dim3(CB, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
@@ -2660,34 +2653,6 @@ void gdn_recurrence_variant(int variant, float* state, const float* h, const flo
                             void* stream, int64_t ld16) {
     gdn_recurrence_variant_impl(variant, state, h, gate, beta, z, gamma, eps, y, y16, T, stream, ld16, false, false);
 }
-#if defined(STRATA_PHOENIX_GDN_QUAD2C)
-bool gdn_prefill_phoenix_wave_norm_requested() {
-    static const bool wave_norm = [] {
-        const char* v = std::getenv("STRATA_GDN_WAVE_NORM");
-        return v && std::strcmp(v, "1") == 0;
-    }();
-    return strata::core::phoenix_prefill_policy().frontier && wave_norm;
-}
-bool gdn_prefill_phoenix_quad2c_requested() {
-    static const bool normal = [] {
-        const char* pipe = std::getenv("STRATA_GDN_PIPELINE");
-        // Explicit HEAD, PP or NOY keeps the legacy dispatch, including switches that only act with HEAD on.
-        return !std::getenv("STRATA_GDN_HEAD") && !std::getenv("STRATA_GDN_PP") && !std::getenv("STRATA_GDN_NOY") &&
-               !std::getenv("STRATA_GDN_REC_HEADS") &&
-               (!pipe || std::atoi(pipe) != 0);
-    }();
-    return normal;
-}
-#if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
-int gdn_prefill_phoenix_quad2c_revision() {
-    static const int revision = [] {
-        const char* v = std::getenv("STRATA_GDN_QUAD2C_VOPD");
-        return v && std::strcmp(v, "1") == 0 ? 2 : 1;
-    }();
-    return strata::core::phoenix_prefill_policy().frontier ? revision : 1;
-}
-#endif
-#endif
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
                     const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream, int64_t ld16,
                     [[maybe_unused]] bool allow_fp16_only) {
@@ -2695,17 +2660,17 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
     static_assert(S == 128 && HK == 16 && HV == 32 && C == 8192);
     // Phoenix q4_lite: two columns per lane amortize the CTA barrier over four tokens. Keep the FP16 pack
     // used by the FP32-writing norm (NOY's hand-written pack does not preserve signed zero).
-    if (T > 0 && gdn_prefill_phoenix_quad2c_requested() && reinterpret_cast<uintptr_t>(h) % alignof(float4) == 0) {
+    if (T > 0 && core::gdn_prefill_policy().quad2c() && reinterpret_cast<uintptr_t>(h) % alignof(float4) == 0) {
         int device = -1;
         if (cudaGetDevice(&device) != cudaSuccess) (void) cudaGetLastError();
         else if (strata::kernels::qsa_prefill_phoenix_exact_policy(device)) {   // same Linux gfx1103 integrated Wave32 gate
 #if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
-            const bool use_vopd = gdn_prefill_phoenix_quad2c_revision() == 2;
+            const bool use_vopd = core::phoenix_prefill_policy().vopd;
 #else
             constexpr bool use_vopd = false;
 #endif
             gdn_recurrence_variant_impl(5, state, h, gate, beta, z, gamma, eps, y, y16, T, stream, ld16, use_vopd,
-                                        allow_fp16_only && gdn_prefill_phoenix_wave_norm_requested());
+                                        allow_fp16_only && core::phoenix_prefill_policy().wave_norm);
             return;
         }
     }
@@ -2713,9 +2678,7 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
     // Aurora (S23): four lanes per column + the grid-stride norm, the same bits (tests/hip/gdn_rec_head.cpp);
     // STRATA_GDN_HEAD=1 (off with STRATA_GDN_HEAD=0 or STRATA_GDN_REC_HEADS) takes them
     // (AMD builds only; explicit profiles may select this path)
-    static const bool head = [] { const char* v = std::getenv("STRATA_GDN_HEAD"); return v != nullptr && std::atoi(v) != 0; }();
-    static const bool serial = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;
-    gdn_recurrence_variant(head && !serial ? 1 : 0, state, h, gate, beta, z, gamma, eps, y, y16, T, stream, ld16);
+    gdn_recurrence_variant(core::gdn_prefill_policy().head ? 1 : 0, state, h, gate, beta, z, gamma, eps, y, y16, T, stream, ld16);
 }
 void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream) {
     if (n_expert == 512)

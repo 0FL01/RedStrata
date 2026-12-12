@@ -1,5 +1,6 @@
 // src/prefill/gemm.cu - see include/strata/prefill/gemm.hpp.
 #include "strata/prefill/gemm.hpp"
+#include "strata/core/phoenix_exact.hpp"
 #include "strata/prefill/dense_quant_wmma.hpp"
 #include "strata/kernels/dequant_bf16.hpp"
 #if defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
@@ -994,12 +995,8 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     auto* ctx = static_cast<mmq::Context*>(mmq_ctx_);
 
 #if defined(STRATA_PHOENIX_ROLE_MMQ)
-    static const bool q8_reuse_layout = [] {
-        const char* e = std::getenv("STRATA_PHOENIX_Q8_REUSE");
-        return e && e[0] == '1';
-    }();
     const bool same_layout = mmq_last_type_ == type ||
-                             (q8_reuse_layout && mmq_last_type_ >= 0 &&
+                             (core::phoenix_prefill_policy().q8_reuse && mmq_last_type_ >= 0 &&
                               mmq::q8_layout(mmq_last_type_) == mmq::q8_layout(type));
 #else
     const bool same_layout = mmq_last_type_ == type;
@@ -1095,9 +1092,8 @@ bool Gemm::try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, 
                                    int next_down_type, int64_t next_down_n, int64_t next_down_k,
                                    int next_inj_type, int64_t next_inj_n, int64_t next_inj_k) {
 #if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
-    static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_HC_WRITE_Q8"); return e && e[0] == '1'; }();
     constexpr int kQ8_0 = 8;
-    if (!on || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !xn16 ||
+    if (!core::phoenix_prefill_policy().hc_write_q8 || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !xn16 ||
         dense_quant_wmma_handles(next_down_type, T, next_down_n, next_down_k) ||
         dense_quant_wmma_handles(next_inj_type, T, next_inj_n, next_inj_k) ||
         next_down_type != kQ8_0 || next_down_k != N * HC || next_down_k > kDenseMmqMaxK || next_down_k % 256 != 0 ||
@@ -1126,9 +1122,8 @@ bool Gemm::try_gr_write_norm_rs_d4(float* R, const float* bo, const float* inj, 
 bool Gemm::try_gr_silu_d4(const float* lo, const uint16_t* lo16, int64_t T, int64_t LR, int64_t HC, int up_type,
                           int64_t up_n, int64_t up_k) {
 #if defined(STRATA_PHOENIX_ROLE_MMQ) && defined(STRATA_PREFILL_MMQ) && defined(__HIPCC__)
-    static const bool on = [] { const char* e = std::getenv("STRATA_PHOENIX_HC_SILU_Q8"); return e && e[0] == '1'; }();
     constexpr int kQ6_K = 14;
-    if (!on || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !lo16 ||
+    if (!core::phoenix_prefill_policy().hc_silu_q8 || f16_io_ || padded_fp16_gemm_requested() || std::getenv("STRATA_F16_RANGE") || !lo16 ||
         dense_quant_wmma_handles(up_type, T, up_n, up_k) ||
         up_type != kQ6_K || up_k != LR || up_k > kDenseMmqMaxK || up_k % 256 != 0 || T <= 0 || mmq_failed_ ||
         !dense_mmq_enabled() || !dense_mmq_direct(lo16) || !mmq::fits(up_type, up_n))

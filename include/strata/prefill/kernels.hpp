@@ -82,16 +82,6 @@ void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, i
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
                     const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream,
                     int64_t ld16 = 0, bool allow_fp16_only = false);   // ld16: y16's row stride (0 = HV * S)
-#if defined(STRATA_PHOENIX_GDN_QUAD2C)
-/// Whether the process leaves unchunked prefill GDN to the qualified hardware's default policy.
-bool gdn_prefill_phoenix_quad2c_requested();
-/// Opt-in norm policy, effective only for the qualified half-only prompt consumer.
-bool gdn_prefill_phoenix_wave_norm_requested();
-#if defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
-/// Session-key revision of the qualified quad2c profile: 1 = incumbent, 2 = experimental VOPD.
-int gdn_prefill_phoenix_quad2c_revision();
-#endif
-#endif
 /// Parity entry: 0 = column split (or serial with STRATA_GDN_REC_HEADS), 1 = quad and grid-stride norm.
 /// HIP diagnostics: 3 = quad and stock norm, 4 = pipelined quad, 5 = Phoenix quad2c.
 /// On supported gfx11, 0 and 1 can opt into chunked WMMA for T >= 64 (different arithmetic).
