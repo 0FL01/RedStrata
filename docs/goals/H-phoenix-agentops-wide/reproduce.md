@@ -90,3 +90,11 @@ done
   binary and runs the shadow, sampled A/B, trace and `http4` under guard.
   `STRATA_LAB_TOP20` and `STRATA_LAB_SHADOW20` belong to this isolated
   binary only. Neither arm is safe for production dispatch.
+- `gatejob` measures `http5` and runs the protocol tests and compact trace
+  in `proto1`. `sufstats.py wg5 wc` splits SPEC records by actual width,
+  omitting the first untraced round per GEN. `mixjob` builds the separate
+  rank-2 + Q4 lab arm. Neither changes the control worker.
+- CPU only: from this goal directory, `OPENBLAS_NUM_THREADS=3 python
+  q5_rank.py /path/to/first-shard.gguf` with NumPy reproduces the Q5
+  entropy and rank screen (`entropy.py` in the lab). Do not run during
+  profiling. It requires the original UD-IQ3_S, not Swift.

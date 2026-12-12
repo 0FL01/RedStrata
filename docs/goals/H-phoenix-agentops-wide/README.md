@@ -67,7 +67,7 @@ uses seed 1733771205 for sampling. All experts mapped on all 40 layers.
 |197K greedy|96|41.90|45/49|1.882|44.93|45.35|2478/54|
 |197K sample|128|38.06|56/70|1.778|46.72|47.09|2465/54|
 
-Keep the 7 KFD suspensions (0.31 s total) in the result. The traced W2 GU
+Keep both KFD reports (1 + 7 suspensions, 0.32 s total) in the result. The traced W2 GU
 sum of 12.39 ms/window includes a single 61.16 ms dispatch in 640, not a
 stable increase to 12 ms. RSS medians 16185–16195 MiB from 250 ms samples.
 
@@ -232,8 +232,8 @@ archive tasks, not tool execution or an independent holdout.
 |W2|38.75|42.297|64.451|73.607|20.992|881|758/870|
 |native D1 + DFlash2 D2/D3|30.32|54.065|76.577|85.694|21.222|636|1003/1693|
 
-First request 21.40 → 33.67 s. Candidate reported 75 suspensions (11.50 s)
-versus 17 (1.43 s) in the first control report. Don't subtract those times:
+First request 21.40 → 33.67 s. First KFD reports: 75 suspensions (11.50 s)
+versus 17 (1.43 s); across all reports 83 (11.60 s) versus 22 (1.57 s). Don't subtract those times:
 they aren't isolated decode intervals. Even the **531 actual T=4 rounds**
 separately took 70.019 ms on average, 7.617 ms in proposal, yield 2.712,
 38.73 TG/s. D1 450/531 → D2 279/450 → D3 180/279. At fixed yield the
@@ -347,6 +347,9 @@ for proposal, even after a miss. Full GEN, including the first 32 rows:
 |34K sampled|38.29 → 39.90|63.22|2.323|57.74|74/96, 34/49, 19/34|
 |197K sampled|45.38 → 44.37|67.04|2.849|61.87|64/73, 38/47, 33/38|
 
+The separate 48-ID warmup in `gate2` took 59.070 s. KFD reported 18
+suspensions (57.36 s, longest 57.25) vs 21 (1.98 s) in `graph`. No kernel
+records or guard stops, but this is another reason not to deploy the draft.
 The graph and gate reused no future IDs. Unlike the estimate, the long
 sampled tape slows down. Neither the draft weights nor the window times
 are identical to the recurrence. Test the gate on complete requests.
@@ -376,5 +379,60 @@ All 1639 IDs, 758/870 accepted drafts, 881 windows and 3/4 grades unchanged.
 **39.014 → 40.204 TG/s**, decode 42.011 → 40.767 s; prefill 21.418 →
 21.022 s; requests 64.606 → 62.956 s (54.636 → 53.125 on the three
 correct); with RESTORE 73.743 → 72.084 s. All four decode times fell.
-No stall report. This arm still replaces greedy Q3. Build an independent
+KFD 24 suspensions (1.61 s) → 18 (0.63 s); no stall report. This arm
+still replaces greedy Q3. Build an independent
 sampled graph, keep Q3 for greedy, then repeat against the deployed ELF.
+
+### Paying for a decision, not just for an accepted draft
+
+`http5`, same high-effort requests, A-1337 first. The D2 margin gate did
+select better W4 windows: **319/356 → 241/319 → 166/241**, yield 3.039,
+68.203 ms each, 5.943 in proposal. But the 301 W2 rounds (including warm
+prefixes) also spent 4.732 ms in proposal, yield 1.811, 50.444 ms. Total
+667 windows, **39.076 → 37.626** physical TG/s, 64.131 → 65.853 s requests,
+73.209 → 74.986 including RESTORE. Same 1639 IDs and 3/4. KFD 0.42 → 6.27 s;
+the last three requests got faster but the first took 12.72 → 15.37 s.
+Even the selected W4 rounds alone would need ≤60.79 ms for 50 TG/s.
+
+`proto1` isolated the wide path's state from its price. Same IDs on STOP,
+retry, replay, continuation with and without RESTORE, penalty W1 (no offers)
+and greedy. Same live-cell digests on sampled and greedy saves. `ctrace`
+18 W4 executions on 197K: GU 13.96, Q5 9.54, down 4.53 + 3.39, LM 4.97,
+folded GDN 2.37, QSA scan 3.14 ms. Replaying only committed updates would
+not remove the work needed for the verified rows. Even assigning **zero**
+cost to the folded update alone cannot bridge the selected W4 gap. This is
+not a measurement of another engine's ReplaySSM.
+
+`mix1`: combine the dispersed Q4 lab target with the prior approximate
+NextN rank-2 and four exact Q6_K rescores per 128, **no** CDF change.
+39.509 → 40.565 TG/s on 384 sampled IDs; HTTP 38.975 → 40.235 on 1639,
+64.351 → 63.080 s, KFD 0.84 → 1.48 s, same IDs and grades. Compare Q4
+alone's 40.204 and 62.956 s in another lease: no evidence for adding the
+approximate draft. Do not mix the two speedups. `http5`, `proto1` and
+`mix1` had no guard stops or kernel events, minimum reported free VRAM
+2425 MiB. No operator-visible change.
+
+### Can we read much less of Q5?
+
+`entropy.log`, split UD-IQ3_S. Across all **60** GDN matrices the empirical
+zero-order entropy is 4.8441 bits/code and 7.5858 bits/header byte. Ideal
+separate code and header streams would occupy 669,185,645 vs 692,060,160
+bytes (−3.31%), ignoring indices and unpack. Even proportional scaling of
+8.82 ms saves only 0.29 ms. This rejects **that** code, not conditional
+compression. The prefill-only T≥2047 panel experiment would not measure
+this decode path; do not use its static address count as a W2 speedup.
+
+For a linear rank-r factorization, use the smaller Gram matrix of each
+FP32 dequantized weight matrix, FP64 eigensolver. At `r=floor(.75 NK/(N+K))`
+the two factors have at most 75% of the original scalar count. Fraction of
+squared Frobenius norm retained by the best rank-r approximation:
+
+|layer|QKV+gate, r=1316|rank for 99%|out, r=1024|rank for 99%|
+|---|---:|---:|---:|---:|
+|0|90.55%|1921|82.29%|1851|
+|16|88.75%|1941|87.44%|1785|
+|36|84.85%|1976|71.22%|1919|
+
+Even 99% costs more scalars than the unfactored weight for all six.
+This says nothing about perplexity or activation-aware retraining. It
+rules out a simple exact low-rank substitution at these sizes.

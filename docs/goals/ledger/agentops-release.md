@@ -345,6 +345,10 @@
   38.29 → 39.90 but decreased long 45.38 → 44.37 TG/s. At these prices
   improve conditional hits or decide *before* proposal, not just after.
 - [Recurrence, suffixes and full GEN](../H-phoenix-agentops-wide/README.md#choosing-width-after-paying-the-draft).
+- On full HTTP (`http5`) the gate chose 356 W4 rounds with 3.039 IDs
+  each but also spent 4.732 ms on proposals in 301 W2 rounds. 39.076 →
+  37.626 physical TG/s, worse KFD. Even the selected rounds only reached
+  44.56 TG/s. [Results](../H-phoenix-agentops-wide/README.md#paying-for-a-decision-not-just-for-an-accepted-draft).
 
 ### H-phoenix-sampled-witness — Q4 + dispersed exact rank-20 threshold
 
@@ -354,3 +358,15 @@
   780M: 39.014 → 40.204 physical TG/s; four requests 64.606 → 62.956 s,
   1639 identical IDs. Don't replace greedy Q3 or enable on full-logit paths.
 - [Trace and HTTP](../H-phoenix-agentops-wide/README.md#disperse-exact-witnesses-instead-of-scanning-more-weights).
+- Adding a rank-2 NextN screen (`mix1`) gave 40.235 TG/s, 63.080 s vs
+  40.204 and 62.956 on Q4 alone in a different lease. No incremental
+  HTTP win established. [Paired controls](../H-phoenix-agentops-wide/README.md#paying-for-a-decision-not-just-for-an-accepted-draft).
+
+### H-phoenix-q5-rank — cheap exact factorization is not available here
+
+- **Verdict:** reject simple rank truncation. Original UD-IQ3_S GDN layers
+  0/16/36, 75% scalar budget retains 71–91% weight energy. At 99% all six
+  factorizations exceed the original scalar budget. Also reject zero-order
+  packing alone (ideal −3.31% bytes across 60 matrices). Revisit with
+  structure or activation-aware training, not a byte transpose alone.
+- [Probe and interpretation](../H-phoenix-agentops-wide/README.md#can-we-read-much-less-of-q5).
