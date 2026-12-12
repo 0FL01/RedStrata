@@ -67,3 +67,20 @@ has no production admission or session compatibility guarantee.
   [offline comparator](compare_http.py) with `wa wf wc wd` in the run
   directory. It joins requests by key, checks each call in sequence and
   reports the first different output ID by zero-based segment and offset.
+- `bash policyjob` collects both NextN proposals per W2 window (`blend` is
+  the instrumented width build with `LAB_RECORD=1`) and creates the CPU slot
+  caches. Then `dfenv/bin/python policy2.py tapg/0 tapg/1 tapsm/0 tapsm/1`.
+  `bash graphjob` builds `graph.so` and runs both arms. With that library,
+  `DFAGREE=1` checks a **D2 margin**, not agreement with a second D1 predictor.
+
+For the width cost calculation alone, no GPU or weights are necessary.
+`depth.json` records consecutive hit counts only, one digit for each
+possible anchor in the four suffixes, without tokens or text. These are
+**not** independent probabilities. Re-run in this directory:
+
+```bash
+for mode in greedy sample; do
+  python3 price_depth.py depth.json "${mode}34" --ms 45 56 63 --extra 5.7
+  python3 price_depth.py depth.json "${mode}197" --ms 47 59 66 --extra 5.7
+done
+```

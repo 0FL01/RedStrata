@@ -306,3 +306,47 @@ in B. Do not use this as a release delta. `qtrace`: 22 long W2 windows,
 clear and sampling. The lab replacement also displaces the faster greedy
 Q3 table. Next use dispersed witnesses and check actual HTTP before
 considering an independent sampled path.
+
+### Choosing width after paying the draft
+
+`capture2` ran without concurrent preparation. At each second row collect
+what NextN would propose there too. No change in the control IDs. Use those
+all-anchor D1 guesses and the existing Q8 offline hidden rows, short FP16
+head and learned selector. Only score D2 with a true predecessor if D1 hit,
+and D3 if both hit. `policy.py` also tried sharing a position draw at later
+slots (top-16, 95% mass then temperature). From 0 to .7, three-hit anchors
+fall from 71 to 62 out of 224 short sampled and 119 to 117 of 209 long.
+These are overlapping anchors, not a serving schedule.
+
+`policy2.py` does a backwards minimum-time recurrence on those suffixes.
+For each width w in 2,3,4, charge the full window, advance by min(w,1+hits)
+and use the best continuation. Charge the final partial window too. Assume
+45/56/63 ms short and 47/59/66 long; add 5.7 ms on W2 if depth is chosen
+**after** a full proposal. No launch, prefix or stop adjustment. These are
+model prices, not lower bounds on hardware time. First two columns below
+are **clairvoyant** and include selection of the next anchor. A causal
+selector may not know correctness even if the draft has run.
+
+|suffix|oracle, no draft on W2|oracle, paid on W2|fixed W4|D2 margin ≥1 or paid W2|
+|---|---:|---:|---:|---:|
+|34K greedy|51.58|49.02|42.33|42.75|
+|197K greedy|51.84|49.71|43.06|44.98|
+|34K sampled|48.74|45.75|39.51|39.70|
+|197K sampled|52.74|50.63|45.89|47.15|
+
+`graph1`, actual HIP graph over the compact Q4 draft in one device arena.
+Same 947 IDs as control; using a graph alone left the long sampled proposal
+at 5.72 ms vs 5.77 eager. `gate2` keeps D1, offers D2+D3 only when D2's
+best corrected score beats the runner-up by at least 1. Both decisions pay
+for proposal, even after a miss. Full GEN, including the first 32 rows:
+
+|case|graph → gated TG/s|gated p90 ms|gated suffix IDs/round|round ms|D1, D2, D3 conditional hits|
+|---|---:|---:|---:|---:|---|
+|34K greedy|42.82 → 43.54|62.01|2.451|56.14|75/90, 34/51, 23/34|
+|197K greedy|42.53 → 44.99|66.06|2.793|60.74|52/58, 27/38, 25/27|
+|34K sampled|38.29 → 39.90|63.22|2.323|57.74|74/96, 34/49, 19/34|
+|197K sampled|45.38 → 44.37|67.04|2.849|61.87|64/73, 38/47, 33/38|
+
+The graph and gate reused no future IDs. Unlike the estimate, the long
+sampled tape slows down. Neither the draft weights nor the window times
+are identical to the recurrence. Test the gate on complete requests.

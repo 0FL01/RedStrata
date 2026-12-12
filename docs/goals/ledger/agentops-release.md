@@ -334,3 +334,14 @@
   197K high-effort yield stayed at 2.711, 38.78 vs 39.12 TG/s, same IDs and
   grades. Unmasking native D1 in the Q8 model didn't help consistently either.
   [Compact and conditioned trials](../H-phoenix-agentops-wide/README.md#cheaper-draft-and-d1-conditioning).
+
+### H-phoenix-paid-depth — choosing width after draft has a cost even on W2
+
+- **Verdict:** conditional, original UD-IQ3_S. On 224 short sampled anchors
+  (Q8 DFlash2 replay + measured NextN guesses), even clairvoyant variable
+  depth gives 45.75 modeled TG/s with 45/56/63 ms windows and 5.7 ms paid
+  on fallback. Long B allows 50.63 at 47/59/66 + 5.7. Neither is measured
+  generation. A causal D2-margin gate on compact HIP increased short sampled
+  38.29 → 39.90 but decreased long 45.38 → 44.37 TG/s. At these prices
+  improve conditional hits or decide *before* proposal, not just after.
+- [Recurrence, suffixes and full GEN](../H-phoenix-agentops-wide/README.md#choosing-width-after-paying-the-draft).
