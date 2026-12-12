@@ -4241,3 +4241,8 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   The cleaned binary cleared 700 PP on four visits and matched all pinned IDs.
   The old binary also saw a 427.60 PP outlier. Neither build has a demonstrated
   minimum under memory pressure. [ABBA](2026-12-12-inference-cleanup.md#paired-replay-december-13).
+- `roll-dbca6062-a`: successful trial and live RESTORE did not guarantee the next
+  request progressed. A 91.694 s open KFD suspension coincided with concurrent
+  memory use. No new kernel records; command exit 124; promotion rolled back.
+  A fresh HIP probe passed. Require real post-switch traffic under the same lease
+  rather than extending a deadline. [Evidence](2026-12-12-inference-cleanup.md#cutover-conditions).

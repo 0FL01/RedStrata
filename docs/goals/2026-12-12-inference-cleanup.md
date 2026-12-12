@@ -124,3 +124,33 @@ processes, reserve 3 GiB. Each visit reused 65,536 tokens, read 4,096 and
 finished at the 16-token limit. The lifecycle digest covers committed cells,
 not uncommitted padding in the last KV page. The rewind branch agreed with a
 direct RESTORE at the same frontier. Changing an earlier token reused zero.
+
+### Cutover conditions
+
+`roll-dbca6062-a`: the temporary service restored 65,536 tokens, passed text →
+vision → text, tool call → follow-up and Settings identity. Its guard was clean.
+The persistent service also admitted all 40 layers and restored the old Q SAVE.
+It did **not** finish the smoke sequence during renewed concurrent host activity.
+The worker reported an open KFD suspension of 91.694 s, 321 restore retries,
+323 MiB in swap, 1,769 major faults and about 13 GiB reported available. The
+watchdog stopped it. The live guard recorded command exit 124, no new kernel
+records. The script removed the new override; the old Q failed its loaded-health
+check under pressure. No promotion receipt for A. The launcher PID or HTTP
+metadata alone cannot certify inference.
+
+Fresh guarded HIP probe `probe.Nctec4` verified 65,536 uint32 results, no stops.
+For a retry, wait outside the GPU lease for the competing high-RSS build to
+exit. Reacquire the lease, check memory, restore loaded Q and mapped admission,
+then repeat **both** service checks without extending timeouts. Avoid starting
+other large builds during this check. There is no claim of co-tenancy under
+memory pressure. No other user's process, workload or swap setting was changed.
+
+Additional CPU checks: GGUF registration planning and failure unwinding (HIP
+stub), memory guard, KFD event tracking, session reclaim, conversation memory,
+cache and split-allocation failures, prefill share rules, plus 20 offline GPU
+guard tests. These fixtures do not establish hardware health.
+
+Standalone `q4_lite` host build (HIP/CUDA and native experts off, tests and
+conversation tests on): 54/54 selected CTests passed. Includes GDN/Phoenix
+override tests with Frontier compiled out, registration fixtures, batch groups,
+cache, speculative decode rules and split planning. Not a second GPU run.
