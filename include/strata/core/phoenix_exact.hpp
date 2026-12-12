@@ -47,8 +47,6 @@ inline const PhoenixPrefillPolicy& phoenix_prefill_policy() {
     return policy;
 }
 
-inline bool phoenix_hc_bridge_requested() { return phoenix_prefill_policy().frontier; }
-
 // Only the mapped mixed K3 path can round its Down output to BF16. Keep this
 // threshold fixed for the "phoenix_k3_bf16_dm_large" snapshot mode (version 1).
 inline constexpr int kPhoenixK3Bf16DmMinRows = 1792;

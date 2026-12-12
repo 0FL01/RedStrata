@@ -397,8 +397,6 @@ __global__ void q6k_hc_upmix_f16_kernel(
     }
 }
 
-#include "hc_bridge_k1.inl"
-
 bool dense_quant_wmma_enabled() {
     if (!strata::core::phoenix_prefill_policy().dense_wmma) return false;
     int dev = 0;
@@ -549,20 +547,13 @@ bool try_dense_q5k_gdn_proj_l2(const uint16_t* X, const void* W, const float* ta
     const unsigned tiles = (T + kBN - 1) / kBN;
     if (seam_floats < size_t(tiles) * 6 * kC) return false;
 #if defined(STRATA_PHOENIX_Q5_RESIDENT)
+    // The fused projection is frontier-only; other panel sizes keep the non-resident tile.
     if (q5_resident_rows(T)) {
         static unsigned seen;
         trace_dense_recipe("q5-resident-fused", int(T), kC, 2048, seen);
-#if defined(STRATA_PHOENIX_FRONTIER)
-        if (core::phoenix_prefill_policy().frontier) {
-            dense_qkv_fused_kernel<QT_Q5_K, 128, 128, 8, 1, true>
-                <<<dim3((tiles + 1) / 2, kC / 128), 256, 0, static_cast<hipStream_t>(stream)>>>(
-                    static_cast<const uint8_t*>(W), reinterpret_cast<const __half*>(X), H, int(T), taps, seam);
-        } else
-#endif
-        {
-            dense_qkv_fused_kernel<QT_Q5_K, 128, 64, 8, 1, true><<<dim3(tiles, kC / 128), 256, 0, static_cast<hipStream_t>(stream)>>>(
+        dense_qkv_fused_kernel<QT_Q5_K, 128, 128, 8, 1, true>
+            <<<dim3((tiles + 1) / 2, kC / 128), 256, 0, static_cast<hipStream_t>(stream)>>>(
                 static_cast<const uint8_t*>(W), reinterpret_cast<const __half*>(X), H, int(T), taps, seam);
-        }
     } else
 #endif
     {
@@ -595,24 +586,6 @@ bool try_dense_q6k_hc_upmix_f16(const uint16_t* lo16, int wu_type, const void* W
         reinterpret_cast<const __half*>(lo16), static_cast<const uint8_t*>(W_q6k), R, rs, w_norm,
         mixed, mixed_bf, mixed_h, mixed_bf_lo, int(T), int(N_embd));
     check_launch("Q6_K HC upmix WMMA");
-    return true;
-}
-
-bool hc_bridge_k1_ready(const uint16_t* lo16, const void* w, int64_t T) {
-    return core::phoenix_prefill_policy().frontier && T >= 64 && T <= 4096 &&
-           lo16 && (reinterpret_cast<uintptr_t>(lo16) & 15u) == 0 && w &&
-           !std::getenv("STRATA_F16_RANGE") && dense_quant_wmma_handles(QT_Q6_K, T, 8192, 256);
-}
-
-bool hc_bridge_k1(const uint16_t* lo16, const void* w, const uint16_t* Rb, const float* rs,
-                  const float* norm, float* mix, uint16_t* bf, uint16_t* h, int64_t T, void* stream) {
-    if (!Rb || (reinterpret_cast<uintptr_t>(Rb) & 15u) != 0 || !rs || !norm || !h ||
-        !hc_bridge_k1_ready(lo16, w, T)) return false;
-    const dim3 grid(2048 / 16, unsigned((T + 127) / 128));
-    q6k_hc_upmix_f16_bf16_bridge_kernel<<<grid, 256, 0, static_cast<hipStream_t>(stream)>>>(
-        reinterpret_cast<const __half*>(lo16), static_cast<const uint8_t*>(w), Rb, rs, norm,
-        mix, bf, h, nullptr, int(T), 2048);
-    check_launch("Q6_K HC BF16 bridge upmix");
     return true;
 }
 

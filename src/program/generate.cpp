@@ -8864,19 +8864,18 @@ int main(int argc, char** argv) {
         constexpr bool phoenix_w2 = false;
 #endif
 #endif
-        const bool hc_bridge_key = strata::core::phoenix_hc_bridge_requested();
-        if (hc_bridge_key) {
+        if (prefill_arithmetic.frontier) {
 #if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN) && defined(STRATA_PHOENIX_ROLE_MMQ)
             if (!phoenix_w2 || multi_gpu || !text_prefill_roles || !prefill_arithmetic.dense_wmma || phoenix_prompt_f16 ||
                 !strata::core::phoenix_env_one("STRATA_HC_FUSE_F16") ||
                 !strata::core::phoenix_env_one("STRATA_PHOENIX_HC_WRITE_Q8") ||
                 !strata::core::phoenix_env_one("STRATA_DENSE_MMQ") ||
                 !strata::core::phoenix_env_one("STRATA_DENSE_MMQ_F16_DIRECT") || o.prefill_head_alias) {
-                std::fprintf(stderr, "hc-bridge admission: requires the pinned native W2 mixed-text role policy\n");
+                std::fprintf(stderr, "frontier admission: requires the pinned native W2 mixed-text role policy\n");
                 return 1;
             }
 #else
-            std::fprintf(stderr, "hc-bridge admission: missing native gfx1103 build policy\n");
+            std::fprintf(stderr, "frontier admission: missing native gfx1103 build policy\n");
             return 1;
 #endif
         }
@@ -9077,8 +9076,7 @@ int main(int argc, char** argv) {
         bool native_turn_image = false;
         const bool native_cache_trace = std::getenv("STRATA_NATIVE_CACHE_TRACE") != nullptr;
         strata::core::NativeParkCache native_park;
-        if (native_live_prefix && !multi_gpu && stages.empty() && o.batch == 0 && o.peer_device < 1 && !kvg.on &&
-            std::getenv("STRATA_IDX_FP16_CHECK") == nullptr) {
+        if (native_live_prefix && !multi_gpu && stages.empty() && o.batch == 0 && o.peer_device < 1 && !kvg.on) {
             auto parse_env_u64 = [](const char* name, bool allow_zero, uint64_t max_val, uint64_t& out) -> bool {
                 const char* raw = std::getenv(name);
                 if (!raw || !*raw) return false;
@@ -9342,7 +9340,8 @@ int main(int argc, char** argv) {
                         {"phoenix_gdn_head", head_gdn}, {"phoenix_gdn_columns", gdn_pp == 2 ? 2 : gdn_pp != 0 ? 1 : 0},
                         {"phoenix_gdn_serial", serial_gdn}, {"phoenix_gdn_conv_l2", mode("STRATA_GDN_CONVL2") != 0},
                     });
-                    if (hc_bridge_key) c.switches.emplace_back("phoenix_hc_bf16_bridge_revision", 1);
+                    // Frozen Q records this compatibility marker even with FP32 residuals.
+                    if (prefill_arithmetic.frontier) c.switches.emplace_back("phoenix_hc_bf16_bridge_revision", 1);
                     if (prefill_arithmetic.frontier) c.switches.emplace_back("phoenix_frontier_split_iu8", 1);
                     if (prefill_arithmetic.mixed) {
                         c.switches.emplace_back("phoenix_mixed_prefill_revision", prefill_arithmetic.revision);
@@ -11109,15 +11108,15 @@ int main(int argc, char** argv) {
                 }).detach();
         }
 #if defined(STRATA_USE_HIP) && defined(__linux__) && defined(STRATA_NATIVE_NEXTN) && defined(STRATA_PHOENIX_ROLE_MMQ)
-        if (hc_bridge_key) {
+        if (prefill_arithmetic.frontier) {
             // Same persistent PromptWorkspace as session identity. Admit before
             // any GEN so the first coherent B root needs no priming workaround.
             const int64_t rows = sp.admit_qwen4_dense_mmq();
             if (rows < o.prefill_chunk || rows < 4096) {
-                std::fprintf(stderr, "hc-bridge startup: requires full dense MMQ workspace, rows=%lld\n", (long long) rows);
+                std::fprintf(stderr, "frontier startup: requires full dense MMQ workspace, rows=%lld\n", (long long) rows);
                 return 1;
             }
-            std::fprintf(stderr, "hc-bridge startup: admitted dense MMQ rows=%lld\n", (long long) rows);
+            std::fprintf(stderr, "frontier startup: admitted dense MMQ rows=%lld\n", (long long) rows);
         }
 #endif
         std::printf("READY %lld stop\n", (long long) o.max_context);   // "stop": this engine honours STOP

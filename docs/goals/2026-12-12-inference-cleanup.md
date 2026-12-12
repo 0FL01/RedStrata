@@ -6,7 +6,8 @@ Status: active. Source: operator request after the 2026-12-12 cleanup RECON on `
 
 Remove dead code, retire unused experiments and separate fault injection from serving.
 Keep the deployed Qwen4 Q arithmetic, normal defaults, RDNA2 fallbacks, native W2,
-vision, tools and session isolation. No model switch or production replacement.
+vision, tools and session isolation. No model switch. The operator subsequently requested deployment of the cleaned
+worker and frontend after qualification: trial first, then persist and recheck health.
 Q `b7c76aa2` and rollback C7 keep independent executables, configs and roots.
 See the [cutover and short check](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#repeat-the-check-without-rebuilding-the-prefix).
 

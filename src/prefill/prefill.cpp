@@ -70,7 +70,6 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
-#include <map>
 #include <string>
 #include <atomic>
 #include <condition_variable>
@@ -445,15 +444,12 @@ struct HandWorker {
     }
 };
 
-// S23 (opt-in STRATA_HC_UPMIX=1): the hyper-connection read's up projection and gr_mix_r as one kernel (gr_upmix: gfx11,
-// and CUDA sm_80+ on chunks of 33+ tokens - there, with CUDA 13.3 on an RTX 5090, cuBLAS's up GEMM sums K in the fused
-// kernel's order and the read is the default pair's bits: gr_upmix_parity, STRATA_HC_UPMIX_CHECK);
-// STRATA_HC_UPMIX_CHECK=N also runs the default pair on the first N reads and reports the difference of `mixed`
 static int64_t pf_switch_min_t() {   // S23: STRATA_PF_SWITCH_MIN_T=N - the rounding-level prompt switches only on chunks of
     // N or more tokens (shorter prompts keep the default numerics, and their outputs; the switches pay on long ones)
     static const int64_t v = [] { const char* e = std::getenv("STRATA_PF_SWITCH_MIN_T"); return e ? (int64_t) std::atoll(e) : (int64_t) 0; }();
     return v;
 }
+// STRATA_HC_UPMIX=1 fuses the hyper-connection up projection with gr_mix_r.
 inline bool hc_upmix() {
     static const bool v = [] { const char* e = std::getenv("STRATA_HC_UPMIX"); return e != nullptr && e[0] == '1'; }();
     return v;
@@ -2776,20 +2772,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #endif
     static const bool hc_fuse_f16_env = core::phoenix_env_one("STRATA_HC_FUSE_F16");
     const bool hc_fuse_f16 = frontier || hc_fuse_f16_env;
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-    // The bridge leases the gated span between paired writes. Only these single-stage
-    // native layers can avoid observing the old FP32 residual while the lease is live.
-    const bool hc_bridge_policy = frontier && ple_on && LB == 0 && LE == 40 &&
-        g.family == ModelFamily::Qwen4Exp && stage_count() == 1 && !helped && !hand_in_ && !next_ &&
-        !m.pp && !m.help_pp && gguf_gpu_roles_ && !m.f16_io && !gr_unfused() &&
-        N == 2048 && HC == 4 && LR == 256 && !m.xn16_lo && !m.lo16_lo && !m.mixed_bf_lo &&
-        !std::getenv("STRATA_PREFILL_DUMP_R") && !std::getenv("STRATA_PREFILL_DUMP_R_ALL") &&
-        !strata::kernels::cvec().loaded();
-    const auto hc_bridge_error = [&](const char* why, int64_t layer) {
-        err = "prefill: HC BF16 bridge at layer " + std::to_string(layer) + ": " + why;
-        return false;
-    };
-#endif
     // the PLE block batched over the chunk: the pinned postops and a BF16 or GGUF-native key (else token by token);
     // STRATA_PLE_BATCH=0 keeps the per-token block (the A/B)
     static const bool ple_batch_env = [] {
@@ -2897,66 +2879,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         if (std::getenv("STRATA_TRACE")) { std::fprintf(stderr, "strata trace: prompt chunk %lld of %lld\n", (long long) c0, (long long) n); std::fflush(stderr); }
         const int64_t T = std::min(C, n - c0), p0 = pos0 + c0;
         if (before_chunk && !before_chunk(T, p0, err)) return false;
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-        uint16_t* hc_rb = nullptr;
-        bool hc_live = false, hc_next_d4 = false;
-        if (hc_bridge_policy && T >= 64 && T <= 4096) {
-            // Loan the existing gated span without changing the arena layout.
-            if (T > m.T || !m.gated || !m.R || !m.bo || !m.inj || !m.grs || !m.cs ||
-                !m.lo || !m.lo16 || !m.xn16 || !m.mixed || !m.mixed_bf || !m.mixed_h) {
-                err = "HC bridge admission: invalid bounded arena or missing live operand";
-                return false;
-            }
-            const size_t rb_bytes = size_t(T) * D * sizeof(uint16_t);
-            auto* candidate = reinterpret_cast<uint16_t*>(m.gated);
-            const auto base = reinterpret_cast<uintptr_t>(candidate);
-            const auto overlaps = [&](const void* other, size_t n) {
-                if (!other || n == 0) return false;
-                const auto p = reinterpret_cast<uintptr_t>(other);
-                return base < p ? p - base < rb_bytes : base - p < n;
-            };
-            if ((base & 15u) || overlaps(m.R, size_t(T)*D*4) || overlaps(m.bo, size_t(T)*N*4) ||
-                overlaps(m.inj, size_t(T)*HC*4) || overlaps(m.grs, size_t(T)*HC*4) ||
-                overlaps(m.xn16, size_t(T)*D*2) || overlaps(m.lo16, size_t(T)*LR*2) ||
-                overlaps(m.lo, size_t(T)*LR*4) || overlaps(m.mixed, size_t(T)*N*4) ||
-                overlaps(m.mixed_bf, size_t(T)*N*2) || overlaps(m.mixed_h, size_t(T)*N*2) ||
-                overlaps(m.region, m.region_bytes) ||
-                !m.gemm.hc_bridge_ready(m.xn16, T, candidate, rb_bytes)) {
-                err = "HC bridge admission: scratch overlap or absent existing gfx1103 D4 MMQ workspace";
-                return false;
-            }
-            const auto native = [&](const core::WeightRef* w, int type, int64_t k, int64_t n) {
-                const size_t bytes = size_t(n) * (type == 8 ? size_t(k / 32) * 34 : size_t(k / 256) * 210);
-                return w && w->native_data && w->native_type == type && w->ne0 == k && w->ne1 == n &&
-                       !overlaps(w->native_data, bytes);
-            };
-            const auto norm = [&](const core::WeightRef* w) {
-                return w && w->data && w->kind == core::WeightKind::F32 && w->elements == D &&
-                       w->bytes == size_t(D)*sizeof(float) && !overlaps(w->data, w->bytes);
-            };
-            for (int64_t l = 1; l <= 38; ++l) {
-                const core::LayerView f(*m.wt, l), a(*m.wt, l + 1);
-                const auto* wu = f.get("hc_ffn_up.weight");
-                if (l < 38) {
-                    const auto* wa = a.get("hc_attn_up.weight");
-                    if (!native(wa, 14, LR, D) || !hc_bridge_k1_ready(m.lo16, wa->native_data, T)) {
-                        err = "BF16 carry admission: successor K1 tensor ABI at layer " + std::to_string(l + 1);
-                        return false;
-                    }
-                }
-                if (!norm(f.get("hc_ffn_norm.weight")) || !norm(a.get("hc_attn_norm.weight")) ||
-                    !native(f.get("hc_ffn_down.weight"), 8, D, LR) ||
-                    !native(f.get("hc_ffn_inject.weight"), 8, D, HC) ||
-                    !native(a.get("hc_attn_down.weight"), 8, D, LR) ||
-                    !native(a.get("hc_attn_inject.weight"), 8, D, HC) ||
-                    !native(wu, 14, LR, D) || !hc_bridge_k1_ready(m.lo16, wu->native_data, T)) {
-                    err = "HC bridge admission: paired D4/K1 tensor ABI at layer " + std::to_string(l);
-                    return false;
-                }
-            }
-            hc_rb = candidate;
-        }
-#endif
         core::progress_at("reading the prompt (batched): preparing the chunk from token", p0);   // #251
         ++stats_.chunks;
         pt.mark(kPfStart, cs);
@@ -3474,14 +3396,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const core::WeightRef *wn = need(v, sn.c_str(), err), *wd = need(v, sd.c_str(), err),
                                       *wu = need(v, su.c_str(), err), *wi = need(v, si.c_str(), err);
                 if (!wn || !wd || !wu || !wi) return false;
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-                const bool hc_compact_read = half == 1 && hc_live;
-                const bool carry_read = hc_rb && half == 0 && l >= 2 && l <= 38;
-                const bool hc_strict_d4 = hc_compact_read || (half == 0 && hc_next_d4);
-                if (carry_read && !hc_strict_d4) return hc_bridge_error("unpublished carry D4", l);
-                if (hc_strict_d4 && (!wd->native_data || !wi->native_data || !normed_q8 || !normed_f16))
-                    return hc_bridge_error("missing mandatory native D4 cache", l);
-#endif
                 pt.mark(kPfHc, cs);
                 // The xn16 stride must agree with the fused write-back below, even when this read uses GGUF blocks.
                 const int64_t ldx = pf_hcdown() && T >= std::max<int64_t>(pf_switch_min_t(), 64) && !gr_unfused() &&
@@ -3490,14 +3404,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // These are independently typed original quantized matrices, not a pair of BF16 weights.
                     if (hc_fuse_f16 && m.grs) {
                         if (!normed_f16) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, nullptr, 0, 2);
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-                        if (hc_strict_d4) {
-                            if (!m.gemm.hc_bridge_consume_q8(m.xn16, wd->native_data, m.lo, T, LR) ||
-                                !m.gemm.hc_bridge_consume_q8(m.xn16, wi->native_data, m.inj, T, HC))
-                                return hc_bridge_error("Q8 down/inject D4 reuse refused", l);
-                            if (half == 0) hc_next_d4 = false;
-                        } else
-#endif
                         if (!native_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err, 0, 0, normed_q8) ||
                             !native_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, 0, true)) return false;
 #if defined(STRATA_PHOENIX_ROLE_MMQ)
@@ -3522,20 +3428,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                         }
                         bool fused_q6k_upmix = false;
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-                        // All-local role WMMA reads mixed_h and the router reads mixed_bf.
-                        // Keep FP32 for CPU sharing, peer copies and the diagnostic dump.
-                        if (hc_compact_read && uma_all && !pool_hold.held && !m.pp && !m.help_pp &&
-                            !std::getenv("STRATA_DUMP_MOE_INPUT"))
-                            mix_out = nullptr;
-                        if (hc_compact_read || carry_read) {
-                            gr_silu_f16(m.lo, m.lo16, T, m.cs);
-                            if (!hc_bridge_k1(m.lo16, wu->native_data, hc_rb, m.grs, (const float*) wn->data,
-                                              mix_out, mix_bf, m.mixed_h, T, m.cs))
-                                return hc_bridge_error("required K1 on Rb refused", l);
-                            fused_q6k_upmix = true;
-                        } else
-#endif
 #if defined(STRATA_USE_HIP)
                         if (wu->native_data && !m.f16_io && wu->ne1 == D && wu->ne0 == LR &&
                             dense_quant_wmma_handles(wu->native_type, T, wu->ne1, wu->ne0)) {
@@ -3630,29 +3522,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 bool upmixed = false;
                 if (!m.f16_io && wu->q8_scale == nullptr && hc_upmix() && T >= std::max(pf_switch_min_t(), hc_upmix_min_t()) && !gr_unfused() && !m.lo16_lo && !m.mixed_bf_lo &&
                     wu->kind == core::WeightKind::Bf16InF32 && wu->data && wu->ne0 == LR && wu->ne1 == D) {
-                    static int checks = [] { const char* e = std::getenv("STRATA_HC_UPMIX_CHECK"); return e ? std::atoi(e) : 0; }();
-                    if (checks > 0) {   // the default pair first, kept for the comparison
-                        --checks;
-                        if (!bf16_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
-                        gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h);
-                        std::vector<float> ref((size_t) T * N), got((size_t) T * N);
-                        cudaMemcpyAsync(ref.data(), m.mixed, ref.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        upmixed = gr_upmix(m.lo16, (const uint16_t*) wu->data, m.R, m.grs, (const float*) wn->data,
-                                           m.mixed, m.mixed_bf, m.mixed_h, T, m.cs);
-                        cudaMemcpyAsync(got.data(), m.mixed, got.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaStreamSynchronize(m.cs);
-                        double e2 = 0, r2 = 0, emax = 0;
-                        for (size_t i = 0; i < ref.size(); ++i) {
-                            const double dd = (double) got[i] - ref[i];
-                            e2 += dd * dd; r2 += (double) ref[i] * ref[i]; emax = std::max(emax, std::fabs(dd));
-                        }
-                        std::fprintf(stderr, "strata: STRATA_HC_UPMIX_CHECK layer %lld half %d T %lld: mixed rel RMS %.3e, "
-                                     "max |diff| %.3e (%s)\n", (long long) l, half, (long long) T,
-                                     std::sqrt(e2 / std::max(r2, 1e-30)), emax, upmixed ? "upmix" : "upmix refused");
-                    } else {
-                        upmixed = gr_upmix(m.lo16, (const uint16_t*) wu->data, m.R, m.grs, (const float*) wn->data,
-                                           m.mixed, m.mixed_bf, m.mixed_h, T, m.cs);
-                    }
+                    upmixed = gr_upmix(m.lo16, (const uint16_t*) wu->data, m.R, m.grs, (const float*) wn->data,
+                                       m.mixed, m.mixed_bf, m.mixed_h, T, m.cs);
                 }
                 if (!upmixed && !bf16_proj(m.gemm, wu, m.lo16, m.gated, T, su, err, 0, m.lo16_lo, 0, m.cs)) return false;
                 if (!hcd && !bf16_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, m.xn16_lo, ldx != D ? ldx : 0, m.cs)) return false;
@@ -3929,73 +3800,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                             m.sel_ids + t0 * m.cap, m.cs, active);
                         }
                     }
-                    // STRATA_SEL_OVERLAP (debug, D-1's question): how much do neighbouring queries' selections share?
-                    // Per tile of 16 queries: the union of their selected cells against the sum of their widths.
-                    if (static const bool ovl = std::getenv("STRATA_SEL_OVERLAP") != nullptr; ovl && qsa_index == 0) {
-                        std::vector<int32_t> ids((size_t) (T * m.cap));
-                        cudaMemcpyAsync(ids.data(), m.sel_ids, ids.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaStreamSynchronize(m.cs);
-                        double sum_w = 0, sum_u = 0;
-                        for (int64_t t0 = 0; t0 + 16 <= T; t0 += 16) {
-                            std::vector<int32_t> u;
-                            for (int64_t t = t0; t < t0 + 16; ++t) {
-                                const int64_t w = m.steps_host[(size_t) (t * strata::kernels::kStepCount + strata::kernels::kStepWidth)];
-                                sum_w += (double) w;
-                                u.insert(u.end(), ids.begin() + t * m.cap, ids.begin() + t * m.cap + w);
-                            }
-                            std::sort(u.begin(), u.end());
-                            sum_u += (double) (std::unique(u.begin(), u.end()) - u.begin());
-                        }
-                        std::fprintf(stderr, "strata prefill: selection overlap at %lld: 16-query tiles read %.1f%% of the "
-                                             "cells one query at a time does\n", (long long) p0, sum_w > 0 ? 100.0 * sum_u / sum_w : 0.0);
-                    }
-                    // STRATA_IDX_FP16_CHECK: would FP16 pooled indexer keys select the same cells? (the KV-streaming
-                    // design's last question). Every query is selected again from the pooled keys and `dead` rounded
-                    // to fp16 (exactly what an fp16 store reads back); the agreement with the fp32 selection is
-                    // printed cumulatively after each chunk's last QSA layer. Debug: syncs per layer.
-                    if (static const bool f16chk = std::getenv("STRATA_IDX_FP16_CHECK") != nullptr; f16chk) {
-                        static float *pooled16 = nullptr, *dead16 = nullptr;
-                        static int32_t* ids16 = nullptr;
-                        static double shared = 0, cells = 0;
-                        static long long queries = 0, same = 0, sel_queries = 0;
-                        const int64_t rows = st.idx_pooled_rows;
-                        if (pooled16 == nullptr &&
-                            (cudaMalloc((void**) &pooled16, (size_t) rows * s.idx_dim * 4) != cudaSuccess ||
-                             cudaMalloc((void**) &dead16, (size_t) s.idx_dim * 4) != cudaSuccess ||
-                             cudaMalloc((void**) &ids16, (size_t) (m.T * m.cap) * 4) != cudaSuccess)) {
-                            err = "STRATA_IDX_FP16_CHECK: no room for its buffers";
-                            return false;
-                        }
-                        round_f16(st.idx_pooled, pooled16, rows * s.idx_dim, m.cs);
-                        round_f16(st.idx_dead, dead16, s.idx_dim, m.cs);
-                        for (int64_t t0 = 0; t0 < T; t0 += m.sel_batch) {
-                            const int64_t nb = std::min(m.sel_batch, T - t0);
-                            const int32_t* steps0 = m.steps_dev + t0 * strata::kernels::kStepCount;
-                            strata::kernels::qsa_block_scores(pooled16, dead16, m.q_idx + t0 * kIdxQW, steps0, nb,
-                                                              m.max_blocks, s, m.sel_scores, m.cs);
-                            strata::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
-                                                            ids16 + t0 * m.cap, m.cs);
-                        }
-                        std::vector<int32_t> a((size_t) (T * m.cap)), b((size_t) (T * m.cap));
-                        cudaMemcpyAsync(a.data(), m.sel_ids, a.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaMemcpyAsync(b.data(), ids16, b.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaStreamSynchronize(m.cs);
-                        for (int64_t t = 0; t < T; ++t) {
-                            const int64_t w = m.steps_host[(size_t) (t * strata::kernels::kStepCount + strata::kernels::kStepWidth)];
-                            const int32_t *x = a.data() + t * m.cap, *y = b.data() + t * m.cap;
-                            int64_t i = 0, j = 0, c = 0;
-                            while (i < w && j < w) {
-                                if (x[i] == y[j]) { ++c; ++i; ++j; } else if (x[i] < y[j]) ++i; else ++j;
-                            }
-                            ++queries;
-                            same += c == w;
-                            if (p0 + t + 1 > m.cap) { ++sel_queries; shared += (double) c; cells += (double) w; }
-                        }
-                        if (qsa_index + 1 == g.n_qsa_layers())
-                            std::fprintf(stderr, "strata prefill: FP16 indexer keys: %lld of %lld selections identical; "
-                                                 "where the selection is sparse, %.4f%% of cells shared (%lld queries)\n",
-                                         same, queries, cells > 0 ? 100.0 * shared / cells : 100.0, sel_queries);
-                    }
                     // STRATA_QSA_DUMP=<file>: append every QSA layer's selected cells for the prompt's last
                     // STRATA_QSA_DUMP_LAST (4096) positions - records of int32 {qsa layer, pos0, T, cap} + T*cap cells,
                     // for tools/qsa_locality.py (how local the sparse attention's reads are: the KV-streaming question).
@@ -4102,66 +3906,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     pt.mark(kPfRouter, cs);
                     if (!bf16_proj(m.gemm, wr, m.mixed_bf, m.logits, T, v.name("ffn_gate_inp.weight"), err, 0, m.mixed_bf_lo)) return false;
                     route(m.logits, m.ids, m.w, T, m.g->n_expert, m.cs);
-                    // RESEARCH HOOK (141-research, opt-in, never on by default): STRATA_DBG_FEAT=<file> dumps, per MoE layer and chunk,
-                    // the routed ids + weights (and for the layers in STRATA_DBG_FEAT_LAYERS the router-input hidden state, bf16);
-                    // STRATA_DBG_ROUTE_OVERRIDE=<file> replaces the routing of the layers listed in that file with the file's ids + weights.
-                    {
-                        static const char* feat_path = std::getenv("STRATA_DBG_FEAT");
-                        static const char* ovr_path = std::getenv("STRATA_DBG_ROUTE_OVERRIDE");
-                        if (feat_path != nullptr || ovr_path != nullptr) {
-                            static std::FILE* ff = feat_path ? std::fopen(feat_path, "wb") : nullptr;
-                            static std::vector<bool> featl = [] {
-                                std::vector<bool> r(64, false);
-                                const char* e = std::getenv("STRATA_DBG_FEAT_LAYERS");
-                                std::string s = e ? e : "3,4,15,16,27,28,39,40";
-                                size_t i = 0;
-                                while (i < s.size()) { size_t j = s.find(',', i); if (j == std::string::npos) j = s.size(); int v = std::atoi(s.substr(i, j - i).c_str()); if (v >= 0 && v < 64) r[(size_t) v] = true; i = j + 1; }
-                                return r;
-                            }();
-                            static int64_t posl[64] = {};
-                            struct Ovr { std::vector<int32_t> ids; std::vector<float> w; };
-                            static std::map<std::pair<int32_t, int32_t>, Ovr> ovr = [] {
-                                std::map<std::pair<int32_t, int32_t>, Ovr> mp;
-                                const char* p = std::getenv("STRATA_DBG_ROUTE_OVERRIDE");
-                                std::FILE* f = p ? std::fopen(p, "rb") : nullptr;
-                                if (f == nullptr) return mp;
-                                int32_t h[3];
-                                while (std::fread(h, 4, 3, f) == 3) {
-                                    Ovr o; o.ids.resize((size_t) h[2] * K); o.w.resize((size_t) h[2] * K);
-                                    if (std::fread(o.ids.data(), 4, o.ids.size(), f) != o.ids.size()) break;
-                                    if (std::fread(o.w.data(), 4, o.w.size(), f) != o.w.size()) break;
-                                    mp[{h[0], h[1]}] = std::move(o);
-                                }
-                                std::fclose(f);
-                                std::fprintf(stderr, "route override: %zu records\n", mp.size());
-                                return mp;
-                            }();
-                            const int32_t pos = (int32_t) posl[l & 63];
-                            posl[l & 63] += T;
-                            cudaStreamSynchronize((cudaStream_t) m.cs);
-                            if (ff != nullptr) {
-                                std::vector<int32_t> hid((size_t) T * K); std::vector<float> hw((size_t) T * K);
-                                cudaMemcpy(hid.data(), m.ids, hid.size() * 4, cudaMemcpyDeviceToHost);
-                                cudaMemcpy(hw.data(), m.w, hw.size() * 4, cudaMemcpyDeviceToHost);
-                                std::vector<uint16_t> ids16(hid.size()), w16(hw.size());
-                                for (size_t i = 0; i < hid.size(); ++i) { ids16[i] = (uint16_t) hid[i]; w16[i] = (uint16_t) (((*(const uint32_t*) &hw[i]) + 0x8000u) >> 16); }
-                                const int32_t hd[4] = {(int32_t) l, pos, (int32_t) T, featl[(size_t) (l & 63)] ? 1 : 0};
-                                std::fwrite(hd, 4, 4, ff);
-                                std::fwrite(ids16.data(), 2, ids16.size(), ff);
-                                std::fwrite(w16.data(), 2, w16.size(), ff);   // bf16 weights
-                                if (hd[3]) {
-                                    std::vector<uint16_t> hx((size_t) T * N);
-                                    cudaMemcpy(hx.data(), m.mixed_bf, hx.size() * 2, cudaMemcpyDeviceToHost);
-                                    std::fwrite(hx.data(), 2, hx.size(), ff);
-                                }
-                            }
-                            auto it = ovr.find({(int32_t) l, pos});
-                            if (it != ovr.end() && (int64_t) it->second.ids.size() == T * K) {
-                                cudaMemcpy(m.ids, it->second.ids.data(), (size_t) T * K * 4, cudaMemcpyHostToDevice);
-                                cudaMemcpy(m.w, it->second.w.data(), (size_t) T * K * 4, cudaMemcpyHostToDevice);
-                            }
-                        }
-                    }
                     // the shared expert and its scalar gate
                     auto shared_expert = [&]() -> bool {
                         if (!native_proj(m.gemm, wsg, m.mixed_h, m.sgate, T, v.name("ffn_gate_shexp.weight"), err)) return false;
@@ -4200,8 +3944,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // that never returns (the first ck() to see it is `prefill mmq: iota`, one prompt later).  fused_layout()
                     // and fused_ring() keep the shrink and this decision in step; this is the backstop for anything that
                     // drifts: a clear error, never a hang.
-                    // STRATA_DBG_FORCE_SLOW_LAYER=1 (a test of the backstop): layer 0 counts as one the fused path does not take
+#if defined(STRATA_FAULT_TESTS)
+                    // Exercise the backstop as if layer 0 could not use the fused path.
                     static const bool force_slow = [] { const char* e = std::getenv("STRATA_DBG_FORCE_SLOW_LAYER"); return e && e[0] == '1'; }();
+#else
+                    constexpr bool force_slow = false;
+#endif
                     if ((!fused_l || (force_slow && l == 0)) && m.fused_bufs && T >= stream_all_min()) {
                         err = "prefill: the fused layout's MoE buffers are too small for layer " + std::to_string(l) +
                               "'s expert path at a chunk of " + std::to_string(T) + " tokens";
@@ -5565,55 +5313,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     wnn = need(vn, half == 0 ? "hc_ffn_norm.weight" : "hc_attn_norm.weight", err);
                     if (!wnn) return false;
                 }
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-                if (hc_rb && l >= 1 && l <= 38) {
-                    // L1 starts from the stock PLE residual; restore FP32 for L39.
-                    // No wide residual reader other than K1 and these writers is admitted.
-                    const bool carry_write = half == 0 ? l >= 2 : l < 38;
-                    if (!fuse_f16 || !wnn || cv_fused || steered || hc_live != (half == 1) || hc_next_d4 ||
-                        !m.gemm.try_gr_write_norm_rs_d4(carry_write ? nullptr : m.R, m.bo, m.inj, HC, (const float*) wnn->data, EPS,
-                                                       m.grs, m.xn16, T, N, HC, 8, LR, D, 8, HC, D, hc_rb, half == 1))
-                        return hc_bridge_error("required compact D4 writer refused", l);
-                    normed = false;
-                    normed_f16 = normed_q8 = true;
-                    hc_live = half == 0;
-                    hc_next_d4 = half == 1;
-                    continue;
-                }
-#endif
                 if (wnn && cv_fused) {
-                    // STRATA_CVEC_FUSE_CHECK=N: on the first N fused writes, also run the three-kernel path on a copy
-                    // of R and report whether R, the row scales and the BF16 image are bit-identical
-                    static int checks = [] { const char* e = std::getenv("STRATA_CVEC_FUSE_CHECK"); return e ? std::atoi(e) : 0; }();
-                    if (checks > 0) {
-                        --checks;
-                        float *Rc = nullptr, *rc = nullptr;
-                        uint16_t* xc = nullptr;
-                        cudaMalloc(&Rc, (size_t) T * D * 4); cudaMalloc(&rc, (size_t) T * HC * 4);
-                        cudaMalloc(&xc, (size_t) T * D * 2);
-                        cudaMemcpyAsync(Rc, m.R, (size_t) T * D * 4, cudaMemcpyDeviceToDevice, m.cs);
-                        gr_write(Rc, m.bo, m.inj, HC, T, m.cs);
-                        strata::kernels::cvec_apply(Rc, l, T, D, nullptr, 0, nullptr, 0, false, m.cs);
-                        gr_norm_rs(Rc, (const float*) wnn->data, EPS, rc, xc, T, m.cs, nullptr, D);
-                        gr_write_cvec_norm_rs(m.R, m.bo, m.inj, HC, cv_dir + l * N, cv_s + l, cv_on,
-                                              strata::kernels::cvec().mode, (const float*) wnn->data, EPS, m.grs,
-                                              m.xn16, T, m.cs, m.xn16_lo, ldx);
-                        std::vector<float> a((size_t) T * D), b((size_t) T * D), ra((size_t) T * HC), rb((size_t) T * HC);
-                        std::vector<uint16_t> xa((size_t) T * D), xb((size_t) T * D);
-                        cudaMemcpyAsync(a.data(), m.R, a.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaMemcpyAsync(b.data(), Rc, b.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaMemcpyAsync(ra.data(), m.grs, ra.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaMemcpyAsync(rb.data(), rc, rb.size() * 4, cudaMemcpyDeviceToHost, m.cs);
-                        cudaMemcpyAsync(xa.data(), m.xn16, xa.size() * 2, cudaMemcpyDeviceToHost, m.cs);
-                        cudaMemcpyAsync(xb.data(), xc, xb.size() * 2, cudaMemcpyDeviceToHost, m.cs);
-                        cudaStreamSynchronize(m.cs);
-                        cudaFree(Rc); cudaFree(rc); cudaFree(xc);
-                        std::fprintf(stderr, "strata: STRATA_CVEC_FUSE_CHECK layer %lld T %lld: R %s, rs %s, xn16 %s\n",
-                                     (long long) l, (long long) T,
-                                     std::memcmp(a.data(), b.data(), a.size() * 4) ? "DIFFERS" : "identical",
-                                     std::memcmp(ra.data(), rb.data(), ra.size() * 4) ? "DIFFERS" : "identical",
-                                     std::memcmp(xa.data(), xb.data(), xa.size() * 2) ? "DIFFERS" : "identical");
-                    } else
                     gr_write_cvec_norm_rs(m.R, m.bo, m.inj, HC, cv_dir + l * N, cv_s + l, cv_on,
                                           strata::kernels::cvec().mode, (const float*) wnn->data, EPS, m.grs, m.xn16,
                                           T, m.cs, m.xn16_lo, ldx);
@@ -5651,9 +5351,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     strata::kernels::cvec_apply(m.R, l, T, D, nullptr, 0, nullptr, 0, false, m.cs);
             }
         }
-#if defined(STRATA_PHOENIX_FRONTIER) && defined(STRATA_PHOENIX_ROLE_MMQ)
-        if (hc_rb && (hc_live || hc_next_d4)) return hc_bridge_error("residual lease still live", LE);
-#endif
         if (!ple_land()) return false;   // a stage that ends before layer 1: the rows land anyway, the next gather starts
         if (issuer.joinable()) {
             issuer.join();
@@ -5713,41 +5410,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             });
             hand_buf_ ^= 1;
             continue;   // the last stage reports the chunk (on_chunk)
-        }
-        if (const char* dump = std::getenv("STRATA_PREFILL_DUMP_R")) {   // debug: the final residuals, every 64th
-            cudaStreamSynchronize(m.cs);                                  // position (A/B quality of this path)
-            if (std::FILE* f = std::fopen(dump, c0 == 0 ? "wb" : "ab")) {
-                std::vector<float> row((size_t) D);
-                for (int64_t t = (64 - p0 % 64) % 64; t < T; t += 64) {
-                    cudaMemcpy(row.data(), m.R + t * D, (size_t) D * 4, cudaMemcpyDeviceToHost);
-                    const int64_t pos = p0 + t;
-                    std::fwrite(&pos, sizeof pos, 1, f);
-                    std::fwrite(row.data(), 4, row.size(), f);
-                }
-                std::fclose(f);
-            }
-        }
-        if (const char* dump = std::getenv("STRATA_PREFILL_DUMP_R_ALL")) {
-            // S25 (draft-layer distillation data, opt-in): every position's final multi-stream residual as BF16
-            // (round-to-nearest-even), rows in position order, appended across chunks and requests: [n][hc*n_embd]
-            cudaStreamSynchronize(m.cs);
-            if (std::FILE* f = std::fopen(dump, "ab")) {
-                constexpr int64_t kRows = 512;
-                std::vector<float> rows((size_t) (kRows * D));
-                std::vector<uint16_t> out((size_t) (kRows * D));
-                for (int64_t t0 = 0; t0 < T; t0 += kRows) {
-                    const int64_t nr = std::min<int64_t>(kRows, T - t0);
-                    cudaMemcpy(rows.data(), m.R + t0 * D, (size_t) (nr * D) * 4, cudaMemcpyDeviceToHost);
-                    for (int64_t i = 0; i < nr * D; ++i) {
-                        uint32_t u;
-                        std::memcpy(&u, &rows[(size_t) i], 4);
-                        u += 0x7fffu + ((u >> 16) & 1u);
-                        out[(size_t) i] = (uint16_t) (u >> 16);
-                    }
-                    std::fwrite(out.data(), 2, (size_t) (nr * D), f);
-                }
-                std::fclose(f);
-            }
         }
         if (on_chunk || on_stage_chunk) {
             const auto toc = Clock::now();

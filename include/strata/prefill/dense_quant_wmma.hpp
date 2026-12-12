@@ -23,7 +23,7 @@ bool try_dense_quant_wmma_f16(const uint16_t* X, int ggml_type, const void* W_bl
                               int64_t ldy, float beta, int64_t ldx, void* stream);
 
 #if defined(STRATA_PHOENIX_GDN_PROJ_L2)
-// Experimental q4_lite GDN: [T,2048] FP16 X / [2048,8192] native Q5_K / [4,8192] FP32 taps.
+// Frontier q4_lite GDN: [T,2048] FP16 X / [2048,8192] native Q5_K / [4,8192] FP32 taps.
 // First launch writes the interior of H and at most 6*ceil(T/64)*8192 floats to seam.
 // On success the same stream must finish the seams and history before H is consumed.
 bool try_dense_q5k_gdn_proj_l2(const uint16_t* X, const void* W, const float* taps,
@@ -46,11 +46,5 @@ bool try_dense_q6k_hc_upmix_f16(const uint16_t* lo16, int wu_type, const void* W
                                 const float* R, const float* rs, const float* w_norm,
                                 float* mixed, uint16_t* mixed_bf, uint16_t* mixed_h, uint16_t* mixed_bf_lo,
                                 int64_t T, int64_t N_embd, int64_t LR, int64_t HC, void* stream);
-
-/// Frontier compact HC read: the Q6_K up/mix projection consumes [T,4,2048] BF16 Rb instead of FP32 R.
-/// Admission covers the dense kernel and FP16 lo16; the caller checks residual ownership and buffer sizes.
-bool hc_bridge_k1_ready(const uint16_t* lo16, const void* w, int64_t T);
-bool hc_bridge_k1(const uint16_t* lo16, const void* w, const uint16_t* Rb, const float* rs,
-                  const float* norm, float* mix, uint16_t* bf, uint16_t* h, int64_t T, void* stream);
 
 }  // namespace strata::prefill
