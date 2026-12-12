@@ -3,6 +3,13 @@
 **Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
 (`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
 
+**Operator update (2026-12-12 21:04 UTC+3):** Swift is retired. Stop the
+weights experiment; no more Swift tests or cutover. Prioritize task quality
+at high prefill on the original UD-IQ3_S. Keep the 700+ PP release gate,
+`high` effort for paired comparisons against C7, original W2 and strict
+answers. First price HRA on independent roots, then screen it on dev. Do
+not select arithmetic from holdout. Defer wide decode until this is settled.
+
 **Effort update (operator, 2026-12-12 16:04 UTC+3):** Swift uses
 `xhigh`. Use `xhigh` on the original as the matched control. Compare
 historical `high` runs separately; their prompt IDs and effort differ.
@@ -2262,3 +2269,21 @@ No relaxed scoring, task-specific prompts or model changes.
 Receipt `rc1-x-independent-v1-result{,-guard}`, `wire.json` matches the
 sealed fit, guard `[]`. C7 returned loaded after the series. The fixed
 holdout is a separate check, not a way to average away this tool loss.
+
+### Swift retired; original quality track resumed (2026-12-12)
+
+Stopped the isolated `xhigh` holdout at operator request, 21:04 UTC+3.
+42 original attempts, no Swift arm. **No comparison** from this series.
+`rc1-x-holdout-v1-result-guard` recorded command exit −2 at both checks;
+no COMPLETE. The isolated listener closed. `rc1-back-q.1vdkx7` verified
+the live C7 ELF `b6f8a4b7…`, Qwen4 loaded, 200K context, vision, loopback
+8080 and a fresh guarded HIP probe (65,536 results on gfx1103). Removed
+both SHA-verified copies of the Swift first shard on Phoenix, its private
+first-shard link and generated dense weights. No change to source weights,
+other shards, C7 files or slots. Retain the completed measurements only.
+
+For the original model, the fixed `high` [dev and holdout](#morning-checkpoint-frozen-q-on-the-fixed-suites)
+are complete. The [47/64 tie](#independent-panel-wire-preflight-failure-2026-12-12)
+is diagnostic, not release evidence. The 196K miss is strict formatting;
+the separate 193K return is a wrong evidence line. Neither is explained by
+Swift. Keep them distinct from the numerical routing counterfactuals.

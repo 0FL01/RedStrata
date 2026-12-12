@@ -4153,6 +4153,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   deadline-charged cost rose 207.43 → 225.21 s. All 13 Swift turn-limit
   misses already had invalid calls. More turns alone cannot repair those
   transcripts. [Independent evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-xhigh-independent-screen-2026-12-12).
+- **Retired by operator:** [holdout interrupted](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-retired-original-quality-track-resumed-2026-12-12)
+  before a single pair. No more Swift trials. Use the original weights
+  for quality stabilization; do not merge `xhigh` and `high` scores.
 
 ### H-phoenix-w4-owner-reuse — one-pass Q5 and direct GU cut wide fallback costs
 
