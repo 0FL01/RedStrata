@@ -360,7 +360,7 @@
 
 ### H-phoenix-sampled-witness — Q4 + dispersed exact rank-20 threshold
 
-- **Verdict:** qualified opt-in for gfx1103. A per-wave disjoint residue class cuts median
+- **Verdict:** deployed opt-in on gfx1103. A per-wave disjoint residue class cuts median
   survivors from 31,298 to 9,839 on the tighter Q4 proxy. No cutoff or
   retained FP32 mismatch in 107 sampled W2 windows. High-effort 197K on
   780M: 39.014 → 40.204 physical TG/s; four requests 64.606 → 62.956 s,
@@ -373,7 +373,9 @@
   40.034 physical TG/s, 64.376 → 63.270 s on the same four requests.
   34K/197K native sampled 40.567/37.911 → 41.225/38.928. Same greedy
   and sampled IDs, STOP/retry and live SAVE digests. +261.45 MiB. No
-  reliable improvement on greedy or short tools. [Production candidate](../H-phoenix-agentops-wide/README.md#integrated-qualification-deployed-elf-vs-two-independent-tables).
+  reliable improvement on greedy or short tools. [Qualification](../H-phoenix-agentops-wide/README.md#integrated-qualification-deployed-elf-vs-two-independent-tables).
+- `27011d0e` live on the lab host: one correct A-1337 at 41.84 TG/s.
+  Keep `dbca6062` as [rollback](../H-phoenix-agentops-wide/README.md#production-receipt-27011d0e).
 
 ### H-phoenix-q5-rank — cheap exact factorization is not available here
 

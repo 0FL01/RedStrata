@@ -2,7 +2,7 @@
 
 Input: JSON map from tape names to one digit per anchor (including the last).
 Each digit is consecutive correct depth in [0,3], truncated at the last known ID.
-Do not use the labels to select an action except in the two oracle columns.
+Do not use the labels to select an action except in the oracle calculations.
 """
 
 import argparse
@@ -35,6 +35,31 @@ def price(hits, ms, extra, widths=None):
     return dict(model_tg_s=round(n * 1000 / suffix[0], 2), windows=windows, ms=round(suffix[0], 2))
 
 
+def gap_budget(hits, ms):
+    """Keep at most floor(n/10) slow windows. Each round delivers one batch.
+
+    This is a suffix, so count the gap from the preceding ID as well. Assume
+    W2 is always fast, W3/W4 always slow and deciding before draft is free.
+    """
+    n = len(hits)
+    fast = price(hits, ms, 0, [2] * n)
+    if not ms[0] < ms[1] <= ms[2]:
+        raise ValueError('expected W2 < W3 <= W4 prices for the gap model')
+    # Each tuple records minimum cost, then fewest W4 and W3 to break ties.
+    suffix = [(0., 0, 0)] * (n + 1)
+    for available in range(n // 10 + 1):
+        prev, suffix = suffix, [(0., 0, 0)] * (n + 1)
+        for i in reversed(range(n)):
+            choices = []
+            for w in ((2, 3, 4) if available else (2,)):
+                tail = suffix if w == 2 else prev
+                cost, w4, w3 = tail[i + min(w, 1 + hits[i])]
+                choices.append((ms[w - 2] + cost, w4 + (w == 4), w3 + (w == 3)))
+            suffix[i] = min(choices)
+    cost, w4, w3 = suffix[0]
+    return dict(model_tg_s=round(n * 1000 / cost, 2), w3=w3, w4=w4, w2_only=fast['model_tg_s'])
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tape', type=Path)
@@ -48,3 +73,7 @@ if __name__ == '__main__':
         print(f'fixed W{w}', price(hits, args.ms, 0, [w] * len(hits)))
     print('oracle before proposal', price(hits, args.ms, 0))
     print('oracle after proposal', price(hits, args.ms, args.extra))
+    if args.ms[0] < args.ms[1] <= args.ms[2]:
+        print('gap budget, measured hits', gap_budget(hits, args.ms))
+        perfect = [min(3, len(hits) - 1 - i) if h else 0 for i, h in enumerate(hits)]
+        print('gap budget, perfect after D1', gap_budget(perfect, args.ms))

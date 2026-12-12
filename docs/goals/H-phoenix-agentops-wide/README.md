@@ -588,3 +588,88 @@ engine inputs and all 24 output IDs. Four requests together 2.415 → 3.218 s;
 the two very short forced calls were slower (0.904/0.677 → 1.513/0.876 s),
 follow-ups 0.416/0.418 → 0.419/0.410. Don't infer a throughput gain on
 six-token replies. Guard clean, minimum reported free VRAM 2425 MiB.
+
+### Production receipt: 27011d0e
+
+2026-12-13, `phoenix-nxm`. `roll-27011d0e-a`. Matched the private release
+sources to 918 tracked inputs, then checked `QCOMPLETE` (qualification
+manifest SHA-256 `3f6af482fa900b629b762de877fd03ebd5cab9742e16f09e65d9613da3cfe37c`).
+Installed the exact tested ELF `214f4d1dce33f815057973e74376327c1d0319ad6af9d3e7e74812bbf68cd0ad`
+under `~/.local/share/strata-deployments/qwen4-780m-clean-27011d0e-a`.
+Same launcher, settings and engine arguments, except for the opt-in flag and
+independent executable, log and slot paths. The actual `/proc` child ELF,
+frontend, loopback `127.0.0.1:8080`, config ID and flags matched. Text:
+40 mapped layers, 10240 triples, expert cache 256, PLE 262144, W2 native
+MTP, Q4_0 200000, chunk 4096, Q prefill v4 with QK2. Image-only fallback.
+
+Runtime override trial, then stop and persistent systemd user service.
+Both accepted the 65536-cell RESTORE (573993884 bytes), arithmetic, green
+image, arithmetic after image, tool call and tool follow-up. Both guards
+clean, free VRAM ≥2425 MiB. No automatic restarts. On the persistent
+service, A-1337 high effort after RESTORE: 197395 prompt (193908 cached,
+3487 fresh), 663.58 PP, 135/143, 280 IDs in 6.692 s, **41.84 TG/s**, TTFT
+5.632 s, request 12.320 s. Correct file, symbol, value and evidence. This
+is one of the faster turns, not a replacement for the four-turn ABBA mean.
+
+Rollback: under both locks, stop `strata.service`, move only
+`~/.config/systemd/user/strata.service.d/zzzzzzz-qwen4-lm-27011d0e.conf`
+out of the override directory, reload the user manager and start the
+previous `qwen4-780m-clean-dbca6062-b` with its own config and slots.
+Check the `ae552df4…` process and run a guarded RESTORE and live turn.
+Do not overwrite that deployment or reuse the new slot directory.
+
+### Extending only when history agrees
+
+`votes780.py`: replay all-anchor native guesses and committed history
+(including the prompt) after 32 rows. Weighted vote over up to 128 recent
+matches of the anchor, contiguous length ≤24, extra aligned matches beyond
+a gap, recency. Guess D2 and D3 together. Require ≥80% weighted support
+and either two occurrences or four matching tokens. `pre` is independent
+of native D1, `agree` requires its D1 to equal native D1, `after` looks up
+the native proposal instead. Count all triggered windows even when D1 misses.
+With assumed W2/W4 44/59 ms short and 46/63 long, no lookup cost:
+
+|tape|W2|pre|agree|after|agree W4 / all|agree D1 → D2 → D3 hits|
+|---|---:|---:|---:|---:|---:|---:|
+|34K greedy|42.07|45.13|45.68|45.13|16/106|16 → 15 → 15|
+|197K greedy|41.43|44.07|44.27|45.63|15/74|14 → 12 → 9|
+|34K sampled|40.09|41.02|41.82|41.25|8/119|8 → 8 → 6|
+|197K sampled|41.30|43.79|43.94|46.13|20/96|20 → 16 → 13|
+
+**Modeled** TG/s. The independent forecasts help, but on short sampling
+there are only eight high-confidence agreements. Testing the simpler
+contiguous lookup first: same wide verifier, `--suffix-draft 4`, native D1
+agreement, existing `DraftPolicy`, no neural D2/D3. Charge actual proposal,
+verification and reseal. Width can depend on measured timing in this policy;
+check repeatability rather than assuming equivalent trajectories.
+
+`sfx1`: old wide binary without the sampled screen versus `27011d0e`.
+Same 947 IDs. 34K greedy 42.31 → 42.13, long 42.55 → 46.12, short sampled
+39.69 → 39.69, long 40.77 → 42.38. **All four p90s worse**, 43.56 → 49.16,
+44.96 → 47.07, 45.13 → 46.32, 46.65 → 50.18 ms. `wsf` on the full four
+HTTP turns: 40.824 TG/s, 63.069 s requests, 72.167 s with RESTORE, same
+1639 IDs and grades. Of 798 windows just 114 are W4 (110/114 → 89/110 →
+68/89), 3.342 IDs/64.954 ms, **51.45 TG/s only on that subset**. The
+674 traced W2 windows give 1.849/47.623 ms. Don't compare the subset to
+all of production. Clean guard. Test adding back the qualified Q4 W2 path.
+
+### Width vs delivery under optimistic prices
+
+[Gap-budget replay](reproduce.md#after-the-q4-rollout) limits W3/W4 rounds
+to 10% of delivered IDs. Assume every W2 meets the delivery target, one gap
+per wider batch misses, and width choice and D2/D3 cost nothing. Allow an
+oracle to pick **where** to widen before seeing a proposal. Cost W2/3/4
+44/53/59 ms short and 46/56/63 long. Same native D1, no prompt or startup
+cost. Model TG/s, not a measured p90 or a bound on a different architecture:
+
+|tape|W2|best with recorded Q8 hits|best with perfect D2/D3 after D1|
+|---|---:|---:|---:|
+|34K greedy|42.07|48.55|51.83|
+|197K greedy|41.43|47.94|49.18|
+|34K sampled|40.09|47.08|51.00|
+|197K sampled|41.30|47.86|49.26|
+
+Even free perfect extensions after native D1 miss 50 on these long tapes
+under this restriction. This does not account for W2 jitter, overlap or
+partial delivery. Checked the recurrence against exhaustive enumeration on
+270 small synthetic tapes (lengths 1–27).

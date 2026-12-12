@@ -162,3 +162,32 @@ holdouts, then two sampled tool exchanges per arm. `compare_http.py pwa3
 pwb3` covers the graded requests only. Compare `tools.jsonl` separately:
 `cmp pwa3/tools.jsonl pwb3/tools.jsonl`. Use the recorded `sampling` object,
 not the seed in the case label, to distinguish greedy from sampling.
+
+## After the Q4 rollout
+
+The new lab lease is `bash startplus LEASE bash SCRIPT`. `leaseplus` checks
+the promotion receipt and actual `27011d0e` worker before stopping it and
+again after starting it. `bash verifynew` on the **running** service takes
+both locks, checks the old and new release hashes, and runs guarded RESTORE,
+text, image, tool and high-effort probes. Inspect the new `recheck.*/` in
+`roll-27011d0e-a`. Do not reuse the previous worker PID after a restart.
+
+`votes780.py` replays committed IDs and NextN proposals saved from `capture2`.
+The width model in `price_depth.py` needs only the public `depth.json`. The
+last two lines assume a suffix following a warm prefix, one delivery batch
+per round and a free choice **before** proposing. One gap per W3 or W4 is
+slower than the W2 price. For the gap budget allow at most floor(n/10) such
+rounds. For each remaining budget, compute the best cost from the tail,
+spending one unit on each wide choice, even on rejection. For sensitivity
+also grant D2 and D3 whenever D1 was right, up to the end of the tape.
+
+```bash
+for mode in greedy sample; do
+  python3 price_depth.py depth.json "${mode}34" --ms 44 53 59 --extra 4
+  python3 price_depth.py depth.json "${mode}197" --ms 46 56 63 --extra 4
+done
+```
+
+This never uses the measured gap distribution as a price. The `--extra`
+charge applies only to the separate post-proposal oracle. For the actual
+p90 of native GEN, use `compare_decode.py` on observed delivery times.
