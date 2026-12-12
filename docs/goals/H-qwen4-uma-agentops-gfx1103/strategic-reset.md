@@ -2183,3 +2183,39 @@ request and asserted the literal `xhigh` instruction in every rendered
 prompt. The longest root was 196,812 tokens. Prefix text, tasks, seeds and
 oracles stayed unchanged. Receipts: `rc1-xprep.ncBZHZ`, `rc1-xbench`,
 `rc1-xbank` on Phoenix. No deployment decision yet.
+
+### Swift xhigh dev screen (2026-12-12)
+
+Phoenix `gfx1103`, matched Q worker and `weights-xhigh-v1` settings above,
+28/28 pairs, Swift then original. Seven tasks × four seeds, no infrastructure
+failures. The service returned to loaded C7 between series. Guard `[]`.
+
+| Dev measure | Original | Swift |
+| --- | ---: | ---: |
+| Passes (diff / tools / retrieval / structured) | 0 / 7 / 0 / 3 | 0 / 5 / 0 / 4 |
+| Greedy / sampled passes | 3 / 7 | 2 / 7 |
+| Total completed tokens | 64,310 | 56,558 |
+| Tokens on eight common passes | 10,645 | 13,346 |
+| Common TTCR mean / median (s) | 35.57 / 27.91 | 44.63 / 30.36 |
+| Mean with every failure charged its deadline (s) | 360.98 | 373.88 |
+
+**Swift lost two tool results and gained one structured result.** It
+saved 12,699 tokens on diff tasks, but both arms returned eight invalid
+diffs. Net savings on the whole panel were only 7,752 tokens. The median
+paired change on common passes was **+2.31 s**. No generation-length,
+total-token or deadline miss. One Swift tool case exhausted six turns.
+The original hit 10,190/12,288 tokens on diff and 1,904/2,048 on retrieval;
+three turns on each track showed the wrap-up text. Swift showed it on all
+four retrieval attempts. Keep these limits for the matched screen, not as
+evidence of unconstrained quality. Do not tune against the held-out answers.
+
+Neither switch criterion passed on dev. The historical C7 `high` dev
+control scored 11/28, so Swift's 9/28 also misses the separate deployment
+floor. The latter is not a matched-effort comparison. Keep C7 selected.
+The independent and fixed holdout panels are separate from dev.
+
+Receipts: `rc1-x-dev-v1-result{,-guard}`. The offline scorer now reports
+`common_success_ttcc_ms` for both arms on identical solved pairs. Replayed
+these receipts separately in `rc1-ttcr.ZeSVch`: all prior score fields
+unchanged, 11 budget tests passed. No change to the locked runner or scorer
+used during this A/B.

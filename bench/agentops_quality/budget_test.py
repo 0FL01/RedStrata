@@ -201,6 +201,22 @@ class LimitsTest(unittest.TestCase):
             self.assertEqual(rep['all_scheduled_outcomes']['baseline']['budget_failure_counts']['length'],1)
 
 
+    def test_ttcc_on_common_successes_keeps_the_same_denominator(self):
+        def case(ms):
+            return {'pass':ms is not None, 'ttcc_ms':ms, 'deadline_ms':500, 'track':1,
+                    'ttft_ms':None, 'pp':None, 'tg':None, 'call_count':0, 'schema_valid_calls':0,
+                    'draft_accepted':None, 'draft_offered':None}
+        separate = [(case(400),case(None)), (case(None),case(10))]
+        empty = score.summarize_metrics(separate)['common_success_ttcc_ms']
+        self.assertTrue(all(v['n']==0 and v['mean'] is None for v in empty.values()))
+        metrics = score.summarize_metrics(separate + [(case(30),case(50)), (case(70),case(80))])
+        common = metrics['common_success_ttcc_ms']
+        self.assertEqual(common['baseline'],score.dist([30,70]))
+        self.assertEqual(common['candidate'],score.dist([50,80]))
+        self.assertEqual(common['paired_candidate_minus_baseline'],score.dist([20,10]))
+        self.assertEqual(metrics['ttcc_ms']['baseline']['n'],3)
+        self.assertEqual(metrics['deadline_capped_ttcc_ms']['candidate'],score.dist([500,10,50,80]))
+
     def test_validate_locked_holdout_bank_and_budget(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)/'profile.json'

@@ -4142,3 +4142,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   API `xhigh` already rendered correctly; config validation refused it and
   the budget loader did not require a matching profile. Keep the two
   profile hashes and results separate. [Tests and fit](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-effort-switch-2026-12-12).
+- **Dev screen (partial):** Q `b7c76aa2`, 780M, `xhigh` on both arms:
+  original → Swift 10 → 9 passes in 28, mean TTCR 35.57 → 44.63 s on
+  eight common successes. The 12% aggregate token saving came from the
+  all-failed diff track; common successes used 25% more tokens. Compare
+  identical solved pairs as well as misses, not total tokens alone.
+  [Dev evidence and limits](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-xhigh-dev-screen-2026-12-12).

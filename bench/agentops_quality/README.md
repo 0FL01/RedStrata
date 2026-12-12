@@ -52,8 +52,11 @@ server telemetry in `events.jsonl`, outcomes in `cases.jsonl`, and the schedule
 and checksums in `summary.json`. These are private logs. Comparisons cluster
 by family and report missing or interrupted data; the confidence and power
 numbers are descriptive. The loss-rate bound is shown under a hypothetical
-IID assumption, not as a release decision. TTCC runs through grading; the
-report also substitutes the fixed deadline for misses. Reported Chat TG uses
+IID assumption, not as a release decision. TTCC runs through grading. Compare
+`common_success_ttcc_ms` for time to a correct result on exactly the same
+solved cases. The arm summaries in `ttcc_ms` include each arm's own passes,
+which can be different tasks. Report pass counts and `deadline_capped_ttcc_ms`
+(fixed deadline for misses) alongside the common-case times. Reported Chat TG uses
 completion tokens (including any inserted reasoning-wrap tokens); use engine
 counters to measure native TG. A service `length` is a miss, but inspect the
 worker logs before attributing it to a token cap. W2 acceptance pools

@@ -182,6 +182,12 @@ def summarize_metrics(pairs):
         result[name] = {'baseline':dist([a for a,_ in vals if a is not None]),
                         'candidate':dist([b for _,b in vals if b is not None]),
                         'paired_candidate_minus_baseline':dist([b-a for a,b in matched])}
+        if name == 'ttcc_ms':
+            # A different set of solved cases can reverse the apparent speedup.
+            result['common_success_ttcc_ms'] = {
+                'baseline':dist([a for a,_ in matched]),
+                'candidate':dist([b for _,b in matched]),
+                'paired_candidate_minus_baseline':result[name]['paired_candidate_minus_baseline']}
     for idx,arm in enumerate(('baseline','candidate')):
         rows = [p[idx] for p in pairs]
         valid = sum(r['schema_valid_calls'] for r in rows)
