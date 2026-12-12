@@ -1427,6 +1427,20 @@ void stall_report(std::FILE* f, uint64_t layers_during) {
 #if !defined(_WIN32)
         disk_wait_threads(f);
 #endif
+#if defined(STRATA_USE_HIP) && defined(__linux__)
+        // A stalled request may never reach kfd_request_note(). Report the live interval
+        // separately from the lifetime counters, without changing watchdog deadlines.
+        namespace kfd = strata::platform::kfd;
+        if (kfd::listening()) {
+            int64_t open_ns = 0;
+            const auto stats = kfd::tracker().stats(kfd::now_ns(), &open_ns);
+            std::fprintf(f, "  KFD: open suspension %.3f s; process totals: %llu evictions (%llu USERPTR), "
+                            "%llu restore retries, %.3f s in completed suspensions\n",
+                         open_ns / 1e9, (unsigned long long) stats.evictions,
+                         (unsigned long long) stats.by_trigger[1], (unsigned long long) stats.retries,
+                         stats.suspended_ns / 1e9);
+        }
+#endif
         const MemSample m = mem_sample();
         std::fprintf(f, "  memory: %llu MiB resident, %llu MiB %s, %llu MiB RAM available; %llu %s\n", m.rss_mib,
                      m.commit_mib,
@@ -2180,6 +2194,16 @@ uint64_t linux_swap_total() {
         f.ignore(256, '\n');
     }
     return 0;
+}
+// Registered mapped GGUF roles bypass the expert arena. Both sources can have their queues
+// suspended when the kernel reclaims the registered pages, even with no worker swap.
+void start_kfd_listener(const cudaDeviceProp& dp) {
+    if (strata::platform::kfd::listening()) return;
+    char why[128] = {0};
+    if (strata::platform::kfd::start(dp.pciDomainID, dp.pciBusID, dp.pciDeviceID, why, sizeof why))
+        std::fprintf(stderr, "strata generate: KFD queue-eviction events: listening\n");
+    else
+        std::fprintf(stderr, "strata generate: KFD queue-eviction events: not available (%s)\n", why);
 }
 // One line per request that saw the driver suspend this process's GPU queues (KFD queue eviction): how often, why
 // (SVM / USERPTR / other), how long in all and at most. "" when there was none or nobody listens.
@@ -5688,16 +5712,13 @@ int main(int argc, char** argv) {
                                                                        linux_swap_total(), linux_cgroup_swap_off());
             sw.warn)
             std::fprintf(stderr, "strata generate: WARNING: %s\n", sw.text.c_str());
-        {   // the driver's queue suspensions: a verify wait does not count them as a hung GPU (kfd_events.hpp)
+        {
             int dev_id = 0;
             cudaDeviceProp dp{};
-            char why[128] = {0};
-            if (cudaGetDevice(&dev_id) == cudaSuccess && cudaGetDeviceProperties(&dp, dev_id) == cudaSuccess &&
-                strata::platform::kfd::start(dp.pciDomainID, dp.pciBusID, dp.pciDeviceID, why, sizeof why))
-                std::fprintf(stderr, "strata generate: KFD queue-eviction events: listening\n");
+            if (cudaGetDevice(&dev_id) == cudaSuccess && cudaGetDeviceProperties(&dp, dev_id) == cudaSuccess)
+                start_kfd_listener(dp);
             else
-                std::fprintf(stderr, "strata generate: KFD queue-eviction events: not available (%s)\n",
-                             why[0] ? why : "no device properties");
+                std::fprintf(stderr, "strata generate: KFD queue-eviction events: not available (no device properties)\n");
             (void) cudaGetLastError();
         }
 #endif
@@ -7978,6 +7999,7 @@ int main(int argc, char** argv) {
             }
             gguf_roles_validated = true;
         }
+        if (o.serve) start_kfd_listener(prop);
         cached_gguf_roles = roles;
         return roles;
 #else

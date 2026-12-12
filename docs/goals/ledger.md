@@ -1018,8 +1018,19 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, T4096
   one coincident with host reclaim and a 236 MiB rise in worker swap; the
   other reported zero swap. Both survived the report interval without
   progress. No KFD trace then, no grade. [Evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#two-verifier-stalls-in-hra-dev-2026-12-12).
-- **Revisit:** correlate live KFD events with memory/placement telemetry before
-  changing the service. `MemorySwapMax=0` cannot prevent reclaim of file-backed GGUF pages.
+- **193K direct capture:** C7 had 32 queue evictions, 167 retries and
+  37.189 s suspended over 455.8 s; the longest 12.698 s had no worker
+  swap increase. A new C7 HTTP process hit registration `page_budget`
+  fallback and refused RESTORE despite loaded health. Not a quality result
+  or proof of the earlier 60 s exits. [Capture](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#mapped-role-queue-suspensions-on-a-193k-cold-prefix-2026-12-12).
+- **Listener and placement:** the arena-only listener missed direct GGUF
+  serve. With it active, smaller static cache and park limits keep the
+  32K text SAVE payload, greedy IDs and W2 on fused HRA but change the
+  image placement key. They do not eliminate queue suspensions.
+  [Checks](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#listening-during-direct-role-serve-2026-12-12).
+- **Revisit:** check actual 40-layer admission on each PID; measure pressure
+  and queue intervals before changing service placement. `MemorySwapMax=0`
+  cannot prevent reclaim of file-backed GGUF pages.
 - **Evidence:** [Phoenix KFD comparison](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#phoenix-kfd-queue-eviction-under-host-memory-load).
 
 ### H-donor-h2-dpp — exact leaf speed is insufficient without engine gain

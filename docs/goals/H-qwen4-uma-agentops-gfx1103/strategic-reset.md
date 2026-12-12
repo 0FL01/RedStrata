@@ -2484,3 +2484,68 @@ Guard: command exit 1 twice (including final check), no fresh kernel
 records. Verified restored C7 on loopback (`rc1-back-q.TuBqet`), fresh
 HIP 65,536-word probe passed (`rc1-hrawatchprobe2-result/COMPLETE`,
 `rc1-diag-wdiag1/run.log`). No deployment.
+
+### Mapped role queue suspensions on a 193K cold prefix (2026-12-12)
+
+**Measured suspension, not a reconstruction of the earlier watchdog exits.**
+`rc1-qar1-result`, low-power gfx1103. A private process-local listener
+captured KFD SMI evictions, restore retries and completions in BOOTTIME.
+Clip the union of nested suspension intervals to the first and last
+one-second memory sample of each cold GEN (193,200 identical input IDs,
+`max_new=1`, no SAVE in the sampled interval). Check against the independent
+per-PID `evicted_ms` counter. Both primes admitted all 40 direct layers
+with 3 GiB registration reserve. Q then C7, not a randomized timing pair.
+
+| Worker | Sampled s | SVM / USERPTR evictions | Retries | Suspended s / longest s | Sysfs delta s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Q | 268.4 | 2 / 3 | 8 | .731 / .527 | .737 |
+| C7 | 455.8 | 22 / 10 | 167 | 37.189 / 12.698 | 37.270 |
+
+Both streams balanced. The 12.698 s interval plus its ~2 s lead had no
+increase in worker swap, worker major faults or system swap-out. System
+direct / kswapd scans rose 373,054 / 651,800 pages and successful page
+migrations rose 12,441. No attribution of individual pages. `VmSwap=0`
+is not a useful exclusion test. Q's subsequent 128 s HTTP sample had
+no suspensions or sysfs increase. Do not rank arithmetic by these times.
+
+**No quality comparison from this run.** C7's fresh HTTP worker had
+17,988,657,152 B available at registration; after the unchanged 3 GiB
+reserve this left 14,767,431,680 B for a 15,518,928,896 B mapping. C7
+fell back to CPU/VRAM and correctly refused the mapped prefix as another
+configuration on the first RESTORE (HTTP 400). Guard: command exit 1
+including final check, no kernel records, no COMPLETE. C7 loopback loaded
+again (`rc1-back-q.GBBHZ7`), but that worker also reported `page_budget`
+fallback. Check actual dispatch, not just ELF, argv and `/health`.
+Raw histogram: `rc1-diag-sm2/run.log`.
+
+### Listening during direct-role serve (2026-12-12)
+
+The built-in Linux HIP KFD listener started only on the expert arena
+path. Start it on successful direct GGUF role registration in serve too,
+using the already checked device properties. Both stall samples show any
+open suspension and process totals. The regular request note counts
+since the last note (including startup before the first). No change to
+watchdog deadlines, the blocking stream sync, or the GPU guard. The
+existing host flag waits use their existing KFD accounting when listening.
+
+`rc1-qarprobe1-result`: fresh 65,536-word HIP check passed. Recompiled
+`generate.cpp` against Q and private HRA on gfx1103; tracker tests and
+eight watchdog decisions for both old and new code passed. Linked the
+same fused HRA device libraries with the new host object. In a separate
+clean guard (`rc1-watchk1-result`, `rc1-wkcheck1-result`), Q `33759e3b…`
+and fused HRA `81b609b3…` each subscribed once, used all 40 direct layers
+and matched their own previous **32/32** greedy IDs, W2 **15/15**, from
+32,976 + 4,096. First notes reported 23 and 33 evictions, respectively.
+These are not steady-state timing samples.
+
+A development-only smaller footprint keeps the registered roles, reduces
+`--expert-cache` 256→16 (287→17 actual profile slots, .41→.02 GiB),
+keeps one RAM park slot besides the GPU tail instead of four and raises
+park headroom from 512 to 1,536 MiB above the registered-file allowance.
+Image placement **changes the SAVE key**. Rebuilt 32,976 from zero with
+the same 4,096 first GEN. Byte-identical payload excluding header and
+trailer vs HRA at 32,976 and vs ordinary fused HRA after RESTORE +4,096;
+32/32 IDs and 15/15 W2 again. KFD evictions still occurred. No vision,
+multi-session or near-cap equivalence claim. C7 loaded again, still on
+CPU/VRAM fallback (`rc1-back-q.Fzx5bS`, 17,462 MiB available at admission
+vs 17,872 MiB required). No system, service or production config change.
