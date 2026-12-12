@@ -2536,8 +2536,8 @@ int main(int argc, char** argv) {
         else if (a == "--batch-groups") {
             const char* bgv = next("--batch-groups");
             o.batch_groups_set = true;
-            if (std::strcmp(bgv, "auto") == 0) o.batch_groups_auto = true;
-            else o.batch_groups = std::atoi(bgv);
+            o.batch_groups_auto = std::strcmp(bgv, "auto") == 0;
+            o.batch_groups = o.batch_groups_auto ? 1 : std::atoi(bgv);
         }
         else if (a == "--batch-mtp") o.batch_mtp = true;
         else if (a == "--spec-oracle") o.spec_oracle = next("--spec-oracle");
