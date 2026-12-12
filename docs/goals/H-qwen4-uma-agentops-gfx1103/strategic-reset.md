@@ -1587,3 +1587,30 @@ Qwen4-35B-A3B loaded, 200,000 context and vision enabled. Verified running
 C7 ELF `b6f8a4b7…`, config and worker PID 3360652 before and after text,
 vision, text again, tool call and follow-up. Both new guards clean.
 No deployment change. The 700+ release and 1,000 PP research goals remain open.
+
+### Fewer IU8 products or fewer reconstructions?
+
+On the 780M host, replayed six real R2 tapes, 128 queries each, on CPU.
+Checked lower/upper containment on all visible keys and exact ordered IDs
+on certified rows. Keep the 1/32 sample and the 4,096-record cap. Below:
+mean candidates / fallback rows of 128, deep 195,584 fixture. These are
+**work estimates**, not GPU times or proofs of outward device arithmetic.
+
+| Proxy | L0 | L5 | L9 |
+|---|---:|---:|---:|
+| Q | 2037 / 0 | 2958 / 1 | 2666 / 0 |
+| Split only the two highest-error heads, joint bound | 3143 / 5 | 3146 / 7 | 2670 / 0 |
+| Split three, one signed byte for the fourth | 2685 / 0 | 2492 / 0 | 2298 / 0 |
+| All byte, fitted query scale per 32 | 3349 / 13 | 3292 / 11 | 2795 / 0 |
+| All byte, fitted K32, subtract first 1024 keys' mean | 3382 / 17 | 3856 / 47 | 3185 / 4 |
+| Split all, one fitted scale per key, no subtraction | 2276 / 0 | 2140 / 0 | 1883 / 0 |
+
+The mixed-head rows rank per-query residuals from max-abs scaling. Permute
+only the scan proxy, never exact scores. Three split heads cut 16 IU8 sites
+per K32 to 14 but leave **more** L0 candidates. Subtracting a prefix mean
+assumes a free correction, and even then byte queries still overflow.
+Instead, a single K128 scale plus joint subset bound permits a single integer
+accumulation per digit and one reconstruction per head. The older coarse
+scale rejection used separate head radii. Price key fitting, derived cache
+and the actual scan separately before drawing a speed conclusion.
+Receipts: `rc1-{kheads2,kgroup,kcenter}-result/{report.json,COMPLETE}`.

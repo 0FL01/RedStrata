@@ -4022,3 +4022,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   The independent series was stopped between cases for service availability;
   require complete independent results, not pooling or tuning on these misses.
 - **Evidence:** [morning checkpoint](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#morning-checkpoint-frozen-q-on-the-fixed-suites).
+
+### H-phoenix-joint-reconstruction — joint bounds change the K128 premise
+
+- **Verdict:** partial CPU screen, six Phoenix R2 captures. With a joint
+  subset radius and fitted K128, two query digits need 2276/2140/1883
+  candidates and zero fallback rows on deep L0/5/9 (128 rows each). Three
+  split heads also fit, two overflow 5/7/0 rows. Reject one byte alone at
+  this cut even with per-32 fitted query scales or a free prefix correction.
+- **Revisit:** single reconstruction after all integer dots; include paid
+  key prep. [Numbers and receipts](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#fewer-iu8-products-or-fewer-reconstructions).
