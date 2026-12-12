@@ -6,6 +6,8 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
+[Phoenix AgentOps single-stream 50–60 TG/s](H-phoenix-agentops-wide/README.md) — active.
+
 [Inference cleanup: scope, eight steps and verification](2026-12-12-inference-cleanup.md).
 
 ## Phoenix Qwen4 AgentOps — cleaned Q deployed on the lab host

@@ -283,3 +283,14 @@
   `ae552df4…` matched both pinned 64K visits (749.28 / 798.35 PP, W2 7/7),
   RESTORE, text, vision and tool follow-up. No OOM or guard stops in these checks.
   Preserve both rollbacks. [Production receipt](../2026-12-12-inference-cleanup.md#production-receipt).
+
+### H-phoenix-agentops-draft-screen — rank2 cut draft time, not time to success
+
+- **Verdict:** partial, deployed `dbca6062` W2 on 780M, original UD-IQ3_S.
+  Prior TRACE 0.795 → 0.336 ms for NextN head kernels. With shared CDF,
+  warm replay 41.20 → 42.35 TG/s; four high-effort HTTP turns at ~197K
+  39.13–39.23 → 39.34 emitted TG/s, same IDs and 3/4 correct. Q24 changed
+  seeded outputs without a wall win. Even with oracle rank-20 thresholds,
+  Q3_LM64 exceeded 131072 candidates on 47/49 W2 windows. Don't retest
+  without cheaper verification, tighter bounds or different proposals.
+- [Evidence location and next experiment](../H-phoenix-agentops-wide/README.md#receipts).
