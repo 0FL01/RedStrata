@@ -9,6 +9,7 @@ from pathlib import Path
 from .sandbox import digest
 from .strict import dumps, loads
 
+PROFILE_EFFORTS = ('high', 'xhigh')
 ACCOUNTING = 'strata-chat-completion-tokens-v1'
 LIMITS = ('turns', 'per_turn', 'total', 'seconds')
 LEGACY = {1:(1, 960, 960, 120), 2:(6, 384, 1600, 180), 3:(1, 256, 256, 1200), 4:(1, 640, 640, 100)}
@@ -44,8 +45,8 @@ class Budget:
 def profile(path, tasks, effort, suite):
     fingerprint = corpus_fingerprint()
     if path is None:
-        if effort.casefold() == 'high':
-            raise ValueError('high effort requires --budget-profile; legacy caps are not calibrated for high')
+        if effort.strip().casefold() in PROFILE_EFFORTS:
+            raise ValueError('high and xhigh require --budget-profile; legacy caps are not calibrated for them')
         return Budget({'id':'legacy-v1','stage':'legacy','profile_sha256':digest(LEGACY),
                        'corpus_sha256':fingerprint,'accounting':ACCOUNTING}, LEGACY, {})
     raw = loads(path.read_text(encoding='utf-8'))
@@ -53,8 +54,8 @@ def profile(path, tasks, effort, suite):
             or type(raw['schema_v']) is not int or raw['schema_v'] != 1
             or type(raw['id']) is not str or not raw['id'].strip()
             or raw['stage'] not in ('calibration','locked')
-            or raw['reasoning_effort'] != 'high' or effort != 'high'):
-        raise ValueError('invalid high-effort budget profile (schema 1); use --reasoning-effort high')
+            or effort not in PROFILE_EFFORTS or raw['reasoning_effort'] != effort):
+        raise ValueError('invalid budget profile (schema 1); effort must match --reasoning-effort high or xhigh')
     if raw['corpus_sha256'] != fingerprint:
         raise ValueError('budget profile corpus fingerprint does not match this runner and grading bank')
     if raw['stage'] == 'calibration' and suite != 'dev':
@@ -71,9 +72,9 @@ def profile(path, tasks, effort, suite):
 
 
 def diagnostics(summary, rows):
-    if (summary['suite'] != 'dev' or summary['reasoning_effort'] != 'high'
+    if (summary['suite'] != 'dev' or summary['reasoning_effort'] not in PROFILE_EFFORTS
             or summary.get('budget',{}).get('accounting') != ACCOUNTING):
-        raise ValueError('budget diagnostics require a dev/high receipt with verified token accounting')
+        raise ValueError('budget diagnostics require a dev high or xhigh receipt with verified token accounting')
     return {'receipt_run_id':summary['run_id'],'arm':summary['arm'],'budget':summary['budget'],
             'scheduled':summary['cases'],'passed':summary['passed'],'cases':[
         {'task_id':r['task_id'],'seed':r['seed'],'track':r['track'],'pass':r['pass'],'status':r['status'],

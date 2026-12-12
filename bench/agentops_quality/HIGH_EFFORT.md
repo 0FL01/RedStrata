@@ -7,6 +7,14 @@ not a failure of a candidate arithmetic policy. The reasoning-off comparison
 is also not a qualification run. Do not select or change budgets using a
 candidate, the fixed holdout, or the independent release sample.
 
+Qwen4 renders `high` and `xhigh` differently. To test `xhigh`, give the
+profile a new ID, set its `reasoning_effort` to `xhigh` and use
+`--reasoning-effort xhigh` on both arms. Check the baseline dev budgets
+again before using the holdout. The profile must match the request; neither
+level may fall back to the legacy caps. Recompute the corpus fingerprint
+with `python3 -m bench.agentops_quality.budget --fingerprint` for a new
+runner revision. Keep old profiles and their matching runner for replay.
+
 ## Start with one guarded, baseline-only pilot
 
 Verify the running worker is the deployed C7 ELF (`7c22533265f80d4cb6aaf11fe3ffdb38cdd0301962356734fd6c8927f0e980d6`),

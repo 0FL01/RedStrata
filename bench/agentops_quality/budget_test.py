@@ -61,6 +61,22 @@ class LimitsTest(unittest.TestCase):
             self.assertEqual(runner.main(['--reasoning-effort','high','--suite','holdout','--tracks','1',
                                           '--budget-profile',str(path),'--out',str(Path(d)/'out')]),4)
 
+    def test_xhigh_requires_its_own_profile(self):
+        for path in (None, PROFILE):
+            with self.assertRaises(ValueError):
+                budget.profile(path, runner.TASKS, 'xhigh', 'dev')
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'profile.json'
+            raw = strict.loads(PROFILE.read_text())
+            path.write_text(strict.dumps({**raw, 'reasoning_effort':'xhigh'}))
+            profile = budget.profile(path, runner.TASKS, 'xhigh', 'dev')
+            self.assertEqual(profile.for_task(TOOL), (6,1536,6144,300))
+            self.assertNotEqual(profile.identity, budget.profile(PROFILE, runner.TASKS, 'high', 'dev').identity)
+            with self.assertRaises(ValueError):
+                budget.profile(path, runner.TASKS, 'high', 'dev')
+            with self.assertRaises(ValueError):
+                budget.profile(path, runner.TASKS, 'xhigh', 'holdout')
+
     def test_exact_answer_and_reasoning_subset_charged_once(self):
         text = strict.dumps(expected_answer(ANSWER))
         full = run(ANSWER,lambda *_:response(text,tokens=100,reasoning=82,timing={'predicted_n':100}))

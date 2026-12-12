@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve.frontend import ChatTemplate, effort_kwargs  # noqa: E402
-from serve.server import ByteTokenizer, MockEngine, Service, clean_shared_defaults, serve  # noqa: E402
+from serve.server import ByteTokenizer, MockEngine, Service, clean_shared_defaults, model_settings, serve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MSG = [{"role": "user", "content": "hello"}]
@@ -121,6 +121,12 @@ class EffortPaths(unittest.TestCase):
                 self.assertEqual(self.level("/v1/chat/completions", {"messages": MSG}), want)
                 self.assertEqual(self.level("/v1/messages", {"messages": MSG, "max_tokens": 50}), want)
                 self.assertEqual(self.level("/v1/responses", {"input": "hello"}), want)      # 0.1.44.1: it ignored the config
+
+    def test_qwen4_xhigh_config_is_distinct_from_high(self):
+        self.svc.config_effort = model_settings({"reasoning_effort": "xhigh"})["config_effort"]
+        for given, want in (({}, "xhigh"), ({"reasoning_effort": "high"}, "high")):
+            request = self.svc.with_shared(given, "openai")
+            self.assertEqual(effort_kwargs(request["reasoning_effort"], qwen4=True), {"reasoning_effort": want})
 
     def test_the_requests_own_level_beats_the_config(self):
         self.svc.config_effort = "low"

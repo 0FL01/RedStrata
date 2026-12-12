@@ -3,7 +3,7 @@
   "id": "c7-high-calibration-v1",
   "stage": "calibration",
   "reasoning_effort": "high",
-  "corpus_sha256": "ae092bba319821b4a53d6eaca05f77bec0ebaf56b8fb7a80aa4920f06bb9be04",
+  "corpus_sha256": "fd868ccb85251b77f40e8d9ca95155db2e567b91a63bf25138b3b94fce24e53f",
   "tracks": {
     "1": {"turns": 1, "per_turn": 4096, "total": 4096, "seconds": 240},
     "2": {"turns": 6, "per_turn": 1536, "total": 6144, "seconds": 300},

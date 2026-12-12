@@ -7419,10 +7419,10 @@ def clean_shared_defaults(d) -> dict:
         if key == "reasoning_effort":
             if number:                                   # Inkling's template level, e.g. 0.8 (high = 0.9)
                 if not 0 <= value <= 0.99:
-                    raise ValueError("reasoning_effort: none, low, medium, high or a number in [0, 0.99]")
+                    raise ValueError("reasoning_effort: none, low, medium, high, xhigh or a number in [0, 0.99]")
                 value = float(value)
-            elif value not in ("none", "low", "medium", "high"):
-                raise ValueError("reasoning_effort: none, low, medium, high or a number in [0, 0.99]")
+            elif value not in ("none", "low", "medium", "high", "xhigh"):
+                raise ValueError("reasoning_effort: none, low, medium, high, xhigh or a number in [0, 0.99]")
         elif key == "temperature":
             if not number or not 0 <= value <= 2:
                 raise ValueError("temperature: 0..2")
@@ -7489,7 +7489,7 @@ def read_config(path) -> dict:
 
 def lift_reasoning_effort_arg(cfg: dict) -> None:
     """#1641: "--reasoning-effort high" in a config's "args" is meant for the thinking level, which is not an engine
-    option (the engine stopped at the unknown flag).  It is the config's "reasoning_effort" (none, low, medium or high:
+    option (the engine stopped at the unknown flag).  It is the config's "reasoning_effort" (including xhigh:
     the level for requests that name none), so the flag is taken out of the engine's arguments and becomes that key
     unless the config already has one; said at startup."""
     args = cfg.get("args")

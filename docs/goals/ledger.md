@@ -4138,3 +4138,7 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   dense payload. Rebuild the expert map **and** dense pack, not only the
   `--native` path. All five tokenizer files match the original.
 - **Evidence:** [first-shard controls and release criteria](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-first-shard-ab-decision-and-controls-2026-12-12).
+- **Effort:** a Qwen4 `high` control cannot stand in for `xhigh`. Explicit
+  API `xhigh` already rendered correctly; config validation refused it and
+  the budget loader did not require a matching profile. Keep the two
+  profile hashes and results separate. [Tests and fit](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-effort-switch-2026-12-12).

@@ -3,6 +3,10 @@
 **Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
 (`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
 
+**Effort update (operator, 2026-12-12 16:04 UTC+3):** Swift uses
+`xhigh`. Use `xhigh` on the original as the matched control. Compare
+historical `high` runs separately; their prompt IDs and effort differ.
+
 **Operator update (2026-12-12 15:55 UTC+3):** stop the original-only
 qualification. Compare the original first shard with the operator-supplied
 [Swift IQ3_S](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF)
@@ -2138,7 +2142,7 @@ worker exited, C7 was loaded on 8080 again, and the fresh HIP probe in
 `678b8bfb6777dba3b942489403a772b7c74922f6959587727a32d71060ea54c8` on
 Phoenix, 18,288,934,880 bytes. Both use `b7c76aa2` Q, `a95c59de…`, the
 same 262,144-row PLE cache, Q8 Engram, mapped experts, physical 200K Q4_0,
-W2, low-power, frontend, tokenizer, `high`, caps and seeds. Use separate
+W2, low-power, frontend, tokenizer, `xhigh`, caps and seeds. Use separate
 slots and worker processes. Check both boot args and actual file mapping.
 Do not point the original expert index at the new file: e.g. block 0 gate
 starts at byte 359,859,296 in A but 915,812,832 in B. Regenerated the
@@ -2161,3 +2165,21 @@ or a material loss on long context/tools does not qualify. Check against
 the deployed C7 control too. Keep diagnostics and unfinished series out of
 the decision. The independent panel was already used to compare arithmetic;
 it is not a new random sample. Do not fit settings to its answers.
+
+### Swift effort switch (2026-12-12)
+
+Before the operator changed effort, Swift passed the isolated text, vision,
+text-after-vision, tool and follow-up smoke. Stopped the `high` run with
+two recorded Swift dev attempts, no control, exit −2. C7 came back and a
+fresh HIP health probe passed. Do not mix those attempts into `xhigh`.
+
+The API already supported an explicit `xhigh`; config validation did not.
+Allow it in the server defaults and require matching AgentOps profiles.
+The inherited profile limits remain fixed for this screen, not proof
+that `xhigh` fits. `weights-xhigh-v1.json` is separate from the C7 `high`
+profile. On the laptop 15 effort tests, ten budget tests and all 28 CPU
+self-checks passed. The private 32-family preflight used the sorted wire
+request and asserted the literal `xhigh` instruction in every rendered
+prompt. The longest root was 196,812 tokens. Prefix text, tasks, seeds and
+oracles stayed unchanged. Receipts: `rc1-xprep.ncBZHZ`, `rc1-xbench`,
+`rc1-xbank` on Phoenix. No deployment decision yet.
