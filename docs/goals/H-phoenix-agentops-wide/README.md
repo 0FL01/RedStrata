@@ -216,3 +216,27 @@ and other costs. Same 947 generated IDs including EOS behavior. Don't hide
 startup: 48-ID warmup 1338 → 12265 ms, 50 KFD suspensions reported (13.67 s
 in all). `http1` aborted on a local script name shadowing Python's `http`
 before starting either arm; renamed it. Test the actual HTTP wall next.
+
+### Graded HTTP, 197K high effort
+
+`http2`, control `wa` then live `wf`, private loopback workers, both verified
+against their intended executable, all 40 layers. A-42, B-42, B-1337, A-1337;
+RESTORE 193908 (A) or 193539 (B) then 3487 fresh prompt tokens per request.
+**No HTTP win.** Total observed 1639 IDs vs 1675 reported by API (two
+512+76 continuations). The six input and output ID sequences match across
+arms. Grades identical, 3/4: B-1337 got symbol and evidence wrong. These are
+archive tasks, not tool execution or an independent holdout.
+
+|arm|physical TG/s|decode s|requests s|with RESTORE s|prefill s|windows|accepted/offered|
+|---|---:|---:|---:|---:|---:|---:|---:|
+|W2|38.75|42.297|64.451|73.607|20.992|881|758/870|
+|native D1 + DFlash2 D2/D3|30.32|54.065|76.577|85.694|21.222|636|1003/1693|
+
+First request 21.40 → 33.67 s. Candidate reported 75 suspensions (11.50 s)
+versus 17 (1.43 s) in the first control report. Don't subtract those times:
+they aren't isolated decode intervals. Even the **531 actual T=4 rounds**
+separately took 70.019 ms on average, 7.617 ms in proposal, yield 2.712,
+38.73 TG/s. D1 450/531 → D2 279/450 → D3 180/279. At fixed yield the
+50 TG/s budget is 54.24 ms, 8.16 ms below the non-proposal time. The 241-ID
+B continuation overestimated the whole-task gain. Next isolate hidden-state
+conditioning and reduce bytes specifically on the proposal path.

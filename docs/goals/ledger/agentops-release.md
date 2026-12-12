@@ -321,3 +321,12 @@
   matched. [Live verification with rejections](../H-phoenix-agentops-wide/README.md#integrated-causal-draft).
 - Revisit with stronger conditioning, context or cheaper selective depth. Not the older
   Inkling/gfx1031 draft. [Taps and conditional counts](../H-phoenix-agentops-wide/README.md#paid-prefix-study).
+
+### H-phoenix-hybrid-wide-http — the long B prefix overestimates full high-effort yield
+
+- **Verdict:** rejected for rollout, Q8 DFlash2 W4, native D1, generated history
+  only. 780M, same 1639 observed IDs, 3/4 correct. HTTP 38.75 → 30.32 TG/s,
+  64.45 → 76.58 s requests. First-request KFD suspensions confound wall, but
+  even the 531 W4 rounds only gave 2.712 IDs/70.019 ms, vs 3.014/68.61 on
+  the short B sample. Don't extrapolate from that single continuation.
+- Revisit if conditioning or target cost changes. [HTTP results](../H-phoenix-agentops-wide/README.md#graded-http-197k-high-effort).
