@@ -4051,6 +4051,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **K128 follow-up:** `rc1-k128-result`, same joint radius on both sides.
   Reject one amax/reconstruction as a general replacement: +4.2% time
   deep L0, −5.4/−4.3% L5/9, slower on all shallow tapes, more rescores.
+- **HRA worker, partial:** joint K32 plus fused HC and watchdog recheck
+  665.87/667.88 → 706.95/710.58 PP, shifted first **699.59**. Timing
+  guard failed in a later dump-offset check. New clean causal capture
+  matched all ordered lists, routes and residual dumps at 196K, including
+  a suffix intervention. Not release evidence or isolated speed attribution.
+  [Scope](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#fused-hra-with-joint-k32-on-restored-roots-2026-12-12).
 
 ### H-phoenix-wy16-z-vector — drain the previous chunk as vectors
 

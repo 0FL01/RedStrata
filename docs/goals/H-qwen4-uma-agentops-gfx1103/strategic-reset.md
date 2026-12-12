@@ -2411,3 +2411,45 @@ still release once and stop; an existing allowance skips both report and
 release. A beat, idle, new allowance or idle→beat→busy **during** the report
 now continue with zero releases (all four previously stopped). Not a
 reproduction of the 71 s transfer or evidence for its cause.
+
+### Fused HRA with joint K32 on restored roots (2026-12-12)
+
+A = HRA `5192e4f5…`. B = `77f1f7ed…` with the watchdog recheck, fused
+HC injection (first 16 threads load the four extra rows), and joint K32
+radius for **both** sample and scan on mapped interval panels (≥16 queries,
+≥8192 blocks). Use split IU8 dots, not H13. Bound the error of the sum of
+four ReLUs by the largest subset-sum error. Pad both maxima for separate
+rounded dots using the sum of individual norms, even on cancellation.
+Reject nonzero half-subnormal scales by raw bits; do not rely on equal
+half flush modes. Both workers use the same HRA policy key. This screen
+does not measure how much each change contributes in isolation.
+
+Low-power 780M, original model, untraced, ABBA then BAAB, RESTORE before
+each 195,880 + 4,096 visit. Use the same HRA prefix for both, original
+32K primer on outer legs, shifted on inner. PP from mean prefill ms:
+
+| Primer | A first / repeat | B first / repeat |
+| --- | ---: | ---: |
+| Original | 678.35 / 673.61 | 714.47 / 710.45 |
+| Shifted | 653.84 / 662.26 | **699.59** / 710.72 |
+| Pooled | 665.87 / 667.88 | 706.95 / 710.58 |
+
+B shifted first 5831.4 / 5878.3 ms (702.40 / 696.80 PP); both read
+~124 MB vs <1 MB after original. No major faults or increase in worker
+swap on these first visits. The shifted mean misses 700. All 32 primer
+and 16 deep greedy IDs match within HRA, W2 15/15 and 7/7. Whole SAVE
+hashes agree at depth and for six 32K extensions including ragged tails.
+
+**Not a clean timing receipt.** `rc1-hraf1-result{,-guard}` retained all
+eight workers, min free 2425 MiB. The following untimed diagnostic expected
+the second route dump's offset to reset on RESTORE. It actually counts
+rows already dumped: `(0,4095,4095,0)`. Command exit 1 twice, no COMPLETE.
+After a fresh 65,536-word HIP probe, `rc1-causal1-result/{ORIGINAL,COMPLETE}`
+binds those unchanged files and a **separate** clean causal check, not a
+replacement timing. The original HRA captures reproduced byte for byte.
+Across two different suffixes, HRA and B matched on all 4,095 rows of
+ordered cell lists in 10 layers, routed IDs and weight dumps in 40 layers,
+BF16 final residual dumps and generation. Cells strictly increase and
+never pass the query. Within each worker the common first 2,049 rows
+match despite changed later inputs; the suffix residuals differ. C7 loaded
+again (`rc1-back-q.l0z6rl`). No task score or cutover from this check.
