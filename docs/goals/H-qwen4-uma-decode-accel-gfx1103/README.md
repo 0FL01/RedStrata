@@ -274,3 +274,41 @@ one-pass Q5_K GDN across four columns and direct-role IQ gate/up across
 W2-only path otherwise falls back for both; separately recover ordered GDN
 prefix commit and reuse the selector in pairs with the right causal offsets.
 Do not extrapolate timings or yield from another GPU or target.
+
+### W4 projection and gate/up replay (2026-12-12)
+
+**Two positive kernel screens, not a TG result.** Radeon 780M `gfx1103`,
+ROCm 10.2, low-power, private `b7c76aa2` overlays, Swift IQ3_S first
+shard only. The weights comparison still uses unchanged W2. Recheck on
+the selected model before integrating. Both GPU guards were `[]`.
+
+- Q5_K: one wave owns a row pair and consumes four Q8_1 columns per
+  decoded superblock. The best variant holds the four activation fragments
+  and retires one weight row at a time, unroll 1. Across 90 projections
+  (QKV, Z, output × 30 layers, 692,060,160 weight bytes), generic W4 →
+  row-u1 **16.809 → 9.099 ms** median, 8/8 paired wins in two ABBA/BAAB
+  cycles. Row-u2 / col-u1 / col-u2 measured 9.181 / 9.685 / 9.291 ms.
+  Stock W2 took 8.552 ms for two columns; two launches took 17.206 ms.
+  All four candidates matched two W2 calls on every one of 1,720,320
+  FP32 output words each, including separate guards on padding and finite
+  values. Seeded activations; setup, uploads and quantization excluded.
+- Direct mapped GU: one CTA per expert × 32 FF positions, specialize one
+  to four owners; use 1 KiB LDS for gate/up and the W2 SiLU × up → Q8_1
+  epilogue. Seven seeded top-8 overlap distributions, four draws each,
+  live group count read on GPU. Each arm matched W2×2 on every Q8_1 byte
+  after reordering by token and rank. Six balanced graph legs per arm.
+
+| GU µs per four rows, L0 / L8 / L16 | Generic W4 | Fused W4 | W2×2 |
+| --- | --- | --- | --- |
+| Disjoint experts | 570 / 611 / 632 | 420 / 453 / 459 | 362 / 430 / 449 |
+| 10 single, 5 double, 4 triple owners | 363 / 382 / 396 | 265 / 282 / 284 | 304 / 356 / 375 |
+| Eight shared experts | 191 / 195 / 201 | 135 / 139 / 140 | 209 / 228 / 241 |
+
+L0 IQ3_XXS, L8 IQ3_S, L16 IQ4_XS. The new GU beats generic W4 in all
+21 bins but **loses to W2×2 on all disjoint bins**. It uses 84 / 86 / 111
+registers with no local scratch, versus 63 / 66 / 90 for W2. Do not select
+width from the fully shared case or add leaf savings to old wall times.
+Still need real routing, proposal survival, ordered prefix commit, state
+and raw-ID parity, and untraced delivery timings. Phoenix receipts under
+`agentops-k123-qual-20261210/rc1/wide/`: `q5/wleaf-q5.34f3ps` and
+`gu/wleaf-gu.YzcjPa` (build, inputs, guard and command logs).

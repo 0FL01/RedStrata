@@ -2219,3 +2219,46 @@ Receipts: `rc1-x-dev-v1-result{,-guard}`. The offline scorer now reports
 these receipts separately in `rc1-ttcr.ZeSVch`: all prior score fields
 unchanged, 11 budget tests passed. No change to the locked runner or scorer
 used during this A/B.
+
+### Swift xhigh independent screen (2026-12-12)
+
+**Do not switch to Swift.** The independent panel shows a material loss
+on tools. Both workers ran `b7c76aa2` with `xhigh` and `weights-xhigh-v1`.
+Original first, Swift second, 32 families × greedy and sampled seed 42.
+All 64 paired cases completed grading, with no infrastructure failures.
+The paired, track-stratified family bootstrap interval for the pass-rate
+change was −26.56 to −4.69 percentage points. This describes this panel,
+not all workloads. These families had already been used for arithmetic
+checks; neither arm was tuned against them.
+
+| Independent | Original | Swift |
+| --- | ---: | ---: |
+| Passes | 40/64 | 30/64 |
+| Greedy / sampled | 21 / 19 | 14 / 16 |
+| Diff / tools / retrieval / structured | 0 / 14 / 14 / 12 | 0 / 4 / 15 / 11 |
+| 196K+ | 4/4 | 3/4 |
+| TTCR on 24 common passes: mean / median (s) | 94.78 / 43.17 | 84.07 / 47.21 |
+| Mean charging misses their deadline (s) | 207.43 | 225.21 |
+| Completion tokens on common successes | 26,323 | 25,460 |
+| Completed-turn tokens on all cases | 98,654 | ≥100,258 |
+
+Swift gained six passes and lost 16. The median paired time change was
+−1.53 s. On the 13 common retrieval passes the mean improved from 137.42
+to 113.56 s, but only two tool cases passed on **both** arms. One Swift
+tool case timed out in flight, so its full token charge is unknown.
+
+Of 24 tool trials, 4 → 13 exhausted the six-turn allowance. None of those
+had a successful target test after an edit at termination. This is not
+just a turn limit: **all 13 Swift turn-limit misses** had at least three
+more requested calls than schema-valid calls (ten had three, three had
+four). The runner rejects batches above two calls before its last-turn
+check. At most two calls can be unvalidated because of the last turn;
+each of these 13 therefore already had an invalid call. Only two of four
+original turn-limit misses meet this sufficient condition. `runner.run_case`
+requires all calls to be valid even after recovery. Extending the same
+transcripts with extra turns could not turn these 13 into passes.
+No relaxed scoring, task-specific prompts or model changes.
+
+Receipt `rc1-x-independent-v1-result{,-guard}`, `wire.json` matches the
+sealed fit, guard `[]`. C7 returned loaded after the series. The fixed
+holdout is a separate check, not a way to average away this tool loss.

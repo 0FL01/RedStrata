@@ -4148,3 +4148,17 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   all-failed diff track; common successes used 25% more tokens. Compare
   identical solved pairs as well as misses, not total tokens alone.
   [Dev evidence and limits](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-xhigh-dev-screen-2026-12-12).
+- **Independent (rejected for release):** matched `xhigh` 40 → 30/64,
+  tools 14 → 4/24. Common-pass mean time fell 94.78 → 84.07 s but mean
+  deadline-charged cost rose 207.43 → 225.21 s. All 13 Swift turn-limit
+  misses already had invalid calls. More turns alone cannot repair those
+  transcripts. [Independent evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-xhigh-independent-screen-2026-12-12).
+
+### H-phoenix-w4-owner-reuse — one-pass Q5 and direct GU cut wide fallback costs
+
+- **Verdict:** partial, leaf only. 780M `gfx1103`, `b7c76aa2`, Swift first
+  shard, seeded inputs. Exact W2×2 output bits. W4 Q5 GDN 16.809 → 9.099
+  ms over 90 projections. Fused 1–4-owner GU wins all 21 generic-W4 bins,
+  but loses against two W2 calls on disjoint top-8. Only revisit wider
+  serving with real paid verification and sufficient proposal survival.
+- [Evidence and conditions](H-qwen4-uma-decode-accel-gfx1103/README.md#w4-projection-and-gateup-replay-2026-12-12).
