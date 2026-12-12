@@ -34,3 +34,59 @@ IDs, finish, W2 and SAVE/RESTORE on guarded gfx1103 65,536 + 4,096 at physical
 200K, not Q versus C7. Check vision, tool follow-up and service restoration.
 Prefer short checks over rebuilding long prefixes. Record hardware coverage,
 limitations and any remaining compatibility decisions here.
+
+## Implementation
+
+- C1 `a3d23d65`, `871476ad`: removed TOP2 (no writer call), unused fields, kernels and
+  uncalled F32 exports, not the quant formats or the Q5_K head and Q2_0 parity paths.
+- C2 `3a76e52c`: removed targets with missing sources. The HIP test now exercises the
+  live QSA index step against the host oracle instead of shipping a second scorer.
+- C3–C4 `b91e8f64`, `33f6ba37`, `871476ad`: q4_lite requires `gr_unfused()`; the
+  compact carry required its negation. Removed its kernels, lease and consumers. Kept
+  the effective FP32 carry, FP16 HC, ordinary D4, BF16 Dm, eager admission and ordered
+  V2 fingerprint. Removed route replacement, feature dumps and inline comparison probes.
+  Real nonfinite handling, replay dumps and state hashes remain.
+- C5 `35d1839f`: shared draft-head conversion without changing dense versus indexed
+  row selection, removed unused bitmap storage, narrowed QSA/GDN dispatch.
+- C6 `871476ad`, `3fe814a6`: retired `STRATA_FUSE_CONVAB` and mixed
+  `STRATA_VERIFY_DEVICE_PLAN`, not the all-resident plan. Fixed helper reductions to use
+  the compiled expert count (8, not 10) and never consume a stale remote sum on an
+  all-resident stage. Kept `STRATA_GDN_NOY`: setup still sets it on Strix Halo; on
+  qualified mixed Phoenix even an explicit zero remains an override and is rejected.
+- C8 `8ef1e1ab`: resolve GDN/Phoenix process options once for admission, kernels and
+  SAVE. Retain independent HC write/SiLU choices, explicit-zero and literal-one rules,
+  and per-request shape/placement tests. `c792c802` corrected the GDN HIP test's
+  fixed 48 heads to the compiled count (32 here).
+
+## Qualification
+
+Private receipts on `phoenix-nxm` under `agentops-k123-qual-20261210/c8/` in the
+lab run directory. Radeon 780M (`gfx1103`), low-power, `q4_lite`, original split
+UD-IQ3_S, external Q8 Engram, mapped roles, chunk 4096, Q4_0, physical context
+200,000, W2. The reference tape and compatible 65,536-token SAVE are from the
+[Q cutover](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qwen4-lab-cutover-on-phoenix-nxm-2026-12-12).
+
+The `2f4ab8f5` rebuild (`dfb02ded…`, `before`) ran at 706.79 / 767.99 PP. The final
+worker (`a2202778`, `ae552df4…`, `final`) passed 26 host and 9 guarded HIP tests
+plus grouped W2 roles. Both builds matched the pinned Q 16/16 greedy IDs, finish,
+reuse and W2 7/7 twice. `lifecycle` exercised rewind at 2,051, STOP/retry with
+8,192 reused tokens and SAVE state parity. Guard stop lists empty.
+
+**Cold outlier:** the first `final` append measured 493.80 PP (RESTORE 1,984 ms),
+then 785.19 (904 ms). The log reports 4,082.9 MB read from storage, 2,238 major
+faults and 33 KFD suspensions (6.23 s aggregate); that does not attribute the full
+slowdown. Keep this observation separate from the paired comparison. No cold-start
+floor, new 196K measurement, quality comparison or speedup claim.
+
+C7 `dbca6062`, `a2202778`: last-value semantics across scalar aliases, including
+`--batch-groups auto` followed by a number, active config identity for browser edits,
+per-replica argv, startup scope and native parking reporting. `serve` plus
+`tools/test_effort_end_args.py`: 1,018 passed, 8 skipped; `tools/test_chat.py`: six
+passed. `node --check serve/web/app.js` and `python serve/server.py --help` passed.
+
+The `gfx1031` q4_lite worker cross-built on Phoenix with Frontier off. The first
+staging manifest missed the tracked `rdna2-rnd/mixed-w1/replay.hip`; including it
+fixed CMake generation. `alt.sha256`: both release workers omit the six fault
+controls (PLE delay, pipeline miss/switch, NaN, adaptive overlap delay and slow
+layer), all present in `gfx1103` `strata-fault-test`. No RDNA2 hardware run,
+legacy sidecar, multi-GPU or physical mixed-residency test in this qualification.

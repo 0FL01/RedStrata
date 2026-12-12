@@ -4215,3 +4215,25 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   but loses against two W2 calls on disjoint top-8. Only revisit wider
   serving with real paid verification and sufficient proposal survival.
 - [Evidence and conditions](H-qwen4-uma-decode-accel-gfx1103/README.md#w4-projection-and-gateup-replay-2026-12-12).
+
+### H-phoenix-cleanup-policy — unreachable carry did not mean an unused SAVE key
+
+- Verdict: accepted for Qwen4 Q on `gfx1103`, `q4_lite` only.
+- `b91e8f64` removed the compact BF16 HC bridge, impossible under Q's geometry guard.
+  The fingerprint field, startup checks and eager workspace admission have independent
+  effects and remain. The cleaned worker restored the old Q 64K SAVE and matched the
+  pinned greedy IDs and W2 on both visits. Do not enable a different carry under that key.
+- `c792c802`: use the compiled head count for GDN parity, not a fixed 48 on this model.
+  Keep cold page-ins and driver suspensions visible alongside repeat measurements.
+- [Scope, build and qualification evidence](2026-12-12-inference-cleanup.md#qualification).
+
+### H-phoenix-service-restart-budget — a restart command is not a loaded worker
+
+- Verdict: rejected as a health check. After the lifecycle checks on the lab 780M,
+  unmodified `b7c76aa2` restarted repeatedly under concurrent host memory use.
+  One registration sample had 13,896,495,104 bytes available, below 15,518,928,896
+  required plus the 3 GiB reserve. The mixed worker correctly refused to run on
+  CPU/VRAM fallback. An ABBA precondition failed before the GPU test began.
+- Check loaded loopback health, PID and actual 40-layer admission. Preserve the
+  reserve and snapshot identity; do not make a failed start pass by accepting a
+  different placement. [Qualification](2026-12-12-inference-cleanup.md#qualification).
