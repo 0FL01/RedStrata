@@ -92,10 +92,9 @@ bool gdn_prefill_phoenix_wave_norm_requested();
 int gdn_prefill_phoenix_quad2c_revision();
 #endif
 #endif
-/// The kernels behind gdn_recurrence, for the parity test: 0 = the column-split kernels + the norm kernel (or the
-/// one-block-per-head kernel under STRATA_GDN_REC_HEADS), 1 = four lanes per column (no barrier per token) + the grid-stride norm, 2 = the
-/// one-block-per-head kernel (its fused norm rounds differently).  0 and 1 give the same bits.  On HIP, 0 and 1 run the opt-in
-/// chunked WMMA recurrence instead (gfx11, STRATA_GDN_CHUNKED=1, 64 tokens and more: other bits, see docs/AMD_HIP.md).
+/// Parity entry: 0 = column split (or serial with STRATA_GDN_REC_HEADS), 1 = quad and grid-stride norm.
+/// HIP diagnostics: 3 = quad and stock norm, 4 = pipelined quad, 5 = Phoenix quad2c.
+/// On supported gfx11, 0 and 1 can opt into chunked WMMA for T >= 64 (different arithmetic).
 void gdn_recurrence_variant(int variant, float* state, const float* h, const float* gate, const float* beta,
                             const float* z, const float* gamma, float eps, float* y, uint16_t* y16, int64_t T,
                             void* stream, int64_t ld16 = 0);

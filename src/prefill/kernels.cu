@@ -2634,7 +2634,7 @@ static void gdn_recurrence_variant_impl(int variant, float* state, const float* 
 #else
     (void) variant;   // the quad recurrence kernels are AMD-only
 #endif
-    if (serial || T <= 0 || variant == 2) {
+    if (serial || T <= 0) {
         gdn_rec_kernel<<<HV, dim3(S, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, z, gamma, eps, y, y16, T, ld16);
     } else {
         static const bool pipe = [] { const char* v = std::getenv("STRATA_GDN_PIPELINE"); return v == nullptr || std::atoi(v) != 0; }();

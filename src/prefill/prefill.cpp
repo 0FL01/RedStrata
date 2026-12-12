@@ -3573,7 +3573,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (!proj_l2 && !native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err)) return false;
                     bool z_retire = false;
 #if defined(STRATA_PHOENIX_GDN_PROJ_L2) && defined(STRATA_PHOENIX_GDN_QUAD2C_VOPD)
-                    z_retire = frontier && proj_l2 && arithmetic.q5_resident_wmma &&
+                    z_retire = proj_l2 && arithmetic.q5_resident_wmma &&
                         gdn_prefill_phoenix_quad2c_requested() && gdn_prefill_phoenix_quad2c_revision() == 2 &&
                         gdn_prefill_phoenix_wave_norm_requested() &&
                         (T == 2047 || T == 2048 || T == 4095 || T == 4096) &&

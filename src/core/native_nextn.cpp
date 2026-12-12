@@ -58,7 +58,7 @@ constexpr size_t kMaxCompactRows = 65536 + kContextRows + (kVocabSize - kSpecial
 constexpr size_t kMaxIndexedRows = 160000;
 
 struct DraftVocabulary {
-    explicit DraftVocabulary(const std::string& path) : base(kVocabSize, 0), members(kVocabSize, 0) {
+    explicit DraftVocabulary(const std::string& path) : members(kVocabSize, 0) {
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) throw std::runtime_error("cannot open draft vocabulary " + path);
         const auto size = in.tellg();
@@ -72,13 +72,12 @@ struct DraftVocabulary {
             const uint32_t id = uint32_t(bytes[i]) | (uint32_t(bytes[i + 1]) << 8) |
                                 (uint32_t(bytes[i + 2]) << 16) | (uint32_t(bytes[i + 3]) << 24);
             if (id >= kVocabSize) throw std::runtime_error("invalid token ID in draft vocabulary " + path);
-            base[id] = 1;
+            members[id] = 1;
         }
-        std::fill(base.begin() + kSpecialFirst, base.end(), 1);
-        std::copy(base.begin(), base.end(), members.begin());
+        std::fill(members.begin() + kSpecialFirst, members.end(), 1);
         row_ids.reserve(kVocabSize);
         for (int id = 0; id < kVocabSize; ++id)
-            if (base[(size_t) id]) row_ids.push_back(id);
+            if (members[(size_t) id]) row_ids.push_back(id);
         base_rows = row_ids.size();
         min_base_id = row_ids.empty() ? 0 : row_ids.front();
         min_active_id = min_base_id;
@@ -163,7 +162,7 @@ struct DraftVocabulary {
         }
     }
 
-    std::vector<uint8_t> base, members;
+    std::vector<uint8_t> members;   // reset_deltas clears only IDs appended after the immutable base
     std::vector<int32_t> row_ids;
     std::vector<int64_t> active_tokens;
     std::vector<int32_t> decode_added;
@@ -175,7 +174,6 @@ struct DraftVocabulary {
     uint8_t* weights = nullptr;        // contiguous [0..capacity) in head.type() when base_weights == nullptr
     const uint8_t* base_weights = nullptr;  // optional requantized immutable base [0..base_rows)
     int base_type = 0;
-    size_t base_row_bytes = 0;
     uint8_t* delta_weights = nullptr;  // exact head.type() deltas [0..capacity-base_rows) when base_weights != nullptr
 };
 
@@ -210,6 +208,7 @@ struct NativeNextn::Impl {
         return {ref.native_data, ref.native_type};
     }
     const float* gamma(const char* role) const { return static_cast<const float*>(w(role).data); }
+    void requantize_draft_head();
     bool enqueue_attention(int32_t token, const float* prev, int64_t pos, const QsaState& kv, float* out,
                            const float* image, std::string& err);
     auto snapshot_parts() const {
@@ -253,6 +252,75 @@ struct NativeNextn::Impl {
     ExpertPlan plan_host{};
     uint8_t *scratch = nullptr, *experts = nullptr, *expert_scratch = nullptr, *routed_q8 = nullptr;
 };
+
+// Requantize only the immutable draft rows: either a ranked base, or a prefix followed by the special tail.
+// Deltas, indexed overflow, the full-head fallback and the verifier keep the original weights.
+void NativeNextn::Impl::requantize_draft_head() {
+    const char* hq = std::getenv("STRATA_NEXTN_HEAD_QUANT");
+    if (!hq || !std::strcmp(hq, "0")) return;
+#ifndef STRATA_NATIVE_EXPERTS
+    throw std::runtime_error("STRATA_NEXTN_HEAD_QUANT needs a build with STRATA_NATIVE_EXPERTS (ggml)");
+#else
+    const auto src_type = (ggml_type) head->type();
+    const auto qt = !std::strcmp(hq, "q4_k") ? GGML_TYPE_Q4_K : !std::strcmp(hq, "q5_k") ? GGML_TYPE_Q5_K
+                  : !std::strcmp(hq, "q6_k") ? GGML_TYPE_Q6_K : src_type;
+    if (qt == src_type) return;
+    const auto* src_tt = ggml_get_type_traits(src_type);
+    if (!src_tt || !src_tt->to_float) throw std::runtime_error("NextN draft head: cannot dequantize the head type");
+
+    auto* vocab = draft_vocab.get();
+    const size_t tail = (size_t) (g->n_vocab - kSpecialFirst);
+    const size_t rows = vocab ? vocab->base_rows : head_rows + tail;
+    const size_t in_row = head->row_bytes(), out_row = ggml_row_size(qt, N);
+    const auto* hw = static_cast<const uint8_t*>(head->weights());
+    std::vector<uint8_t> src(rows * in_row), dst(rows * out_row);
+    if (vocab) {
+        void* tmp_dev = nullptr;
+        checked(cudaMalloc(&tmp_dev, src.size()), "staging NextN base head rows");
+        try {
+            gather_rows(hw, (int64_t) in_row, vocab->device_ids, (int64_t) rows, static_cast<uint8_t*>(tmp_dev), cs);
+            checked(cudaStreamSynchronize(cs), "gathering NextN base head rows");
+            checked(cudaMemcpy(src.data(), tmp_dev, src.size(), cudaMemcpyDeviceToHost), "reading NextN base head rows");
+        } catch (...) {
+            (void) cudaFree(tmp_dev);
+            throw;
+        }
+        (void) cudaFree(tmp_dev);
+    } else {
+        checked(cudaMemcpy(src.data(), hw, head_rows * in_row, cudaMemcpyDeviceToHost), "reading the head prefix");
+        checked(cudaMemcpy(src.data() + head_rows * in_row, hw + kSpecialFirst * in_row, tail * in_row,
+                           cudaMemcpyDeviceToHost), "reading the head tail");
+    }
+    {
+        const unsigned nt = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+        std::vector<std::jthread> workers;   // join before upload, also if starting a later worker throws
+        for (unsigned w = 0; w < nt; ++w)
+            workers.emplace_back([&, w] {
+                std::array<float, N> row;
+                for (size_t r = w; r < rows; r += nt) {
+                    src_tt->to_float(src.data() + r * in_row, row.data(), N);
+                    ggml_quantize_chunk(qt, row.data(), dst.data() + r * out_row, 0, 1, N, nullptr);
+                }
+            });
+    }
+    auto* weights = alloc(dst.size());
+    checked(cudaMemcpy(weights, dst.data(), dst.size(), cudaMemcpyHostToDevice), "uploading the NextN draft head");
+    if (vocab) {
+        vocab->base_weights = weights;
+        vocab->base_type = qt;
+        const size_t delta_bytes = (vocab->capacity - rows) * in_row;
+        if (delta_bytes) vocab->delta_weights = alloc(delta_bytes);
+        std::fprintf(stderr, "native NextN: immutable base draft head requantized %s -> %s (%.1f MiB base + %.1f MiB delta)\n",
+                     ggml_type_name(src_type), ggml_type_name(qt), dst.size() / 1048576.0, delta_bytes / 1048576.0);
+    } else {
+        dh_weights = weights;
+        dh_type = qt;
+        dh_row_bytes = out_row;
+        std::fprintf(stderr, "native NextN: draft head rows requantized %s -> %s (%.1f MiB)\n",
+                     ggml_type_name(src_type), ggml_type_name(qt), dst.size() / 1048576.0);
+    }
+#endif
+}
 
 NativeNextn::NativeNextn() = default;
 NativeNextn::~NativeNextn() = default;
@@ -408,51 +476,8 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                     "filling the NextN draft logits");
             std::fprintf(stderr, "native NextN: draft head scores IDs < %d and >= %d (%d of %lld rows)\n", d->head_rows,
                          (int) kSpecialFirst, d->head_rows + (int) (g.n_vocab - kSpecialFirst), (long long) g.n_vocab);
-            // STRATA_NEXTN_HEAD_QUANT=q4_k|q5_k|q6_k: a smaller copy of exactly those rows for the drafts (a Q8_0 head
-            // reads 2,176 bytes a row, Q6_K 1,680, Q4_K 1,152); 0 or unset: the head itself
-            const char* hq = std::getenv("STRATA_NEXTN_HEAD_QUANT");
-#ifdef STRATA_NATIVE_EXPERTS
-            const int qt = !hq ? -1 : !std::strcmp(hq, "q4_k") ? (int) GGML_TYPE_Q4_K : !std::strcmp(hq, "q5_k") ? (int) GGML_TYPE_Q5_K
-                         : !std::strcmp(hq, "q6_k") ? (int) GGML_TYPE_Q6_K : -1;
-            if (qt >= 0 && qt != head.type()) {
-                const auto* src_tt = ggml_get_type_traits((ggml_type) head.type());
-                if (!src_tt || !src_tt->to_float) throw std::runtime_error("NextN draft head: cannot dequantize the head type");
-                const int64_t tail = g.n_vocab - kSpecialFirst, rows = d->head_rows + tail;
-                const size_t in_row = head.row_bytes(), out_row = ggml_row_size((ggml_type) qt, N);
-                std::vector<uint8_t> src((size_t) rows * in_row), dst((size_t) rows * out_row);
-                const auto* hw = static_cast<const uint8_t*>(head.weights());
-                checked(cudaMemcpy(src.data(), hw, (size_t) d->head_rows * in_row, cudaMemcpyDeviceToHost), "reading the head prefix");
-                checked(cudaMemcpy(src.data() + (size_t) d->head_rows * in_row, hw + (size_t) kSpecialFirst * in_row,
-                                   (size_t) tail * in_row, cudaMemcpyDeviceToHost), "reading the head tail");
-                const unsigned nt = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
-                struct Joiner {
-                    std::vector<std::thread> v;
-                    ~Joiner() { for (auto& t : v) if (t.joinable()) t.join(); }   // also when a later start throws
-                } joiner;
-                auto& th = joiner.v;
-                for (unsigned w = 0; w < nt; ++w)
-                    th.emplace_back([&, w] {
-                        std::vector<float> row(N);
-                        for (int64_t r = w; r < rows; r += nt) {
-                            src_tt->to_float(src.data() + (size_t) r * in_row, row.data(), N);
-                            ggml_quantize_chunk((ggml_type) qt, row.data(), dst.data() + (size_t) r * out_row, 0, 1, N, nullptr);
-                        }
-                    });
-                for (auto& t : th) t.join();
-                auto* dw = d->alloc(dst.size());
-                checked(cudaMemcpy(dw, dst.data(), dst.size(), cudaMemcpyHostToDevice), "uploading the NextN draft head");
-                d->dh_weights = static_cast<const uint8_t*>(dw);
-                d->dh_type = qt;
-                d->dh_row_bytes = out_row;
-                std::fprintf(stderr, "native NextN: draft head rows requantized %s -> %s (%.1f MiB)\n",
-                             ggml_type_name((ggml_type) head.type()), ggml_type_name((ggml_type) qt), dst.size() / 1048576.0);
-            }
-#else
-            if (hq && std::strcmp(hq, "0") != 0)
-                throw std::runtime_error("STRATA_NEXTN_HEAD_QUANT needs a build with STRATA_NATIVE_EXPERTS (ggml)");
-#endif
-        }
-        if (auto* vocab = d->draft_vocab.get()) {
+            d->requantize_draft_head();
+        } else if (auto* vocab = d->draft_vocab.get()) {
             size_t compact_bytes = 0;
             if (vocab->capacity) {
                 vocab->device_ids = d->alloc<int32_t>(kVocabSize);
@@ -461,73 +486,15 @@ bool NativeNextn::load(const std::vector<std::string>& shards, const ModelGeomet
                         "uploading NextN immutable base draft IDs");
                 vocab->uploaded_ids = vocab->base_rows;
 
-                const char* hq = std::getenv("STRATA_NEXTN_HEAD_QUANT");
-                int qt = -1;
-#ifdef STRATA_NATIVE_EXPERTS
-                if (hq) {
-                    qt = !std::strcmp(hq, "q4_k") ? (int) GGML_TYPE_Q4_K : !std::strcmp(hq, "q5_k") ? (int) GGML_TYPE_Q5_K
-                       : !std::strcmp(hq, "q6_k") ? (int) GGML_TYPE_Q6_K : -1;
-                }
-#else
-                if (hq && std::strcmp(hq, "0") != 0)
-                    throw std::runtime_error("STRATA_NEXTN_HEAD_QUANT needs a build with STRATA_NATIVE_EXPERTS (ggml)");
-#endif
-#ifdef STRATA_NATIVE_EXPERTS
-                if (qt >= 0 && qt != head.type()) {
-                    const auto* src_tt = ggml_get_type_traits((ggml_type) head.type());
-                    if (!src_tt || !src_tt->to_float)
-                        throw std::runtime_error("NextN draft head: cannot dequantize the head type");
-                    const size_t in_row = head.row_bytes(), out_row = ggml_row_size((ggml_type) qt, N);
-                    std::vector<uint8_t> src(vocab->base_rows * in_row), dst(vocab->base_rows * out_row);
-                    void* tmp_dev = nullptr;
-                    checked(cudaMalloc(&tmp_dev, vocab->base_rows * in_row), "staging NextN base head rows");
-                    try {
-                        gather_rows(static_cast<const uint8_t*>(head.weights()), (int64_t) in_row, vocab->device_ids,
-                                    (int64_t) vocab->base_rows, static_cast<uint8_t*>(tmp_dev), d->cs);
-                        checked(cudaStreamSynchronize(d->cs), "gathering NextN base head rows");
-                        checked(cudaMemcpy(src.data(), tmp_dev, src.size(), cudaMemcpyDeviceToHost),
-                                "reading NextN base head rows");
-                    } catch (...) {
-                        (void) cudaFree(tmp_dev);
-                        throw;
-                    }
-                    (void) cudaFree(tmp_dev);
-                    const unsigned nt = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
-                    struct Joiner {
-                        std::vector<std::thread> v;
-                        ~Joiner() { for (auto& t : v) if (t.joinable()) t.join(); }
-                    } joiner;
-                    for (unsigned w = 0; w < nt; ++w)
-                        joiner.v.emplace_back([&, w] {
-                            std::vector<float> row(N);
-                            for (size_t r = w; r < vocab->base_rows; r += nt) {
-                                src_tt->to_float(src.data() + r * in_row, row.data(), N);
-                                ggml_quantize_chunk((ggml_type) qt, row.data(), dst.data() + r * out_row, 0, 1, N, nullptr);
-                            }
-                        });
-                    for (auto& t : joiner.v) t.join();
-                    auto* bw = d->alloc(dst.size());
-                    checked(cudaMemcpy(bw, dst.data(), dst.size(), cudaMemcpyHostToDevice),
-                            "uploading requantized NextN base draft head");
-                    vocab->base_weights = bw;
-                    vocab->base_type = qt;
-                    vocab->base_row_bytes = out_row;
-                    const size_t delta_cap = vocab->capacity - vocab->base_rows;
-                    if (delta_cap > 0) vocab->delta_weights = d->alloc(delta_cap * in_row);
-                    compact_bytes = dst.size() + delta_cap * in_row;
-                    vocab->gathered_compact = vocab->base_rows;
-                    std::fprintf(stderr, "native NextN: immutable base draft head requantized %s -> %s (%.1f MiB base + %.1f MiB delta)\n",
-                                 ggml_type_name((ggml_type) head.type()), ggml_type_name((ggml_type) qt),
-                                 dst.size() / 1048576.0, (delta_cap * in_row) / 1048576.0);
-                } else
-#endif
-                {
-                    compact_bytes = vocab->capacity * head.row_bytes();
-                    vocab->weights = d->alloc(compact_bytes);
+                const size_t before = d->allocated;
+                d->requantize_draft_head();
+                if (!vocab->base_weights) {
+                    vocab->weights = d->alloc(vocab->capacity * head.row_bytes());
                     gather_rows(static_cast<const uint8_t*>(head.weights()), head.row_bytes(), vocab->device_ids,
                                 (int64_t) vocab->base_rows, vocab->weights, d->cs);
-                    vocab->gathered_compact = vocab->base_rows;
                 }
+                vocab->gathered_compact = vocab->base_rows;
+                compact_bytes = d->allocated - before;
             }
             std::fprintf(stderr, "native NextN: ranked draft vocabulary: %zu immutable base IDs (incl. specials), "
                                  "delta cache up to %zu rows, indexed overflow up to %zu rows (%.1f MiB compact weights)\n",

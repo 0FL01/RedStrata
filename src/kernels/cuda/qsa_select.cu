@@ -4236,7 +4236,6 @@ __global__ void __launch_bounds__(128) p1_wmma_q_prep_kernel(
     }
 }
 
-template <bool PackEndpoints>
 __global__ void __launch_bounds__(128, 6) p1_wmma_scan_collect_batch_kernel(
         const int8_t* __restrict__ kd, const QsaQ8Meta* __restrict__ km,
         const int8_t* __restrict__ q_packed, const float* __restrict__ qe,
@@ -4373,8 +4372,7 @@ __global__ void __launch_bounds__(128, 6) p1_wmma_scan_collect_batch_kernel(
         if (lo_s >= L) cert += R;
         if (up_s >= L) {
             const int pos = atomicAdd(&meta[qi].n_cand, 1);
-            if (pos < P1_CAP) cand[(size_t) qi * P1_CAP + pos] = {
-                PackEndpoints ? p1_pack_endpoints(lo_s, up_s) : 0u, b};
+            if (pos < P1_CAP) cand[(size_t) qi * P1_CAP + pos] = {0u, b};
         }
     }
     if (cert) atomicAdd(&meta[qi].cert_cells, cert);
@@ -4858,7 +4856,7 @@ static bool p1_batch_impl(const float* pooled, const int8_t* q8_data, const void
             p1_interval_cut_kernel<<<(unsigned) nq, 256, 0, st>>>(steps, meta, cand);
         } else {
             p1_sample_select_kernel<false><<<(unsigned) nq, 256, 0, st>>>(steps, sk, meta, cand);
-            p1_wmma_scan_collect_batch_kernel<false><<<scan_grid, 128, 0, st>>>(
+            p1_wmma_scan_collect_batch_kernel<<<scan_grid, 128, 0, st>>>(
                 q8_data, qm, q_packed, qe, qs, steps, (int) nq, reach, meta, cand);
         }
     } else
