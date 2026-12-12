@@ -692,10 +692,9 @@ Verifier::~Verifier() {
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
-    for (auto& e : exec_gs_)
-        if (e) cudaGraphExecDestroy(e);
-    for (auto& e : exec_nr_gs_)
-        if (e) cudaGraphExecDestroy(e);
+    for (auto& variants : screened_)
+        for (auto& e : variants)
+            if (e) cudaGraphExecDestroy(e);
     if (lm_screen_buf_) cudaFree(lm_screen_buf_);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
     if (commit_saved_gdn_exec_) cudaGraphExecDestroy(commit_saved_gdn_exec_);
@@ -1145,7 +1144,7 @@ const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) 
 // Each layer publishes all proposed rows, then combines their expert results before the next layer starts.
 // A batch window preserves each slot's own recurrence and state through slot_ss().
 bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_unused]] bool save_gdn,
-                             bool screen_head) {
+                             HeadGraph head) {
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     const WeightTable& wt = *wt_;
@@ -2471,12 +2470,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 }
             }
         }
-        const bool use_screen = screen_head && !batch_rec_ && T == 2 && head_ != nullptr && head_->loaded() &&
-                                head_->has_screen() && lm_screen_buf_ != nullptr;
+        const bool top20 = head == HeadGraph::Top20;
+        const bool use_screen = head != HeadGraph::Dense && !batch_rec_ && T == 2 && head_ != nullptr && head_->loaded() &&
+                                head_->has_screen(top20) && lm_screen_buf_ != nullptr;
         if (use_screen) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
-                lm_head_screen_w2(head_->weights(), head_->screen_proxy(), head_->screen_meta(),
+                lm_head_screen_w2(head_->weights(), head_->screen_proxy(top20), head_->screen_meta(top20),
                                   xq_, head_logits_, lm_screen_buf_, m_tok_, (int) N, (int) n_vocab_,
                                   m_out_, nan_guard_on() ? m_nf_ : nullptr, cs);
             } catch (const std::exception& e) {
@@ -2654,27 +2654,23 @@ void Verifier::invalidate_head_graphs_if_reloaded() {
     for (auto& e : exec_nr_) {
         if (e) { (void) cudaGraphExecDestroy(e); e = nullptr; }
     }
-    for (auto& e : exec_gs_) {
-        if (e) { (void) cudaGraphExecDestroy(e); e = nullptr; }
-    }
-    for (auto& e : exec_nr_gs_) {
-        if (e) { (void) cudaGraphExecDestroy(e); e = nullptr; }
-    }
+    for (auto& variants : screened_)
+        for (auto& e : variants)
+            if (e) { (void) cudaGraphExecDestroy(e); e = nullptr; }
     for (auto& kv : exec_bm_) {
         if (kv.second) (void) cudaGraphExecDestroy(kv.second);
     }
     exec_bm_.clear();
     bm_used_.clear();
     saved_gdn_graph_[0] = saved_gdn_graph_[1] = false;
-    saved_gdn_graph_gs_[0] = saved_gdn_graph_gs_[1] = false;
+    for (auto& variants : saved_gdn_screened_) variants[0] = variants[1] = false;
     head_logits_rows_ = 0;
     head_gen_ = gen;
 }
 
-bool Verifier::capture(int T, std::string& err, bool regular, bool screen_head) {
+bool Verifier::capture(int T, std::string& err, bool regular, HeadGraph head) {
     invalidate_head_graphs_if_reloaded();
-    cudaGraphExec_t& exec_t = screen_head ? (ar_off_ ? exec_nr_gs_[T] : exec_gs_[T])
-                                          : (ar_off_ ? exec_nr_[T] : exec_[T]);
+    cudaGraphExec_t& exec_t = window_graph(T, head);
     if (exec_t != nullptr) return true;
     const bool save_gdn = regular && T == kGdnSavedWidth && prepare_gdn_saved_w2();
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
@@ -2682,7 +2678,8 @@ bool Verifier::capture(int T, std::string& err, bool regular, bool screen_head) 
         if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess)
             std::fprintf(stderr, "strata verify: capturing the %d-token window%s%s (%zu MiB of VRAM free)\n", T,
                          gguf_roles_ ? (ar_off_ ? " with CPU/VRAM fallback" : " with direct GGUF roles") : "",
-                         screen_head ? " [screened Q3_LM64 head]" : "", free_b >> 20);
+                         head == HeadGraph::Top20 ? " [screened Q4_LM64 top-20 head]" :
+                         head == HeadGraph::Greedy ? " [screened Q3_LM64 head]" : "", free_b >> 20);
         else
             (void) cudaGetLastError();
     }
@@ -2691,7 +2688,7 @@ bool Verifier::capture(int T, std::string& err, bool regular, bool screen_head) 
         return false;
     }
     std::string rerr;
-    bool ok = record_window(T, cs_, rerr, save_gdn, screen_head);
+    bool ok = record_window(T, cs_, rerr, save_gdn, head);
 #if defined(STRATA_USE_HIP)
     // the folded rows were applied by every GDN layer of this window: clear them, this window's slot is next
     if (ok && save_gdn && fold_) {
@@ -2813,8 +2810,8 @@ bool Verifier::capture(int T, std::string& err, bool regular, bool screen_head) 
     const cudaError_t ue = cudaGraphUpload(exec_t, cs_);
     const cudaError_t us = cudaStreamSynchronize(cs_);
     if (T == kGdnSavedWidth) {
-        if (screen_head) saved_gdn_graph_gs_[ar_off_] = save_gdn;
-        else saved_gdn_graph_[ar_off_] = save_gdn;
+        if (head == HeadGraph::Dense) saved_gdn_graph_[ar_off_] = save_gdn;
+        else saved_gdn_screened_[head == HeadGraph::Top20][ar_off_] = save_gdn;
     }
     std::fprintf(stderr, "strata verify: captured the %d-token window (upload %s, sync %s)\n", T,
                  cudaGetErrorString(ue), cudaGetErrorString(us));
@@ -3126,21 +3123,27 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                std::getenv("STRATA_VERIFY_LOGITS") != nullptr ||
                std::getenv("STRATA_DBG_NAN") != nullptr;
     }();
-    const bool need_full_logits = (!sampling_.greedy && sampling_.temperature > 0.0f) ||
-                                  hist_d_ != nullptr || sampling_.logit_bias != nullptr || diag_full_logits;
-    bool screen_head = !pre && T == 2 && head_sampling_ && !need_full_logits &&
-                       le_ == g.n_layers && head_ != nullptr && head_->has_screen();
-    if (screen_head && lm_screen_buf_ == nullptr && !lm_screen_alloc_tried_) {
+    // The sampler truncates to raw top-k before top-p, min-p and temperature. History or
+    // bias could promote an omitted logit; k=0 means 64, not an empty shortlist.
+    const bool wants_sample = !sampling_.greedy && sampling_.temperature > 0.0f;
+    HeadGraph head = HeadGraph::Dense;
+    if (!pre && T == 2 && head_sampling_ && !full_logits_ && !hist_d_ && !sampling_.logit_bias && !diag_full_logits &&
+        le_ == g.n_layers && head_ && head_->has_screen(wants_sample)) {
+        if (!wants_sample) head = HeadGraph::Greedy;
+        else if (sampling_.top_k >= 1 && sampling_.top_k <= 20) head = HeadGraph::Top20;
+    }
+    if (head != HeadGraph::Dense && lm_screen_buf_ == nullptr && !lm_screen_alloc_tried_) {
         lm_screen_alloc_tried_ = true;
         if (cudaMalloc(&lm_screen_buf_, lm_head_screen_scratch_bytes()) != cudaSuccess) {
             (void) cudaGetLastError();
             lm_screen_buf_ = nullptr;
         }
     }
-    if (screen_head && lm_screen_buf_ == nullptr) screen_head = false;
-    if (!capture(T, err, !pre, screen_head) || !capture_commit(err)) return false;
+    if (!lm_screen_buf_) head = HeadGraph::Dense;
+    if (!capture(T, err, !pre, head) || !capture_commit(err)) return false;
     const bool saved_gdn = !pre && T == kGdnSavedWidth &&
-                           (screen_head ? saved_gdn_graph_gs_[ar_off_] : saved_gdn_graph_[ar_off_]);
+                           (head == HeadGraph::Dense ? saved_gdn_graph_[ar_off_]
+                                                     : saved_gdn_screened_[head == HeadGraph::Top20][ar_off_]);
     if (saved_gdn && !capture_commit(err, true)) return false;
     // STRATA_GDN_FOLD_COMMIT: only a folded W2 window applies pending rows itself; any other window reads the state
     if (!saved_gdn && !flush_fold(err)) return false;
@@ -3180,8 +3183,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         if (adapt_gate_ != nullptr && adapt_gate_->active.load(std::memory_order_acquire) && ar_on() &&
             !adapt_gate_wait((int32_t) g.n_layers, err)) return false;
         head_logits_rows_ = 0;
-        const cudaGraphExec_t exec_launch = screen_head ? (ar_off_ ? exec_nr_gs_[T] : exec_gs_[T])
-                                                        : (ar_off_ ? exec_nr_[T] : exec_[T]);
+        const cudaGraphExec_t exec_launch = window_graph(T, head);
 #if !defined(STRATA_USE_HIP)
         // A blocking instrumented launch cannot also serve the graph's CPU doorbells.
         static const bool threaded_launch = [] {
@@ -3408,7 +3410,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         ++windows;
         return next_ == nullptr || next_->run(T, tokens, pos0, pool, next_user_, out, err);
     }
-    head_logits_rows_ = screen_head ? 0 : T;
+    head_logits_rows_ = head == HeadGraph::Dense ? T : 0;
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
     if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
         SamplerParams sp = sampling_;

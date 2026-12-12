@@ -436,3 +436,155 @@ squared Frobenius norm retained by the best rank-r approximation:
 Even 99% costs more scalars than the unfactored weight for all six.
 This says nothing about perplexity or activation-aware retraining. It
 rules out a simple exact low-rank substitution at these sizes.
+
+### Certified sampled W2: why filtering is safe
+
+For each column and vocabulary row use the Q8_1 activation x that the dense
+head actually consumes. Let w be the decoded Q6_K row and p the **stored**
+Q4 proxy, not the fit before rounding. Split the dot into eight 256-element
+groups. In exact arithmetic
+
+```
+w·x ≤ p·x + Σg ||wg − pg||₂ ||xg||₂ .
+```
+
+The proxy need not predict the correct ID. Its error affects work, not the
+ranking. Each signed integer dot fits in 24 bits. With finite half scales,
+`d * int8_scale * int6_code` is exact in FP32 (at most 11 + 7 + 5 bits).
+For the native lane map the scale products, up to eight accumulations and
+five Wave32 additions give a forward error bounded by `γ14 Σ |wi xi|`,
+`γ14 = 14u/(1−14u)`, `u=2⁻²⁴`. The proxy has a shorter chain. Apply the same
+group norm inequality to both arithmetic errors. The proxy builder adds
+`1e-4 (||wg||₂ + ||pg||₂)` per group before rounding the FP64 norm upward
+to half. This is over 100 times γ14. The activation norm and error sum
+are separately inflated by 1.0002. Add `1e-5 (|proxy dot| + error) + 1e-30`
+before rounding the bound upward to half. This covers the final FP32 adds
+including cancellation; saturated or unordered upper bounds cannot remove
+a candidate. This reasoning requires the qualified compiler and native dot
+order. It is not a guarantee about a different reduction, fast math, or
+unquantized logits.
+
+Each wave sees a disjoint residue mod 1024, so the exact rank 20 of its
+column's **set of winners** cannot exceed the full rank 20. A row is
+removed only if both upper bounds are strictly smaller than their column's
+witness threshold. Rescore the union with the native FMAs, scattering by
+original vocabulary ID into two rows initialized to −∞. Thus all raw top-k
+scores and ties are preserved for 1 ≤ k ≤ 20, independently of atomic
+compaction order. The sampler uses the same top-k, probabilistic tail,
+position draw and rejection code. Full logits, penalties, bias and larger
+k cannot use masked rows. Greedy still has the Q3 table and its own graph.
+Invalid weights disable the table; invalid activation scales, nonfinite
+witnesses, too few survivors and overflow force all-row evaluation.
+
+### Integrated qualification: deployed ELF vs two independent tables
+
+Private `qprodA`, SHA-256 `214f4d1dce33f815057973e74376327c1d0319ad6af9d3e7e74812bbf68cd0ad`.
+Same compiler, flags, 780M low-power and Q worker as control. No width,
+DFlash2, draft quantization, oracle, coupling or shadow code in the binary.
+The extra table takes 261.45 MiB. Keep `STRATA_PHOENIX_LM_TOP20` off by
+default. The measured candidate opts in with `=1`.
+
+`qa1`: 4/4 CTest passed, including both sampler variants and spec verify
+parity. The new HIP parity test checks both columns against native MMVQ,
+not the proxy logits. 120043/131076 retained on random data, all 131076
+on overflow, 54 on two disjoint heads including 27 required in each (eight
+tied at cutoff). Injecting a NaN scale forced dense evaluation; the next
+call again kept 54. No retained word, nonfinite flag or greedy ID failure.
+
+`qa2`: four separate loopback workers, A B B A. First pair starts with
+A-1337, second with A-42, reversing request order. Same 197K high-effort
+requests as `http2`. Each arm has 1639 physical IDs in six GEN calls and
+881 windows, 758/870 accepted. All IDs, cache frontiers, grades, finish
+reasons and sampler inputs match in both pairs, **no first difference**.
+The model still misses B-1337, symbol and evidence. API accounting says
+1675; don't divide that by the time.
+
+|arm|physical TG/s|decode s|prefill s|requests s|with RESTORE s|KFD count / s|
+|---|---:|---:|---:|---:|---:|---:|
+|A1|39.071|41.949|21.132|64.241|73.361|26 / 4.65|
+|B1|40.038|40.936|21.174|63.258|72.671|24 / 1.72|
+|B2|40.029|40.945|21.184|63.283|72.392|7 / 0.07|
+|A2|38.890|42.145|21.201|64.512|74.094|27 / 0.88|
+
+Pooled **38.980 → 40.034 TG/s**, 47.726 → 46.470 ms/window at unchanged
+1.860 IDs/window. Decode and request time fell on 8/8 pairs; including
+RESTORE, 7/8. Paired TG/s rose 2.05–3.24%, requests were 73–478 ms
+shorter (`abba.json`). Mean time for four requests 64.376 → 63.270 s; for the three
+correct ones 54.400 → 53.397. Summed prefill 42.333 → 42.358 s (+0.058%),
+TTFT 43.800 → 43.805 s, first visible 113.817 → 111.947 s. No prefill win
+claimed. KFD reports cover whole worker lifetimes. Two orders are not eight
+independent tasks, nor is this evidence for changing the global default.
+
+`qa1` + `qa4`: native GEN in AB then BA order, same ten calls per arm as
+`B`, two 16-ID warmups included only for parity. A separate fifth worker
+uses the new ELF without the flag. All 1024 IDs per pass matched, including
+warmups; same finish, input hash, frontier, rejection counts and offers.
+Nearest-rank p90 inside requests. Pooled, **not** best of two:
+
+|prefix/mode|IDs per arm|accepted/offered|IDs/window|TG/s A → B|ms/window|p90 ms|unset TG/s (one pass)|
+|---|---:|---:|---:|---:|---:|---:|---:|
+|34K greedy|512|248/260|1.939|45.260 → 45.228|42.850 → 42.881|43.214 → 43.213|45.307|
+|34K sampled|1024|466/548|1.835|40.567 → 41.225|45.237 → 44.515|45.912 → 45.486|40.641|
+|197K greedy|192|90/98|1.882|41.733 → 41.757|45.105 → 45.078|45.421 → 45.389|41.830|
+|197K sampled|256|112/140|1.778|37.911 → 38.928|46.894 → 45.668|47.281 → 46.039|38.052|
+
+Greedy −0.07%/+0.06%: don't claim improvement. Sampled verify accounted
+for 42.78 → 42.06 and 44.29 → 43.09 ms; commit/emit 0.46 → 0.46 and
+0.48 → 0.47. Per-group median clocks 2433–2464 MHz A, 2436–2454 B;
+54.5–58 vs 57–59 °C. Median available host memory down ~260 MiB. Driver
+suspensions 26/3.15 s, 17/1.29, 8/0.11, 16/1.47, 3/0.13 (unset). No
+stall reports. No guard stops or kernel events in `qa1`–`qa5`; minimum
+reported free VRAM 2425 MiB. All 40 text layers stayed mapped.
+
+`qa3` protocol: 16/16 matched, including 13 IDs on STOP, 128 on retry
+and replay, 32 on continuation with and without RESTORE, penalty W1 (24 IDs,
+zero offers), greedy, k=1/19/21/0/20, bias forcing ID 510, B→A→B with
+resumed A at 34327 and B at 33971. Sampled and greedy SAVE live digests
+matched independently. Under the same 65536-cell restore, 4096 fresh
+prefill 736.45 → 734.85, repeat 779.70 → 773.75 tokens/s (−0.22%, −0.76%).
+Same 16 output IDs, 7/7 both times. These short probes are not estimates
+of peak PP. Also 19 local mock/HTTP/UI tests passed (`serve.test_qwen4_tool_replay`,
+`serve.test_model_card_sampling`, `serve.test_web_sampling`).
+
+`qa5` held-out 35036-token edit, new then old, 256 IDs each, three calls.
+Same 768 IDs. Seed 1337 cold: fresh PP 726.56 → 727.93, decode 36.147 →
+37.553 TG/s, p90 46.25 → 45.10 ms, PP+decode 55.304 → 54.948 s. Reuse
+35035: greedy 42.230 → 42.252, sampled repeat 37.528 → 38.544. First and
+last sampled IDs identical (106/149 both runs), greedy 117/138. KFD
+30/4.60 vs 10/0.31 s. No final edit grade inferred from a capped stream.
+
+### Profile of the integrated binary
+
+`ptrace`, 197026, 64 sampled IDs, 35 W2 graphs. Q5 GDN 8.95, GU 8.20,
+down 3.00 + 1.91, other Q6_K 4.08, folded update 1.70, QSA scan 1.62
+ms/graph. The Q4 scan mean was **6.83** ms including a 127.51 ms outlier;
+median 3.281, p90 3.300, next largest 3.370. Indexed rescore mean 0.524,
+median 0.453, p90 0.821. Prep, witnesses, rank, filter and clear together
+0.101 ms/graph. 21 KFD suspensions (1.15 s total). The trace is diagnostic,
+not the timed arm. See `scanstat.py ptrace` in the run directory.
+
+On the high-effort ABBA results even **perfect W2 acceptance** at 46.470 ms
+would give 43.04 TG/s. At the observed 1639/881, 50 and 60 require **37.21
+and 31.01 ms**. Saving even the entire typical screened head would not
+cover a 9.26 ms gap. At the 68.07 ms paid compact W4 price, 50 requires
+3.40 IDs and 60 needs more than four. For sensitivity, repeat `price_depth.py`
+with `--ms 44 53 59 --extra 4` short and `--ms 46 56 63 --extra 4` long:
+even under these optimistic prices the short sampled Q8 tape's **oracle**
+chooser after proposal gives 48.43. These are limits on specific schedules,
+not hardware limits on a future model or verifier.
+
+`qa6`: four extra high-effort requests. The two built from the seed-zero
+fixture with an explicit 77 are **greedy** (temperature 0 on the wire),
+not additional sampling. The other two use 2026 (effective 1075325845,
+temperature 0.7). All 1060 IDs matched; 3/4 correct (both miss B-77's
+evidence), 505/549, 1.910 IDs/window. Greedy decode +14/+35 ms; sampled
+−126/−90 ms. Overall 41.188 → 41.456 TG/s, 47.441 → 47.355 s requests,
+56.421 → 56.423 s with RESTORE. PP 20.719 → 20.803 s. KFD 1/0.01 vs
+12/2.35 s. This mixed set is a wash including RESTORE, not another 2.7%.
+
+Two further tool exchanges per worker (42 and 1337, T=.7/p=.95/k=20):
+correct named call, empty arguments, tool-result label returned, identical
+engine inputs and all 24 output IDs. Four requests together 2.415 → 3.218 s;
+the two very short forced calls were slower (0.904/0.677 → 1.513/0.876 s),
+follow-ups 0.416/0.418 → 0.419/0.410. Don't infer a throughput gain on
+six-token replies. Guard clean, minimum reported free VRAM 2425 MiB.

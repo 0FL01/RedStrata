@@ -113,7 +113,10 @@ public:
     /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` = argmax after token t.
     /// The PLE rows are gathered here from `ss.ple_prev` and the tokens.  Captures the T-token graph on first use.
     bool run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
-    /// Diagnostics: row `t` of the last window's head logits (n_vocab floats) to the host. Valid after run().
+    /// Call before run() when full logits are needed, including on screened W2 requests.
+    void require_full_logits(bool on) { full_logits_ = on; if (next_) next_->require_full_logits(on); }
+    /// Copy row t (n_vocab floats) after run(). Returns false for screened windows;
+    /// neither upper bounds nor sampled top-20 scores are full logits.
     bool copy_logits(int t, float* host) const;
     int64_t vocab() const { return next_ ? next_->vocab() : n_vocab_; }
     /// #879 GUARD: the first row of the last finished window (run, run_slot_rows, batch_poll, pl_finish) whose head
@@ -371,7 +374,12 @@ public:
 
 private:
     RemoteExpertOpt* remote_opt_ = nullptr;
-    bool capture(int T, std::string& err, bool regular = false, bool screen_head = false);
+    enum class HeadGraph { Dense, Greedy, Top20 };
+    cudaGraphExec_t& window_graph(int T, HeadGraph head) {
+        if (head == HeadGraph::Dense) return ar_off_ ? exec_nr_[T] : exec_[T];
+        return screened_[head == HeadGraph::Top20][ar_off_];  // W2 only
+    }
+    bool capture(int T, std::string& err, bool regular = false, HeadGraph head = HeadGraph::Dense);
     bool prepare_gdn_saved_w2();
     // batch windows (see init_slots)
     std::vector<SessionState*> slots_;
@@ -456,6 +464,7 @@ private:
     int spec_nq_ = 0;
     int32_t* d_spec_ = nullptr;          ///< device: kVerifyMaxT draft ids, then kVerifyMaxT q rows
     int hist_len_ = 0;
+    bool full_logits_ = false;           ///< require_full_logits
     bool head_sampling_ = true;          ///< set_head_sampling
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
@@ -509,7 +518,7 @@ private:
     bool staged_ = false;
     bool copy_used_ = false;
     bool capture_commit(std::string& err, bool save_gdn = false);
-    bool record_window(int T, cudaStream_t cs, std::string& err, bool save_gdn = false, bool screen_head = false);
+    bool record_window(int T, cudaStream_t cs, std::string& err, bool save_gdn = false, HeadGraph head = HeadGraph::Dense);
     // #649: STRATA_VERIFY_TRACE=1 - a host event ring (trace_ev) and GPU breadcrumbs: the profiler's stamp points,
     // per layer and token group, written to mapped memory (null when the trace is off)
     void trace_ev(const char* what, int64_t step, int64_t layer, int64_t aux) const;
@@ -554,8 +563,7 @@ private:
     cudaEvent_t df_join_[2] = {};
     cudaGraphExec_t exec_[9] = {};
     cudaGraphExec_t exec_nr_[9] = {};   // #871: the doorbell variant of a stage that is all-resident otherwise
-    cudaGraphExec_t exec_gs_[9] = {};     // certified Q3_LM64 screened-head greedy W2 variant
-    cudaGraphExec_t exec_nr_gs_[9] = {};
+    cudaGraphExec_t screened_[2][2] = {};  // [greedy / sampled][resident / fallback]
     void* lm_screen_buf_ = nullptr;
     bool lm_screen_alloc_tried_ = false;
     uint64_t head_gen_ = 0;
@@ -571,7 +579,7 @@ private:
     cudaGraphExec_t commit_exec_ = nullptr;
     cudaGraphExec_t commit_saved_gdn_exec_ = nullptr;
     bool saved_gdn_graph_[2] = {};  ///< the two W2 window captures: routing on and off
-    bool saved_gdn_graph_gs_[2] = {};
+    bool saved_gdn_screened_[2][2] = {};
     GdnSavedWindow saved_gdn_window_;
     float* saved_gdn_delta_ = nullptr;
     float* saved_gdn_decay_ = nullptr;

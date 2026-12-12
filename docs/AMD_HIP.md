@@ -62,6 +62,24 @@ QSA candidate selection, not the experimental FP16 H13 scan. Keep a separate slo
 each policy. Rebuild the prompt cache from the original inputs; do not rename a C7 session or
 edit its fingerprint. To roll back, restore the previous worker, settings and slot directory together.
 
+### Qwen4 sampled W2 on Phoenix (opt-in)
+
+On the qualified `STRATA_PHOENIX_FRONTIER` build above, set
+`STRATA_PHOENIX_LM_TOP20=1` in the worker environment and restart. This
+adds a 261.45 MiB Q4 screening table for the 248320 × 2048 Q6_K output
+head. It does **not** replace the Q6_K weights or the greedy Q3 table.
+Look for `certified Q4_LM64 top-20 W2 screen enabled` at load and
+`[screened Q4_LM64 top-20 head]` when the sampled graph is captured.
+
+The filter keeps every possible top-20 row, including ties, and computes
+the surviving logits with the original Q6_K arithmetic. It only serves
+sampled W2 with raw top-k 1–20 and no bias, history adjustments or need
+for full logits. W1, larger k (including `0`, which means 64) and other
+ineligible calls keep the dense path. Unset the variable and restart to
+remove the table. `STRATA_LM_HEAD_SCREEN=0` or `STRATA_RDNA3_MMVQ=0`
+disables both screens. Neither the prefill policy nor the SAVE format
+changes. See [bounds and measurements](goals/H-phoenix-agentops-wide/README.md#certified-sampled-w2-why-filtering-is-safe).
+
 ## Setup
 
 On Linux, `./setup.sh --backend hip` selects AMD explicitly. It uses a suitable system ROCm

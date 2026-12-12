@@ -111,3 +111,54 @@ p90 pools only inter-ID gaps inside each call; a second ID delivered with
 the first can have a near-zero gap. Use `--warmup 1` for the live draft
 experiments that started with a single 48-ID request. HTTP traces have
 different accounting; use `compare_http.py`, not this script.
+
+## Qualifying the sampled head
+
+Enable `-DSTRATA_BUILD_TESTS=ON`. Rebuild `strata`, `lm_head_screen_top20_parity`, `sampler_parity` and
+`spec_verify_parity` from the release sources, **not** from `cert4.patch`.
+Use the [Phoenix build and runtime switches](../../AMD_HIP.md#qwen4-sampled-w2-on-phoenix-opt-in).
+The new test needs no model files. On gfx1103 a skip does not qualify as a pass.
+Inside the GPU guard run:
+
+```bash
+ctest --test-dir build --output-on-failure \
+  -R '^(sampler_parity(_one_block)?|lm_head_screen_top20_parity|spec_verify_parity)$'
+```
+
+Control `baseline` is a copy of the clean Q engine. Candidate `qprodA` is
+one ELF, used with the flag both set and unset. The lab scripts below use
+fixed names; only run in a fresh directory, with independent snapshots.
+The lease pins the **previous** deployment. After a rollout, re-establish
+the identity and restore checks against the new live receipt before any
+new experiment. Never run the scripts over old evidence.
+
+|inside a separate lease|purpose|
+|---|---|
+|`bash qabasic`|CTest, native control then candidate|
+|`bash qahttp`|loopback high-effort replay, ABBA, reversed request order on second pair|
+|`bash qchecks`|protocol, digests, alternate prefixes, bias, top-k boundaries and 64K|
+|`bash qperf`|native candidate then control, same candidate unset, long rocprofv3 trace|
+|`bash qhold`|fresh 35,036-ID holdout then greedy and sampled reuse|
+
+CPU-only checks on completed receipts (use the versions of `compare_*` in this directory):
+
+```bash
+python3 compare_http.py pwa1 pwb1 pwb2 pwa2
+python3 compare_decode.py --warmup 2 pa1 pb1 pb2 pa2 pdefault
+python3 compare_decode.py --warmup 0 ca1 cb1
+```
+
+For state use `qprotocol.json` from `qcompare.py`. Compare live-cell
+digests, not slack in unused SAVE slots. Asynchronous STOP can race an
+in-flight window: compare the common delivered prefix and require the
+retry and subsequent continuation to match completely. `receipt.py`
+counts driver suspensions over whole worker lifetimes. `guards.py` checks
+stop reasons, kernel record counts and minimum reported free VRAM per lease;
+check restored worker receipts as well. A clean GPU guard alone is not
+evidence that the request or the performance gate passed.
+
+`bash toolqual` in a separate lease adds the two greedy and two sampled
+holdouts, then two sampled tool exchanges per arm. `compare_http.py pwa3
+pwb3` covers the graded requests only. Compare `tools.jsonl` separately:
+`cmp pwa3/tools.jsonl pwb3/tools.jsonl`. Use the recorded `sampling` object,
+not the seed in the case label, to distinguish greedy from sampling.

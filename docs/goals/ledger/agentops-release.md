@@ -349,10 +349,18 @@
   each but also spent 4.732 ms on proposals in 301 W2 rounds. 39.076 →
   37.626 physical TG/s, worse KFD. Even the selected rounds only reached
   44.56 TG/s. [Results](../H-phoenix-agentops-wide/README.md#paying-for-a-decision-not-just-for-an-accepted-draft).
+- CPU recurrence on the same recorded 780M
+  Q8 DFlash2 + native D1 hit sequences, not an engine measurement. With
+  optimistic 44/53/59 ms W2/3/4 at 34K and **4 ms** extra on a narrow
+  fallback, clairvoyant paid width choice reaches 51.89 greedy, 48.43
+  sampled TG/s. At 46/56/63 + 4 ms on 197K B, 52.26 and 53.22. Fixed W4
+  in the same model: 45.20/42.18 short, 45.11/48.08 long. Reopen for
+  better conditional predictions, not just cheaper W2 after drafting.
+- [Reprice the four depth tapes](../H-phoenix-agentops-wide/reproduce.md#offline-checks).
 
 ### H-phoenix-sampled-witness — Q4 + dispersed exact rank-20 threshold
 
-- **Verdict:** candidate. A per-wave disjoint residue class cuts median
+- **Verdict:** qualified opt-in for gfx1103. A per-wave disjoint residue class cuts median
   survivors from 31,298 to 9,839 on the tighter Q4 proxy. No cutoff or
   retained FP32 mismatch in 107 sampled W2 windows. High-effort 197K on
   780M: 39.014 → 40.204 physical TG/s; four requests 64.606 → 62.956 s,
@@ -361,6 +369,11 @@
 - Adding a rank-2 NextN screen (`mix1`) gave 40.235 TG/s, 63.080 s vs
   40.204 and 62.956 on Q4 alone in a different lease. No incremental
   HTTP win established. [Paired controls](../H-phoenix-agentops-wide/README.md#paying-for-a-decision-not-just-for-an-accepted-draft).
+- Separate tables, `STRATA_PHOENIX_LM_TOP20=1`: clean Q ABBA 38.980 →
+  40.034 physical TG/s, 64.376 → 63.270 s on the same four requests.
+  34K/197K native sampled 40.567/37.911 → 41.225/38.928. Same greedy
+  and sampled IDs, STOP/retry and live SAVE digests. +261.45 MiB. No
+  reliable improvement on greedy or short tools. [Production candidate](../H-phoenix-agentops-wide/README.md#integrated-qualification-deployed-elf-vs-two-independent-tables).
 
 ### H-phoenix-q5-rank — cheap exact factorization is not available here
 

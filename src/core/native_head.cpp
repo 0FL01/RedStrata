@@ -18,11 +18,13 @@ NativeHead::~NativeHead() {
 
 void NativeHead::unload() {
     ++generation_;
-    if (screen_proxy_) cudaFree(screen_proxy_);
+    for (auto& proxy : screen_proxy_) {
+        if (proxy) cudaFree(proxy);
+        proxy = nullptr;
+    }
     if (scratch_) cudaFree(scratch_);
     if (weights_) cudaFree(weights_);
-    screen_proxy_ = nullptr;
-    screen_meta_ = strata::kernels::LmHeadScreenMeta{};
+    for (auto& meta : screen_meta_) meta = {};
     scratch_ = nullptr;
     weights_ = nullptr;
 }
@@ -76,25 +78,28 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         n_out_ = (int) n_out;
         type_ = (int) tensor->type;
         if (type_ == 14 && n_in_ == 2048 && n_out_ > 0 && strata::kernels::lm_head_screen_wanted()) {
-            const uint64_t pbytes = strata::kernels::lm_head_screen_proxy_bytes(n_out_);
-            size_t free_b = 0, total_b = 0;
-            const bool has_room = (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) &&
-                                  (free_b > pbytes + (512ull << 20));
-            if (!has_room) (void) cudaGetLastError();
-            void* sp = nullptr;
-            if (has_room && pbytes > 0 && cudaMalloc(&sp, pbytes) == cudaSuccess) {
-                strata::kernels::LmHeadScreenMeta meta{};
-                if (strata::kernels::lm_head_screen_build(weights_, sp, meta, n_in_, n_out_, nullptr)) {
-                    screen_proxy_ = sp;
-                    screen_meta_ = meta;
-                    std::fprintf(stderr, "strata native head: certified Q3_LM64 W2 screen enabled (%.1f MiB, max_row_l1=%.2f)\n",
-                                 double(pbytes) / double(1ull << 20), double(meta.max_row_l1));
+            for (bool top20 : {false, true}) {
+                if (top20 && (n_out_ != 248320 || !strata::kernels::lm_head_top20_wanted())) break;
+                const uint64_t pbytes = strata::kernels::lm_head_screen_proxy_bytes(n_out_, top20);
+                size_t free_b = 0, total_b = 0;
+                const bool has_room = (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) &&
+                                      (free_b > pbytes + (512ull << 20));
+                if (!has_room) (void) cudaGetLastError();
+                void* sp = nullptr;
+                if (has_room && pbytes > 0 && cudaMalloc(&sp, pbytes) == cudaSuccess) {
+                    strata::kernels::LmHeadScreenMeta meta{};
+                    if (strata::kernels::lm_head_screen_build(weights_, sp, meta, n_in_, n_out_, nullptr, top20)) {
+                        screen_proxy_[top20] = sp;
+                        screen_meta_[top20] = meta;
+                        std::fprintf(stderr, "strata native head: certified %s W2 screen enabled (%.1f MiB, max_row_l1=%.2f)\n",
+                                     top20 ? "Q4_LM64 top-20" : "Q3_LM64", double(pbytes) / double(1ull << 20), double(meta.max_row_l1));
+                    } else {
+                        (void) cudaFree(sp);
+                    }
                 } else {
-                    (void) cudaFree(sp);
+                    (void) cudaGetLastError();
+                    if (sp) (void) cudaFree(sp);
                 }
-            } else {
-                (void) cudaGetLastError();
-                if (sp) (void) cudaFree(sp);
             }
         }
         return true;
