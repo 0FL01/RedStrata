@@ -4079,3 +4079,8 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   All 48 fixed diff replies lack final LF already in SSE. Diagnostic LF alone
   restores raw diff syntax for 20 C7 vs 15 Q; not an alternate grade. See
   [paired traces](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#coding-failure-boundaries-and-attention-precision-2026-12-12).
+- **Onset:** all nine strict flips matched initial cache counts; both holdout
+  losses cold. QK2 vs FP16 first changes QSA 1 saved K/V at exactly 32,000;
+  C7 vs Q diverges already at QSA 0 token 0. Stock-attention/FP32-Dm `101`
+  still has similar early distance from C7. Do not select a QK rollback from
+  these distances. [Crossed controls](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#where-saved-trajectories-separate-2026-12-12).

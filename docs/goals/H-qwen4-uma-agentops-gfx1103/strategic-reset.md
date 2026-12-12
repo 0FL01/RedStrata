@@ -1779,3 +1779,33 @@ and inputs at T4095, 12-leg median L0/L9 goes **52.884/63.134 →
 62.651/70.046 ms** on low-power gfx1103. Not live PP. Clean guard, C7
 remained available. This narrows an arithmetic error, not proof it caused
 any lost answer. Receipt: `rc1-qp2-result{,-guard}`, `rc1/qp*.py`.
+
+### Where saved trajectories separate (2026-12-12)
+
+All nine strict flips across dev and holdout had matching first-turn prompt,
+cached and fresh counts. Both holdout losses began cold (731 and 196,730
+fresh tokens). Six pairs had unequal cache counts; both arms failed all six.
+The 731-token first turn diverged **before any row could use QK2**. The
+mixed path changes more than attention. No support here for changing reuse.
+
+In the separate FP16 vs two-digit dev ablation, compared every prefilled
+Q4 cell and complete pooled group at 64K and 193K. QSA 0 equals throughout.
+At QSA 1 the very first K, V and pooled differences occur at position
+**32,000**, the row-depth activation point. K differs on all 161,199 rows
+from there through the 193K prompt, V on 161,198. This is not a chunk edge.
+Sample every 17th from that point, align the signs of both scale and codes
+without changing their product. Only **0.992/1.108%** of K/V codes differ,
+but these coordinates account for **99.06/98.58%** of squared differences.
+K/V relative RMS is 2.854/2.940%; substituting only the new scales on the
+old signed codes gives 0.294/0.385%. This last calculation is diagnostic,
+not a proposed quantizer. It cannot separate pre-quantization perturbations
+from threshold crossings without original FP32 values.
+
+C7 and Q, in contrast, differ at position **zero**, already at QSA 0. On
+every 41st row from 32,000 at 193K, combined K/V relative RMS vs C7 at QSA
+0/1 is 7.699/9.387% (Q), 7.699/9.385% (FP16), 7.699/9.376% (one-byte QK)
+and 7.689/9.374% (older `101`, stock attention and FP32 Dm). The two FP16
+controls match on these samples. The `101` comparison is not single-switch.
+Neither QK precision nor BF16 Dm alone explains the early C7 gap. Inspect
+common native dense, recurrent and routed arithmetic before QSA 0. These
+norms are not task scores. Receipts: `rc1-diag-{prefix1,step1,ladder2}/run.log`.
