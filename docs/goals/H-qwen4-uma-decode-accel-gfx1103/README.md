@@ -245,3 +245,32 @@ already reworked.
 2. `STRATA_PHOENIX_KQ_UNIFORM` (existing exact W1 switch, off in production) for the NextN's one-column Q4_K GEMVs.
 3. Combine folded into the next `hc_post_norm_q8` (40 nodes; the PLE layers consume `bo_` elsewhere).
 4. Routed gate/up: IQ3_XXS / IQ3_S layers run ~20 % above their read floor (IQ4_XS is at it).
+
+## New target: 50–60 TG/s on Phoenix (2026-12-12)
+
+**Active, background.** The operator permits changes to the architecture,
+including verifier width. Use the actual Qwen4 winner of the weights A/B,
+Q8 Engram and 200K Q4_0. Keep native W2 as control. Report emitted tokens
+per second on single-stream real turns at 32K and 196K, not oracle drafts,
+counting alone or aggregate throughput. Check actual greedy IDs and seeded
+sampling separately against that control, per-depth draft acceptance,
+total proposal/verify/commit cost and p90 delivery gap. Preserve session
+isolation, rejection, STOP/retry and prefill. No decode change in the
+in-flight comparison.
+
+[Cycle 4](../H-qwen4-uma-agentops-gfx1103/README.md#cycle-4-p2-bc--wider-native-verify-windows-closed-not-promoted)
+measured 45.9 ms/W2 round. Even perfect two-token rounds would need ≤40
+and ≤33.33 ms respectively. The old W3 self-chain lacks the target HC row
+at the next position; only 44–59% of second guesses survived given the
+first. Even a free perfect draft only yielded 49.4 TG at 196K with the old
+W4 verifier. Do not repeat self-chaining, suffix W4, or graph-only NextN.
+
+The new premise is a different draft model **and** a cheaper wide verifier.
+Test three things separately: causal accepted-prefix lengths on real turns,
+paid wide kernel times, then integrated wall. If W4 yields three tokens,
+50/60 TG needs ≤60/50 ms **including** proposal and reseal. First price
+one-pass Q5_K GDN across four columns and direct-role IQ gate/up across
+1–4 owners. Preserve exact per-column arithmetic and order. The current
+W2-only path otherwise falls back for both; separately recover ordered GDN
+prefix commit and reuse the selector in pairs with the right causal offsets.
+Do not extrapolate timings or yield from another GPU or target.

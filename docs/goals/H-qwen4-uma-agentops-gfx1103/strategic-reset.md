@@ -3,6 +3,16 @@
 **Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
 (`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
 
+**Operator update (2026-12-12 15:55 UTC+3):** stop the original-only
+qualification. Compare the original first shard with the operator-supplied
+[Swift IQ3_S](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF)
+**on the same Q engine**. This supersedes the earlier prohibition on a
+model change only for this candidate. Do not replace or separately test
+other shards. Switch to Swift only if **both quality and time to correct
+result (TTCR)** improve. Keep the 700+ PP, lifecycle and rollback gates.
+The operator also requested background architectural work on [50–60 TG](../H-qwen4-uma-decode-accel-gfx1103/README.md#new-target-5060-tgs-on-phoenix-2026-12-12).
+Do not change decode policy during the weights comparison.
+
 **Release window (operator, 2026-12-12 12:47 UTC+3):** resume the 700+
 Qwen4 release first. The operator permits stopping production for isolated
 tests for 12 hours, ending 2026-12-13 00:47 UTC+3. This supersedes the
@@ -2115,3 +2125,39 @@ Receipts: `agentops-k123-qual-20261210/rc1-format-failure/SEALED`,
 from `rc1/quality.py` only in the post-run comparison invocation. It verifies
 both prompt renderings, request identity, event and result hashes, arm, run,
 profile, complete schedule and actual context before comparing the two arms.
+
+### Swift first-shard A/B: decision and controls (2026-12-12)
+
+Stopped the original-only repeat at operator request. It had 44 recorded
+C7 attempts and no Q arm. `rc1-independent-result-guard` recorded exit −2
+at the command and final check. No score, reuse or merging. The isolated
+worker exited, C7 was loaded on 8080 again, and the fresh HIP probe in
+`rc1-swprep.LmG4Fc/guard` passed.
+
+**A** = original UD-IQ3_S, **B** = Swift first shard, SHA-256
+`678b8bfb6777dba3b942489403a772b7c74922f6959587727a32d71060ea54c8` on
+Phoenix, 18,288,934,880 bytes. Both use `b7c76aa2` Q, `a95c59de…`, the
+same 262,144-row PLE cache, Q8 Engram, mapped experts, physical 200K Q4_0,
+W2, low-power, frontend, tokenizer, `high`, caps and seeds. Use separate
+slots and worker processes. Check both boot args and actual file mapping.
+Do not point the original expert index at the new file: e.g. block 0 gate
+starts at byte 359,859,296 in A but 915,812,832 in B. Regenerated the
+Swift index and dense pack from its first shard only (901 tensors; all
+80 conversions exact); `dense.bin` differs. All five exported tokenizer
+files including the template match. The private split-name directory uses
+links so the native loader can consume the existing companion unchanged.
+No edits to the live pack, weights, other shards or existing slots.
+
+**Readout fixed before scoring.** Dev first (28 pairs, B then A), then
+separate held-out evidence (fixed holdout and independent, A then B).
+Use strict graded passes, not reasoning length or a relaxed JSON check.
+TTCR is the runner's `ttcc_ms` including tools and grading. Compare mean
+and median on the same solved pairs, time charging each failure its
+locked deadline separately, and total completion tokens. Report new wins
+and losses by track and depth. For a switch require more correct results
+and lower mean common-success TTCR on the held-out evidence; examine each
+suite and failure costs, not just totals. A tie, saving tokens by failing,
+or a material loss on long context/tools does not qualify. Check against
+the deployed C7 control too. Keep diagnostics and unfinished series out of
+the decision. The independent panel was already used to compare arithmetic;
+it is not a new random sample. Do not fit settings to its answers.

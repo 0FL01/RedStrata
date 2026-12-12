@@ -4130,3 +4130,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   lengths. Reconstruct the client bytes before rendering; never add a fixed
   token allowance to an equality check. The failed guard stays failed.
 - **Evidence:** [wire preflight, hashes and offline comparison](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#independent-panel-wire-preflight-failure-2026-12-12).
+
+### H-phoenix-swift-first — a compatible split does not imply reusable expert offsets
+
+- **Verdict:** confirmed at pack construction on Phoenix. Swift's first
+  shard has the same 15,518,924,800 routed bytes but different offsets and
+  dense payload. Rebuild the expert map **and** dense pack, not only the
+  `--native` path. All five tokenizer files match the original.
+- **Evidence:** [first-shard controls and release criteria](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#swift-first-shard-ab-decision-and-controls-2026-12-12).
