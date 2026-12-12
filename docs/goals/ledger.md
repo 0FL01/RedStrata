@@ -4098,3 +4098,7 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   GEMM reduces membership mismatches 91→12, but a router-only substitution
   does not improve the two propagated prefixes. Prioritize HC input precision
   over more router digits. [Route intervention](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#route-intervention-not-just-close-logits-2026-12-12).
+- Combined HC+router FP16 reduces top-eight changes from 15 to 1 in an
+  overlapping 192-row dev proxy. Original-weight HC FP16 leaf pays 8.384 ms
+  including conversion and injection at T4095. Separate down from inject
+  before assuming that every wide projection needs replacing. [Screen](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#paying-for-upstream-precision-2026-12-12).

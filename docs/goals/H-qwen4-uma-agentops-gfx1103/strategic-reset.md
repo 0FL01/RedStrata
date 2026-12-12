@@ -1889,3 +1889,26 @@ Inputs and weights preconverted; excludes conversion, selection and dispatch.
 `rc1-qr2-result{,-guard}`, clean on gfx1103 with C7 available. This separate
 leaf explains why an accurate router alone is insufficient: its input may
 already favor a different expert. Test HC and router precision together.
+
+### Paying for upstream precision (2026-12-12)
+
+Extend the early CPU screen to the first 192 positions of the 193K archive
+**dev** prompt (overlaps the 64K archive; not independent). Proxy → FP16
+HC down/inject → also FP16 router activation reduces pre-Q4 relative L2
+from 1.253 → 1.157 → 0.319% and the number of differing top-eight sets
+from 15 → 13 → 1 across 576 token-layer decisions. FP32 Dm on top gives
+0.646%, also one change but at a different position. The proxy reproduces
+only 3/8 actual Q outlier rows here. Its GDN alpha/beta uses FP16 operands,
+not Q8. These are sensitivity tests, not predicted grades. `rc1-diag-hv1`.
+
+Implemented the combined HC projection in a private HIP leaf using original
+Q8_0 weights, expanding to half in bounded scratch and reusing FP16 normalized
+rows without D4 requantization. On actual L0 attention HC inputs reconstructed
+from saved IDs and GGUF embeddings, 128×256, 128×128 and 64×64 tiles give
+identical output vectors. Including expansion and four inject rows, median
+of twelve GPU events on 780M: T4095 **8.384 / 9.932 / 11.976 ms**, T2047
+3.954 / 4.254 / 5.855, T731 1.521 / 1.660 / 1.447 and T129 0.813 / 0.595 /
+0.757. For T4095 relative L2 vs FP64 on unrounded inputs is 0.00670% (down)
+and 0.00732% (inject), vs 0.12310/0.06381% for CPU simulated Q8 activations.
+No measured D4 time here, no summing to wall. Clean guard, C7 remained loaded.
+`rc1-qh1-result{,-guard}`, `rc1/qh.{hip,py,sh}`.
