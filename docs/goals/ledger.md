@@ -4121,3 +4121,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   the common last verifier QKV row explains 94.85% of squared discrepancy
   between all-batched proxy and actual Q. Keep verifier semantics unchanged.
   [Full history](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#first-layer-recurrent-state-and-the-last-input-2026-12-12).
+
+### H-phoenix-agentops-wire-fit — predict the prompt from the serialized body
+
+- **Verdict:** confirmed on the deployed Qwen4 frontend. Sorting nested tool
+  keys in the HTTP client's JSON added seven tokens vs a direct Python dict
+  on 48/48 tool requests, zero on 80/80 others. Both engines saw the same
+  lengths. Reconstruct the client bytes before rendering; never add a fixed
+  token allowance to an equality check. The failed guard stays failed.
+- **Evidence:** [wire preflight, hashes and offline comparison](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#independent-panel-wire-preflight-failure-2026-12-12).

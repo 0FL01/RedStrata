@@ -17,6 +17,13 @@ answer-room, context handling, default sampling overrides and tool recovery
 settings fixed for calibration and both qualification arms. Varied knobs here
 are **only** the explicit per-turn/total completion tokens, turns, and deadline.
 
+When checking prompt length offline, render the request the server receives:
+use `json.loads(strict.dumps(payload))` before `openai_to_messages`, with
+`strict` from this package. The HTTP client sorts JSON keys. A nested tool
+schema rendered in Python insertion order can produce a different token
+count even with the same request digest. Check against first-turn usage on
+both workers; do not compensate with a fixed token offset.
+
 From the integrated repository root on the authorized C7 operator host:
 
 ```sh

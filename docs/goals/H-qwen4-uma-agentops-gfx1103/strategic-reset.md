@@ -2080,3 +2080,38 @@ freezing any replacement for independent qualification. No production switch.
 At the availability checkpoint C7 was still loaded; the second worker would
 need 15,518,928,896 registered bytes plus 3 GiB reserve and its own arena.
 Do not lower the reserve. A separate service window was subsequently authorized above.
+
+### Independent panel: wire preflight failure (2026-12-12)
+
+The 12:47–15:14 UTC+3 run on `phoenix-nxm` survived the **controller**
+reboot. The original lease stayed with the same laptop service. Both HTTP
+arms finished all 64 attempts. The **comparison command failed** before
+writing a paired receipt. The guard records command exit 1 twice (including
+final check). Keep this run diagnostic only, never replace its guard with
+a passing health probe. C7 returned and a separate HIP probe passed.
+
+The private fit check called `openai_to_messages` on an in-memory dict.
+The AgentOps HTTP client sends `strict.dumps(payload).encode()` with sorted
+keys. In the deployed Qwen4 template the order of properties in nested tool
+schemas affects tokenization. Reconstructed both inputs from the sealed bank
+with the deployed tokenizer, original model settings, `high`, actual limits
+and both seeds. The in-memory version reproduced every fit digest. The
+wire version reproduced all **128** root request hashes and reported prompt
+counts: **+7** tokens on all 48 tool roots, **0** on all 80 other roots.
+This was not truncation or a difference between the engines. Never hard-code
+that offset. Compare the rendered wire body, not the pre-serialization dict.
+
+With the original answer checks, `score.compare` on the intact receipts gave
+**47 → 47/64**, 42 common successes (mean TTCC **97.17 → 70.81 s**), five
+losses and five gains. Greedy 23 → 24/32, sampled 24 → 23/32. Raw diffs
+0 → 0/8, tool repair 17 → 19/24, archive 16 → 15/16, structured 14 → 13/16.
+Length/turn-limit failures 1/2 → 0/4, no deadline or total-budget failures.
+32 families, paired bootstrap 95% interval −7.81 to +6.25 pp. Do not infer
+population noninferiority. A clean repeat of this schedule is **not** 32
+additional families. No change to model, tasks, seeds, profile or grader.
+
+Receipts: `agentops-k123-qual-20261210/rc1-format-failure/SEALED`,
+`rc1-wire-proof.XfuxTB/{COMPLETE,retest.sha256}`. The new wrapper differs
+from `rc1/quality.py` only in the post-run comparison invocation. It verifies
+both prompt renderings, request identity, event and result hashes, arm, run,
+profile, complete schedule and actual context before comparing the two arms.
