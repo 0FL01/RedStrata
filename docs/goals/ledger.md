@@ -2501,9 +2501,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **Evidence:** `r2-qsa-physical-tile-cpu-result/price.jsonl` (`7023c582…`),
   [goal](H-qwen4-uma-agentops-gfx1103/README.md#how-much-exact-qsa-rescoring-can-a-two-sided-interval-avoid).
 
-### H-phoenix-u1-scale-on-p — lower isolated PV error, screen still not met
+### H-phoenix-u1-scale-on-p — lower isolated PV error, now priced on QK2
 
-- **Verdict:** no GPU price for this compensation variant under the frozen gate.
+- **Verdict:** partial. No GPU price under the original FP16-QK gate.
+- **New premise:** frozen Q uses two-digit QK. On 780M, compensating the
+  scaled P in spare FP16 rows improved all 768 real heads vs FP64 on stored
+  Q4. p95 **0.013413 → 0.001281%**. Synthetic T4095 L0/L9 **+9.77/+6.91 ms**.
+  Not a quality verdict. [Paid replay](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#coding-failure-boundaries-and-attention-precision-2026-12-12).
 - **Result:** on 768 heads (48 actual operand rows), full-reference p95
   **0.02405 → 0.02081%** with fixed FP16 QK, **0.01358 → 0.00128%** with
   fixed two-digit QK. The first is only **13.47%** better, below 15%; neither
@@ -4071,3 +4075,7 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   or weakening JSON checks solves the problem. Compare paid numerical error
   on identical operands, not distance from another generated trajectory.
 - [Evidence and receipts](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#disentangling-strict-format-from-evidence-loss-2026-12-12).
+- **Coding:** both directions have three-read batch violations (limit two).
+  All 48 fixed diff replies lack final LF already in SSE. Diagnostic LF alone
+  restores raw diff syntax for 20 C7 vs 15 Q; not an alternate grade. See
+  [paired traces](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#coding-failure-boundaries-and-attention-precision-2026-12-12).

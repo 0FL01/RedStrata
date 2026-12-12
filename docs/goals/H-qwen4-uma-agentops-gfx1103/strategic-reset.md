@@ -1737,3 +1737,45 @@ Switching QK math changed the natural outcome on this task, but both older
 arms scored 3/4 with different misses. A wholesale FP16 fallback or reverting
 recent scheduling does not follow. Receipts under the campaign root:
 `rc1-diag-{t2,sem2,kv1}/run.log`, scripts `rc1/{qd,qsem,qkv}.py`.
+
+### Coding failure boundaries and attention precision (2026-12-12)
+
+Priority now is explaining and stabilizing quality against C7, even at some
+cost to PP. Keep C7 in service. No changes to the judge, locked suites,
+production settings or release criteria.
+
+The only Q-only live repair failure on holdout was at seed 42. The first
+turn already diverged: both requested the target test, C7 also read a file.
+At turn two Q requested **three** reads at once, outside the two-call limit.
+The runner rejected the batch before any edit. No reasoning wrap. One of the
+two reverse flips has the same three-read failure on C7. In the other C7
+failed to match two edits; Q recovered after one miss. This is not a failure
+of the tool executor to apply an otherwise correct patch.
+
+All 48 Track 1 replies (8 dev and 16 holdout per arm) lack the required final
+LF. Concatenating the logged SSE content exactly reproduces the graded texts;
+the qualification frontend parser also preserves a supplied terminal LF in
+192 replays (joined or split, with and without LF). No pre-parser IDs in those
+receipts. Adding just one LF **offline** makes the unmodified strict parser
+accept 8/7 dev and 12/8 holdout patches (C7/Q); no edits executed or answers
+rescored. On holdout Q still has four incomplete/invalid hunks and four
+header failures. Neither a shared framing miss nor identical scores imply
+identical code quality. Receipts: `rc1-diag-{code1,sse1}/run.log`.
+
+Verified equal **whole payload** SHA-256 (excluding header and trailer) for
+historical QK2 B and Q warm sessions at both 64K and 193K, including draft,
+`rc1-diag-hash1/run.log`. Do not infer individual kernel dispatch from a
+startup flag or assume that both policies are interchangeable on every input.
+
+With split-integer QK fixed, move each physical V scale to the FP32 softmax
+weight P before rounding. Pack a second FP16 digit (residual × 2048) in
+otherwise unused WMMA rows. Keep original Q4 codes until after the LDS
+transpose. On 48 real operand rows from 32K/196K L0/5/9, **768/768** heads
+improve vs global FP64 attention on the stored Q4 operands. Relative L2 error
+in percent, median/p95/max: **0.005470/0.013413/0.020080 →
+0.000552/0.001281/0.004128**. Control bytes match; signed scales, masking,
+poison, permutation, retry and canary fixtures pass. On synthetic deep ranks
+and inputs at T4095, 12-leg median L0/L9 goes **52.884/63.134 →
+62.651/70.046 ms** on low-power gfx1103. Not live PP. Clean guard, C7
+remained available. This narrows an arithmetic error, not proof it caused
+any lost answer. Receipt: `rc1-qp2-result{,-guard}`, `rc1/qp*.py`.
