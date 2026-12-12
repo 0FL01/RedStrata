@@ -72,18 +72,6 @@ has no production admission or session compatibility guarantee.
   caches. Then `dfenv/bin/python policy2.py tapg/0 tapg/1 tapsm/0 tapsm/1`.
   `bash graphjob` builds `graph.so` and runs both arms. With that library,
   `DFAGREE=1` checks a **D2 margin**, not agreement with a second D1 predictor.
-
-For the width cost calculation alone, no GPU or weights are necessary.
-`depth.json` records consecutive hit counts only, one digit for each
-possible anchor in the four suffixes, without tokens or text. These are
-**not** independent probabilities. Re-run in this directory:
-
-```bash
-for mode in greedy sample; do
-  python3 price_depth.py depth.json "${mode}34" --ms 45 56 63 --extra 5.7
-  python3 price_depth.py depth.json "${mode}197" --ms 47 59 66 --extra 5.7
-done
-```
 - `cert4.patch` alone implements the Q4 chunk experiment on the same
   sources. Replace only `src/kernels/cuda/lm_head_screen.cu` with
   `spread.cu` for dispersed witnesses. `bash probe` builds this research
@@ -98,3 +86,28 @@ done
   q5_rank.py /path/to/first-shard.gguf` with NumPy reproduces the Q5
   entropy and rank screen (`entropy.py` in the lab). Do not run during
   profiling. It requires the original UD-IQ3_S, not Swift.
+
+## Offline checks
+
+For the width cost calculation alone, no GPU or weights are necessary.
+`depth.json` records consecutive hit counts only, one digit for each
+possible anchor in the four suffixes, without tokens or text. These are
+**not** independent probabilities. Re-run in this directory:
+
+```bash
+for mode in greedy sample; do
+  python3 price_depth.py depth.json "${mode}34" --ms 45 56 63 --extra 5.7
+  python3 price_depth.py depth.json "${mode}197" --ms 47 59 66 --extra 5.7
+done
+```
+
+`compare_decode.py --warmup 2 DIR [DIR ...]` (run with Python) compares
+all native GEN ID streams, including both warmups, and reports performance
+only on the remaining calls. Input: `run.jsonl` and the matching worker's
+`engine.log` with `STRATA_DECODE_TIMING=1`. Keep one launch per directory.
+It checks the input ID digest, mode, seed, cache frontier, output IDs and
+finish reason per call. Check the exact worker settings separately. The
+p90 pools only inter-ID gaps inside each call; a second ID delivered with
+the first can have a near-zero gap. Use `--warmup 1` for the live draft
+experiments that started with a single 48-ID request. HTTP traces have
+different accounting; use `compare_http.py`, not this script.
