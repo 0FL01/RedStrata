@@ -4057,3 +4057,17 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   reject extra cache touches. Vector matches scalar WY, not quad2c.
 - **Next:** own-policy worker checks; never reuse control roots. [Inputs,
   omissions and errors](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#wy16-with-vector-writes-before-z-retirement).
+
+### H-phoenix-q-quality-attribution — two different archive failure mechanisms
+
+- **Verdict:** format loss identified; no attribution of all misses to precision.
+- Frozen Q vs C7 fixed holdout: the 196,730-token greedy miss is a Markdown
+  fence around the correct object. Strict Track 3 remains 1/24 vs 0/24;
+  diagnostic bodies alone 8 vs 12 correct, including one C7-only. Wrapping
+  is neither necessary nor sufficient for fencing. No judge or prompt change.
+- Separate 193K dev seed 42: Q points to constructor not class. Same warm
+  live+KV bytes and wrong final answer on historical two-digit B. FP16 A
+  recovered it but lost another. Do not assume reverting recent scheduling
+  or weakening JSON checks solves the problem. Compare paid numerical error
+  on identical operands, not distance from another generated trajectory.
+- [Evidence and receipts](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#disentangling-strict-format-from-evidence-loss-2026-12-12).

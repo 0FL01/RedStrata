@@ -3,6 +3,10 @@
 **Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
 (`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
 
+**Priority change (operator, 2026-12-12 after the morning check):** diagnose
+quality losses against C7 before pursuing throughput. A modest prefill cost
+is acceptable for stability. Keep C7 in service pending qualification.
+
 **Arithmetic policy (operator, reaffirmed 2026-12-12):** choose the faster
 arithmetic first, then make that arithmetic deterministic. **Do not optimize
 historical MMQ arithmetic.** Compare against the chosen operator, not legacy
@@ -1690,3 +1694,46 @@ history match control. Two full heads against FP64 at T4095 give relative
 RMS 0.000423 state, 0.000512 raw and 0.000551 B2. Projection vs control
 0.000509. **Not** equal to quad2c; needs its own arithmetic key, real-input
 checks, greedy IDs and fresh task qualification before release. No PP inferred.
+
+### Disentangling strict format from evidence loss (2026-12-12)
+
+Rebuilt dev and holdout Track 3/4 prompts and verified their digests, matched
+assistant events to the graded cases, and reproduced the original answer
+checks. The one C7-only greedy archive success (196,730 prompt tokens) ended
+normally on both workers, both with the budget wrap-up. Q returned a single
+Markdown fence around a JSON object; **all four fields match C7 exactly**
+after parsing its body. This is a real instruction-following miss, not a
+missing fact or proof of a context-length limit. No judge or score changed.
+
+As a diagnostic only, apply the same oracle to the interior of a single
+whole-response JSON fence, without repairing any field or counting ungraded
+turns. On holdout Track 3, C7 / Q used fences 17 / 18 times in 24, including
+6 / 4 without wrap-up. Strict passes were 1 / 0. Both yielded 22 parseable
+bodies. Correct file, symbol, value and evidence counts were respectively
+22/22, 17/17, 22/22 and 9/16 (C7/Q). Complete correct bodies: 8 / 12,
+7 common, 1 C7-only, 5 Q-only. Track 4: 0 / 0 strict, 4 / 4 complete bodies.
+Dev Track 3: 0 / 1 either way; Track 4: 3 / 5 strict, 5 / 7 bodies. This
+is not an alternate acceptance test. Do not strip Markdown in the worker,
+change prompts or fit arithmetic to the held-out cases.
+
+The separate 193K dev +3,487 return at seed 42 is **not** formatting:
+Q points to the constructor (line 543) rather than the class declaration
+(518, source `3aee725a:tools/strata_tokenizer.py`). Both have the correct
+file, symbol, value, second pointer and identical tool payload. Q emitted
+190 query tokens vs C7's 561 and 606 return tokens vs 164. The Q return
+hit the reasoning wrap; C7's did not. The calls do not share identical
+generated history. At seed 0 both passed. The same Q final answer and
+byte-identical live and KV sections at both warm depths occur in the prior
+`qk2-two-digit-archive-dev-v1/B` (not the same snapshot policy key).
+
+The historical single-switch FP16 A vs two-digit B at 193K has identical
+193,239 saved token IDs, but different state. Sampled Q4 K/V relative RMS
+vs A is zero at QSA 0, 2.50/2.49% at QSA 1 and 27.26/30.57% at QSA 9.
+Compared with C7, Q already differs by 7.71/7.82% at QSA 0, **before** its
+first QK2 output. The FP16 arm also differs there. These are trajectory
+differences, not errors relative to an oracle. Samples cover the first and
+last 64 and every 97th starting at 128 of the 193,199 prompt-prefill rows.
+Switching QK math changed the natural outcome on this task, but both older
+arms scored 3/4 with different misses. A wholesale FP16 fallback or reverting
+recent scheduling does not follow. Receipts under the campaign root:
+`rc1-diag-{t2,sem2,kv1}/run.log`, scripts `rc1/{qd,qsem,qkv}.py`.
