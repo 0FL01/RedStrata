@@ -2127,8 +2127,8 @@ class IncrementalPrompts(unittest.TestCase):
         self.assertEqual(len(svc.prompts.entries), 8)
 
     def test_the_slot_argument_wins_over_the_info_line_and_a_bad_one_falls_back(self):
-        self.assertEqual(self.lazy_service(["--conversation-cache-slots", "6"], conversation_cache_slots=3)
-                         .prompts.keep, 6)
+        self.assertEqual(self.lazy_service(["--conversation-cache-slots", "2", "--conversation-cache-slots=6"],
+                                           conversation_cache_slots=3).prompts.keep, 6)
         self.assertEqual(self.lazy_service(["--conversation-cache-slots", "x"], conversation_cache_slots=3)
                          .prompts.keep, 3)
         self.assertEqual(self.lazy_service(["--conversation-cache-slots"]).prompts.keep, 4)
@@ -2535,6 +2535,9 @@ class LearnedProfile(unittest.TestCase):
                                             "--expert-profile-save-every", "5"])
         self.write(d / "learned.bin")
         self.assertEqual(engine_args(cfg)[:2], ["--expert-profile", "learned.bin"])
+        dup = ["--expert-profile", "other.bin", "--expert-profile=base.bin", "--expert-profile-save-every", "12"]
+        self.assertEqual(engine_args({**cfg, "args": dup}), ["--expert-profile", "other.bin", "--expert-profile",
+                          "learned.bin", "--expert-profile-save-every", "12", "--expert-profile-save", "learned.bin"])
         self.write(d / "learned.bin", ne=256)                    # another model's: not used
         self.assertEqual(engine_args(cfg)[:2], ["--expert-profile", "base.bin"])
         (d / "learned.bin").write_bytes(b"STRP" + bytes(20))     # not a whole profile
@@ -2781,7 +2784,8 @@ class DesktopVramNote(unittest.TestCase):
         self.assertEqual(desktop_vram_note("hip", 624, [], False), "")             # no desktop session
         self.assertEqual(desktop_vram_note("hip", 2994, [], True), "")             # room left
         self.assertEqual(desktop_vram_note("hip", None, [], True), "")             # lazy start: no INFO yet
-        self.assertEqual(desktop_vram_note("hip", 900, ["--vram-reserve-mib", "4000"], True), "")   # already raised
+        self.assertEqual(desktop_vram_note("hip", 900, ["--vram-reserve-mib", "512", "--vision",
+                                                        "--vram-reserve-mib=4000"], True), "")   # already raised
 
     def test_desktop_detection(self):
         from serve import server
@@ -3324,6 +3328,25 @@ class JoinedEngineArgs(unittest.TestCase):
     def test_one_element_becomes_flag_and_value(self):
         self.assertEqual(self.split(["--spec", "4", "--ple-io mmap"]), (["--spec", "4", "--ple-io", "mmap"], True))
         self.assertEqual(self.split(["--ple-io=mmap", "--kv int8"]), (["--ple-io", "mmap", "--kv", "int8"], True))
+
+    def test_switches_do_not_consume_joined_options(self):
+        for switch in ("--vision", "--native-mtp", "--native-turn-cache", "--mmap-experts", "--no-capture",
+                       "--batch-mtp", "--vram-elastic", "--no-graphs", "--prompt-cache-tail", "--resident-experts"):
+            with self.subTest(switch=switch):
+                self.assertEqual(self.split([switch, "--spec=2", "--max-context 8192"]),
+                                 ([switch, "--spec", "2", "--max-context", "8192"], True))
+
+    def test_flag_looking_values_are_not_options_or_effort_settings(self):
+        from serve.server import lift_reasoning_effort_arg
+        args = ["--system-prompt", "--reasoning-effort=low", "--native", "--vision", "--kv=int8",
+                "--native-dense-gguf", "--reasoning-effort", "--native-dense-gguf=--spec 4", "--spec=2"]
+        normalized, changed = self.split(args)
+        self.assertTrue(changed)
+        cfg = {"args": normalized, "vision": {"gpu": False}}
+        lift_reasoning_effort_arg(cfg)
+        self.assertNotIn("reasoning_effort", cfg)
+        self.assertEqual(engine_args(cfg), [*args[:4], "--kv", "int8", *args[5:7], "--native-dense-gguf",
+                                             "--spec 4", "--spec", "2", "--vision"])
 
     def test_proper_args_are_untouched(self):
         args = ["--ple-io", "mmap", "--native", "/data/My Models/a b.gguf", "--max-context", "131072", "--vision"]

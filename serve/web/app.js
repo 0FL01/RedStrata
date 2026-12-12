@@ -241,7 +241,7 @@ function render(m) {
   }
   if (live.queued > 0) setPill("queued", `${live.queued} queued`);
   if (tab === "monitor") renderMonitor(live, hw, st, eng, h, last, m.requests || [], m.totals, m.requests_kept);
-  if (tab === "monitor") renderConvCache(m.conversation_cache);
+  if (tab === "monitor") renderConvCache(m.conversation_cache, eng);
   if (tab === "about") renderAbout(eng, hw, st);
 }
 
@@ -252,7 +252,7 @@ function since(t) {
   const s = Math.max(0, Date.now() / 1000 - t);
   return s < 60 ? "just now" : s < 3600 ? `${fmt(s / 60)} min ago` : `${fmt(s / 3600, 1)} h ago`;
 }
-function renderConvCache(c) {
+function renderConvCache(c, eng) {
   $("cc-card").hidden = !c;
   if (!c) return;                                  // an older server
   const pct = (a, b) => (b ? `${Math.min(100, (100 * a) / b)}%` : "0%");
@@ -273,7 +273,9 @@ function renderConvCache(c) {
     ["Parked / restored", c.enabled ? `${fmt(c.parks)} / ${fmt(c.restores)}${c.evictions ? ` · ${fmt(c.evictions)} evicted` : ""}` : null],
     ["Last switch", c.enabled ? event : null],
   ]);
-  $("cc-note").textContent = c.enabled
+  $("cc-note").textContent = eng.native_mtp
+    ? "Native MTP uses its own prefix cache. Native parking is separate and is not reported by this card."
+    : c.enabled
     ? "A request that continues a parked conversation gets its state back instead of reading it again; the oldest goes when the slots or the memory are full."
     : "The engine keeps the last conversation's state, so a follow-up reads only what is new. To keep several conversations (agents taking turns), add \"--conversation-cache-mib\", \"8192\" to the run config's args (docs/DETAILS.md).";
 }
@@ -427,7 +429,8 @@ function renderAbout(eng, hw, st) {
     ["Context", eng.max_context ? `${fmt(eng.max_context)} tokens` : null],
     ["KV cache", kv ? `${kv}${eng.kv_resident ? `, streamed: ${fmt(eng.kv_resident)} positions per layer in VRAM, the rest in RAM` : ", all in VRAM"}` : null],
     ["Experts in VRAM", eng.expert_slots ? `${fmt(eng.expert_slots)} (${gb((eng.expert_cache_mib || 0) * 1048576)} GB)` : null],
-    ["Speculation", eng.spec ? `MTP drafts up to ${Math.max(0, (eng.mtp_max || eng.spec) - 1)} tokens${eng.lookup ? ", prompt lookup on" : ""}` : null],
+    ["Speculation", eng.native_mtp ? (eng.mtp_max === 1 ? "Native MTP, drafting capped off" : "Native MTP (W2), up to one draft per check")
+      : eng.spec ? `MTP drafts up to ${Math.max(0, (eng.mtp_max || eng.spec) - 1)} tokens${eng.lookup ? ", prompt lookup on" : ""}` : null],
     ["Images", eng.images ? "on" : "off"],
     ["Experimental speed projection", projectionText(eng.cvec)],
   ]);
@@ -487,14 +490,18 @@ function renderMcp() {
 // ------------------------------------------------------------------ Model settings (GET / POST /config, #564)
 // A few documented keys of the run config (strata-<model>.json), for every client, from the next start on.  The
 // server lists them, checks every value and keeps every other key of the file as it is.
-let cfgKeys = [];
+let cfgKeys = [], cfgId = null;
 async function loadConfig() {
   let r;
   try { r = await fetch("config", {headers: headers()}); } catch (e) { return; }
   if (!r.ok) { $("cfg-card").hidden = true; return; }       // no run config, an older server, or no key yet
   const c = await r.json();
+  if (!c.config_id) { $("cfg-card").hidden = true; return; }
+  if (cfgId !== c.config_id) $("cfg-msg").textContent = "";
+  cfgId = c.config_id;
   cfgKeys = c.keys || [];
   $("cfg-file").textContent = c.file || "";
+  $("cfg-note").textContent = c.note || "Restart the server with this config to apply all changes.";
   $("cfg-form").innerHTML = cfgKeys.map((k, i) => {
     const id = `cfg-${i}`, v = k.value;
     let input;
@@ -528,11 +535,11 @@ $("cfg-save").addEventListener("click", async () => {
   });
   if (!Object.keys(set).length) { $("cfg-msg").textContent = "Nothing changed."; return; }
   try {
-    const r = await fetch("config", {method: "POST", headers: headers(true), body: JSON.stringify({set})});
+    const r = await fetch("config", {method: "POST", headers: headers(true), body: JSON.stringify({config_id: cfgId, set})});
     const b = await r.json();
     if (!r.ok) throw new Error((b.error || {}).message || `HTTP ${r.status}`);
     $("cfg-msg").textContent = b.changed.length
-      ? `Saved (${b.changed.join(", ")}); the earlier file is ${b.file}.bak. Start the model again to use it.` : "Nothing changed.";
+      ? `Saved (${b.changed.join(", ")}); the earlier file is ${b.file}.bak. Restart the server with this config to apply all changes.` : "Nothing changed.";
     loadConfig();
   } catch (e) {
     $("cfg-msg").textContent = "";

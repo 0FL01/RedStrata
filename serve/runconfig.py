@@ -4,8 +4,8 @@ A short list of documented keys can be read and changed from PolyStrata's own pa
 else in the file - the keys setup writes, the network and security keys (host, api_key, cors_origins,
 trusted_origins, allowed_hosts), the MCP servers and before_load (which run programs), sampling keys not listed
 here - is kept as it is: a change touches only the keys it names (as setup run again keeps the user's keys, #629).
-The earlier file is kept as strata-<model>.json.bak.  The server reads the config when it starts and when it switches
-to the model (#37), so a change is used from the next start of, or switch to, the model.
+The earlier file is kept as strata-<model>.json.bak.  Model settings are read again on a switch (#37); server
+settings are read only at startup, from the config the server starts with.
 """
 from __future__ import annotations
 
@@ -13,6 +13,12 @@ import json
 import os
 import shutil
 from pathlib import Path
+
+from serve.engine_args import EngineArgs, poly_engine
+
+STARTUP_ONLY = {"lazy_load", "api_monitor", "switch_on_request", "open_browser"}
+NOTE = ("Restart the server with this config to apply all changes. Switching to this model also applies "
+        "model settings, but not settings marked ‘Server startup only’.")
 
 # (key, kind, help).  kind: "bool", "int>=0", "num>=0", ("enum", values), "names", or ("sampling", check) for a key
 # of the "sampling" block, ("arg", flag) for an engine option kept in "args".
@@ -32,27 +38,21 @@ EDITABLE = [
     ("anthropic_thinking", ("enum", ["model", "on_request"]),
      "Anthropic requests that do not ask for thinking: think as the model does (model) or not (on_request)"),
     ("effort_position", ("enum", ["start", "end"]),
-     "Where a non-default reasoning effort goes: start (the default) or end (keeps the cache when it changes)"),
+     "Where a non-default reasoning effort goes: start (the default) or end (can improve prefix reuse)"),
     ("aliases", "names", "Other model names the server lists and answers to (comma-separated)"),
     ("idle_unload_s", "num>=0", "Unload the model after this many seconds without requests (0 or empty: never)"),
-    ("lazy_load", "bool", "Start without loading the model; the first request loads it (text only)"),
+    ("lazy_load", "bool", "Start unloaded; the first request loads the model and any non-elastic vision encoder "
+                          "(--lazy also enables this)"),
     ("engine_silence_s", "num>=0", "End a request when the engine says nothing for this long (default 300 s, 0 = wait)"),
-    ("api_monitor", "bool", "Keep the last 100 requests' prompts and answers in memory for /api-monitor"),
+    ("api_monitor", "bool", "Keep the last 100 requests' prompts and answers in memory for /api-monitor "
+                            "(--api-monitor also enables this)"),
     ("switch_on_request", "bool", "List every installed model in /v1/models and load the one a request names, the "
-                                  "loaded one stopped first (#38; read from the config the server starts with)"),
-    ("open_browser", "bool", "Open the chat page in the browser when the model is ready"),
+                                  "loaded one stopped first (--switch-on-request also enables this)"),
+    ("open_browser", "bool", "Off blocks --open. On or default allows it but does not open a browser without --open"),
     ("vram_reserve_mib", ("arg", "--vram-reserve-mib"),
-     "VRAM in MiB the engine leaves free for other programs (engine default 700)"),
+     "VRAM in MiB to reserve for other programs (default depends on engine and GPU; replica args can override this)"),
 ]
 SPEC = {k: kind for k, kind, _ in EDITABLE}
-
-
-def _arg(cfg: dict, flag: str):
-    a = cfg.get("args") if isinstance(cfg.get("args"), list) else []
-    if flag in a[:-1]:
-        v = str(a[a.index(flag) + 1])
-        return int(v) if v.isdigit() else v
-    return None
 
 
 def value_of(cfg: dict, key: str):
@@ -61,7 +61,8 @@ def value_of(cfg: dict, key: str):
         s = cfg.get("sampling")
         return s.get(key.split(".", 1)[1]) if isinstance(s, dict) else None
     if isinstance(kind, tuple) and kind[0] == "arg":
-        return _arg(cfg, kind[1])
+        v = EngineArgs.from_config(cfg).values.get(kind[1])
+        return int(v) if isinstance(v, str) and v.isdecimal() else v
     return cfg.get(key)
 
 
@@ -69,12 +70,19 @@ def view(cfg: dict, path: str | Path) -> dict:
     """GET /config: the editable keys with their values (None: not set, the default applies)."""
     out = []
     for key, kind, help_ in EDITABLE:
+        if key == "vram_reserve_mib" and cfg.get("arch") == "qwen35moe":
+            continue
         k = kind[0] if isinstance(kind, tuple) else kind
+        if key in STARTUP_ONLY:
+            help_ = "Server startup only: " + help_
         out.append({"key": key, "value": value_of(cfg, key), "help": help_,
                     "kind": "number" if k in ("sampling", "arg", "int>=0", "num>=0") else k,
                     **({"choices": kind[1]} if k == "enum" else {})})
-    return {"file": Path(path).name, "keys": out,
-            "note": "Saved to the run config; used from the next start of, or switch to, the model."}
+    note = NOTE
+    if "--native-mtp" in EngineArgs.from_config(cfg).values:
+        note += (" Native MTP (W2) does not use --suffix-draft or legacy checkpoint spacing. "
+                 "Native parking uses STRATA_NATIVE_PARK_MIB, not --conversation-cache-mib.")
+    return {"file": Path(path).name, "keys": out, "note": note}
 
 
 def _number(key, v, whole=False, lo=0.0, hi=None, lo_open=False):
@@ -87,6 +95,8 @@ def _number(key, v, whole=False, lo=0.0, hi=None, lo_open=False):
 
 def check(key: str, v, cfg: dict):
     """The value to store for `key`, or a ValueError naming what is expected.  None removes the key (its default)."""
+    if key == "vram_reserve_mib" and cfg.get("arch") == "qwen35moe":
+        raise ValueError("Qwen3.6 uses --expert-vram (GiB), not --vram-reserve-mib; set it with setup")
     if key not in SPEC:
         raise ValueError(f"{key!r} cannot be changed here (only the keys the Settings view lists)")
     if v is None:
@@ -96,8 +106,6 @@ def check(key: str, v, cfg: dict):
     if k == "bool":
         if not isinstance(v, bool):
             raise ValueError(f"{key}: expected true or false, not {v!r}")
-        if key == "lazy_load" and v and cfg.get("vision"):
-            raise ValueError("lazy_load: lazy loading is text-only, and this model reads images (\"vision\")")
         return v
     if k == "enum":
         if v not in kind[1]:
@@ -122,7 +130,6 @@ def check(key: str, v, cfg: dict):
         return float(_number(key, v, hi=1, lo_open=True))
     if rule == "0<=x<=1":
         return float(_number(key, v, hi=1))
-    from serve.server import poly_engine          # here: server imports this module
     return _number(key, v, whole=True, lo=0 if poly_engine(cfg) else 1, hi=64)   # strata-poly: 0 is no limit
 
 
@@ -135,10 +142,27 @@ def apply(cfg: dict, changes: dict) -> tuple[dict, list[str]]:
     new = json.loads(json.dumps(cfg))                  # a deep copy: the caller's dict is left alone
     changed = []
     for key, v in checked.items():
-        if value_of(new, key) == v:
-            continue
         kind = SPEC[key]
-        if isinstance(kind, tuple) and kind[0] == "sampling":
+        if isinstance(kind, tuple) and kind[0] == "arg":
+            flag = kind[1]
+            spans = EngineArgs.from_config(new).spans.get(flag, [])
+            if (v is None and not spans) or (v is not None and value_of(new, key) == v):
+                continue
+            # Edit only this scalar, never reserialize the normalized argv. Remove all
+            # shadowed values too, so clearing it cannot revive a previous reserve.
+            args = new.setdefault("args", [])
+            if not isinstance(args, list):
+                raise ValueError('"args" must be a list of engine arguments')
+            if not spans:
+                args.extend([flag, str(v)])
+            else:
+                i, end = spans[-1]
+                args[i:end] = [] if v is None else [flag, str(v)]
+                for i, end in reversed(spans[:-1]):
+                    del args[i:end]
+        elif value_of(new, key) == v:
+            continue
+        elif isinstance(kind, tuple) and kind[0] == "sampling":
             s = dict(new.get("sampling") or {}) if isinstance(new.get("sampling"), dict) else {}
             sub = key.split(".", 1)[1]
             if v is None:
@@ -149,18 +173,6 @@ def apply(cfg: dict, changes: dict) -> tuple[dict, list[str]]:
                 new["sampling"] = s
             else:
                 new.pop("sampling", None)
-        elif isinstance(kind, tuple) and kind[0] == "arg":
-            a = list(new.get("args") or [])
-            flag = kind[1]
-            if flag in a[:-1]:
-                i = a.index(flag)
-                if v is None:
-                    del a[i:i + 2]
-                else:
-                    a[i + 1] = str(v)
-            elif v is not None:
-                a += [flag, str(v)]
-            new["args"] = a
         elif v is None:
             new.pop(key, None)
         else:

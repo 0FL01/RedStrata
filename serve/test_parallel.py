@@ -23,7 +23,9 @@ from serve.server import ByteTokenizer, Service, StrataEngine, engine_args, para
 # Every reply is the bytes of "ok, done." then <|im_end|> (ByteTokenizer: 257).
 FAKE_BATCH = r'''import queue, sys, threading, time
 args = sys.argv[1:]
-slots = int(args[args.index("--batch") + 1]) if "--batch" in args else 0
+slots = 0
+for flag, value in zip(args, args[1:]):
+    if flag in ("--batch", "--slots"): slots = int(value)
 fit = int(args[args.index("--fit") + 1]) if "--fit" in args else slots
 fail = "--fail-window" in args
 groups = int(args[args.index("--says-groups") + 1]) if "--says-groups" in args else 0   # INFO batch_groups=G (--batch-groups auto)        # #997: the first window over two slots fails
@@ -196,6 +198,12 @@ class ParallelArgs(unittest.TestCase):
         self.assertEqual(parallel_args({"parallel": "4"}, []), [])                   # said and ignored
         self.assertEqual(parallel_args({"parallel": True}, []), [])
         self.assertEqual(parallel_args({"parallel": 12}, []), ["--batch", "12"])     # the engine warns and caps
+    def test_joined_alias_overrides_parallel_but_flag_looking_value_does_not(self):
+        cfg = {"parallel": 3, "args": ["--vision", "--slots=4", "--batch 2", "--slots", "5"]}
+        self.assertEqual(engine_args(cfg), ["--vision", "--slots", "4", "--batch", "2", "--slots", "5"])
+        self.assertEqual(parallel_args(cfg, ["--slots=4"]), [])
+        self.assertEqual(parallel_args(cfg, ["--native", "--slots"]), ["--batch", "3"])
+
     def test_parallel_above_the_window_says_so_unless_batch_mtp(self):
         import contextlib, io, os
         def said(args, env):
@@ -394,6 +402,13 @@ class ParallelService(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self.engine.slot_busy, [False, False])
         self.assertEqual(self.chat("fine again")["choices"][0]["message"]["content"], "ok, done.")
+
+    def test_last_batch_alias_and_group_count_win(self):
+        with mock.patch("builtins.print") as said:
+            self.start(2, fit=4, more=["--slots", "3", "--batch=5", "--slots 6",
+                                       "--batch-groups", "1", "--batch-groups=2"])
+        self.assertEqual((self.engine.batch, self.engine.slot_groups), (4, 2))
+        self.assertIn("6 asked, the engine runs 4", str(said.call_args_list))
 
     def test_engine_reports_fewer_slots(self):
         self.start(4, fit=2)

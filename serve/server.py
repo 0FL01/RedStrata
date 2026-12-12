@@ -66,6 +66,7 @@ from serve.frontend import (INKLING_MODEL, INKLING_STOP, THINK_END, ChatTemplate
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
 from serve.tool_replay import ToolTurn  # noqa: E402
 from serve import runconfig  # noqa: E402
+from serve.engine_args import EngineArgs, poly_engine  # noqa: E402
 from serve import models as registry  # noqa: E402
 from serve.model_gate import Cancelled, ModelGate  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
@@ -623,17 +624,18 @@ def experts_loading_words(args: list, size: str) -> str:
     copies the hottest N GiB into RAM (--resident-budget-gib), the resident low-RAM mode the ones the GPU does not hold
     (--resident-experts), plain --mmap-experts reads them from the model files through the OS file cache (nothing is
     loaded into RAM up front); otherwise all of them go into RAM."""
-    if "--resident-budget-gib" in args:
+    opts = EngineArgs(args).values
+    if "--resident-budget-gib" in opts:
         try:
-            n = f"up to {float(args[args.index('--resident-budget-gib') + 1]):g} GiB"
-        except (IndexError, ValueError):
+            n = f"up to {float(opts['--resident-budget-gib']):g} GiB"
+        except (TypeError, ValueError):
             n = "a RAM budget"
         return (f"loading the most-used experts into RAM ({n}; the rest are read from the model files as needed) "
                 "and locking part of them for the GPU.")
-    if "--resident-experts" in args:
+    if "--resident-experts" in opts:
         return (f"loading the experts the GPU does not hold into RAM (of {size}) and locking part of them for the "
                 "GPU.")
-    if "--mmap-experts" in args:
+    if "--mmap-experts" in opts:
         return (f"mapping the experts from the model files ({size}, --mmap-experts): they are not loaded into RAM - "
                 "the OS file cache reads them as the GPU's expert cache fills and as requests need them.")
     return f"loading the experts into RAM ({size}) and locking part of them for the GPU."
@@ -644,10 +646,11 @@ def narrate_start(log_path: str, offset: int, args: list, done: threading.Event,
     into RAM and locks part of it for the GPU, and on many PCs everything is slow or frozen for a minute or more -
     people closed the window thinking it had hung.  The warning comes at that step, not after it."""
     gb = 0.0
-    if "--native" in args:                              # about the size of the experts it will read
+    native = EngineArgs(args).values.get("--native")
+    if native:                                         # about the size of the experts it will read
         try:
-            gb = os.path.getsize(args[args.index("--native") + 1]) / 1e9
-        except (OSError, IndexError):
+            gb = os.path.getsize(native) / 1e9
+        except OSError:
             pass
     size = f"about {gb:.0f} GB" if gb >= 1 else "tens of GB"
     loading = experts_loading_words(args, size)
@@ -748,23 +751,15 @@ class ConvCacheLog:
         return dict(self.state)
 
 
-def poly_engine(cfg: dict) -> bool:
-    """The run config starts strata-poly (the engine of the models PolyStrata adds), not the Strata project's."""
-    # Installed builds may carry the short commit hash; strata-glm was the name before 10-05.
-    path = Path(str(cfg.get("exe") or ""))
-    return path.stem.lower() in ("strata-poly", "strata-glm") or re.fullmatch(
-        r"strata-poly-[0-9a-f]{8}(?:[0-9a-f]{4})?(?:\.exe)?", path.name.lower()) is not None
-
-
 def conversation_slots(engine) -> int | None:
     """How many conversations the engine's cache holds: its --conversation-cache-slots argument, which is known
     before the engine has started (a lazy start has reported no INFO line yet), else the INFO line it reported."""
     args = engine.spawn[1] if hasattr(engine, "spawn") else []
-    if "--conversation-cache-slots" in args[:-1]:
-        try:
-            return int(args[args.index("--conversation-cache-slots") + 1])
-        except ValueError:
-            pass
+    try:
+        poly = bool(args) and poly_engine({"exe": engine.spawn[0]})
+        return int(EngineArgs(args, poly=poly).values.get("--conversation-cache-slots"))
+    except (TypeError, ValueError):
+        pass
     slots = (getattr(engine, "info", None) or {}).get("conversation_cache_slots")
     return slots if isinstance(slots, int) else None
 
@@ -772,10 +767,13 @@ def conversation_slots(engine) -> int | None:
 def conversation_cache_view(info: dict, hist: list, totals: dict, parked: dict) -> dict:
     """#596: the Monitor's Conversation cache card: the parked conversations (the engine's opt-in
     --conversation-cache-mib: budget, slots, what its log says) and how much of the prompts the cache gave back."""
-    mib = info.get("conversation_cache_mib")
+    # Native NextN parking is separate. INFO reports the legacy budget even when it cannot be used.
+    native = bool(info.get("native_mtp"))
+    mib = None if native else info.get("conversation_cache_mib")
+    slots = None if native else info.get("conversation_cache_slots")
     last = hist[-1] if hist else None
-    return {"enabled": isinstance(mib, int) and mib > 0, "budget_mib": mib if isinstance(mib, int) else None,
-            "slots": info.get("conversation_cache_slots"), **parked,
+    return {"enabled": isinstance(mib, int) and mib > 0 and slots != 0 and info.get("prompt_cache") != 0, "budget_mib": mib if isinstance(mib, int) else None,
+            "slots": slots, **parked,
             "requests": len(hist), "requests_reused": sum(1 for r in hist if (r.get("reused") or 0) > 0),
             "reused_tokens": totals.get("reused", 0), "prompt_tokens": totals.get("prompt_tokens", 0),
             "last_reused": last.get("reused") if last else None,
@@ -847,17 +845,23 @@ class StrataEngine:
 
     def __init__(self, exe: str, args: list[str], cwd: str | None = None, log: str | None = None,
                  env: dict | None = None, lazy: bool = False, cpus: list[int] | None = None, _attempt: int = 0):
-        self.spawn = (exe, list(args), cwd, log, env, False, cpus)   # to start it again after it died (issue #27)
-        self.session_save_reclaim = '--session-save-reclaim' in args
-        paths = {k: v for k, v in zip(args, args[1:]) if k in ("--native", "--pack", "--model")}
-        self.model_path = paths.get("--native") or paths.get("--model") or paths.get("--pack", "pack/full")
+        parsed = EngineArgs(args, poly=poly_engine({"exe": exe}))
+        args, opts = parsed.argv, parsed.values
+        self.spawn = (exe, args, cwd, log, env, False, cpus)   # to start it again after it died (issue #27)
+        self.session_save_reclaim = "--session-save-reclaim" in opts
+        self.model_path = opts.get("--native") or opts.get("--model") or opts.get("--pack", "pack/full")
         self.log_path = log
         self.proc, self.pump, self.log = None, None, None
         self.ended, self.unloaded = True, True
-        self.max_context = int(args[args.index("--max-context") + 1]) if "--max-context" in args else 4096
+        self.max_context = int(opts.get("--max-context", 4096))
         self.can_stop = False            # the engine honours a STOP line mid-request (READY <ctx> stop)
         self.last = {}
         self.info = {}                   # INFO key=value facts (engine 0.1.8+): kv, expert slots, ... (Monitor tab)
+        if "--native-mtp" in opts:
+            self.info["native_mtp"] = 1
+        if opts.get("--prompt-cache") is not None:
+            with contextlib.suppress(ValueError):
+                self.info["prompt_cache"] = max(0, int(opts["--prompt-cache"]))
         self.prefill_tok_s_mean = None
         self.progress = None             # (read, total) prompt tokens while a prompt is read, from PP lines
         self.progress_ms = 0             # PP's own milliseconds since the prompt started (its third field)
@@ -976,12 +980,12 @@ class StrataEngine:
         self.lines: queue.Queue = queue.Queue()
         # --batch: concurrent requests in the engine's batch slots (see generate_batched).  The engine says how many
         # it runs (INFO batch_slots=N: it may have fewer than asked, or none, when they do not fit)
-        asked = next((int(args[args.index(k) + 1]) for k in ("--batch", "--slots") if k in args), 0)
+        asked = int(opts.get("--batch", 0))
         self.batch = int(self.info.get("batch_slots") or 0)
         if asked and self.batch != asked:
             print(f"[strata] parallel requests: {asked} asked, the engine runs {self.batch or 'one at a time'} "
                   "(its log says why)", flush=True)
-        _bg = args[args.index("--batch-groups") + 1] if "--batch-groups" in args else "default"
+        _bg = opts.get("--batch-groups", "default")
         # no `--batch-groups` (the default on a layer split) or `auto`: the engine picks the groups and says so
         # (INFO batch_groups=G); a number is the group count asked for (1 = off)
         groups = int(self.info.get("batch_groups") or 1) if _bg in ("auto", "default") else int(_bg)
@@ -2735,42 +2739,39 @@ def layer_split_value(cfg: dict) -> str:
     return ",".join(str(x) for x in vals)
 
 
-def layer_split_of(cfg: dict) -> bool:
-    """Several GPUs in the config are a layer split, unless the args put the later card(s) to another use: with
-    --peer-device the second card is an expert-cache tier, and the engine refuses that beside --layer-split (#665)."""
-    return len(gpu_list(cfg)) > 1 and "--peer-device" not in cfg["args"]
-
-
 def engine_args(cfg: dict) -> list[str]:
     """The engine's arguments: the config's, and with several GPUs the layer split across them ("layer_split" in the
     config: "auto" by default, or the first layer of each later GPU's share, e.g. "18" or "16,32"; see
     layer_split_value)."""
-    args = list(cfg["args"])
+    parsed = EngineArgs.from_config(cfg)
+    args, opts = parsed.argv, parsed.values
     # #1322: a config with a "vision" section but without --vision in its args (written by an older setup run, or edited by
     # hand) advertised images and then refused every picture ("this engine was started without --vision").  The section
     # says images are wanted: start the engine with them, and keep the encoder's VRAM free as setup does for a GPU encoder
     # (only when the config has no reserve of its own).  strata-poly has no such option: it reads a prompt's pictures
     # whenever a request has them.
     poly = poly_engine(cfg)
-    if isinstance(cfg.get("vision"), dict) and "--vision" not in args and not poly:
+    if isinstance(cfg.get("vision"), dict) and "--vision" not in opts and not poly:
         args.append("--vision")
         note = "added --vision"
-        if cfg["vision"].get("gpu") and "--vram-reserve-mib" not in args:
+        if cfg["vision"].get("gpu") and cfg.get("arch") != "qwen35moe" and "--vram-reserve-mib" not in opts:
             args += ["--vram-reserve-mib", "700"]
             note += " and --vram-reserve-mib 700"
         print(f'[strata] the config has a "vision" section but no --vision in its args: {note} (run setup again with '
               "--vision to write them)", flush=True)
-    if layer_split_of(cfg) and "--layer-split" not in args:
+    # With --peer-device the second card is an expert-cache tier, not a layer split (#665).
+    split = len(gpu_list(cfg)) > 1 and "--peer-device" not in opts
+    if split and "--layer-split" not in opts:
         args += ["--layer-split", layer_split_value(cfg)]
     # opt-in: an auto split runs on the first card alone when it holds every profiled expert and the KV
-    if layer_split_of(cfg) and cfg.get("split_skip_if_fits") and "--split-skip-if-fits" not in args:
+    if split and cfg.get("split_skip_if_fits") and "--split-skip-if-fits" not in opts:
         args.append("--split-skip-if-fits")
     # #533 (opt-in): "vram_elastic": true - the expert cache in segments, so POST /v1/vram can give VRAM back to other
     # programs and take it back; "vram_segment_mib" sets the segment size (the engine's default: 512)
-    if cfg.get("vram_elastic") is True and "--vram-elastic" not in args:
+    if cfg.get("vram_elastic") is True and "--vram-elastic" not in opts:
         args.append("--vram-elastic")
         seg = cfg.get("vram_segment_mib")
-        if isinstance(seg, int) and not isinstance(seg, bool) and seg > 0 and "--vram-segment-mib" not in args:
+        if isinstance(seg, int) and not isinstance(seg, bool) and seg > 0 and "--vram-segment-mib" not in opts:
             args += ["--vram-segment-mib", str(seg)]
     args += parallel_args(cfg, args)
     return learned_profile_args(cfg, args)
@@ -2783,10 +2784,11 @@ def parallel_args(cfg: dict, args: list[str]) -> list[str]:
     """#465 (opt-in): "parallel": N in the config - up to N requests decode together in the engine's batch slots
     (--batch N); more wait their turn.  1 or absent: one request at a time, as before.  A value the engine cannot use
     is said and passed on: the engine warns and adjusts (recommend, never force)."""
-    if "--batch" in args or "--slots" in args:
-        return []
     n = cfg.get("parallel")
     if n is None or n is False:
+        return []
+    opts = EngineArgs.from_config({**cfg, "args": args}).values
+    if "--batch" in opts:                              # includes --slots
         return []
     if isinstance(n, bool) or not isinstance(n, int):
         print(f'[strata] "parallel" must be a whole number of requests (2..{PARALLEL_MAX}), not {n!r}: ignored',
@@ -2794,7 +2796,7 @@ def parallel_args(cfg: dict, args: list[str]) -> list[str]:
         return []
     if n <= 1:
         return []
-    if n > PARALLEL_MAX and "--batch-mtp" not in args and os.environ.get("STRATA_BATCH_MTP", "0") in ("", "0"):
+    if n > PARALLEL_MAX and "--batch-mtp" not in opts and os.environ.get("STRATA_BATCH_MTP", "0") in ("", "0"):
         print(f'[strata] "parallel": {n} - the engine runs at most {PARALLEL_MAX} requests together; it will use '
               f"{PARALLEL_MAX}", flush=True)
     return ["--batch", str(n)]
@@ -2822,19 +2824,24 @@ def learned_profile_args(cfg: dict, args: list[str]) -> list[str]:
     model (its header's layers and experts match); otherwise from the config's own, as before.  A relative path is
     the engine's (the config's "cwd").  Without the key, the arguments are the config's, unchanged."""
     save = cfg.get("expert_profile_save")
-    if not isinstance(save, str) or not save.strip() or "--expert-profile-save" in args:
+    if not isinstance(save, str) or not save.strip():
+        return args
+    parsed = EngineArgs(args, poly=poly_engine(cfg))
+    if "--expert-profile-save" in parsed.values:
         return args
     args = args + ["--expert-profile-save", save]
     every = cfg.get("expert_profile_save_every")
-    if isinstance(every, (int, float)) and not isinstance(every, bool) and every >= 0:
+    if (isinstance(every, (int, float)) and not isinstance(every, bool) and every >= 0
+            and "--expert-profile-save-every" not in parsed.values):
         args += ["--expert-profile-save-every", str(every)]
-    if "--expert-profile" in args[:-1]:
-        i = args.index("--expert-profile") + 1
+    profile = parsed.values.get("--expert-profile")
+    if profile:
         here = cfg.get("cwd") or "."
         learned = profile_shape(save if os.path.isabs(save) else os.path.join(here, save))
-        base = profile_shape(args[i] if os.path.isabs(args[i]) else os.path.join(here, args[i]))
+        base = profile_shape(profile if os.path.isabs(profile) else os.path.join(here, profile))
         if learned is not None and learned == base:
-            args[i] = save
+            i, end = parsed.spans["--expert-profile"][-1]
+            args[i:end] = ["--expert-profile", save]
     return args
 
 
@@ -2936,8 +2943,8 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     gl = gpu_list(cfg)
     if len(gl) < 2 or cfg.get("gpu_order") == "as_given":
         return gl
-    args = cfg.get("args") or []
-    if "--peer-device" in args or "--layer-split" in args or layer_split_value(cfg) != "auto":
+    opts = EngineArgs.from_config(cfg).values
+    if "--peer-device" in opts or "--layer-split" in opts or layer_split_value(cfg) != "auto":
         return gl
     hip = cfg.get("backend") == "hip"
     sc = scores if scores is not None else (hip_speed_scores(gl) if hip else gpu_speed_scores(gl))
@@ -3581,7 +3588,9 @@ class Service:
             self._read_tokenizer(tok)
             self.apply_settings(settings)                 # #37: the new model's own settings, not the earlier one's
             self.read_shared(target["config"])
-            self.config_path = target["config"]
+            # Publish the switch between Settings transactions, never between their load and save.
+            with self.config_lock:
+                self.config_path = target["config"]
             # every card of every replica group, as main() counts them (issue #51, #112)
             self.gpu_indices = [c for g in groups for c in g] if groups else gpu_list(cfg)
             self.gpu_index = (self.gpu_indices or [0])[0]
@@ -3776,12 +3785,11 @@ class Service:
                 self.set_aliases(value)
             elif key == "inkling_first_user_anchor":
                 if isinstance(self.engine, StrataEngine):
-                    args = self.engine.spawn[1]
+                    opts = EngineArgs(self.engine.spawn[1], poly=True).values
                     excluded = {"--draft-model", "--dflash2-model", "--lookup-epoch", "--layer-split"}
-                    window = next((value for key, value in zip(reversed(args[:-1]), reversed(args[1:]))
-                                   if key == "--window"), "1")
+                    window = opts.get("--window", "1")
                     ids = (self.tok.encode("<|message_user|>", parse_special=True)
-                           if value and self.call_format == "inkling" and window == "1" and not excluded.intersection(args)
+                           if value and self.call_format == "inkling" and window == "1" and not excluded.intersection(opts)
                            else [])
                     self.engine.inkling_prefix_end_token = ids[0] if len(ids) == 1 else None
             else:
@@ -4871,7 +4879,7 @@ class Service:
         return out
 
     def card_defaults(self, thinking, request=None):
-        card = model_card_sampling(self.model_arch, thinking, qwen4=self.template.qwen4)
+        card = model_card_sampling(self.model_arch, thinking, qwen4=getattr(self.template, "qwen4", False))
         if self.greedy_without_card_penalties:
             # Strata's greedy rule: omit only *implicit* penalties, and only if the highest-priority
             # temperature asks for greedy. Explicit config, shared and request penalties still win below.
@@ -6664,16 +6672,25 @@ def make_handler(svc: Service):
                 return False
             return True
 
+        @staticmethod
+        def _config_id(path):
+            # The gate's identity, not just the basename, without exposing the directory to the page.
+            return hashlib.sha256(os.fsencode(config_key(path))).hexdigest()
+
         def _config_get(self):
-            if not svc.config_path:
-                self._json(404, {"error": {"message": "this server was started without a run config"}})
-                return
             try:
-                cfg = runconfig.load(svc.config_path)
+                with svc.config_lock:
+                    path = svc.config_path
+                    if path:
+                        config_id = self._config_id(path)
+                        cfg = runconfig.load(path)
             except (OSError, ValueError) as e:
                 self._json(500, {"error": {"type": "server_error", "message": f"the run config cannot be read: {e}"}})
                 return
-            self._json(200, runconfig.view(cfg, svc.config_path))
+            if not path:
+                self._json(404, {"error": {"message": "this server was started without a run config"}})
+                return
+            self._json(200, {**runconfig.view(cfg, path), "config_id": config_id})
 
         def _config_post(self):
             """#564: change a few documented keys of the run config - JSON from PolyStrata's own page only, as
@@ -6681,26 +6698,37 @@ def make_handler(svc: Service):
             body = self._body()
             if not self._own_page("the run config can be changed"):
                 return
-            if not svc.config_path:
-                self._json(404, {"error": {"message": "this server was started without a run config"}})
-                return
             try:
                 req = json.loads(body or b"{}")
+                if not isinstance(req, dict):
+                    raise ValueError("send a JSON object")
                 with svc.config_lock:
-                    cfg = runconfig.load(svc.config_path)
-                    new, changed = runconfig.apply(cfg, req.get("set") if isinstance(req, dict) else None)
-                    if changed:
-                        bak = runconfig.save(svc.config_path, new)
+                    path = svc.config_path
+                    if path:
+                        config_id = self._config_id(path)
+                        # Scripts without an Origin can still edit the current config without a preceding GET.
+                        if "Origin" in self.headers and "config_id" not in req:
+                            raise ValueError("missing config_id from GET /config; reload the page before saving")
+                        if "config_id" in req and req["config_id"] != config_id:
+                            raise BadBody(409, "the model changed; reopen Settings before saving")
+                        cfg = runconfig.load(path)
+                        new, changed = runconfig.apply(cfg, req.get("set"))
+                        if changed:
+                            bak = runconfig.save(path, new)
             except ValueError as e:
                 self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
                 return
             except OSError as e:
                 self._json(500, {"error": {"type": "server_error", "message": f"the run config cannot be written: {e}"}})
                 return
+            if not path:
+                self._json(404, {"error": {"message": "this server was started without a run config"}})
+                return
             if changed:
-                print(f"[strata] the Settings view changed {', '.join(changed)} in {Path(svc.config_path).name} "
+                print(f"[strata] the Settings view changed {', '.join(changed)} in {Path(path).name} "
                       f"(the earlier file: {bak.name}); used from the next start", flush=True)
-            self._json(200, {**runconfig.view(new, svc.config_path), "changed": changed})
+            self._json(200, {**runconfig.view(new, path), "config_id": config_id, "changed": changed})
+
         def _foreign_origin(self) -> bool:
             """A web page of another origin sent this.  The Origin must be this server's own address (host and port),
             or an origin the config trusts (trusted_origins: the web app behind a reverse proxy or tunnel); no Origin
@@ -7153,8 +7181,8 @@ def warn_budget_over_ram(args) -> str | None:
     ~6 GB for everything else) pushes experts into swap or the file tier: decode that is "dead slow" until the number is
     removed.  A warning at start, never a refusal (recommend, never force).  -> the sentence printed, or None."""
     try:
-        budget = float(args[list(args).index("--resident-budget-gib") + 1])
-    except (ValueError, IndexError):
+        budget = float(EngineArgs(args).values.get("--resident-budget-gib"))
+    except (ValueError, TypeError):
         return None
     try:
         import psutil
@@ -7189,8 +7217,8 @@ def desktop_vram_note(backend, vram_free_mib, args: list, desktop: bool) -> str:
     if backend != "hip" or not desktop or not isinstance(vram_free_mib, int) or vram_free_mib >= DESKTOP_FREE_MIB:
         return ""
     try:
-        reserve = int(args[args.index("--vram-reserve-mib") + 1]) if "--vram-reserve-mib" in args else 700
-    except (ValueError, IndexError):
+        reserve = int(EngineArgs(args).values.get("--vram-reserve-mib", 700))
+    except (ValueError, TypeError):
         reserve = 700
     if reserve >= DESKTOP_RESERVE_MIB:
         return ""
@@ -7456,22 +7484,10 @@ def split_joined_args(cfg: dict) -> None:
     "mmap").  Recommend, never force: such an element is split into the flag and its value, and said at startup.  Only an
     element that starts with a flag name (--letters-digits-dashes) followed by a space or "=" is touched, and never one
     that sits in the value place of the flag before it."""
-    args = cfg.get("args")
-    if not isinstance(args, list):
-        return
-    out, changed = [], []
-    for a in args:
-        m = re.match(r"^(--[A-Za-z0-9][A-Za-z0-9-]*)(?:\s+|=)(\S.*)$", a) if isinstance(a, str) else None
-        prev = out[-1] if out else None
-        in_value_place = isinstance(prev, str) and re.match(r"^--[A-Za-z0-9][A-Za-z0-9-]*$", prev) is not None
-        if m is None or in_value_place:
-            out.append(a)
-            continue
-        out += [m.group(1), m.group(2).strip()]
-        changed.append(a)
-    if changed:
-        cfg["args"] = out
-        print("[strata] the config's args hold " + ", ".join(repr(c) for c in changed) + " as one element each: split into the "
+    parsed = EngineArgs.from_config(cfg)
+    if parsed.joined:
+        cfg["args"] = parsed.argv
+        print("[strata] the config's args hold " + ", ".join(repr(c) for c in parsed.joined) + " as one element each: split into the "
               'flag and its value (write them as two elements, e.g. "--ple-io", "mmap")', flush=True)
 
 
@@ -7492,21 +7508,13 @@ def lift_reasoning_effort_arg(cfg: dict) -> None:
     option (the engine stopped at the unknown flag).  It is the config's "reasoning_effort" (including xhigh:
     the level for requests that name none), so the flag is taken out of the engine's arguments and becomes that key
     unless the config already has one; said at startup."""
-    args = cfg.get("args")
-    if not isinstance(args, list):
-        return
-    out, value, i = [], None, 0
-    while i < len(args):
-        a = args[i]
-        if a == "--reasoning-effort" and i + 1 < len(args):
-            value, i = args[i + 1], i + 2
-        elif isinstance(a, str) and a.startswith("--reasoning-effort="):
-            value, i = a.partition("=")[2], i + 1
-        else:
-            out.append(a)
-            i += 1
+    parsed = EngineArgs.from_config(cfg)
+    value = parsed.values.get("--reasoning-effort")
     if value is None:
         return
+    out = list(cfg["args"])
+    for i, end in reversed(parsed.spans["--reasoning-effort"]):
+        del out[i:end]
     cfg["args"] = out
     if cfg.get("reasoning_effort") is None:
         cfg["reasoning_effort"] = value
@@ -7672,7 +7680,7 @@ def model_settings(cfg: dict, overrides: dict | None = None) -> dict:
         # strata-poly have no "arch" and keep their own defaults
         "model_arch": None if poly_engine(cfg) else cfg.get("arch") or "qwen4exp",
         "greedy_without_card_penalties": flag("greedy_without_card_penalties"),
-        "qwen4_tool_replay": flag("qwen4_tool_replay") and "--native-mtp" in (cfg.get("args") or []),
+        "qwen4_tool_replay": flag("qwen4_tool_replay") and "--native-mtp" in EngineArgs.from_config(cfg).values,
         "answer_room": cfg.get("answer_room") is not False,                 # 0.1.45: see ANSWER_ROOM_MIN_CAP
     }
 
@@ -7697,8 +7705,13 @@ def start_model(cfg: dict, tok, lazy: bool = False):
     (engine, vision, sampling defaults, the engine's arguments for an effort at the end or None, and the replica
     card groups).  SystemExit for
     a config that cannot be used, RuntimeError for an engine that does not start."""
+    from serve import replicas as rp
+    try:
+        groups = rp.gpu_groups(cfg)
+    except rp.ReplicaConfigError as e:
+        raise SystemExit(f"[strata] config {e}")
     vision = None
-    env = child_env(cfg)
+    env = child_env(cfg) if not groups or cfg.get("vision") else None
     sampling_defaults = sampling_defaults_from_config(cfg)
     if sampling_defaults:
         pretty = ", ".join(f"{k}={v}" for k, v in sampling_defaults.items())
@@ -7719,16 +7732,6 @@ def start_model(cfg: dict, tok, lazy: bool = False):
                         env=vision_env(cfg, env), lazy=lazy)
     print("model unloaded; the first request loads it ..." if lazy else
           "loading the model (the first start takes a minute or two) ...", flush=True)
-    warn_budget_over_ram(engine_args(cfg) if "args" in cfg else [])      # #1080
-    if layer_split_of(cfg):
-        try:
-            split = layer_split_value(cfg)          # #644: before the (minutes-long) start
-        except ValueError as e:
-            raise SystemExit(f"[strata] config {e}")
-        print(f"[strata] layer split across GPUs {gpu_list(cfg)} ({split})", flush=True)
-    elif len(gpu_list(cfg)) > 1:
-        print(f"[strata] GPUs {gpu_list(cfg)}: the later card(s) serve as the peer expert tier (--peer-device)",
-              flush=True)
     exe = engine_exe(cfg)
     try:
         silence = engine_silence_s(cfg)             # #481: checked before the (minutes-long) start
@@ -7738,16 +7741,22 @@ def start_model(cfg: dict, tok, lazy: bool = False):
         effort_end = effort_end_args(cfg, exe, tok)  # #458
     except ValueError as e:
         raise SystemExit(f"[strata] config {e}")
-    from serve import replicas as rp
-    try:
-        groups = rp.gpu_groups(cfg)
-    except rp.ReplicaConfigError as e:
-        raise SystemExit(f"[strata] config {e}")
     if groups:
         engine = start_replicas(cfg, groups, exe, effort_end or [], lazy)
     else:
-        engine = StrataEngine(exe, engine_args(cfg) + (effort_end or []), cwd=cfg.get("cwd"), log=cfg.get("log"),
-                              env=env, lazy=lazy)
+        try:
+            args = engine_args(cfg) + (effort_end or [])
+        except ValueError as e:
+            raise SystemExit(f"[strata] config {e}")
+        warn_budget_over_ram(args)                  # #1080
+        if len(gpu_list(cfg)) > 1:
+            split = EngineArgs(args).values.get("--layer-split")
+            if split:
+                print(f"[strata] layer split across GPUs {gpu_list(cfg)} ({split})", flush=True)
+            else:
+                print(f"[strata] GPUs {gpu_list(cfg)}: the later card(s) serve as the peer expert tier (--peer-device)",
+                      flush=True)
+        engine = StrataEngine(exe, args, cwd=cfg.get("cwd"), log=cfg.get("log"), env=env, lazy=lazy)
     engine.silence_s = silence                      # an attribute of its own: restart() keeps it
     warn_tight_ram(engine.info.get("arena_mib"))
     note = desktop_vram_note(cfg.get("backend"), engine.info.get("vram_free_mib"), engine.spawn[1],
@@ -7755,6 +7764,8 @@ def start_model(cfg: dict, tok, lazy: bool = False):
     if note:                                        # #560 #516: before --open starts a browser on that card
         print(note, flush=True)
     return engine, vision, sampling_defaults, effort_end, groups
+
+
 def start_replicas(cfg: dict, groups: list[list[int]], exe: str, effort_end: list[str], lazy: bool):
     """Opt-in data-parallel replicas (serve/replicas.py): one StrataEngine per card group, each with its own cards, log
     and CPU cores, started together; the ReplicaEngine in front spreads the requests."""
@@ -7767,15 +7778,22 @@ def start_replicas(cfg: dict, groups: list[list[int]], exe: str, effort_end: lis
     engines: list = [None] * n
     errors: list = []
 
+    # Apply each replica's own flags and split before checking the first one's RAM budget.
+    configs = [rp.replica_cfg(cfg, i, group) for i, group in enumerate(groups)]
+    try:
+        argv = [engine_args(rc) + effort_end for rc in configs]
+    except ValueError as e:
+        raise SystemExit(f"[strata] config {e}")
+    warn_budget_over_ram(argv[0])
+
     def one(i: int):
-        rc = rp.replica_cfg(cfg, i, groups[i])
+        rc = configs[i]
         try:
-            engines[i] = StrataEngine(exe, engine_args(rc) + effort_end, cwd=rc.get("cwd"), log=rc.get("log"),
+            engines[i] = StrataEngine(exe, argv[i], cwd=rc.get("cwd"), log=rc.get("log"),
                                       env=child_env(rc), lazy=lazy, cpus=cpus[i] if cpus else None)
         except BaseException as e:        # noqa: BLE001
             errors.append((i, e))
-    rc0 = rp.replica_cfg(cfg, 0, groups[0])
-    warn_budget_over_ram(engine_args(rc0) if "args" in rc0 else [])
+
     if os.environ.get("STRATA_REPLICA_START", "") == "serial":
         for i in range(n):
             one(i)

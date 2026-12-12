@@ -19,6 +19,18 @@ def cfg(**kw):
 
 
 class Q36Config(unittest.TestCase):
+    def test_unknown_switch_before_explicit_slots(self):
+        args = ["--serve", "--future-switch", "--slots", "2"]
+        self.assertEqual(engine_args(cfg(parallel=4, args=args)), args)
+
+    def test_no_ineffective_reserve(self):
+        from serve import runconfig
+        c = cfg(vision={"gpu": True})
+        self.assertNotIn("--vram-reserve-mib", engine_args(c))
+        self.assertNotIn("vram_reserve_mib", [e["key"] for e in runconfig.view(c, "q36.json")["keys"]])
+        with self.assertRaisesRegex(ValueError, "expert-vram"):
+            runconfig.apply(c, {"vram_reserve_mib": 700})
+
     def test_parallel_becomes_batch(self):
         a = engine_args(cfg(parallel=4))
         self.assertEqual(a[a.index("--batch") + 1], "4")

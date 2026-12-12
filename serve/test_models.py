@@ -84,6 +84,16 @@ class Registry(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
+    def test_context_aliases_and_native_drafts_match_launch(self):
+        path = self.root / "strata-native.json"
+        args = ["--native", "weights", "--max-context", "2048", "--native-mtp", "--ctx=8192", "--spec 2"]
+        path.write_text(json.dumps({"exe": "strata", "args": args}), encoding="utf-8")
+        desc = registry.describe(path)
+        self.assertEqual((desc["context"], desc["mtp"]), (8192, True))
+        engine = S.StrataEngine("strata", args, lazy=True)
+        self.assertEqual((engine.max_context, engine.info["native_mtp"]), (8192, 1))
+        self.assertEqual(engine.spawn[1][-4:], ["--max-context", "8192", "--spec", "2"])
+
     def test_a_model_is_what_its_file_says(self):
         q = registry.find(registry.discover(self.root), "qwen36")
         self.assertEqual((q["backend"], q["mtp"], q["context"], q["status"]), ("qwen35moe", True, 8192, "available"))
@@ -402,6 +412,24 @@ class OnRequest(unittest.TestCase):
         code, body = self.call("/v1/chat/completions", {"model": model, "messages": [{"role": "user", "content": "hi"}],
                                                          **more})
         return code, (body["model"], body["choices"][0]["message"]["content"]) if code == 200 else body
+
+    def test_switch_publishes_the_new_path_under_the_settings_lock(self):
+        page = self.call("/config")[1]
+        lock = self.svc.config_lock
+        transitions = []
+
+        @contextlib.contextmanager
+        def observe_switch():
+            with lock:
+                before = self.svc.config_path
+                yield
+                transitions.append((Path(before), Path(self.svc.config_path)))
+
+        with mock.patch.object(self.svc, "config_lock", observe_switch()):
+            self.svc.switch_model("beta")
+        self.assertIn((self.a, self.b), transitions)
+        self.assertEqual(self.call("/config", {"config_id": page["config_id"], "set": {"lazy_load": True}})[0], 409)
+        self.assertNotIn("lazy_load", json.loads(self.b.read_text()))
 
     def test_off_everything_is_as_before(self):
         """Without the key: the same /v1/models bytes as 0.1.44.1-poly.6, any name answered by the loaded model."""

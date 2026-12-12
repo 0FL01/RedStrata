@@ -1041,11 +1041,18 @@ print(r.choices[0].message.content)
   the keys above in `strata-<model>.json`: the `sampling` defaults (temperature, top_p, top_k, min_p),
   `reasoning_budget_tokens`, `fit_max_tokens`, `drop_oldest`, `truncate_middle`, `anthropic_thinking`,
   `effort_position`, `aliases`, `idle_unload_s`,
-  `lazy_load`, `engine_silence_s`, `api_monitor`, `switch_on_request`, `open_browser` and `--vram-reserve-mib`. An empty field removes the
-  key (its default). Every other key of the file stays as it is, the earlier file is kept as
-  `strata-<model>.json.bak`, and the model uses the change from its next start, or the next switch to it. Only
-  PolyStrata's own page can save (JSON, the API key when one is set, as for the Chat settings); the network, key, MCP
-  and program keys are not editable there.
+  `preserve_thinking`, `lazy_load`, `engine_silence_s`, `api_monitor`, `switch_on_request`, `open_browser`
+  and `--vram-reserve-mib` (except on Qwen3.6, which uses `--expert-vram` in GiB). For a repeated reserve,
+  Settings shows the last value. Changing it replaces all its occurrences; clearing it removes them all.
+  Other arguments, including repeatable options, keep their order. The earlier file is kept as
+  `strata-<model>.json.bak`. Switching to the model rereads model settings. Restart the server with this
+  file for `lazy_load`, `api_monitor`, `switch_on_request` or `open_browser`. Setting `open_browser` to
+  false blocks `--open`; true does not open a browser without `--open`.
+
+  The page sends the `config_id` from `GET /config` with `POST /config` (JSON, API key when configured).
+  A different active file gives HTTP 409 without writing either file. Reopen Settings before saving.
+  A browser request with an Origin but no ID gives 400. Scripts without an Origin can still omit the ID
+  to edit the current file. Network, key, MCP and program settings are not editable here.
 - **Switching models in the web page (#37).** With more than one model installed, the chat page's model list switches
   the server to another one without a restart: the loaded model is stopped first (its VRAM and memory are given back),
   then the other one starts. Each model runs with its own `strata-<model>.json`: its `sampling`, `reasoning_effort`,

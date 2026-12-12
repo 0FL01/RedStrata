@@ -16,6 +16,8 @@ import re
 import sys
 from pathlib import Path
 
+from serve.engine_args import EngineArgs
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
@@ -35,11 +37,6 @@ BACKENDS = {
 # a routed expert's tensors: they stay in the file and are held in VRAM as far as it has room
 EXPERT = re.compile(r"\.ffn_(gate|up|down|gate_up)_exps\.weight$")
 _seen: dict = {}   # (path, size, mtime) -> what the file says
-
-
-def _arg(args: list, flag: str):
-    """The value after `flag` in an engine's argument list, or None."""
-    return args[args.index(flag) + 1] if flag in args[:-1] else None
 
 
 def _gguf(path: Path) -> dict:
@@ -108,12 +105,12 @@ def describe(config: Path) -> dict | None:
         return None
     if not isinstance(cfg, dict) or not cfg.get("exe") or not isinstance(cfg.get("args"), list):
         return None
-    args = [str(a) for a in cfg["args"]]
+    opts = EngineArgs.from_config(cfg).values
     cwd = Path(cfg.get("cwd") or ROOT)
-    model = _arg(args, "--model")
+    model = str(opts.get("--model") or "")
     path = (cwd / model) if model and not Path(model).is_absolute() else Path(model) if model else None
     exe = Path(cfg["exe"]) if Path(cfg["exe"]).is_absolute() else cwd / cfg["exe"]
-    ctx = _arg(args, "--max-context") or _arg(args, "--ctx")
+    ctx = opts.get("--max-context")
     e = {
         "id": str(cfg.get("model_name") or Path(config).stem.replace("strata-", "", 1)),
         "config": str(config),
@@ -122,7 +119,7 @@ def describe(config: Path) -> dict | None:
         "context": int(ctx) if ctx and str(ctx).isdigit() else None,
         "multimodal": bool(cfg.get("vision")),
         "aliases": _aliases(cfg.get("aliases")),
-        "mtp": bool(_arg(args, "--draft-model")) and "--no-draft" not in args,
+        "mtp": ("--native-mtp" in opts or bool(opts.get("--draft-model"))) and "--no-draft" not in opts,
         "ram_gb": None, "vram_gb": None,
         "status": "available", "problem": None,
     }
@@ -144,7 +141,7 @@ def describe(config: Path) -> dict | None:
                 e["display_name"] = g["display_name"]
                 e["params_total"], e["params_active"] = _params(g["size_label"])
                 e["quantization"] = _quant(path.name, g["types"])
-                e["mtp"] = (e["mtp"] or g["mtp"]) and "--no-draft" not in args
+                e["mtp"] = (e["mtp"] or g["mtp"]) and "--no-draft" not in opts
                 if g["parts"] == 1:
                     # the file is read in place: all of it is file cache at most, and VRAM holds the dense
                     # weights whole and the experts as far as the card has room

@@ -279,6 +279,22 @@ class ConversationCacheCard(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_lazy_poly_slots_and_disabled_checkpoints(self):
+        from serve.server import StrataEngine, conversation_cache_view, conversation_slots
+        lazy = StrataEngine("strata-poly", ["--dump-layers", "--conversation-cache-slots", "8"], lazy=True)
+        self.assertEqual(conversation_slots(lazy), 8)
+        off = StrataEngine("strata", ["--prompt-cache", "0"], lazy=True)
+        info = {**off.info, "conversation_cache_mib": 128, "conversation_cache_slots": 4}
+        self.assertFalse(conversation_cache_view(info, [], {}, {})["enabled"])
+
+    def test_legacy_budget_is_not_native_parking(self):
+        from serve.server import conversation_cache_view
+        info = {"native_mtp": 1, "conversation_cache_mib": 2048, "conversation_cache_slots": 4}
+        view = conversation_cache_view(info, [], {}, {})
+        self.assertEqual((view["enabled"], view["budget_mib"], view["slots"]), (False, None, None))
+        self.assertFalse(conversation_cache_view({**info, "native_mtp": 0, "conversation_cache_slots": 0},
+                                                 [], {}, {})["enabled"])
+
     def test_the_card_is_on_the_page(self):
         web = Path(__file__).parent / "web"
         html, js = (web / "index.html").read_text(encoding="utf-8"), (web / "app.js").read_text(encoding="utf-8")

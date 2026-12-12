@@ -242,6 +242,22 @@ class ReplicaService(unittest.TestCase):
 
 
 class StartModel(unittest.TestCase):
+    def test_build_argv_once_per_launch_and_warn_on_first_actual_argv(self):
+        import serve.server as server
+        base = ["--native", "x", "--native-dense-gguf", "a", "--native-dense-gguf", "b", "--batch", "2"]
+        cfg = {"exe": "strata", "args": base, "replica_cpus": False, "gpu_order": "as_given"}
+        for replicas in (None, [{"gpus": [0], "args": ["--slots=3"]}, {"gpus": [1, 2], "args": ["--slots 4"]}]):
+            with self.subTest(replicas=replicas), mock.patch.object(server, "child_env", return_value={}), \
+                    mock.patch.object(server, "engine_args", wraps=server.engine_args) as build, \
+                    mock.patch.object(server, "warn_budget_over_ram") as warn:
+                engine, *_ = server.start_model({**cfg, "replicas": replicas}, ByteTokenizer(), lazy=True)
+                workers = engine.engines if replicas else [engine]
+                self.assertEqual(build.call_count, len(workers))
+                warn.assert_called_once_with(workers[0].spawn[1])
+                self.assertEqual(workers[0].spawn[1], base + (["--slots", "3"] if replicas else []))
+                if replicas:
+                    self.assertEqual(workers[1].spawn[1], base + ["--slots", "4", "--layer-split", "auto"])
+
     def test_start_model_returns_the_replica_groups(self):
         """start_model hands the replica card groups back as its fifth value: main() and the model
         switch unpack five (the Monitor reads every replica's cards, not just the first engine's)."""
