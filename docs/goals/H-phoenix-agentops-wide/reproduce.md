@@ -84,3 +84,9 @@ for mode in greedy sample; do
   python3 price_depth.py depth.json "${mode}197" --ms 47 59 66 --extra 5.7
 done
 ```
+- `cert4.patch` alone implements the Q4 chunk experiment on the same
+  sources. Replace only `src/kernels/cuda/lm_head_screen.cu` with
+  `spread.cu` for dispersed witnesses. `bash probe` builds this research
+  binary and runs the shadow, sampled A/B, trace and `http4` under guard.
+  `STRATA_LAB_TOP20` and `STRATA_LAB_SHADOW20` belong to this isolated
+  binary only. Neither arm is safe for production dispatch.

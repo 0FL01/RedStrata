@@ -350,3 +350,31 @@ for proposal, even after a miss. Full GEN, including the first 32 rows:
 The graph and gate reused no future IDs. Unlike the estimate, the long
 sampled tape slows down. Neither the draft weights nor the window times
 are identical to the recurrence. Test the gate on complete requests.
+
+### Disperse exact witnesses instead of scanning more weights
+
+`spread1`: assign each wave r = 0..1023 the vocabulary IDs r + 1024i.
+The 1024 proxy maxima per column are distinct by construction. Re-evaluate
+in Q6_K, bitonic descending sort per column, take element 19. Hot IDs no
+longer crowd out one another in contiguous chunks. No row score or ID from
+the proxy enters the sampler. Discard only if **both** outward bounds are
+strictly below their respective thresholds. On invalid input, overflow or
+insufficient survivors, the release candidate computes all rows instead.
+
+Same 107 shadow windows as `qpilot`: zero bad scores, lost cutoff ties or
+overflows. Median candidates **31,298 → 9,839** (oracle 9,759), mean
+38,624 → 12,105 (11,979). Mean threshold deficit 0.024 and 0.016 logits;
+median zero at each length. `sptrace` includes 22 W2 graph executions
+at 197K, 3.285 ms scan and 0.519 indexed rescore, 3.904 ms total screen
+kernel time. Q5 8.95, GU 9.47, folded GDN 1.69. These are sums of device
+durations, not a subtraction from CPU wall. Long matched sampled pilot
+37.66 → 38.90 TG/s, p90 47.99 → 46.08 ms. Keep 32.97 → 40.10 short in
+the record; the 29.00 TG/s first control is not representative.
+
+`http4`: same four high-effort requests as `http2`, Q4 lab build first.
+All 1639 IDs, 758/870 accepted drafts, 881 windows and 3/4 grades unchanged.
+**39.014 → 40.204 TG/s**, decode 42.011 → 40.767 s; prefill 21.418 →
+21.022 s; requests 64.606 → 62.956 s (54.636 → 53.125 on the three
+correct); with RESTORE 73.743 → 72.084 s. All four decode times fell.
+No stall report. This arm still replaces greedy Q3. Build an independent
+sampled graph, keep Q3 for greedy, then repeat against the deployed ELF.

@@ -345,3 +345,12 @@
   38.29 → 39.90 but decreased long 45.38 → 44.37 TG/s. At these prices
   improve conditional hits or decide *before* proposal, not just after.
 - [Recurrence, suffixes and full GEN](../H-phoenix-agentops-wide/README.md#choosing-width-after-paying-the-draft).
+
+### H-phoenix-sampled-witness — Q4 + dispersed exact rank-20 threshold
+
+- **Verdict:** candidate. A per-wave disjoint residue class cuts median
+  survivors from 31,298 to 9,839 on the tighter Q4 proxy. No cutoff or
+  retained FP32 mismatch in 107 sampled W2 windows. High-effort 197K on
+  780M: 39.014 → 40.204 physical TG/s; four requests 64.606 → 62.956 s,
+  1639 identical IDs. Don't replace greedy Q3 or enable on full-logit paths.
+- [Trace and HTTP](../H-phoenix-agentops-wide/README.md#disperse-exact-witnesses-instead-of-scanning-more-weights).
