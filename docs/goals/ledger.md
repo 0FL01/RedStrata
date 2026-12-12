@@ -1006,7 +1006,7 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, T4096
   mlock) would not see these suspensions at all; driver-allocated host memory was not tried (GTT limit 15.6 GiB).
 - **Evidence:** [incident section](H-qwen4-decode-roofline/README.md#production-incident-verify-timeout-while-the-expert-arena-was-swapped-2026-12-06).
 
-### H-qwen4-phoenix-role-reclaim — no equivalent timeout observed with mapped GGUF roles
+### H-qwen4-phoenix-role-reclaim — mapped roles also need pressure telemetry
 
 - **Verdict:** partial; no Phoenix deployment change. The RDNA2 anonymous-arena swap result does not transfer directly.
 - **Conditions:** Radeon 780M gfx1103, Linux 7.3.6-300.fc45, ROCm 10.2, 14,800 MiB registered file-backed GGUF roles,
@@ -1014,7 +1014,11 @@ Radeon 780M (gfx1103), ROCm 10.2, original UD-IQ3_S, native W2, 200K Q4_0, T4096
 - **Result:** **TRACE/E2E** all IDs and W2 counts identical, 0 decode KFD evictions/retries and 0 worker VmSwap in
   all three runs. Decode 37.90 / 37.86 / 37.73 tok/s (idle / stock / no-swap, one sample each). The higher ramp stopped
   at the memory watchdog, not the verifier; it does not qualify deep reclaim.
-- **Revisit:** if the symptom occurs on Phoenix, correlate live KFD events with memory/placement telemetry before
+- **New symptom (Dec 12):** 200K HRA-fast dev saw two 60 s W2 stalls,
+  one coincident with host reclaim and a 236 MiB rise in worker swap; the
+  other reported zero swap. Both survived the report interval without
+  progress. No KFD trace then, no grade. [Evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#two-verifier-stalls-in-hra-dev-2026-12-12).
+- **Revisit:** correlate live KFD events with memory/placement telemetry before
   changing the service. `MemorySwapMax=0` cannot prevent reclaim of file-backed GGUF pages.
 - **Evidence:** [Phoenix KFD comparison](H-qwen4-uma-stabilization-cleanup-gfx1103/README.md#phoenix-kfd-queue-eviction-under-host-memory-load).
 

@@ -2453,3 +2453,34 @@ BF16 final residual dumps and generation. Cells strictly increase and
 never pass the query. Within each worker the common first 2,049 rows
 match despite changed later inputs; the suffix residuals differ. C7 loaded
 again (`rc1-back-q.l0z6rl`). No task score or cutover from this check.
+
+### Two verifier stalls in HRA dev (2026-12-12)
+
+**No grade.** `rc1-hra-dev-v2-result` on `77f1f7ed…` attempted all 28
+original-model `high` dev cases. Two transport errors, one on the diff
+track and one on the 32K archive, invalidate the series. No `COMPLETE`.
+The server restarted the engine twice. Do not join surviving rows to v1
+or count a worker abort as a wrong answer. Unlike v1, the new watchdog
+saw **no** heartbeat during either two-second report. Both reports show
+W2 waiting at positions 754 and 33,139 with no pool work; neither release
+finished within five seconds. The latter followed a 10.76 s checkpoint.
+This is not evidence that the earlier stale-report fix failed or that the
+prefill arithmetic caused either stall.
+
+For PID 3490452 only, 1,120 one-second `/proc` samples, max gap 1.005 s,
+no host suspend. In the 10 s bin ending 60 s before the first stall report,
+worker swap rose 2→238 MiB, with 116 new major faults. System-wide direct
+scan / kswapd scan increased by 195,048 / 470,826 pages. In the next 60 s
+the main thread sampled runnable 60/60 times, with just one new process
+major fault. The worker's subsequent 70,647 faults are **after** the report,
+not its precursor. No equivalent sampler on the replacement PID; its stall
+report shows **0 MiB swap**. Swap alone cannot account for both. The
+14,800 MiB of registered GGUF roles are file-backed; `MemAvailable` of
+~16 GiB at either report is not that much uncommitted room. There was no
+process-local KFD event capture on these runs. Check that directly rather
+than raising the watchdog limit or changing the system swap policy.
+
+Guard: command exit 1 twice (including final check), no fresh kernel
+records. Verified restored C7 on loopback (`rc1-back-q.TuBqet`), fresh
+HIP 65,536-word probe passed (`rc1-hrawatchprobe2-result/COMPLETE`,
+`rc1-diag-wdiag1/run.log`). No deployment.
