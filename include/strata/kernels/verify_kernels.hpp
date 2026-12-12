@@ -28,11 +28,6 @@ void gdn_conv_l2_multi(const float* history, const float* qkv, const float* conv
 /// history <- the last 3 entries of [history | qkv_0 .. qkv_{n-1}], n = *n_keep (0 leaves it as it was).
 void gdn_conv_commit(float* history, const float* qkv, int channels, const int32_t* n_keep, void* stream);
 /// alpha/beta for T columns of x (T, n_embd): gate (T, h_v), beta (T, h_v).  Bitwise `fused_gdn_ab` per column.
-/// gdn_conv_l2_multi and gdn_ab_multi in one launch (143-amdk)
-void gdn_conv_ab_multi(const float* history, const float* qkv, const float* conv_w, float* h, int channels, int qk_heads,
-                       float eps, int n_tok, int t_begin, bool commit, const float* x, const uint16_t* w_alpha,
-                       const uint16_t* w_beta, const float* dt, const float* ssm_a, float* gate, float* beta, int n_embd,
-                       int h_v, void* stream);
 void gdn_ab_multi(const float* x, const uint16_t* w_alpha, const uint16_t* w_beta, const float* dt, const float* ssm_a,
                   float* gate, float* beta, int n_embd, int h_v, int n_tok, void* stream);
 /// The recurrence + output norm for T tokens (h = (T, conv_channels) as q|k|v, gate/beta (T, h_v), z/y
@@ -132,15 +127,13 @@ void gpu_stamp(unsigned long long* buf, int i, void* stream);
 /// w and src_w multiples of 4 floats, both pointers 16-byte aligned.
 void copy_rows_strided(float* dst, const float* src, int64_t rows, int64_t w, int64_t src_w, void* stream);
 
-// ---- perf-review E-6: a layer whose routed experts are all in VRAM needs nothing from the host
 /// One group's plan, built on the device when every routed expert of its n*k entries is resident: the host pool's
 /// layout (counts | start | dst | tok | pad | ptr | ptr2 | start2, `capx` entries) and order (distinct experts in
-/// routing order, their entries ascending), no PCIe groups.  *skip = ring when it did, else 0.
-/// #871: without `skip` (the all-resident graph) an entry whose expert is not in VRAM cannot be planned: the plan is
-/// left empty and *plan_err (mapped host memory) is set to 1, so the host sees it instead of running a stale plan.
+/// routing order, their entries ascending), no PCIe groups.
+/// A missing expert empties the plan and signals *plan_err instead of using stale pointers.
 void resident_plan(const int32_t* ids, int n_entries, int k, const int32_t* res_layer, int n_expert,
                    const uint8_t* cache_base, const unsigned long long* slot_off, long long blob, int32_t* plan,
-                   long long capx, uint32_t* skip, uint32_t ring, void* stream, uint32_t* plan_err = nullptr);
+                   long long capx, void* stream, uint32_t* plan_err);
 struct GgufRoleCoverage {
     uint64_t visits = 0;
     uint64_t mapped_entries = 0;
@@ -160,15 +153,6 @@ void qwen4_stage_roles(const NativeExpertLayout& layout, const NativeExpertRoles
 void qwen4_check_role_outputs(const float* direct, const float* reference, int entries, int width, const int32_t* count,
                               uint32_t* plan_err, GgufRoleCoverage* coverage, void* stream);
 #endif
-/// wait_flag_ge that also returns when *skip == value (device memory).
-void wait_flag_ge_or(const uint32_t* flag, uint32_t value, const uint32_t* skip, void* stream);
-/// copy_i32_from_mapped unless *skip == value.
-void copy_i32_from_mapped_unless(int32_t* dst, const int32_t* src, long long n, const uint32_t* skip, uint32_t value,
-                                 void* stream);
-/// copy_from_mapped, or zeros when *skip == value (n a multiple of 4, 16-byte aligned).
-void copy_or_zero_from_mapped(float* dst, const float* src, long long n, const uint32_t* skip, uint32_t value,
-                              void* stream);
-
 /// Rows of the S2/S4/S8 embedding for T token ids read from DEVICE memory; out (T, n).  Bitwise `embedding_gather`.
 void embedding_gather_dev(const uint8_t* codes, const float* scales, const float* offsets, const int32_t* tokens,
                           int n_tok, int64_t n, int code_bits, int code_bias, int group_elems, uint64_t row_codes,

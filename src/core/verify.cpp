@@ -354,16 +354,6 @@ bool fuse_rows_on() {
 #endif
 }
 
-// 143-amdk: STRATA_FUSE_CONVAB=1 - the GDN conv and the a/b projections in one launch.  Opt-in: measured -0.3% on gfx1201 (the a/b dot chain is the longer one).
-bool fuse_convab_on() {
-#if defined(STRATA_USE_HIP)
-    static const bool on = [] { const char* v = std::getenv("STRATA_FUSE_CONVAB"); return v != nullptr && std::atoi(v) != 0; }();
-    return on;
-#else
-    return false;
-#endif
-}
-
 // STRATA_ROUTE_DOORBELL: a window's 256 x 8 top-k and its residency doorbell (doorbell_publish_res) in one launch
 // (native_router_topk_publish) - one node less on every layer's serial chain, the same ids, weights and publish.
 // On by default on RDNA2 (measured there); =0 / 1 forces off / on.
@@ -570,9 +560,8 @@ const int64_t g_test_drop = [] {
 bool Verifier::release_gpu_waits(int timeout_ms) {
     released_.store(true);
     trace_ev("RELEASE", -1, -1, timeout_ms);
-    // the words the spin kernels read (wait_flag_ge, wait_flag_ge_or) are mapped host memory, so a store here
-    // reaches them with no API call; UINT32_MAX is past every ring.  (E-6's skip words are device memory, but
-    // wait_flag_ge_or also returns on its flag.)  A host function raising flag B later only raises.
+    // The spin kernels read mapped host flags, so a store here reaches them with no API call; UINT32_MAX
+    // is past every ring. A host function raising flag B later only raises.
     for (uint32_t* p : {h_flag_, h_flagA_, h_flagB_, hflag_in_h_})   // + an overlapped split's hand-off wait
         if (p != nullptr) *(volatile uint32_t*) p = UINT32_MAX;
     std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -744,7 +733,6 @@ Verifier::~Verifier() {
         if (e) cudaEventDestroy(e);
     if (arena_) cudaFree(arena_);
     if (slot_off_d_) cudaFree(slot_off_d_);
-    if (skip_) cudaFree(skip_);
     if (hcount_d_) cudaFree(hcount_d_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_w_, h_seq_, h_flag_, h_ymiss_,
                      h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
@@ -1094,14 +1082,6 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: the mixer branch's stream / events could not be created";
         return false;
     }
-    // E-6: a layer whose routed experts are all resident is planned on the device (STRATA_VERIFY_DEVICE_PLAN=1: on;
-    // exact, but neutral on RIBPC 1-2 GPUs: off by default)
-    {
-        const char* v = std::getenv("STRATA_VERIFY_DEVICE_PLAN");
-        // (not with set_always_publish: the device table may lag the host's while windows are in flight)
-        device_plan_ = !all_resident_ && !always_publish_ && (v != nullptr && std::atoi(v) != 0);
-    }
-    // (halo's STRATA_VERIFY_RESIDENT=1 is this window's all_resident_ graph above, which 0.1.39 has on by default)
     if (g_qfuse() || g_qfuse_hc()) {   // S26: the HC read's q8_1 group counters, zeroed once (each launch leaves them zero)
         if (cudaMalloc((void**) &qcnt_, sizeof(unsigned) * (size_t) (g.n_embd / 32)) != cudaSuccess ||
             cudaMemset(qcnt_, 0, sizeof(unsigned) * (size_t) (g.n_embd / 32)) != cudaSuccess) {
@@ -1110,17 +1090,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             qcnt_ = nullptr;
         }
     }
-    if (all_resident_ || device_plan_) {
-        bool ok2 = true;
-        if (device_plan_)
-            ok2 = cudaMalloc((void**) &skip_, sizeof(*skip_)) == cudaSuccess &&
-                  cudaMemset(skip_, 0, sizeof(*skip_)) == cudaSuccess;
-        if (ok2 && hits.slot_off != nullptr && hits.n_slots > 0) {
-            ok2 = cudaMalloc((void**) &slot_off_d_, (size_t) hits.n_slots * sizeof(unsigned long long)) == cudaSuccess &&
-                  cudaMemcpy(slot_off_d_, hits.slot_off, (size_t) hits.n_slots * sizeof(unsigned long long),
-                             cudaMemcpyHostToDevice) == cudaSuccess;
+    if (all_resident_ && hits.slot_off != nullptr && hits.n_slots > 0) {
+        const size_t bytes = (size_t) hits.n_slots * sizeof(*slot_off_d_);
+        if (cudaMalloc((void**) &slot_off_d_, bytes) != cudaSuccess ||
+            cudaMemcpy(slot_off_d_, hits.slot_off, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+            cudaGetLastError();
+            all_resident_ = false;
         }
-        if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
@@ -1562,7 +1538,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                     fork(1);
                     gdn_mm(wg, z_, (int) N, (int) ZV, df_side_[1]);
                 }
-                const bool fuse_ab = !quant_ab && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
                 if (!side_proj) gdn_mm(wqkv, qkv, (int) N, (int) C, cs);   // with side_proj: above, first
                 stamp(l, 2);
                 if (batch_rec_) {   // contiguous rows may be proposals for the same slot
@@ -1576,16 +1551,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                                           hb + (size_t) first * C, (int) C, (int) (2 * HK), EPS, t - first, cs, 0,
                                           keep_rows);
                     }
-                } else
-                // a one-token window keeps its token: it advances the conv history and the state itself (commit)
-                if (fuse_ab)   // 143-amdk: the conv and the a/b projections in one launch
-                    gdn_conv_ab_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, T, 0, self_commit,
-                                      xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
-                                      (const float*) wsa->data, gate, beta, (int) N,
-                                      (int) HV, cs);
-                else
-                gdn_conv_l2_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, T, cs, 0,
-                                  self_commit);
+                } else {
+                    // A one-token window keeps its token: it advances the conv history and the state itself (commit).
+                    gdn_conv_l2_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, T, cs, 0,
+                                      self_commit);
+                }
                 stamp(l, 3);
                 if (br) {   // gate, beta and z, before the recurrence reads them
                     join(0);
@@ -1606,7 +1576,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                         mm(wb, b, (int) N, (int) HV);
                     }
                     gdn_activate_ab(a, b, (const float*) wdt->data, (const float*) wsa->data, (int) HV, T, cs);
-                } else if (!fuse_ab && !sidem) {
+                } else if (!sidem) {
                     gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
                                  (const float*) wsa->data, gate, beta, (int) N,
                                  (int) HV, T, cs);
@@ -2113,7 +2083,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 bf16_gemv_fp32_mmvf_multi(mixed_, N, (const uint16_t*) w_router->data, logits_, NE, N,
                                           NE, T, cs);
                 // STRATA_ROUTE_DOORBELL: the plain residency doorbell below rides in the top-k launch
-                const bool plain_doorbell = !ar_on() && !device_plan_ && !(remote_opt_ || always_publish_)
+                const bool plain_doorbell = !ar_on() && !(remote_opt_ || always_publish_)
 #if defined(STRATA_USE_HIP)
                                             && !g_doorbell_store
 #endif
@@ -2155,13 +2125,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
 #endif
             resident_plan(ids_, T * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
                           hits_.cache_base, slot_off_d_, (long long) hits_.blob,
-                          plan_, (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
+                          plan_, (long long) max_t_ * K, cs, m_plan_err_);
         } else {
-            if (device_plan_)   // E-6: every routed expert resident: the window's plan without the host
-                resident_plan(ids_, T * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
-                              hits_.cache_base, slot_off_d_, (long long) hits_.blob,
-                              plan_, (long long) max_t_ * K, skip_,
-                              (uint32_t) (l - lb_ + 1), cs);
 #if defined(STRATA_USE_HIP)
             if (g_doorbell_store)   // #649 A/B: the step's ring stored, not incremented over PCIe
                 doorbell_publish_value(xm, ids_, w_, (int64_t) T * N, (int64_t) T * K, m_x_,
@@ -2303,19 +2268,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20);
         } else {
-            if (device_plan_) {   // E-6: skipped when the device planned the window (all its experts resident)
-                wait_flag_ge_or(m_flagA_, ring, skip_, cs);
-                copy_i32_from_mapped_unless(pl, m_plan_, plan_i32_, skip_, ring, cs);
+            if (fuse_wait_on() && !prof_on_ && m_bal_ == nullptr) {
+                wait_copy_i32_from_mapped(m_flagA_, ring, pl, m_plan_, plan_i32_, cs);
             } else {
-                if (fuse_wait_on() && !prof_on_ && m_bal_ == nullptr) {   // 143-amdk: one launch for the wait and the copy
-                    wait_copy_i32_from_mapped(m_flagA_, ring, pl, m_plan_, plan_i32_, cs);
-                } else {
                 if (m_bal_ != nullptr)   // set_pcie_balance: the GPU's share starts as the plan arrives
                     wait_flag_ge_stamped(m_flagA_, ring, nullptr, m_bal_ + (l - lb_) * 4, cs);
                 else
                     wait_flag_ge(m_flagA_, ring, cs);              // the pool published the layer's GPU plan
                 copy_i32_from_mapped(pl, m_plan_, plan_i32_, cs);
-                }
             }
             stamp(l, 19);
             grouped(p_ptr, p_start, p_counts, 0, hit_out);
@@ -2323,8 +2283,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             // set_no_pcie: no miss ever goes to the PCIe lane (the pool is told so too), so its flag wait, staging and
             // grouped launches - six graph nodes a layer that computed nothing - are not recorded
             if (!no_pcie_) {
-                if (device_plan_) wait_flag_ge_or(m_flagB_, ring, skip_, cs);
-                else if (m_bal_ != nullptr)   // set_pcie_balance: the PCIe part starts
+                if (m_bal_ != nullptr)   // set_pcie_balance: the PCIe part starts
                     wait_flag_ge_stamped(m_flagB_, ring, m_bal_ + (l - lb_) * 4 + 1, nullptr, cs);
                 else wait_flag_ge(m_flagB_, ring, cs);                 // the PCIe share is in staging (DMA) or mapped
                 if (sink_.pcie_mode == 2) {                            // stage it with a copy kernel, then point at staging
@@ -2344,15 +2303,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                               native_moe_combine_hits_supported(parts_out, shared_, bo_, N, K, T);
             // RDNA2 native W2: the combine waits for the CPU rows and reads them from the mapped buffer itself, so the
             // folded-wait row copy below is not launched (see w2_mapped_combine_)
-            mapped_combine = w2_mapped_combine_ && lay.native && !batch_rec_ && !device_plan_ && no_pcie_ && !direct_roles &&
+            mapped_combine = w2_mapped_combine_ && lay.native && !batch_rec_ && no_pcie_ && !direct_roles &&
                              T == 2 && fuse_rows && hits_in_combine &&
                              ((reinterpret_cast<uintptr_t>(m_ymiss_) | reinterpret_cast<uintptr_t>(hit_out)) & 15u) == 0;
             if (mapped_combine) {
                 stamp(l, 23);
-            } else if (device_plan_) {   // no CPU share when the device planned the window: its rows are zeros
-                wait_flag_ge_or(m_flag_, ring, skip_, cs);
-                copy_or_zero_from_mapped(parts_out, m_ymiss_, (long long) T * K * N,
-                                         skip_, ring, cs);
             } else {
                 if (!fuse_rows) {
                     if (m_bal_ != nullptr)   // set_pcie_balance: ... and ends as it waits for the CPU's rows
@@ -2406,8 +2361,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             mb.weights = w_ + t * K; mb.shared = shared_ + t * N;
             if (!moe_combine_parts(g, l, K, mb, parts_ + (size_t) t * K * N, bo_ + t * N, cs, err)) return false;
         }
-        if (remote_opt_) remote_opt_->combine(bo_, y_dummy_, 0, T,
-                              device_plan_ ? skip_ : nullptr, ring, cs);
+        if (remote_opt_) remote_opt_->combine(bo_, T, cs);
         stamp(l, 24);
         if (l == g.n_layers - 1) {
             if (!fuse_head_gr) {
@@ -4398,6 +4352,7 @@ bool Verifier::nan_guard_on() {
     return on;
 }
 
+#if defined(STRATA_FAULT_TESTS)
 namespace {
 // STRATA_NAN_INJECT=<n>[,<n>...] (debug): the windows (counted from 1 over the process) the guard reports as non-finite
 const std::vector<long long>& nan_inject_list() {
@@ -4417,6 +4372,7 @@ const std::vector<long long>& nan_inject_list() {
 }
 std::atomic<long long> g_nf_windows{0};
 }  // namespace
+#endif
 
 void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     nf_row_ = -1;
@@ -4427,6 +4383,7 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t)
         for (int b = 0; b < strata::kernels::kNonfiniteBlocks; ++b)
             if (f[t * strata::kernels::kNonfiniteBlocks + b] != 0) { nf_mask_ |= 1u << t; break; }
+#if defined(STRATA_FAULT_TESTS)
     const std::vector<long long>& inject = nan_inject_list();
     if (!inject.empty()) {
         const long long k = g_nf_windows.fetch_add(1) + 1;
@@ -4435,6 +4392,7 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
             std::fprintf(stderr, "strata verify: STRATA_NAN_INJECT: window %lld reported as non-finite\n", k);
         }
     }
+#endif
     for (int t = 0; t < T && nf_row_ < 0; ++t)
         if ((nf_mask_ >> t) & 1u) nf_row_ = t;
     if (nf_row_ >= 0) nf_pos_ = pos_b != nullptr ? pos_b[nf_row_] : last_pos0_ + nf_row_;

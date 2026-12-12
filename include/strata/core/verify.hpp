@@ -75,8 +75,8 @@ struct VerifyHits {
     const int32_t* d_res = nullptr;      ///< device [n_layers * n_expert] slot or -1
     const int32_t* h_res = nullptr;      ///< host [n_layers * n_expert] slot or -1 (when all >= 0 in stage: zero-doorbell)
     const uint8_t* cache_base = nullptr; ///< slot 0 of the VRAM expert arena
-    const uint64_t* slot_off = nullptr;   ///< E-6: host per-slot offsets when slots differ in size (null: slot * blob)
-    int64_t n_slots = 0;                  ///< E-6: how many (for the device copy)
+    const uint64_t* slot_off = nullptr;   ///< host per-slot offsets when slots differ in size (null: slot * blob)
+    int64_t n_slots = 0;                  ///< how many (for the device copy)
     int64_t blob = 0;
 };
 
@@ -120,9 +120,9 @@ public:
     /// logits held a NaN or an infinity, else -1; nonfinite_pos() is that row's position.  Every window graph
     /// checks its T rows on the device beside the greedy pick (logits_nonfinite_rows into mapped flags, read after
     /// the sync the window already does: no extra sync).  On the stage with the head (a layer split asks the last
-    /// stage).  STRATA_NAN_GUARD=0: off (always -1).  STRATA_NAN_INJECT=<n>[,<n>...] (debug): the n-th window the
-    /// guard checks in this process (counted from 1 over every stage-with-head verifier: prompt-tail windows, decode
-    /// windows and batch windows alike) reports row 0 as non-finite, so the whole response can be tested.
+    /// stage).  STRATA_NAN_GUARD=0: off (always -1).
+    /// With STRATA_FAULT_TESTS only, STRATA_NAN_INJECT=<n>[,<n>...] reports row 0 as non-finite on the n-th
+    /// window checked (counted from 1 across all prompt-tail, decode and batch windows in the process).
     int nonfinite_row() const { return next_ != nullptr && !last_stage() ? next_->nonfinite_row() : nf_row_; }
     int64_t nonfinite_pos() const { return next_ != nullptr && !last_stage() ? next_->nonfinite_pos() : nf_pos_; }
     /// Row t of the last window (a batch window: each slot's own rows) held a non-finite logit.
@@ -285,20 +285,11 @@ public:
     void set_stream(cudaStream_t s) { ext_stream_ = s; }
     /// Every layer copies the token rows to the host (doorbell_publish), not only the layers with a routed expert
     /// outside the VRAM tier by the device's residency table: with windows in flight the adaptive tier marks an
-    /// expert evicted on the host (the pool then computes it on the CPU) before the device table follows.  Also turns
-    /// the device-planned layers (E-6) off, which read the device table this mode lets lag.  Before the first window
-    /// (its graphs are captured there).
-    void set_always_publish(bool on) {
-        always_publish_ = on;
-        if (on) device_plan_ = false;
-    }
-    /// 0.1.43: the adaptive tier's overlap gate (see AdaptGate).  Refused (false) with the device-planned layers (E-6),
-    /// which never ask the host.  The pointer must outlive the verifier's windows.
-    bool set_adapt_gate(AdaptGate* g) {
-        if (g != nullptr && device_plan_) return false;
-        adapt_gate_ = g;
-        return true;
-    }
+    /// expert evicted on the host (the pool then computes it on the CPU) before the device table follows.
+    /// Set before the first window (its graphs are captured there).
+    void set_always_publish(bool on) { always_publish_ = on; }
+    /// The adaptive tier's overlap gate (see AdaptGate). The pointer must outlive the verifier's windows.
+    void set_adapt_gate(AdaptGate* g) { adapt_gate_ = g; }
     double ms_gate = 0;   ///< host time spent holding a layer's plan for the adaptive copies (decode timing prints it)
     cudaStream_t stream() const { return cs_; }
     int device() const { return device_; }
@@ -490,10 +481,8 @@ private:
     strata::kernels::GgufRoleCoverage* role_coverage_ = nullptr;   ///< owns the device buffer including group_roles_
 #endif
     const int32_t* h_res_ = nullptr;      ///< the host residency table (VerifyHits::h_res)
-    bool device_plan_ = false;            ///< E-6: resident-only layers planned on the device (STRATA_VERIFY_DEVICE_PLAN)
-    uint32_t* skip_ = nullptr;            ///< E-6: the layer ring whose plan the device built (0: the host's)
     unsigned* qcnt_ = nullptr;             ///< S26 STRATA_QFUSE: the HC read's q8_1 group counters (n_embd / 32)
-    unsigned long long* slot_off_d_ = nullptr;   ///< E-6: the slot offsets on the device
+    unsigned long long* slot_off_d_ = nullptr;   ///< slot offsets for the all-resident graph
     int64_t lb_ = 0, le_ = -1;           ///< set_stage: the layers this verifier runs (-1: to the last)
     int handoff_rows_ = 0;               ///< set_handoff_rows (0: kVerifyMaxT)
     const float* hand_in_ = nullptr;
@@ -606,7 +595,7 @@ private:
     int nf_row_ = -1;                     ///< nonfinite_row()
     int64_t nf_pos_ = -1;                 ///< nonfinite_pos()
     uint32_t nf_mask_ = 0;                ///< nonfinite_in(): bit t = row t
-    void note_nonfinite(int T, const int64_t* pos_b);   ///< the window's flags (+ STRATA_NAN_INJECT) -> nf_row_
+    void note_nonfinite(int T, const int64_t* pos_b);   ///< the window's flags -> nf_row_
     float* h_x_ = nullptr;       float* m_x_ = nullptr;         // doorbell payload: T * n_embd
     int32_t* h_ids_ = nullptr;   int32_t* m_ids_ = nullptr;     // T * k
     float* h_w_ = nullptr;       float* m_w_ = nullptr;         // T * k

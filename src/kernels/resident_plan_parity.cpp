@@ -5,9 +5,7 @@
 //
 // n = 1..80 entries (a window of up to kVerifyMaxT tokens x 10 experts), ids drawn from pools of 3..512 experts so
 // duplicates run from "every entry the same expert" to "all distinct", with and without a slot table (`slot_off`).
-// Both modes are run: with a `skip` word (ring when the plan was built, 0 when an expert was not resident - and
-// then the plan is untouched) and without one (the all-resident graph: a non-resident expert gives an empty plan and
-// sets *plan_err).
+// A non-resident expert must clear the counts and set *plan_err.
 // Every word of the plan the host pool would read is compared with memcmp. GPU, synthetic, no model.
 #include "strata/kernels/verify_kernels.hpp"
 
@@ -42,12 +40,10 @@ int main() {
 
     int32_t *d_ids, *d_res, *d_plan;
     unsigned long long* d_off;
-    uint32_t* d_skip;
     ck(cudaMalloc(&d_ids, 128 * 4), "ids");
     ck(cudaMalloc(&d_res, NE * 4), "res");
     ck(cudaMalloc(&d_off, 1024 * 8), "off");
     ck(cudaMalloc(&d_plan, plan_words * 4), "plan");
-    ck(cudaMalloc(&d_skip, 4), "skip");
     uint32_t* d_err = nullptr;
     ck(cudaMalloc(&d_err, 4), "err");
 
@@ -90,36 +86,33 @@ int main() {
             }
             start[groups] = n;
 
-            for (int mode = 0; mode < 2; ++mode) {   // 0: general kernel with a skip word, 1: all resident
-                ck(cudaMemset(d_plan, 0xAB, plan_words * 4), "fill");
-                ck(cudaMemset(d_skip, 0, 4), "skip0");
-                ck(cudaMemset(d_err, 0, 4), "err0");
-                k::resident_plan(d_ids, n, K, d_res, NE, cache_base, use_off ? d_off : nullptr, blob, d_plan, capx,
-                                 mode == 0 ? d_skip : nullptr, 7u, nullptr, d_err);
-                ck(cudaDeviceSynchronize(), "sync");
-                std::vector<int32_t> plan(plan_words);
-                ck(cudaMemcpy(plan.data(), d_plan, plan_words * 4, cudaMemcpyDeviceToHost), "plan");
-                uint32_t skip = 0;
-                ck(cudaMemcpy(&skip, d_skip, 4, cudaMemcpyDeviceToHost), "skipr");
-                bool ok = mode == 1 || skip == 7u;
-                ok = ok && std::memcmp(plan.data(), counts.data(), 3 * 4) == 0;
-                ok = ok && std::memcmp(plan.data() + 4, start.data(), (size_t) (groups + 1) * 4) == 0;
-                const int32_t* pdst = plan.data() + 4 + capx + 1;
-                ok = ok && std::memcmp(pdst, dst.data(), (size_t) n * 4) == 0;
-                ok = ok && std::memcmp(pdst + capx, tok.data(), (size_t) n * 4) == 0;
-                ok = ok && std::memcmp(plan.data() + ptr_off, ptr.data(), (size_t) groups * 8) == 0;
-                ok = ok && plan[(size_t) (ptr_off + 4 * capx)] == n;
-                ++cases;
-                if (!ok) {
-                    std::printf("    *** n=%d pool=%d %s %s: the plan differs from the host replay ***\n", n, pool,
-                                use_off ? "slot_off" : "blob", mode ? "all_resident" : "general");
-                    ++bad;
-                }
+            ck(cudaMemset(d_plan, 0xAB, plan_words * 4), "fill");
+            ck(cudaMemset(d_err, 0, 4), "err0");
+            k::resident_plan(d_ids, n, K, d_res, NE, cache_base, use_off ? d_off : nullptr, blob, d_plan, capx,
+                             nullptr, d_err);
+            ck(cudaDeviceSynchronize(), "sync");
+            std::vector<int32_t> plan(plan_words);
+            ck(cudaMemcpy(plan.data(), d_plan, plan_words * 4, cudaMemcpyDeviceToHost), "plan");
+            uint32_t error = 0;
+            ck(cudaMemcpy(&error, d_err, 4, cudaMemcpyDeviceToHost), "error");
+            bool ok = error == 0;
+            ok = ok && std::memcmp(plan.data(), counts.data(), 3 * 4) == 0;
+            ok = ok && std::memcmp(plan.data() + 4, start.data(), (size_t) (groups + 1) * 4) == 0;
+            const int32_t* pdst = plan.data() + 4 + capx + 1;
+            ok = ok && std::memcmp(pdst, dst.data(), (size_t) n * 4) == 0;
+            ok = ok && std::memcmp(pdst + capx, tok.data(), (size_t) n * 4) == 0;
+            ok = ok && std::memcmp(plan.data() + ptr_off, ptr.data(), (size_t) groups * 8) == 0;
+            ok = ok && plan[(size_t) (ptr_off + 4 * capx)] == n;
+            ++cases;
+            if (!ok) {
+                std::printf("    *** n=%d pool=%d %s: the plan differs from the host replay ***\n", n, pool,
+                            use_off ? "slot_off" : "blob");
+                ++bad;
             }
         }
     }
 
-    // a routed expert that is not resident: the general kernel leaves the plan alone and zeroes *skip
+    // A stale all-resident plan must not launch any groups.
     {
         std::vector<int32_t> res2 = res;
         res2[5] = -1;
@@ -127,19 +120,16 @@ int main() {
         const int32_t ids[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
         ck(cudaMemcpy(d_ids, ids, sizeof ids, cudaMemcpyHostToDevice), "ids");
         ck(cudaMemset(d_plan, 0xAB, plan_words * 4), "fill");
-        const uint32_t seven = 7;
-        ck(cudaMemcpy(d_skip, &seven, 4, cudaMemcpyHostToDevice), "skip7");
-        k::resident_plan(d_ids, 10, K, d_res, NE, cache_base, nullptr, blob, d_plan, capx, d_skip, 7u, nullptr, d_err);
+        ck(cudaMemset(d_err, 0, 4), "err0");
+        k::resident_plan(d_ids, 10, K, d_res, NE, cache_base, nullptr, blob, d_plan, capx, nullptr, d_err);
         ck(cudaDeviceSynchronize(), "sync");
-        std::vector<int32_t> plan(plan_words);
-        ck(cudaMemcpy(plan.data(), d_plan, plan_words * 4, cudaMemcpyDeviceToHost), "plan");
-        uint32_t skip = 99;
-        ck(cudaMemcpy(&skip, d_skip, 4, cudaMemcpyDeviceToHost), "skipr");
-        bool untouched = true;
-        for (int32_t w : plan) untouched = untouched && (uint32_t) w == 0xABABABABu;
+        int32_t counts[3];
+        uint32_t error = 0;
+        ck(cudaMemcpy(counts, d_plan, sizeof counts, cudaMemcpyDeviceToHost), "counts");
+        ck(cudaMemcpy(&error, d_err, sizeof error, cudaMemcpyDeviceToHost), "error");
         ++cases;
-        if (skip != 0 || !untouched) {
-            std::printf("    *** a non-resident expert: skip=%u untouched=%d (want 0 / 1) ***\n", skip, (int) untouched);
+        if (error != 1 || counts[0] || counts[1] || counts[2]) {
+            std::printf("non-resident expert: error=%u counts=%d/%d/%d\n", error, counts[0], counts[1], counts[2]);
             ++bad;
         }
     }

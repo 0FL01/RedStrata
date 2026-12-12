@@ -30,8 +30,7 @@ public:
     void end() { weights_ = nullptr; }
     void copy_rows(float* dst, const float* src, int token_begin, int tokens,
                    const int32_t* hit_rows, const int32_t* count, void* stream) const;
-    void combine(float* dst, float* scratch, int token_begin, int tokens,
-                 const uint32_t* skip, uint32_t ring, void* stream) const;
+    void combine(float* dst, int tokens, void* stream) const;
 
 private:
     friend class RemoteExperts;

@@ -3,7 +3,6 @@
 #include "strata/core/on_device.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/elementwise.hpp"
-#include "strata/kernels/verify_kernels.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -120,15 +119,8 @@ void RemoteExpertOpt::copy_rows(float* dst, const float* src, int token_begin, i
         (float4*) dst, (const volatile float4*) src, m_mask_ + token_begin * K, hit_rows, count);
 }
 
-void RemoteExpertOpt::combine(float* dst, float* scratch, int token_begin, int tokens,
-                       const uint32_t* skip, uint32_t ring, void* stream) const {
-    const float* sum = m_sum_ + token_begin * H;
-    if (skip) {
-        // An all-primary device-planned group bypasses the host: ignore its stale sum.
-        strata::kernels::copy_or_zero_from_mapped(scratch, sum, tokens * H, skip, ring, stream);
-        sum = scratch;
-    }
-    strata::kernels::add_inplace(dst, sum, tokens * H, stream);
+void RemoteExpertOpt::combine(float* dst, int tokens, void* stream) const {
+    strata::kernels::add_inplace(dst, m_sum_, tokens * H, stream);
 }
 
 bool RemoteExpertOpt::owns(int64_t layer, int32_t expert) const {

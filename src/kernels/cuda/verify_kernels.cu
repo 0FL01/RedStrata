@@ -41,11 +41,12 @@ void check(const char* what) {
 }
 
 // `commit` (one token): the history then keeps it - [hist1, hist2, x_0], each thread its channel's, after reading them
-__device__ __forceinline__ void gdn_conv_l2_body(const int bx, const int by, float* hist, const float* __restrict__ qkv,
+__global__ void __launch_bounds__(S) gdn_conv_l2_multi_kernel(float* hist, const float* __restrict__ qkv,
                                                               const float* __restrict__ w, float* __restrict__ h,
                                                               int C, int qk_heads, float eps, int t_begin, bool commit) {
     __shared__ float part[S / 32];
-    const int t = t_begin + by;
+    const int bx = blockIdx.x;
+    const int t = t_begin + (int) blockIdx.y;
     const int c = bx * S + threadIdx.x;
     // the window of token t: [hist0, hist1, hist2, x_0, ..., x_t], its last four entries
     float win[3];
@@ -62,7 +63,7 @@ __device__ __forceinline__ void gdn_conv_l2_body(const int bx, const int by, flo
     }
     float sum = v0 * w[c * 4] + v1 * w[c * 4 + 1] + v2 * w[c * 4 + 2] + x * w[c * 4 + 3];
     float y = sum / (1.0f + __expf(-sum));
-    if ((int) bx < qk_heads) {
+    if (bx < qk_heads) {
         float sq = y * y;
         for (int o = 16; o > 0; o >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, o);
         if ((threadIdx.x & 31) == 0) part[threadIdx.x >> 5] = sq;
@@ -71,12 +72,6 @@ __device__ __forceinline__ void gdn_conv_l2_body(const int bx, const int by, flo
         y *= rsqrtf(ss + eps);
     }
     h[(size_t) t * C + c] = y;
-}
-
-__global__ void __launch_bounds__(S) gdn_conv_l2_multi_kernel(float* hist, const float* __restrict__ qkv,
-                                                              const float* __restrict__ w, float* __restrict__ h,
-                                                              int C, int qk_heads, float eps, int t_begin, bool commit) {
-    gdn_conv_l2_body(blockIdx.x, blockIdx.y, hist, qkv, w, h, C, qk_heads, eps, t_begin, commit);
 }
 
 __global__ void gdn_conv_commit_kernel(float* __restrict__ hist, const float* __restrict__ qkv, int C,
@@ -97,12 +92,12 @@ __global__ void gdn_conv_commit_kernel(float* __restrict__ hist, const float* __
 }
 
 template <int MAX_T = kVerifyMaxT, bool EXACT_T = false>
-__device__ __forceinline__ void gdn_ab_body(const int bx, const float* __restrict__ x, const uint16_t* __restrict__ wa,
+__global__ void __launch_bounds__(64) gdn_ab_multi_kernel(const float* __restrict__ x, const uint16_t* __restrict__ wa,
                                                           const uint16_t* __restrict__ wb,
                                                           const float* __restrict__ dt,
                                                           const float* __restrict__ ssm_a, float* __restrict__ gate,
                                                           float* __restrict__ beta, int n, int h_v, int T) {
-    const int row = bx * 2 + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+    const int row = (int) blockIdx.x * 2 + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (row >= 2 * h_v) return;
     const bool is_beta = row >= h_v;
     const int r = is_beta ? row - h_v : row;
@@ -144,33 +139,6 @@ __device__ __forceinline__ void gdn_ab_body(const int bx, const float* __restric
             const float sp = v > 20.0f ? v : log1pf(__expf(v));
             gate[(size_t) t * h_v + r] = sp * ssm_a[r];
         }
-    }
-}
-
-template <int MAX_T = kVerifyMaxT, bool EXACT_T = false>
-__global__ void __launch_bounds__(64) gdn_ab_multi_kernel(const float* __restrict__ x, const uint16_t* __restrict__ wa,
-                                                          const uint16_t* __restrict__ wb,
-                                                          const float* __restrict__ dt,
-                                                          const float* __restrict__ ssm_a, float* __restrict__ gate,
-                                                          float* __restrict__ beta, int n, int h_v, int T) {
-    gdn_ab_body<MAX_T, EXACT_T>(blockIdx.x, x, wa, wb, dt, ssm_a, gate, beta, n, h_v, T);
-}
-
-// 143-amdk (STRATA_FUSE_CONVAB): the conv + L2 norm and the a/b projections in ONE launch.  They read different inputs (the qkv
-// projection and the layer input) and write different outputs, so they only share a node: blocks [0, conv) run the conv body,
-// the following blocks (token row 0 only) the a/b body, each exactly as its own kernel.
-template <int MAX_T, bool EXACT_T>
-__global__ void __launch_bounds__(S) gdn_conv_ab_kernel(int conv_blocks, float* hist, const float* __restrict__ qkv,
-                                                        const float* __restrict__ w, float* __restrict__ h, int C, int qk_heads,
-                                                        float eps, int t_begin, bool commit, const float* __restrict__ x,
-                                                        const uint16_t* __restrict__ wa, const uint16_t* __restrict__ wb,
-                                                        const float* __restrict__ dt, const float* __restrict__ ssm_a,
-                                                        float* __restrict__ gate, float* __restrict__ beta, int n, int h_v, int T) {
-    const int ab_blocks = (2 * h_v + 1) / 2;   // the a/b blocks first: their dot chain is the longer one, so it starts with the first wave
-    if ((int) blockIdx.x >= ab_blocks) {
-        gdn_conv_l2_body((int) blockIdx.x - ab_blocks, (int) blockIdx.y, hist, qkv, w, h, C, qk_heads, eps, t_begin, commit);
-    } else if (blockIdx.y == 0 && threadIdx.x < 64) {
-        gdn_ab_body<MAX_T, EXACT_T>((int) blockIdx.x, x, wa, wb, dt, ssm_a, gate, beta, n, h_v, T);
     }
 }
 
@@ -1256,31 +1224,6 @@ void gdn_conv_l2_multi(const float* history, const float* qkv, const float* conv
     check("gdn_conv_l2_multi");
 }
 
-void gdn_conv_ab_multi(const float* history, const float* qkv, const float* conv_w, float* h, int channels, int qk_heads,
-                       float eps, int n_tok, int t_begin, bool commit, const float* x, const uint16_t* w_alpha,
-                       const uint16_t* w_beta, const float* dt, const float* ssm_a, float* gate, float* beta, int n_embd,
-                       int h_v, void* stream) {
-    if (!history || !qkv || !conv_w || !h || channels % S != 0 || n_tok < 1 || n_tok > kVerifyMaxT || n_embd % 8 != 0 ||
-        (commit && (n_tok != 1 || t_begin != 0))) {
-        std::fprintf(stderr, "gdn_conv_ab_multi: invalid arguments\n");
-        std::exit(1);
-    }
-    const int conv_blocks = channels / S, ab_blocks = (2 * h_v + 1) / 2;
-    const dim3 grid((unsigned) (conv_blocks + ab_blocks), (unsigned) n_tok);
-    cudaStream_t st = (cudaStream_t) stream;
-    float* hist = const_cast<float*>(history);
-    switch (n_tok) {
-        case 1: gdn_conv_ab_kernel<1, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-        case 2: gdn_conv_ab_kernel<2, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-        case 3: gdn_conv_ab_kernel<3, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-        case 4: gdn_conv_ab_kernel<4, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-        case 5: gdn_conv_ab_kernel<5, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-        case 6: gdn_conv_ab_kernel<6, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-        default: gdn_conv_ab_kernel<kVerifyMaxT, false><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
-    }
-    check("gdn_conv_ab_multi");
-}
-
 void gdn_conv_commit(float* history, const float* qkv, int channels, const int32_t* n_keep, void* stream) {
     gdn_conv_commit_kernel<<<(unsigned) ((channels + 255) / 256), 256, 0, (cudaStream_t) stream>>>(history, qkv,
                                                                                                  channels, n_keep);
@@ -1578,8 +1521,7 @@ static_assert(kResidentPlanMax < 32768, "resident_plan: the packed entry count m
 template<bool DirectRoles = false>
 __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const int32_t* __restrict__ ids, int n, int k, const int32_t* __restrict__ res,
                                      int n_expert, const uint8_t* cache_base, const unsigned long long* slot_off,
-                                     long long blob, int32_t* __restrict__ pl, long long capx, uint32_t* skip,
-                                     uint32_t ring, volatile uint32_t* plan_err,
+                                     long long blob, int32_t* __restrict__ pl, long long capx, volatile uint32_t* plan_err,
                                      const NativeExpertRoles* file_roles = nullptr, NativeExpertRoles* group_roles = nullptr,
                                      GgufRoleCoverage* coverage = nullptr) {
     __shared__ int32_t s_ids[kResidentPlanMax];
@@ -1605,8 +1547,7 @@ __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const i
     }
     __syncthreads();
     if (s_bad) {
-        if (tid == 0 && skip != nullptr) *skip = 0;
-        if (tid == 0 && skip == nullptr) {   // #871: the all-resident graph has no host plan to fall back on
+        if (tid == 0) {   // #871: the all-resident graph has no host plan to fall back on
             pl[0] = 0; pl[1] = 0; pl[2] = 0;   // an empty plan: no expert runs on a stale pointer
             if (plan_err != nullptr) { *plan_err = 1; __threadfence_system(); }
         }
@@ -1689,100 +1630,15 @@ __global__ void __launch_bounds__(kResidentPlanMax) resident_plan_kernel(const i
             coverage->mapped_entries += n;
         }
 #endif
-        if (skip != nullptr) {
-            __threadfence();
-            *skip = ring;
-        }
     }
-}
-// The same plan in one block of 128 threads (n <= 128): thread i owns entry i. Groups are the distinct experts in
-// order of first occurrence; group g's entries are its occurrences in increasing i - exactly the loop above
-// (S26: the one-thread loop took ~44 us per call on gfx1151, 48 per window).
-__global__ void resident_plan_par_kernel(const int32_t* __restrict__ ids, int n, int k, const int32_t* __restrict__ res,
-                                         int n_expert, const uint8_t* cache_base, const unsigned long long* slot_off,
-                                         long long blob, int32_t* __restrict__ pl, long long capx, uint32_t* skip,
-                                         uint32_t ring) {
-    __shared__ int32_t s_id[128];
-    __shared__ int s_first[128], s_size[128];
-    __shared__ int s_bad;
-    const int i = threadIdx.x;
-    if (i == 0) s_bad = 0;
-    __syncthreads();
-    int32_t e = -1;
-    if (i < n) {
-        e = ids[i];
-        s_id[i] = e;
-        if (e < 0 || e >= n_expert || res[e] < 0) s_bad = 1;
-    }
-    __syncthreads();
-    if (s_bad) { if (i == 0) *skip = 0; return; }
-    int first = i, rank = 0, size = 0;
-    if (i < n) {
-        for (int j = 0; j < n; ++j) {
-            const bool same = s_id[j] == e;
-            if (same && j < first) first = j;
-            if (same && j < i) ++rank;
-            size += same;
-        }
-    }
-    if (i < n) { s_first[i] = first; s_size[i] = size; }
-    __syncthreads();
-    int32_t* counts = pl;
-    int32_t* start = pl + 4;
-    int32_t* dst = start + capx + 1;
-    int32_t* tok = dst + capx;
-    const long long ptr_off = ((4 + (capx + 1) + 2 * capx) + 1) & ~1ll;
-    unsigned long long* ptr = (unsigned long long*) (pl + ptr_off);
-    int32_t* start2 = pl + ptr_off + 4 * capx;
-    if (i < n) {
-        // group of entry i = the number of first occurrences before `first`; its start = their sizes' sum
-        int group = 0, gstart = 0;
-        for (int j = 0; j < first; ++j)
-            if (s_first[j] == j) { ++group; gstart += s_size[j]; }
-        if (i == first) {
-            const int32_t slot = res[e];
-            ptr[group] = (unsigned long long) (cache_base + (slot_off ? (size_t) slot_off[slot] : (size_t) slot * (size_t) blob));
-            start[group] = gstart;
-        }
-        dst[gstart + rank] = i;
-        tok[gstart + rank] = i / k;
-        if (i == 0) {
-            int groups = 0;
-            for (int j = 0; j < n; ++j) groups += s_first[j] == j;
-            start[groups] = n;
-            start2[0] = n;
-            counts[0] = groups;
-            counts[1] = n;
-            counts[2] = 0;
-        }
-    }
-    __threadfence();
-    __syncthreads();
-    if (i == 0) *skip = ring;
-}
-__global__ void wait_flag_ge_or_kernel(const volatile uint32_t* flag, uint32_t value, const volatile uint32_t* skip) {
-    if (*skip == value) return;
-    while (*flag < value) strata_spin_pause();
-    __threadfence_system();
-}
-__global__ void copy_i32_unless_kernel(int32_t* __restrict__ dst, const volatile int32_t* src, int n,
-                                       const uint32_t* skip, uint32_t value) {
-    if (*skip == value) return;
-    for (int i = threadIdx.x; i < n; i += blockDim.x) dst[i] = src[i];
-}
-__global__ void copy_or_zero_kernel(float4* __restrict__ dst, const volatile float4* src, long long n4,
-                                    const uint32_t* skip, uint32_t value) {
-    const bool zero = *skip == value;
-    for (long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x; i < n4; i += (long long) gridDim.x * blockDim.x)
-        dst[i] = zero ? make_float4(0.f, 0.f, 0.f, 0.f) : const_cast<const float4*>(src)[i];
 }
 }  // namespace
 
 void resident_plan(const int32_t* ids, int n_entries, int k, const int32_t* res_layer, int n_expert,
                    const uint8_t* cache_base, const unsigned long long* slot_off, long long blob, int32_t* plan,
-                   long long capx, uint32_t* skip, uint32_t ring, void* stream, uint32_t* plan_err) {
+                   long long capx, void* stream, uint32_t* plan_err) {
     resident_plan_kernel<><<<1, kResidentPlanMax, 0, (cudaStream_t) stream>>>(ids, n_entries, k, res_layer, n_expert, cache_base, slot_off,
-                                                               blob, plan, capx, skip, ring, plan_err);
+                                                               blob, plan, capx, plan_err);
     check("resident_plan");
 }
 #if defined(STRATA_USE_HIP) && defined(__linux__)
@@ -1790,7 +1646,7 @@ void qwen4_role_plan(const int32_t* ids, int n_entries, int k, int n_expert,
                      const NativeExpertRoles* file_roles, NativeExpertRoles* group_roles, int32_t* plan, long long capx,
                      void* stream, uint32_t* plan_err, GgufRoleCoverage* coverage) {
     resident_plan_kernel<true><<<1, kResidentPlanMax, 0, (cudaStream_t) stream>>>(ids, n_entries, k, nullptr, n_expert,
-         nullptr, nullptr, 0, plan, capx, nullptr, 0, plan_err, file_roles, group_roles, coverage);
+         nullptr, nullptr, 0, plan, capx, plan_err, file_roles, group_roles, coverage);
     check("qwen4_role_plan");
 }
 
@@ -1842,25 +1698,6 @@ void qwen4_check_role_outputs(const float* direct, const float* reference, int e
     check("qwen4_check_role_outputs");
 }
 #endif
-void wait_flag_ge_or(const uint32_t* flag, uint32_t value, const uint32_t* skip, void* stream) {
-    wait_flag_ge_or_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, skip);
-    check("wait_flag_ge_or");
-}
-void copy_i32_from_mapped_unless(int32_t* dst, const int32_t* src, long long n, const uint32_t* skip, uint32_t value,
-                                 void* stream) {
-    if (n <= 0) return;
-    copy_i32_unless_kernel<<<1, 128, 0, (cudaStream_t) stream>>>(dst, (const volatile int32_t*) src, (int) n, skip, value);
-    check("copy_i32_from_mapped_unless");
-}
-void copy_or_zero_from_mapped(float* dst, const float* src, long long n, const uint32_t* skip, uint32_t value,
-                              void* stream) {
-    if (n <= 0) return;
-    const long long n4 = n / 4;
-    const int blocks = (int) ((n4 + 255) / 256 < 64 ? (n4 + 255) / 256 : 64);
-    copy_or_zero_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>((float4*) dst, (const volatile float4*) src, n4, skip,
-                                                                    value);
-    check("copy_or_zero_from_mapped");
-}
 
 namespace {
 __global__ void wait_copy_i32_kernel(const volatile uint32_t* flag, uint32_t value, int32_t* __restrict__ dst,
