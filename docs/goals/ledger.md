@@ -4084,3 +4084,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   C7 vs Q diverges already at QSA 0 token 0. Stock-attention/FP32-Dm `101`
   still has similar early distance from C7. Do not select a QK rollback from
   these distances. [Crossed controls](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#where-saved-trajectories-separate-2026-12-12).
+- **Measured vs reference:** Q is closer than C7 to FP64→Q4 at the first
+  attention layer on 61/64 and 124/128 initial rows. Forcing the nearest
+  8/9 boundary en masse explains only one of four high-error rows on the
+  latter input. [Early oracle](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#early-layer-reconstruction-and-the-missing-carry-2026-12-12).
+- **Correction to dispatch:** frozen Q does not use BF16 HC bridge/carry.
+  The q4_lite geometry makes `gr_unfused()` true; no K1 or bridge consumers
+  in the host object. The private carry worker used a different guard.
+  Keep measured Q as-is for comparisons, new policy identity if re-enabled.

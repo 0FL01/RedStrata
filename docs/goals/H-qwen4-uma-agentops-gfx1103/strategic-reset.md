@@ -1339,7 +1339,7 @@ STRATA_IO_THREADS=32
 STRATA_PREFILL_RING=32
 ```
 
-The frontier switch selects the compact HC carry and materialized bridge.
+Correction: this requests compact HC but the Q build cannot dispatch it (see below).
 N also set the obsolete `STRATA_PHOENIX_HC_BF16_BRIDGE=1`; there is no
 reader of that switch in this implementation. Do not mix C7 and frontier
 snapshots. This is a reproduction recipe, not a cutover decision.
@@ -1809,3 +1809,45 @@ controls match on these samples. The `101` comparison is not single-switch.
 Neither QK precision nor BF16 Dm alone explains the early C7 gap. Inspect
 common native dense, recurrent and routed arithmetic before QSA 0. These
 norms are not task scores. Receipts: `rc1-diag-{prefix1,step1,ladder2}/run.log`.
+
+### Early-layer reconstruction and the missing carry (2026-12-12)
+
+Found a real dispatch difference between the private carry experiment and
+frozen Q (`b7c76aa2`, `a95c59de…`). `prefill.cpp::gr_unfused()` is always
+true on q4_lite: compiled width 2048 vs default `ModelGeometry{}` width
+2560. Q requires `!gr_unfused()` for `hc_bridge_policy`. The private
+experiment checked the **explicit environment override**, not the geometry
+fallback. Q still fuses the native FP16 HC read and the `fuse_f16` write,
+but not the compact BF16 residual bridge or carry. `nm -uC` on the actual
+`rc1/build/CMakeFiles/strata_prefill.dir/src/prefill/prefill.cpp.o` has the
+ordinary D4 writer but no K1 or bridge consumers. The startup admission and
+snapshot switch do not prove execution. Do not silently enable reduced
+precision under that key or attribute the 723/727 result to BF16 carry.
+
+Reconstructed the first three GDN + MoE blocks and the K/V path into QSA 0
+from zero on the laptop CPU. Use GGUF metadata and ggml weight dequantization,
+external Q8 Engram, FP64 reductions, gates, top-8, recurrence and projections,
+RoPE and orthogonal Hadamard, then a separate physical Q4 rounding step.
+This is a numerical reference on the quantized model, not an unquantized
+model or a task oracle. No generated suffixes enter the calculation.
+
+| Prefix from separately primed SAVEs | C7 / Q vs FP64 then Q4, relative L2 % | C7 / Q vs pre-Q4 FP64 % | Rows closer to rounded reference on Q |
+|---|---:|---:|---:|
+| 64K archive dev, first 64 rows | 7.684 / 3.962 | 9.121 / 8.759 | 61/64 |
+| 32K performance, first 128 rows | 8.111 / 4.249 | 9.286 / 8.737 | 124/128 |
+
+On the second input frozen Q's QSA 0 K/V match the pre-bridge interval
+worker on all 256 inspected rows, not either compact HC worker. The private
+bridge and carry have 4.093 and 4.022% error over the first 128 rows;
+these are different builds, not a controlled single switch. Against rounded
+reference, 21 C7 and **four Q** rows exceed 10% error. Forcing rank 9
+instead of 8 on each token's closest first-three-layer boundary below a
+0.015 logit margin (89 rows simultaneously) reduces squared distance by
+70% or more for just **one** of those four Q rows; rank 10 for none.
+Not sufficient to assign a cause to the other three. A forced route also
+changes what later recurrent layers see. Do not infer the executed IDs from
+an offline approximation. No reason here to restore C7's MMQ math.
+
+Receipts: `rc1-diag-{attr1,cross1,force1}`, `rc1/{qref,gref,pref,qtest,qcross,qforce}.py`.
+The approximate arms in `attr1` incorrectly model a bridge at L0; use its
+unmodified FP64 reference and actual stored rows only.
