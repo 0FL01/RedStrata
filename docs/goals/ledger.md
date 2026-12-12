@@ -4032,3 +4032,14 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   this cut even with per-32 fitted query scales or a free prefix correction.
 - **Revisit:** single reconstruction after all integer dots; include paid
   key prep. [Numbers and receipts](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#fewer-iu8-products-or-fewer-reconstructions).
+
+### H-phoenix-joint-gpu — one common radius cuts exact rescores
+
+- **Verdict:** positive selector replay only, `rc1-kbound-result`, gfx1103.
+  Against Q deep L0/5/9 save 0.235/0.827/0.380 ms per 128. Shallow L0
+  loses 0.019 ms. Ordered indices match FP32. Keep K32 joint as control
+  for K128; require outward review and worker test before promotion.
+- [Oracle scope and timings](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#paying-for-the-joint-radius).
+- **K128 follow-up:** `rc1-k128-result`, same joint radius on both sides.
+  Reject one amax/reconstruction as a general replacement: +4.2% time
+  deep L0, −5.4/−4.3% L5/9, slower on all shallow tapes, more rescores.

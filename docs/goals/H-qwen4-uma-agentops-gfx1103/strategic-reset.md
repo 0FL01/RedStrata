@@ -1614,3 +1614,34 @@ accumulation per digit and one reconstruction per head. The older coarse
 scale rejection used separate head radii. Price key fitting, derived cache
 and the actual scan separately before drawing a speed conclusion.
 Receipts: `rc1-{kheads2,kgroup,kcenter}-result/{report.json,COMPLETE}`.
+
+At **09:47:10 and 09:47:26 UTC+3**, the original service was active.
+Loopback `/health` confirmed a loaded Qwen4, 200,000 context and vision.
+Frontend and worker PID, executable path and inode matched the smoke run.
+Keep C7 in service pending qualification. No release or slot change.
+
+### Paying for the joint radius
+
+`rc1-kbound-result` on gfx1103 with C7 resident, no second model. Same-ELF
+Q versus all 15 nonempty query subsets, including prep, sample, full scan,
+interval cut, exact rescore and output. Same K32 proxy. Deep L0/5/9 ms per
+128 queries **2.691 → 2.457 / 3.077 → 2.250 / 2.527 → 2.148**. Exact
+rescores 131591 → 118481 / 219787 → 105824 / 171385 → 83535, full fallback
+rows 0/1/0 → 0/0/0. At 32K: **1.503 → 1.522 / 1.513 → 1.209 / 1.048 →
+0.834**. Static lane permutes 120 → 72, VGPR 117 → 114, no scratch.
+
+Checked ordered indices against full FP32 on six real tapes and 12 synthetic
+fixtures, including ties, scale extremes, bad metadata and forced fallback.
+On valid in-cap scans checked packed interval containment for retained full
+blocks and score below floor for omitted ones. Guard clean. These are leaf
+results, not a proof over all inputs, generated IDs or integrated PP.
+
+`rc1-k128-result` changes **only the proxy and its reconstruction** on top
+of the joint radius. The script's A label now denotes joint K32, not frozen
+Q. One amax per 128 key elements and one final IU8 reconstruction gave
+**2.392 → 2.491 / 2.368 → 2.241 / 2.150 → 2.056 ms** at depth, losing
+0.018–0.043 ms on all three shallow tapes. Rescores rose to
+155682/143217/98989. Separate full rebuild at 49003 rows took 7.60–8.10 ms
+for K32 and 7.60–7.78 ms for K128. Both passed the ordered-index and
+interval checks, guard clean. Keep joint K32: the mixed deep result does
+not justify a second key layout or changing the proxy at RESTORE.
