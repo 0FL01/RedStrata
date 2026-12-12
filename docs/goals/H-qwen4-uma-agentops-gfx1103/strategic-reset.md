@@ -2333,3 +2333,81 @@ stayed intact. `rc1-hci-v1-result{,-guard}`, C7 resident. Both GPU guards
 clean. Fused 1 is a speed candidate for the **same** arithmetic. This is
 not a worker measurement. Check dev quality before spending the window
 on a full independent panel.
+
+### Watchdog fired after the worker resumed (2026-12-12)
+
+**Discard the entire HRA dev v1 comparison.** On original Qwen4, `high`,
+`5192e4f5…`, 28 attempts include a worker abort. No model loss or win
+can be assigned to that interrupted request. `rc1-hra-dev-v1-result`,
+`stack/worker.log` lines 554–574 and `stack/server.log` lines 1095–1107.
+Guard exit 1 at both checks, no COMPLETE. C7 returned loaded
+(`rc1-back-q.tuL9G8`), no new kernel events; a separate guarded HIP
+probe passed on gfx1103 (`rc1-hrawatchprobe1-result`, 65,536 results).
+
+The 163-token prefill took 482 ms GPU / 486 ms wall. **Saving the native
+turn checkpoint**, not the prompt kernel, took 71,170.88 ms (66,214,584
+bytes reported; other saves at most 90.77 ms). The reason for that delay
+is unknown. Neither diagnostic sample showed threads in disk wait.
+The stall report started with the last verify at 33,467. Between its two
+samples the checkpoint completed and verification reached position 251
+on the new turn. Even so, the watchdog released the GPU waits (17 ms to
+finish) and aborted the worker. Restarting it is not a successful retry.
+
+Label the checkpoint and beat on completion and request exit. Recheck
+busy, heartbeat and the blocking allowance after collecting diagnostics,
+before releasing waits. Do not extend the timeout, treat partial layer
+progress as a completed step, or disable recovery for a real stall.
+
+### Route intervention inside the actual worker (2026-12-12)
+
+`rc1-qrreal1-result{,-guard}`, `GPU`, `COMPLETE`, `TEACHER`, clean guard,
+`rc1-back-q.2TSABv` live C7. Original weights, gfx1103. Run a cold 4,096
+prompt (4,095 batched rows) for each worker and each input. In the first
+64 positions of all 40 blocks, count rows with a different set of eight
+experts from the [FP64 reconstruction](#does-routing-still-matter-after-all-40-blocks-2026-12-12)
+with Q4 K/V. For the intervention, restrict HRA to the reference members
+**after** all-256 softmax. HRA still ranks and weights those experts.
+With no restriction the overlay exactly reproduces HRA's dumped routes,
+weights and residuals over the whole batch and the single generated ID.
+
+Read the actual BF16 residual dump through a **common offline FP64 head**
+(248,320 logits). First 64 rows: set mismatches /2,560, mean KL(ref‖arm),
+top-1 differences /64. Rounding just the reference dump to BF16 costs
+≤.000002 KL and no top-1 changes at displayed precision.
+
+| Input | C7 | Q | HRA | HRA + reference membership |
+| --- | ---: | ---: | ---: | ---: |
+| Dev archive | 983 / .087974 / 10 | 663 / .049627 / 8 | 551 / .043586 / 9 | 0 / .000614 / 2 |
+| C++ | 1190 / .008864 / 1 | 1288 / .045951 / 2 | 1083 / .016994 / 1 | 0 / .000183 / 0 |
+| Prose | 1019 / .014903 / 6 | 760 / .012047 / 3 | 712 / .009662 / 4 | 0 / .000221 / 1 |
+
+HRA reduces set errors and KL vs Q on all three. Unlike the proxy, real
+C++ improves vs Q but **still trails C7** on KL. Top-1 changes total
+17/13/14/3. Reference membership is an unavailable oracle, not a dispatch.
+
+For a different question, take one fixed random position per eight rows
+in 503 disjoint groups starting at position 64 (seed 20261212). Predict
+the actual next input token using the same offline head. Mean NLL in nats
+(lower is better) / number of correct top-1 predictions:
+
+| Input | C7 | Q | HRA |
+| --- | ---: | ---: | ---: |
+| Dev archive | 2.84266 / 288 | 2.87923 / 279 | 2.92291 / 277 |
+| C++ | .99200 / 386 | .98157 / 385 | .98313 / 384 |
+| Prose | 1.64136 / 301 | 1.64833 / 298 | 1.63553 / 298 |
+
+The archive regresses on this readout despite better agreement on its
+initial rows. Neither measure is a task score, a 196K continuation, nor
+evidence that an arbitrary reference membership would improve generation.
+
+### Watchdog decision test (2026-12-12)
+
+`rc1-watch1-result`: rebuilt the serve translation unit and relinked the
+original HIP libraries for Q and HRA on Phoenix (`4ef9ee7b…`, `2f0022ca…`).
+The host harness compiled both decision blocks with the actual progress
+header, injecting events from a stub report and counting releases instead
+of aborting. Eight cases per version: no change, tick only and stage only
+still release once and stop; an existing allowance skips both report and
+release. A beat, idle, new allowance or idle→beat→busy **during** the report
+now continue with zero releases (all four previously stopped). Not a
+reproduction of the 71 s transfer or evidence for its cause.

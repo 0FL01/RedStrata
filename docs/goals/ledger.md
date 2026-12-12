@@ -4126,6 +4126,21 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   four FP16 inject projections into down using one 16-row slice per wave
   cuts the T4095 leaf from 7.974 to 5.037 ms with identical output bytes on
   four shapes. [Worker and leaf](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#hra-on-independent-roots-and-fused-injection-2026-12-12).
+- **Worker intervention:** actual HRA vs Q lowers initial KL on all three
+  inputs (including C++), but does not reduce total top-1 changes (13→14).
+  Forcing reference route membership in the worker reduces these to 3.
+  Later archive teacher NLL worsens 2.843→2.879→2.923 (C7/Q/HRA); numerical
+  agreement cannot replace task checks. [Actual worker](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#route-intervention-inside-the-actual-worker-2026-12-12).
+
+### H-phoenix-watchdog-resume — stall reports can outlive a stall
+
+- **Verdict:** confirmed on Phoenix HRA dev v1; infrastructure failure,
+  not a task score. The worker saved its 163-token checkpoint during the
+  two-sample report and was verifying at 251 when the watchdog still
+  released waits and aborted. Why the save took 71 s is unresolved.
+- **Decision:** revalidate the heartbeat, busy flag and allowance after
+  diagnostics. Do not increase every request's timeout or blame GPU prefill.
+- [Evidence](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#watchdog-fired-after-the-worker-resumed-2026-12-12).
 
 ### H-phoenix-agentops-wire-fit — predict the prompt from the serialized body
 

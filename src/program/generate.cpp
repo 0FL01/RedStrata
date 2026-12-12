@@ -11066,12 +11066,21 @@ int main(int argc, char** argv) {
                         }
                         // a blocking step's explicit allowance (session files): still within it, not yet stuck
                         if (strata::core::progress_now_ms() < p.allow_until_ms.load()) continue;
+                        // The two samples in stall_report are seconds apart. A slow checkpoint can finish
+                        // during that interval and the worker can already be in another verify window.
+                        // Never release that window's waits on the strength of the old heartbeat.
+                        const auto stalled_stage = stage_text();
+                        stall_report(stderr, p.ticks.load() - ticks_at);
+                        if (!p.busy.load() || p.beats.load() != b ||
+                            strata::core::progress_now_ms() < p.allow_until_ms.load()) {
+                            std::fprintf(stderr, "strata serve: progress resumed during stall report; continuing\n");
+                            continue;
+                        }
                         std::fprintf(stderr, "strata serve: no progress for %d s during a request (%s) - stopping "
                                              "the engine so the server starts it again (issue #29)%s\n",
-                                     limit, stage_text().c_str(),
+                                     limit, stalled_stage.c_str(),
                                      launch_blocking() ? "; CUDA_LAUNCH_BLOCKING=1 is set, and no verify window can "
                                                          "finish with it (#1341)" : "");
-                        stall_report(stderr, p.ticks.load() - ticks_at);
                         strata::core::release_gpu_waits(stderr);   // #267: no spin kernel outlives the process
                         std::fflush(stderr);
                         std::abort();
@@ -11917,6 +11926,7 @@ int main(int argc, char** argv) {
                 }
                 ~BusyScope() {
                     strata::core::progress().busy.store(false);
+                    strata::core::progress_beat();   // the watchdog may miss idle between two requests
                     strata::core::progress().allow_until_ms.store(0);
                     strata::core::progress_at("idle");
                 }
@@ -14262,6 +14272,7 @@ int main(int argc, char** argv) {
                 // The final prompt token is always evaluated by the first decode window. Saving
                 // here adds no new prefill split and preserves the exact parent of that window.
                 const auto t0 = Clock::now();
+                strata::core::progress_at("saving native turn checkpoint", n - 1);
                 native_turn.ids.assign(cur.begin(), cur.end() - 1);
                 native_turn.imgs = imgs_below(req_imgs, n - 1);
                 native_turn_image = image_request;
@@ -14270,6 +14281,8 @@ int main(int argc, char** argv) {
                     std::printf("ERR saving native turn checkpoint: %s\n", err.c_str());
                     return 1;
                 }
+                strata::core::progress_beat();
+                strata::core::progress_at("prompt checkpoint complete");
                 if (native_cache_trace)
                     std::fprintf(stderr, "strata native cache: saved=%lld bytes=%zu save_ms=%.2f\n",
                                  (long long) (n - 1), native_turn.bytes() + native_turn_draft.capacity(),
