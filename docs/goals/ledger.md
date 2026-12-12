@@ -4012,3 +4012,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   generated BN128 Down still wrote BF16. Require both store sites and
   a second fill pattern; the previous CPU oracle shared unwritten bytes.
 - **Evidence:** [arithmetic and power screens](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#arithmetic-and-power-screens-on-q).
+
+### H-phoenix-frozen-q-fixed-quality — a holdout tie hides an archive loss
+
+- **Verdict:** partial, not authorization to switch. `b7c76aa2` vs C7 on
+  low-power gfx1103, locked `high`, four seeds. Dev 11 → 14/28, holdout
+  15 → 15/68. Tools 14 → 15/16, mean TTCC 30.62 → 27.97 s on 13 common
+  holdout successes. Archive 1 → 0/24 including a greedy loss at 196K.
+  The independent series was stopped between cases for service availability;
+  require complete independent results, not pooling or tuning on these misses.
+- **Evidence:** [morning checkpoint](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#morning-checkpoint-frozen-q-on-the-fixed-suites).

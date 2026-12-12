@@ -1544,3 +1544,46 @@ and routed can run concurrently in their specific windows.
   All observed intervals contained their references, and admitted rows
   matched ordered IDs. Not a device proof or a GPU timing. Try a single
   joint radius per pair, paying for the subset norms once per query.
+
+### Morning checkpoint: frozen Q on the fixed suites
+
+Dec 12, Phoenix low-power, same C7 and frozen Q as above. HTTP, `high`,
+locked C7 budgets, seeds 0/42/1337/2026, all four tracks. No missing pairs.
+Counts include failures. The paired bootstrap weights families equally;
+it does not count seeds or multiple archive depths as new families.
+
+| Fixed suite | C7 passes | Q passes | Families | Family-weighted change, pp (95% bootstrap) |
+|---|---:|---:|---:|---:|
+| Dev | 11/28 | 14/28 | 7 | +10.71 (+3.57 to +17.86) |
+| Holdout | 15/68 | 15/68 | 13 | +1.28 (−5.13 to +7.05) |
+
+Both solved all greedy live-repair families (2 dev, 4 holdout). Neither
+solved a greedy diff family. One holdout C7 attempt hit the length limit;
+none on Q or dev. No deadlines, total-token or turn caps hit. Both guards
+were clean. A tied holdout count with that interval is **not** evidence
+of population noninferiority. Do not select a new recipe on these tasks.
+Receipts: `rc1-{dev,holdout}-result/{paired.json,COMPLETE}`.
+
+On 10 common dev successes, mean TTCC was 23.03 → 17.85 s. On holdout,
+Q gained two sampled tool attempts and lost one (14 → 15 of 16). Mean
+TTCC on the 13 common successes went 30.62 → 27.97 s. Q **lost** the
+only correct holdout archive answer (greedy, 196,608; 1 → 0 of 24).
+Neither policy passed any holdout diff or structured reasoning attempt.
+Charging each miss its full deadline raises holdout mean cost from
+575.86 to 582.43 s. This cost is not measured TTCC. Do not trade a
+long-context accuracy loss for speed without resolving the quality risk.
+
+To restore the main service before 09:47 UTC+3, interrupted the independent
+client at 09:41:16 between cases (C7 64/64, Q 56/64; counts of attempts,
+not successes). The independent guard records `command exited 1` and
+`final check: command exited 1`. No COMPLETE or grade. Preserve that run
+separately. Require a clean paired series with the **same** sealed bank,
+budgets, arms and seeds, not a merge of partial results. The fixed suites
+above do not need to be rerun.
+
+`rc1-morning.iaRYYy/{COMPLETE,SMOKE}`: fresh HIP probe verified 65,536
+results on gfx1103. At 09:41 `strata.service` was active on loopback 8080,
+Qwen4-35B-A3B loaded, 200,000 context and vision enabled. Verified running
+C7 ELF `b6f8a4b7…`, config and worker PID 3360652 before and after text,
+vision, text again, tool call and follow-up. Both new guards clean.
+No deployment change. The 700+ release and 1,000 PP research goals remain open.
