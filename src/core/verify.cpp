@@ -2317,7 +2317,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
                 }
                 stamp(l, 23);
                 if (remote_opt_)   // #578: the helper's rows come back reduced; skip them as well
-                    remote_opt_->copy_rows(parts_out, m_ymiss_, 0, T, p_dst, p_counts + 1, cs);
+                    remote_opt_->copy_rows(parts_out, m_ymiss_, T, p_dst, p_counts + 1, cs);
                 else if (fuse_rows)   // the wait folded into the copy's blocks
                     copy_rows_from_mapped_after(m_flag_, ring, parts_out, m_ymiss_, (int64_t) T * K, N,
                                                 p_dst, p_counts + 1, cs);
@@ -2361,7 +2361,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, [[maybe_u
             mb.weights = w_ + t * K; mb.shared = shared_ + t * N;
             if (!moe_combine_parts(g, l, K, mb, parts_ + (size_t) t * K * N, bo_ + t * N, cs, err)) return false;
         }
-        if (remote_opt_) remote_opt_->combine(bo_, T, cs);
+        // The zero-doorbell graph never runs the host callback that clears and fills the helper sum.
+        if (remote_opt_ && !ar_on()) remote_opt_->combine(bo_, T, cs);
         stamp(l, 24);
         if (l == g.n_layers - 1) {
             if (!fuse_head_gr) {
@@ -3311,7 +3312,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             !adapt_gate_wait((int32_t) l, err)) return false;
         cur_layer_ = want - 1;
         progress_at("verify window: the CPU experts of layer", l);
-        if (remote_opt_) remote_opt_->begin(h_w_, 0, T);
+        if (remote_opt_) remote_opt_->begin(h_w_, T);
         if (pool != nullptr)
             pool(user, h_x_, h_ids_, T, ss.k, h_ymiss_, l);
         if (remote_opt_) remote_opt_->end();
@@ -4100,7 +4101,7 @@ bool Verifier::run_slot_rows(const int* rows, int S, const int32_t* tokens, cons
         progress_at("verify batch: the CPU experts of layer", l);
         // The recorded graph consumes the helper mask and weighted sum just as
         // the solo graph does. Reset both and supply this layer's routing weights.
-        if (remote_opt_) remote_opt_->begin(h_w_, 0, S);
+        if (remote_opt_) remote_opt_->begin(h_w_, S);
         if (pool != nullptr) pool(user, h_x_, h_ids_, S, ss_->k, h_ymiss_, l);
         if (remote_opt_) remote_opt_->end();
         progress_tick();
@@ -4246,7 +4247,7 @@ int Verifier::batch_serve(PoolMultiFn pool, void* user) {
         const int S = last_t_;
         const Clock::time_point b = Clock::now();
         cur_layer_ = want - 1;
-        if (remote_opt_) remote_opt_->begin(h_w_, 0, S);
+        if (remote_opt_) remote_opt_->begin(h_w_, S);
         if (pool != nullptr) pool(user, h_x_, h_ids_, S, ss_->k, h_ymiss_, lb_ + k);
         if (remote_opt_) remote_opt_->end();
         progress_tick();

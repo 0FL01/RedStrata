@@ -10,7 +10,8 @@
 namespace strata::core {
 namespace {
 constexpr int64_t H = strata::kernels::cpu::H;
-constexpr int K = 10, MAXT = strata::kernels::cpu::MAXT, CAP = MAXT * K;
+constexpr int K = kCompiledGeometry.n_expert_used;
+constexpr int MAXT = strata::kernels::cpu::MAXT, CAP = MAXT * K;
 struct ReduceMeta { int32_t row[CAP]; float weight[CAP]; };
 
 bool check(cudaError_t status, std::string& err) {
@@ -79,12 +80,11 @@ RemoteExpertOpt::~RemoteExpertOpt() {
 
 size_t RemoteExpertOpt::metadata_bytes() { return sizeof(ReduceMeta); }
 
-void RemoteExpertOpt::begin(const float* weights, int token_begin, int tokens) {
+void RemoteExpertOpt::begin(const float* weights, int tokens) {
     weights_ = weights;
-    token_begin_ = token_begin;
     tokens_ = tokens;
-    std::memset(h_sum_ + token_begin * H, 0, tokens * H * sizeof(float));
-    std::memset(h_mask_ + token_begin * K, 0, tokens * K * sizeof(int32_t));
+    std::memset(h_sum_, 0, tokens * H * sizeof(float));
+    std::memset(h_mask_, 0, tokens * K * sizeof(int32_t));
 }
 
 void RemoteExpertOpt::prepare(const RemoteExperts& remote, void* metadata) const {
@@ -108,15 +108,15 @@ bool RemoteExpertOpt::reduce(RemoteExperts& remote, const void* metadata, std::s
 }
 
 void RemoteExpertOpt::accumulate(const RemoteExperts& remote) {
-    for (int64_t i = 0; i < tokens_ * H; ++i) h_sum_[token_begin_ * H + i] += remote.h_out_[i];
+    for (int64_t i = 0; i < tokens_ * H; ++i) h_sum_[i] += remote.h_out_[i];
     for (int i = 0; i < tokens_ * K; ++i)
-        h_mask_[token_begin_ * K + i] |= remote.owned_[(size_t) i] != 0;
+        h_mask_[i] |= remote.owned_[(size_t) i] != 0;
 }
 
-void RemoteExpertOpt::copy_rows(float* dst, const float* src, int token_begin, int tokens,
+void RemoteExpertOpt::copy_rows(float* dst, const float* src, int tokens,
                          const int32_t* hit_rows, const int32_t* count, void* stream) const {
     copy_cpu_rows<<<tokens * K, 128, 0, (cudaStream_t) stream>>>(
-        (float4*) dst, (const volatile float4*) src, m_mask_ + token_begin * K, hit_rows, count);
+        (float4*) dst, (const volatile float4*) src, m_mask_, hit_rows, count);
 }
 
 void RemoteExpertOpt::combine(float* dst, int tokens, void* stream) const {

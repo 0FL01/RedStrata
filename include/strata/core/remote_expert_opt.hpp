@@ -26,9 +26,9 @@ public:
                ExpertSource& source);
 
     // Bracket the existing pool callback; its signature and dispatch remain unchanged.
-    void begin(const float* weights, int token_begin, int tokens);
+    void begin(const float* weights, int tokens);
     void end() { weights_ = nullptr; }
-    void copy_rows(float* dst, const float* src, int token_begin, int tokens,
+    void copy_rows(float* dst, const float* src, int tokens,
                    const int32_t* hit_rows, const int32_t* count, void* stream) const;
     void combine(float* dst, int tokens, void* stream) const;
 
@@ -47,6 +47,6 @@ private:
     int32_t* h_mask_ = nullptr;
     int32_t* m_mask_ = nullptr;
     const float* weights_ = nullptr;
-    int token_begin_ = 0, tokens_ = 0;
+    int tokens_ = 0;
 };
 } // namespace strata::core
