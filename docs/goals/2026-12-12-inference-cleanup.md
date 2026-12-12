@@ -1,6 +1,6 @@
 # Goal: remove legacy inference paths from strata
 
-Status: active. Source: operator request after the 2026-12-12 cleanup RECON on `2f4ab8f5`.
+Status: complete. Deployed on `phoenix-nxm` and rechecked on 2026-12-13. Source: operator request after the 2026-12-12 cleanup RECON on `2f4ab8f5`.
 
 ## Contract
 
@@ -154,3 +154,43 @@ Standalone `q4_lite` host build (HIP/CUDA and native experts off, tests and
 conversation tests on): 54/54 selected CTests passed. Includes GDN/Phoenix
 override tests with Frontier compiled out, registration fixtures, batch groups,
 cache, speculative decode rules and split planning. Not a second GPU run.
+
+### Production receipt
+
+**Deployed 2026-12-13**: `qwen4-780m-clean-dbca6062-b`, frontend and release
+manifest `dbca6062`, worker sources `a2202778`, ELF SHA-256
+`ae552df422fadeafaced6f60613cbe3da4596a5d74a224597ee9eccb0fd6dd48`.
+Core, headers and CMake vs `2f4ab8f5`: 1,973 lines removed and 459 added.
+The original Q configuration changed only in executable, log and slot paths.
+No model, sampling, global default, arithmetic policy or physical capacity change.
+
+Waiting for one build to finish was insufficient: another had already started.
+After both exited, 24,903 MiB were available. Restored Q and confirmed all 40
+layers first (`old.qaL7vO`), then installed the candidate under a temporary and
+finally a persistent systemd override. `roll-dbca6062-b/{promotion.sha256,COMPLETE}`
+and `receipt.ml6Hpj` verify the frontend, loopback-only listener, actual worker,
+Settings identity, admission (40 mapped layers, 10,240 triples, 3 GiB reserve),
+W2, Frontier, QK2 and physical 200K. Each service restored the compatible 65,536
+cells / 573,993,884 bytes and passed text → vision → text and tool call → follow-up.
+One image-only fallback per sequence; no text fallback. Both guards `[]`, no new
+kernel records. Original Q and C7 hashes verified, three distinct slot roots.
+
+**Final installed-ELF check without competing builds** (`installed-b`,
+`installed-b-live`, 26,125 MiB available before the check): 65,536 + 4,096,
+**749.28 / 798.35 PP**, RESTORE separately 1,048.85 / 909.97 ms. Both visits
+matched pinned 16/16 greedy IDs, finish, prefix accounting and W2 7/7. Restarted
+from persistent config at 00:45:33 UTC+3. Live RESTORE and Settings passed;
+text / image / text / tool / follow-up wall seconds **0.67 / 6.70 / 0.32 / 0.60 /
+0.45**. Same worker throughout the live checks, `active/running`, zero automatic
+restarts, `/health` loaded `qwen4-35b-a3b`, images true. Both guard lists empty,
+zero fresh kernel records and minimum sampled free VRAM 2,428.59 MiB. No OOM.
+The extra offline setup, config, cache-parity and research-run suites passed
+164 tests. No 196K or task-quality rerun; these are same-policy regression checks.
+
+**Rollback:** under the same exclusive lease stop `strata.service`. Move only
+`~/.config/systemd/user/strata.service.d/zzzzzz-qwen4-clean-dbca6062.conf`
+outside the drop-in directory. Keep `zzzzz-qwen4-frontier-b7c76aa2.conf` in place.
+Run `systemctl --user daemon-reload`, then start the service when safe. Verify
+loaded loopback health, `a95c59de…` and all 40 mapped layers. The [older C7
+rollback](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qwen4-lab-cutover-on-phoenix-nxm-2026-12-12)
+is a separate step. Never merge slot directories.

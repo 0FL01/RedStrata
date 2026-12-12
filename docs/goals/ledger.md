@@ -4246,3 +4246,8 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   memory use. No new kernel records; command exit 124; promotion rolled back.
   A fresh HIP probe passed. Require real post-switch traffic under the same lease
   rather than extending a deadline. [Evidence](2026-12-12-inference-cleanup.md#cutover-conditions).
+- Resolution on 2026-12-13: after overlapping builds ended, verified the previous
+  Q, trial and persistent `dbca6062` and a subsequent clean restart. Installed
+  `ae552df4…` matched both pinned 64K visits (749.28 / 798.35 PP, W2 7/7),
+  RESTORE, text, vision and tool follow-up. No OOM or guard stops in these checks.
+  Preserve both rollbacks. [Production receipt](2026-12-12-inference-cleanup.md#production-receipt).

@@ -7,10 +7,11 @@ measurements, reviews and artifact locations. This index does not reopen their e
 
 [Inference cleanup: scope, eight steps and verification](2026-12-12-inference-cleanup.md).
 
-## Phoenix Qwen4 AgentOps — Q deployed on the lab host
+## Phoenix Qwen4 AgentOps — cleaned Q deployed on the lab host
 
 [Original UD-IQ3_S on the 780M (`gfx1103`)](H-qwen4-uma-agentops-gfx1103/README.md):
-[Q `b7c76aa2` is live; C7 is the rollback](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qwen4-lab-cutover-on-phoenix-nxm-2026-12-12).
+[Cleaned Q `dbca6062` is live](2026-12-12-inference-cleanup.md#production-receipt).
+[Previous Q `b7c76aa2` and C7 remain separate rollbacks](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qwen4-lab-cutover-on-phoenix-nxm-2026-12-12).
 Use [short 64K checks](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#pareto-choice-and-short-64k-check-2026-12-12)
 for this lab. Keep physical 200K, native W2, task quality and session isolation.
 The 1,000 PP research target is deferred, not achieved.
