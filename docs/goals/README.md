@@ -5,6 +5,8 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
+[Inference cleanup: scope, eight steps and verification](2026-12-12-inference-cleanup.md).
+
 ## Phoenix Qwen4 AgentOps — Q deployed on the lab host
 
 [Original UD-IQ3_S on the 780M (`gfx1103`)](H-qwen4-uma-agentops-gfx1103/README.md):
