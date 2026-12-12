@@ -1982,3 +1982,73 @@ closer to Q than C7 at **all ten** layers. The proxy isn't a clone: its
 relative distance from Q is 4.80% at the first and 10.56% at the last.
 Guard clean, C7 available; `rc1-qdepth1-result{,-guard}`, `rc1-diag-anchor1`,
 `rc1/{qdepth,qanchor}.py`. No generated answer was used as an oracle.
+
+### Which saved history moves the next distribution? (2026-12-12)
+
+Used real `matrix/states-A` C7 and `rc1-fresh4-result` Q SAVEs. Checked all
+32,976 or 195,880 prefix IDs against each other and the corresponding longer
+`c7-qprep-c7-parity-v4-result/C7` session. On CPU only, continued the same
+first three appended IDs from those states with common FP64 arithmetic over
+the GGUF model, including all 40 blocks and the head. Prefix lengths are
+multiples of four: select old blocks by positive indexer dot sum, in order
+of descending score then ascending block, include all 1/2/3 causal new
+cells and truncate to 2,051. Use stored Q4 K/V and pooled keys, RoPE at
+actual positions, saved per-channel PLE and GDN convolution histories and
+per-head recurrent matrices. No transplant into a running worker, snapshot
+rewrite, task run or production kernel change. Each row changes only the
+named component of the computational input unless marked all-Q.
+
+| State read by common continuation | Mean KL(C7‖arm) 32K / 196K | Changed expert sets /120 at 32K / 196K |
+|---|---:|---:|
+| All Q | .19875 / .29145 | 72 / 79 |
+| GDN only | .13385 / .29566 | 70 / 82 |
+| Recurrent matrices only | .07579 / .22823 | 62 / 72 |
+| Convolution history only | .06173 / .05982 | 48 / 39 |
+| QSA pooled index only | .02504 / .06653 | 33 / 38 |
+| QSA K/V only | .13128 / .20506 | 73 / 75 |
+| PLE history only | .00060 / .01547 | 1 / 18 |
+| All Q; force C7 continuation expert IDs | .20385 / .12182 | 0 / 0 |
+| All Q; force C7 continuation cell IDs | .24386 / .22468 | 74 / 74 |
+| All Q; force both | .21021 / .11757 | 0 / 0 |
+
+Fixing **future** decisions cannot undo different histories. At 196K
+GDN layers 8–15 alone give .18239, vs .03934 for 32–39. At 32K the first
+two QSA layers alone give .23348. These nonlinear interventions cannot be
+summed or turned into a general layer ranking. The second top-1 changes at
+both depths, the first and third match. Next-input NLL moves **oppositely**
+(8.932→9.288 and 9.851→9.570). The common continuation isn't the worker:
+at 196K its three newly computed C7 K/V rows differ from actual C7 by
+9.79% at QSA 0 and 14.79% at QSA 9. No evidence that C7 is the more
+accurate state, or that a selector rollback repairs either task. Receipts:
+`rc1-diag-long{1,2}`, `rc1/qstate{,2}.py`.
+
+### First-layer recurrent state and the last input (2026-12-12)
+
+Do **not** estimate the saved recurrence from a short suffix. Starting
+at zero for the last 1,024 inputs versus 512 changes the reference state
+by 28.06/22.41% at 32K/196K. The slowest head's product of decay factors
+is .9983/.9976 over 1,024 inputs. Instead, project each distinct embedding
+once for block zero (no earlier history), reconstruct every four-tap window
+and run all 32 recurrent heads from zero for all 32,976 and 195,880 inputs.
+Compare the full 524,288 state values to FP64 on dequantized weights.
+
+| State | Relative L2 % at 32K / 196K |
+|---|---:|
+| Actual C7 | 2.131 / 2.067 |
+| Actual Q | .597 / .495 |
+| All-batched Q proxy | .091 / .082 |
+| Proxy + linked FP16 alpha/beta | .051 / .047 |
+| Proxy + linked FP16 HC and alpha/beta | .029 / .027 |
+
+The proxy's last row is not how GEN ends. `generate.cpp` leaves the last
+prompt token for the first verification window. The final raw QKV history
+row in C7 and Q is **byte-identical**, unlike the preceding two. Relative
+errors of those three rows vs FP64: C7 1.594/1.236/1.446%, Q .047/.048/1.446%.
+Substituting **only** the observed last QKV row into the last convolution
+before updating the proxy reduces squared discrepancy vs actual Q state by
+**95.79/94.85%**. The all-batched HC+AB benefit shrinks to .606→.596%
+and .500→.490% vs reference with that same last row. This isolates a shared
+numerical boundary, not a Q-only bug or a reason to change W2. Keep the
+last-token contract in tests. No task or speed claim. Guards clean, C7
+stayed up. Receipts: `rc1-{qgates1,qscan1,qseam1}-result{,-guard}`,
+`rc1/{qgates,qscan,qseam}.py` and `rc1/qscan.cpp`.

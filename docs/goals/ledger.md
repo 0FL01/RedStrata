@@ -4112,3 +4112,12 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   each 64-position prefix; top-1 changes 16→1. Linked HC+router+AB instead
   gives 16→12, regressing C++ KL even though NLL improves. HRA not a
   sufficient fix. [Full vocabulary intervention](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#does-routing-still-matter-after-all-40-blocks-2026-12-12).
+- **Continuation:** three common appended inputs on real matched C7 and Q
+  histories show substantial independent GDN and QSA K/V effects. Forcing
+  both token-layer expert IDs and attention cells after the boundary leaves
+  KL .210/.118 at 32K/196K. [Do not add intervention effects](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#which-saved-history-moves-the-next-distribution-2026-12-12).
+- **Recurrent oracle:** reject zero-start 1,024-token suffix as a long-state
+  reference. Full 195,880-input L0 scan puts Q closer than C7 to FP64;
+  the common last verifier QKV row explains 94.85% of squared discrepancy
+  between all-batched proxy and actual Q. Keep verifier semantics unchanged.
+  [Full history](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#first-layer-recurrent-state-and-the-last-input-2026-12-12).
