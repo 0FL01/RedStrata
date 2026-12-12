@@ -4108,3 +4108,7 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   differences 62→16/1,728 and Q4 outliers 30→7. Adding AB to HR regresses
   C++ while improving prose and dev archive. Do not equate this with task
   recovery. [Linked operators](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#putting-narrow-gdn-gates-back-in-the-precision-test-2026-12-12).
+- **40-block test:** forcing reference expert IDs cuts KL over 98% on
+  each 64-position prefix; top-1 changes 16→1. Linked HC+router+AB instead
+  gives 16→12, regressing C++ KL even though NLL improves. HRA not a
+  sufficient fix. [Full vocabulary intervention](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#does-routing-still-matter-after-all-40-blocks-2026-12-12).

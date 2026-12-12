@@ -1951,3 +1951,34 @@ HRA reduces >10% post-Q4 row errors from 30 to 7, but adding AB to HR
 before deciding. No inference yet about lost grades, wall time or lifecycle.
 C7 stayed up, both GPU guards empty. Receipts: `rc1-qstable-build/{v1/,}COMPLETE`,
 `rc1-{qlink2,qabc1}-result{,-guard}`, `rc1/{qstable,qabc,qabcguard}.py`.
+
+### Does routing still matter after all 40 blocks? (2026-12-12)
+
+Extended the hybrid oracle to the full trunk and all 248,320 logits. First
+64 positions each, fixed inputs, zero history. Use FP64 accumulation on
+ggml-dequantized weights, causal attention over all visible physical Q4
+cells, and a common FP64 output mixer and head. At this depth every cell
+fits, so this does **not** test sparse selection or QK2. Q is the operand
+proxy above; HRA changes only the three projections via its linked GPU
+object. Fixed runs Q with the reference's eight expert IDs at every token
+and layer but recomputes probabilities on its own inputs. This deliberately
+unavailable oracle isolates the feedback loop; it is not a proposed policy.
+
+| Input | Mean KL(reference‖arm), Q / HRA / fixed | Top-1 changes /64 | Next-input NLL, ref / Q / HRA / fixed |
+|---|---:|---:|---:|
+| Archive dev | .06366 / .04941 / .00070 | 10 / 6 / 1 | 10.488 / 10.545 / 10.539 / 10.485 |
+| Public C++ | .02888 / .03604 / .00026 | 1 / 2 / 0 | 1.807 / 1.787 / 1.754 / 1.801 |
+| Public prose | .01530 / .01039 / .00025 | 5 / 4 / 0 | 3.593 / 3.602 / 3.563 / 3.592 |
+
+Fixing membership reduces mean KL by over 98% on **each** tape. HRA helps
+much less and regresses C++ KL although observed next-input NLL improves.
+Across 2,560 expert sets per input, Q→HRA changes the number differing from
+reference from 759→608, 1,184→1,188 and 804→698. Thus early-layer fidelity
+is not enough. This is not a pass rate or a claim that C7 is the reference.
+
+Cross-check: first 64 QSA 0 rows match the prior 192-row calculation for
+ref, Q and HRA. On actual C7/Q archive SAVEs the reference's Q4 K/V are
+closer to Q than C7 at **all ten** layers. The proxy isn't a clone: its
+relative distance from Q is 4.80% at the first and 10.56% at the last.
+Guard clean, C7 available; `rc1-qdepth1-result{,-guard}`, `rc1-diag-anchor1`,
+`rc1/{qdepth,qanchor}.py`. No generated answer was used as an oracle.
