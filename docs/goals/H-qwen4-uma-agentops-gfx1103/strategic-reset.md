@@ -2052,3 +2052,23 @@ numerical boundary, not a Q-only bug or a reason to change W2. Keep the
 last-token contract in tests. No task or speed claim. Guards clean, C7
 stayed up. Receipts: `rc1-{qgates1,qscan1,qseam1}-result{,-guard}`,
 `rc1/{qgates,qscan,qseam}.py` and `rc1/qscan.cpp`.
+
+### Stabilization candidate and remaining evidence (2026-12-12)
+
+Private HR and HRA have **not** been run as generation workers. HRA is the
+next experiment, not a selection based on holdout. The private overlay
+`hra.patch`, HIP tests, cross-checks, CPU interventions and source hashes are
+in `rc1-qstable-artifact-v1.tar.gz`, SHA-256
+`7c62b35e22104c293c4ef94b9494ef91ae717f1422198051474e56bf8b7f1010`,
+under `agentops-k123-qual-20261210` on both hosts. Verified identical archive
+hashes and `git apply --check` against the frozen Q source. It depends on
+campaign-local inputs and the ROCm SDK; no weights or snapshots in the kit.
+
+The evidence supports expert changes as an amplifier, not a demonstrated
+cause of a specific lost answer. Distinguish tool limits, format and wrong
+evidence. Do not rank policies by distance from C7. A real decision needs a
+separate fresh root, matched worker runs and high-effort dev outcomes before
+freezing any replacement for independent qualification. No production switch.
+At the availability checkpoint C7 was still loaded; the second worker would
+need 15,518,928,896 registered bytes plus 3 GiB reserve and its own arena.
+Do not take C7 offline or lower the reserve to run the experiment.
