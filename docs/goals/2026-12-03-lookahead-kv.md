@@ -56,7 +56,7 @@ is not: dense global attention **1866 µs** per visit at 64K (142.6 MB, 76 GB/s)
 **K256 fixed consumer** (`STRATA_INKLING_K256=1`, 64K, same ELF; first 33 IDs equal dense):
 consumer **1174 µs** per global visit (~76 MB selected, ~65 GB/s), selector 0.36 ms/token, p50 **62.19 ms**
 vs dense **66.87 ms**. That 7% is the sparse policy's fewer reads, not lookahead, and the policy was already
-rejected for service ([H-k256-selector](ledger.md#h-k256-selector--fewer-reads-can-help-near-cap-but-do-not-free-kv)).
+rejected for service ([H-k256-selector](ledger/kv.md#h-k256-selector--fewer-reads-can-help-near-cap-but-do-not-free-kv)).
 
 **MICRO** (`lookahead_micro.cpp`, `lookahead_m3.cpp`; real IQ3_XXS gate/up and IQ4_NL down experts as the
 window's MoE):

@@ -1,6 +1,6 @@
 # H-qwen4-prefill-strata-native-i8-gfx1031
 
-Status: exact bundle qualified; earlier rollout records below are historical. [Operator request](request.md) · [Ledger](../ledger.md#h-qwen4-prefill-strata-native-i8-gfx1031--the-launch-layout-and-the-arithmetic-are-separate)
+Status: exact bundle qualified; earlier rollout records below are historical. [Operator request](request.md) · [Ledger](../ledger/qwen4-gfx1031-prefill.md#h-qwen4-prefill-strata-native-i8-gfx1031--the-launch-layout-and-the-arithmetic-are-separate)
 
 ## Contract
 

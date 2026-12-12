@@ -49,9 +49,10 @@ For inherited installer models, follow [docs/AI_SETUP.md](docs/AI_SETUP.md) or u
 
 ## Research findings
 
-Before choosing an R&D hypothesis, read the [goal map](docs/goals/README.md) and search the
-[Hypothesis Ledger](docs/goals/ledger.md) for prior results and their conditions. Keep detailed
-evidence in the goal reports; update the ledger when a finding changes future decisions.
+Before choosing an R&D hypothesis, read the [goal map](docs/goals/README.md) and search
+`docs/goals/ledger/` for prior results and their conditions. The [Hypothesis Ledger](docs/goals/ledger.md)
+is the topic index. Update the matching `H-` entry in its topic file, not the index, when a finding
+changes future decisions. Keep detailed evidence in the goal reports.
 
 Keep experimental paths in the goal worktree. Promote a measured winner to normal dispatch only for the
 qualified hardware and geometry; check fallback users before deleting the replaced path. Remove losers from

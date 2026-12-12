@@ -59,7 +59,7 @@ Identify and replace the fundamental Qwen4 prefill bottlenecks on Phoenix (RX 67
   MMQ leaf faster, but the FP16 fallback leaf slower despite much less traffic. A separate
   candidate reprofile moves `wait copy` from 12.5 to 19.5 s as arithmetic falls.
 - [Earlier bring-up RECON](../qwen4-gfx1031/recon.md), [prefill results](../2026-12-04-qwen4-prefill-gfx1031.md),
-  [ledger](../ledger.md#qwen4-35b-a3b-on-gfx1031). Main source starting point `fb75c186`; benchmark the
+  [ledger](../ledger/qwen4-gfx1031-decode.md#qwen4-35b-a3b-on-gfx1031). Main source starting point `fb75c186`; benchmark the
   actually deployed `96e246b9` binary independently of the source checkout.
 - Prior 64K qualification: 268.64 tok/s, 244.032 s to first ID, exact output; earlier T1024 changes residency,
   compute shape and copy schedule together and diverges at cold output index 12 at 32K. Deeper routed

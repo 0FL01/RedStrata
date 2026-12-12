@@ -1415,7 +1415,7 @@ A3 roots, `rc1-p-result/COMPLETE` shows 722.37/726.61 PP, shifted first
 5720.8/5749.1 ms. The two shifted calls still read ~123 MB each; PLE took
 148/148 ms (N: 188/189). The original primer gave 54/52 ms. This is a
 worker screen, not an isolated comparison with O. See the [Engram CPU
-screen](../ledger.md#h-phoenix-ple-striped-direct--interleave-sorted-ssd-runs).
+screen](../ledger/agentops-ple.md#h-phoenix-ple-striped-direct--interleave-sorted-ssd-runs).
 
 Q adds an ordered K reduction via permlane in GDN and reuses the QK2 V
 slab for **disjoint** K and score arrays. The V loads move before softmax;

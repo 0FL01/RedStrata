@@ -61,6 +61,8 @@ Packing the activations as `prepare_q5_head_x` does (one 16-byte load per lane) 
 | staged Q5_K + SLOTS2 (vs KQ) | | 62.79/62.74 → 61.93/62.01 | IDs, top-8 probs, 4K SAVE |
 | staged Q5_K + SLOTS2 near-cap (vs KQ), 196,608 IDs | 91.48 → 90.55 | | IDs, top-8 probs |
 
+<a name="host-round-trip-l6"></a>
+
 ## Host round trip and host power (L6)
 
 Router → expert launch gap is a constant ~26 µs traced in every visit (7 µs in visit 0): 1.27 ms/token traced.

@@ -1,7 +1,8 @@
 # R&D anchor — `docs/goals/`
 
 Start here before repeating an experiment. The [Hypothesis Ledger](ledger.md) indexes reusable
-findings, including negative results and the conditions that would justify a retest. The goal
+findings, including negative results and the conditions that would justify a retest. Search all
+[topic files](ledger/) with `rg -in 'mechanism' docs/goals/ledger/` from the repository root. The goal
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
@@ -40,10 +41,10 @@ rejected overlaps, qualified exact kernel package.
 **Inkling-2-Mini: Native Adaptive LoopCD Architecture on RDNA2** — [report](2026-11-29-native-adaptive-loopcd.md).
 Shipped opt-in as `STRATA_INKLING_LOOPCD` (`39e499af`, [engine docs](../INKLING2.md)), exact against the serial
 reference; production runs adaptive ω .5 on the user's choice. No quality or speed gain was measured at T 0.8:
-[Adaptive](ledger.md#h-loopcd-adaptive--exact-opt-in-mode-no-measured-quality-or-speed-gain-at-t-08).
-Earlier pilots: [Hidden](ledger.md#h-loopcd-hidden--a-local-task-signal-not-a-qualified-warm-policy),
-[Logits](ledger.md#h-loopcd-logits--a-different-target-policy-not-an-exact-decode-speedup),
-[paired head](ledger.md#h-paired-q6k-head--share-the-read-before-adding-indexed-apc).
+[Adaptive](ledger/loopcd.md#h-loopcd-adaptive--exact-opt-in-mode-no-measured-quality-or-speed-gain-at-t-08).
+Earlier pilots: [Hidden](ledger/loopcd.md#h-loopcd-hidden--a-local-task-signal-not-a-qualified-warm-policy),
+[Logits](ledger/loopcd.md#h-loopcd-logits--a-different-target-policy-not-an-exact-decode-speedup),
+[paired head](ledger/loopcd.md#h-paired-q6k-head--share-the-read-before-adding-indexed-apc).
 
 External papers, pinned donor checkouts and official model config/template files are in the
 repo-root `.artifacts/` directory. It is **local and gitignored**, not part of this tracked index;
