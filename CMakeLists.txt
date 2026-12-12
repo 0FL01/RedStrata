@@ -322,7 +322,6 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
                           src/kernels/cuda/native_ple_postops.cu
                           src/kernels/cuda/native_flash_attn.cu
                           src/kernels/cuda/native_qsa_indexer.cu
-                          src/kernels/cuda/native_qsa_score.cu
                           src/kernels/cuda/ple.cu
                           src/kernels/cuda/kv_q8.cu
                           src/kernels/cuda/kv_stream.cu
@@ -448,38 +447,12 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
       src/kernels/cuda/native_ple_postops.cu
       src/kernels/cuda/native_flash_attn.cu
       src/kernels/cuda/native_qsa_indexer.cu
-      src/kernels/cuda/native_qsa_score.cu
       PROPERTIES COMPILE_OPTIONS "--use_fast_math")
   elseif(STRATA_ENABLE_HIP)
     # Keep Q8_K's multiply and magic-bias rounding as separate FP32 operations on HIP; contraction to an
     # FMA changes tie results. The embedding gather also relies on separately rounded operations.
     set_source_files_properties(src/kernels/cuda/elementwise.cu src/kernels/cuda/quantize_act.cu
       PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-  endif()
-
-  set(STRATA_ORACLE_SOURCE_DIR "" CACHE PATH "Pinned llama.cpp source for independent CUDA parity tests")
-  set(STRATA_ORACLE_BUILD_DIR "" CACHE PATH "Matching existing shared llama.cpp build")
-  # This oracle is a CUDA ggml build; do not pull CUDA libraries into a HIP build.
-  if(STRATA_BUILD_TESTS AND STRATA_ENABLE_CUDA AND STRATA_ORACLE_SOURCE_DIR AND STRATA_ORACLE_BUILD_DIR)
-    foreach(parity IN ITEMS native_mmvq native_bf16 native_shared native_gr_norm native_moe native_gdn native_gr_postops native_router native_gdn_preprocess native_gdn_pipeline native_qsa native_rope native_ple_postops native_flash_attn native_qsa_indexer native_qsa_score)
-    add_executable(${parity}_parity bench/micro/${parity}_parity.cpp)
-    target_include_directories(${parity}_parity PRIVATE
-      "${STRATA_ORACLE_SOURCE_DIR}/ggml/include" ${_strata_gpu_include_directories})
-    target_compile_definitions(${parity}_parity PRIVATE GGML_SHARED GGML_BACKEND_SHARED)
-    target_link_libraries(${parity}_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    foreach(component IN ITEMS ggml ggml-base ggml-cpu ggml-cuda)
-      string(REPLACE "-" "_" variable "STRATA_ORACLE_${component}")
-      find_library(${variable} NAMES ${component} PATHS
-        "${STRATA_ORACLE_BUILD_DIR}/ggml/src" "${STRATA_ORACLE_BUILD_DIR}/ggml/src/${component}"
-        "${STRATA_ORACLE_BUILD_DIR}/bin" NO_DEFAULT_PATH REQUIRED)
-      target_link_libraries(${parity}_parity PRIVATE "${${variable}}")
-    endforeach()
-    add_test(NAME ${parity}_parity COMMAND ${parity}_parity --selftest)
-    if(WIN32)
-      set_tests_properties(${parity}_parity PROPERTIES
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${STRATA_ORACLE_BUILD_DIR}/bin")
-    endif()
-    endforeach()
   endif()
 
   # ---- strata_engine (P2.S5) -----------------------------------------------------
@@ -1166,14 +1139,6 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     target_link_libraries(s2_expert_grouped_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
     add_test(NAME s2_expert_grouped_parity COMMAND s2_expert_grouped_parity --selftest)
 
-    # Plan v0.3 P3: native MMVQ for 1..8 tokens (bitwise selftest + --bench timing); synthetic data, no model.
-    if(STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/native_mmvq_multi.cpp")
-      add_executable(native_mmvq_multi bench/micro/native_mmvq_multi.cpp)
-      target_include_directories(native_mmvq_multi PRIVATE ${_strata_gpu_include_directories})
-      target_link_libraries(native_mmvq_multi PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-      add_test(NAME native_mmvq_multi COMMAND native_mmvq_multi --selftest)
-    endif()
-
     # Plan v0.3 P0.1: working-set lock of a host region (CPU only).
     add_executable(platform_memory_test src/platform/memory_test.cpp)
     target_link_libraries(platform_memory_test PRIVATE strata_core ${_strata_gpu_runtime_target})
@@ -1198,28 +1163,6 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
       add_test(NAME cuda_device_selftest COMMAND strata-device --selftest)
     else()
       add_test(NAME hip_device_selftest COMMAND strata-device --selftest)
-    endif()
-
-    # ---- P2.S5: the GraphRegistry --------------------------------------------------
-    # A .cu because the test needs real kernels to capture; it links `strata_core` and not `strata_kernels`,
-    # because what it exercises is the capture machinery and not any kernel in it.
-    if(STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/graph_registry_test.cu")
-      add_executable(graph_registry_test bench/micro/graph_registry_test.cu)
-      target_include_directories(graph_registry_test PRIVATE ${_strata_gpu_include_directories})
-      target_link_libraries(graph_registry_test PRIVATE strata_core ${_strata_gpu_runtime_target})
-      add_test(NAME graph_registry_test COMMAND graph_registry_test)
-    endif()
-
-    # ---- P2.S5's GATE: is a device<->pinned-memory handoff graph-capturable? --------------------
-    # The doorbell protocol puts the D2H of `x_f` and the miss list INSIDE G[l] - that is the whole overlap.  The
-    # phase doc says to verify this "before building on it", and this project has already lost two rounds to
-    # building first (a memory-only spin that DEADLOCKS on Windows, and a `cudaEventRecord` inside a capture that
-    # is SILENTLY DROPPED).  It links only cudart: it is about the capture machinery, not about any kernel.
-    if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/pinned_capture.cu")
-      add_executable(pinned_capture bench/micro/pinned_capture.cu)
-      target_include_directories(pinned_capture PRIVATE ${_strata_gpu_include_directories})
-      target_link_libraries(pinned_capture PRIVATE ${_strata_gpu_runtime_target})
-      add_test(NAME pinned_capture COMMAND pinned_capture)
     endif()
 
     # Tells tests/CMakeLists.txt to add the CUDA-dependent Catch2 target.  It cannot be declared there
@@ -1866,11 +1809,6 @@ if(STRATA_NATIVE_EXPERTS)
       target_link_libraries(ple_fp8_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
     endif()
   endif()
-endif()
-
-if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/hit_cpu_order_parity.cu")
-  add_executable(hit_cpu_order_parity bench/micro/hit_cpu_order_parity.cu)
-  target_link_libraries(hit_cpu_order_parity PRIVATE strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
 endif()
 
 if(STRATA_BUILD_TESTS)

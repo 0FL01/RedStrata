@@ -1,6 +1,6 @@
-// Device parity for the scalar HIP implementation of the optional native QSA scorer.
+// Exercise the regular QSA step with exactly representable inputs and spare grid rows.
 #include <hip/hip_runtime.h>
-#include "strata/kernels/native_qsa_score.hpp"
+#include "strata/kernels/qsa.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -18,7 +18,7 @@
 int main() {
     using namespace strata::kernels;
     constexpr int kDim = 128, kHeads = 4, kBlock = 4;
-    constexpr int kMaxCells = 8, kMaxBlocks = 3, kCells = 7;
+    constexpr int kMaxCells = 8, kMaxBlocks = kMaxCells / kBlock + 2, kCells = 7;
     const QsaShapes shapes = qsa_real_shapes();
 
     std::vector<float> pooled(kMaxBlocks * kDim), query(kHeads * kDim), bias(kMaxBlocks),
@@ -70,8 +70,7 @@ int main() {
 
     hipStream_t stream;
     CHECK(hipStreamCreate(&stream));
-    native_qsa_score(device_pooled, device_query, device_bias, shapes, device_step, kMaxBlocks, kMaxCells,
-                     device_scores, static_cast<void*>(stream));
+    qsa_index_step(device_pooled, device_query, device_bias, shapes, device_step, kMaxBlocks, device_scores, stream);
     CHECK(hipStreamSynchronize(stream));
     CHECK(hipMemcpy(scores.data(), device_scores, scores.size() * sizeof(float), hipMemcpyDeviceToHost));
 
@@ -90,6 +89,6 @@ int main() {
     CHECK(hipFree(device_query));
     CHECK(hipFree(device_pooled));
     if (!ok) return 1;
-    std::puts("native QSA HIP scalar parity OK: FMA order, per-head ReLU, bias, partial tail and padding");
+    std::puts("QSA HIP step parity OK: per-head ReLU, bias, partial tail and padding");
     return 0;
 }
