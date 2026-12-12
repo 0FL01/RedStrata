@@ -4012,6 +4012,10 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   generated BN128 Down still wrote BF16. Require both store sites and
   a second fill pattern; the previous CPU oracle shared unwritten bytes.
 - **Evidence:** [arithmetic and power screens](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#arithmetic-and-power-screens-on-q).
+- **Corrected E4M3 replay (H-phoenix-q-1k-operators):** reject for now.
+  `rc1-kmini2` both stores, second-fill check and CPU combine passed;
+  only 0.354–0.480 ms median saved per T4095 layer with 1.84–2.50% combine
+  relative RMS. [Setup](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#corrected-routed-byte-replay-with-c7-available).
 
 ### H-phoenix-frozen-q-fixed-quality — a holdout tie hides an archive loss
 
@@ -4043,3 +4047,13 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - **K128 follow-up:** `rc1-k128-result`, same joint radius on both sides.
   Reject one amax/reconstruction as a general replacement: +4.2% time
   deep L0, −5.4/−4.3% L5/9, slower on all shallow tapes, more rescores.
+
+### H-phoenix-wy16-z-vector — drain the previous chunk as vectors
+
+- **Verdict:** positive seeded GDN chain only, `rc1-kwyleaf-vec` on 780M.
+  Precompute WY into dead Z space and use wave-local LDS for raw FP32
+  output. Save 2.377/2.393 ms ABBA/BAAB at T4095 vs archived quad2c +
+  Z retire, with a large timing outlier. Scalar writes save under 1 ms;
+  reject extra cache touches. Vector matches scalar WY, not quad2c.
+- **Next:** own-policy worker checks; never reuse control roots. [Inputs,
+  omissions and errors](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#wy16-with-vector-writes-before-z-retirement).

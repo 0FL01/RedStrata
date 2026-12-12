@@ -1645,3 +1645,48 @@ Q. One amax per 128 key elements and one final IU8 reconstruction gave
 for K32 and 7.60–7.78 ms for K128. Both passed the ordered-index and
 interval checks, guard clean. Keep joint K32: the mixed deep result does
 not justify a second key layout or changing the proxy at RESTORE.
+
+### Corrected routed byte replay with C7 available
+
+`rc1-kmini2` replaces the withdrawn run. Both Down stores now encode the
+clipped byte. Two different initial fills must produce the same live bytes;
+check each sign and magnitude against the BF16 envelope, guards and the
+ordered FP32 CPU combine against GPU. Real T4095 inputs and expert banks,
+expert-sorted routes with synthetic unequal normalized weights, not a worker.
+H matches. On L0/8/16 relative RMS vs BF16 is **2.66%** in Dm and
+**1.84/2.41/2.50%** after combine. Four paired differences per layer
+(ABBA, BAAB twice) give median savings **0.400/0.480/0.354 ms** on the whole
+GU → Down → combine. First control per layer was slow; the next three pairs
+save only 0.328–0.485 ms. Guards clean. This is too little to justify this
+new lossy representation before trying to remove intermediate traffic.
+
+### WY16 with vector writes before Z retirement
+
+`rc1-kwyleaf-a` and `rc1-kwyleaf-vec` (Phoenix lease, gfx1103 with C7
+serving) use the saved Z-v2 L0 harness: original GGUF, seeded X, gate
+logits, history and nonzero recurrent state. Both arms pay QKV/conv, gates
+and seam, recurrence, fused Z/B2 and output. Neither includes the projection
+that produces gate logits. Control is the archived quad2c-VOPD plus Z retire,
+not the full Q worker. The new path puts the precomputed 16-token triangular
+and causal matrices in unused Z scratch, then emits raw FP32 for the same
+Z epilogue. No historical MMQ changes.
+
+Each wave owns 16 columns. Instead of eight scalar global stores per lane,
+stage 16 × 16 floats at stride 20 and drain the prior chunk after the next
+staging barrier, two vector stores per lane. Drain the ragged last chunk
+separately. Five quartets per order, LD4160. Median paired savings (ms):
+
+| WY writer vs quad2c | T4095 ABBA / BAAB | T2047 ABBA / BAAB |
+|---|---:|---:|
+| Scalar | 0.941 / 0.979 | 0.725 / 0.681 |
+| Scalar with cache touches | −0.325 / −0.547 | 0.029 / 0.115 |
+| Vector | **2.377 / 2.393** | **1.264 / 1.406** |
+| Scalar in vector build | 0.778 / 0.978 | 0.684 / 0.688 |
+
+Kept all samples, including a 400.96 ms vector outlier in T4095 BAAB;
+these are not tail-latency guarantees. Both guards clean. Scalar and vector
+WY agree bitwise on state, raw Y, padded FP16 B2 and output. H, gates and
+history match control. Two full heads against FP64 at T4095 give relative
+RMS 0.000423 state, 0.000512 raw and 0.000551 B2. Projection vs control
+0.000509. **Not** equal to quad2c; needs its own arithmetic key, real-input
+checks, greedy IDs and fresh task qualification before release. No PP inferred.
