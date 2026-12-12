@@ -59,3 +59,11 @@ has no production admission or session compatibility guarantee.
   sums physical IDs over every observed engine call; counter-based TG from
   the API is different. `grade2.py` checks actual engine inputs and grades
   file, symbol, value and evidence. No prompt text is needed in the report.
+- `bash fastbuild` and `bash benchfast` (the latter inside the guard) build
+  and test `compact.so` + `compact.bin` and `seen.so` + `q8.bin` against
+  `livebin`. `python3 compare.py b256 small seen` and `python3 live_stats.py
+  small seen` for per-request results. `bash http3` inside the guard runs
+  the compact HTTP arm and control in reverse request order. Use the
+  [offline comparator](compare_http.py) with `wa wf wc wd` in the run
+  directory. It joins requests by key, checks each call in sequence and
+  reports the first different output ID by zero-based segment and offset.

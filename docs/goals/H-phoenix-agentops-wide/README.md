@@ -240,3 +240,69 @@ separately took 70.019 ms on average, 7.617 ms in proposal, yield 2.712,
 50 TG/s budget is 54.24 ms, 8.16 ms below the non-proposal time. The 241-ID
 B continuation overestimated the whole-task gain. Next isolate hidden-state
 conditioning and reduce bytes specifically on the proposal path.
+
+### Cheaper draft and D1 conditioning
+
+`fast1`: same `livebin`, swap just the proposal library and packed file.
+Skip D1 unary and selection work after the masked forward; the native ID
+is already known. `small` fits signed Q4 on 32 values (four least-squares
+updates, half scales) for the big draft matrices and short head. Keep Q8
+history and dynamic branches; quantize the predecessor codebook per row.
+The packed file is 304590335 vs 526891504 bytes. `seen` keeps the Q8 model
+and replaces the first mask with the real native guess **before** the
+forward. Both match all 947 target IDs. No target requantization.
+
+|tape|small TG/s|p90 ms|D1,D2,D3 hits after warm prefix|IDs/round|round ms|seen TG/s|
+|---|---:|---:|---|---:|---:|---:|
+|34K greedy|42.82|62.60|70/84, 42/70, 27/41|2.655|62.05|42.56|
+|197K greedy|42.66|66.46|51/57, 29/51, 25/29|2.842|65.96|41.80|
+|34K sampled|38.32|64.17|69/92, 39/68, 23/39|2.424|63.14|37.05|
+|197K sampled|45.43|66.97|62/66, 44/62, 36/44|3.152|66.51|42.50|
+
+Long sampled W4 proposal 7.44 → 5.77 ms. D1 embedding injection didn't
+reliably improve survival: on that tape D2 rose from 42/63 to 44/65 but D3
+fell from 34/42 to 30/44. Short sampled got worse. 48-ID warmups 13.642 s
+and 2.815 s; `small` reported 36 KFD suspensions (13.38 s). These are not
+production times or evidence that Q4 always improves draft accuracy.
+
+`http3`, compact then control, A-1337, B-1337, B-42, A-42. Again 1639
+matched IDs and identical grades. Compact 38.78 TG/s vs 39.12 control;
+42.264 vs 41.901 s decode, 21.021 vs 21.193 s prefill, 64.461 vs 64.265 s
+requests, 77.009 vs 73.259 s with RESTORE. On 530 W4 windows: 448 → 276 →
+183 hits, 2.711 IDs/68.069 ms, 5.884 ms proposal. That's 39.83 TG/s even
+without first-W1, warm-prefix and boundary costs. A 3.40 yield at this
+price would require ~95% at each subsequent depth if D1 stayed at 448/530.
+
+How much can the selector do? `recall.py` uses Q8 hidden states from the
+all-anchor pass and FP16 head rows on the static list. At long sampled D2,
+198/207 true IDs are in the list, 178/207 in unary top-16; at D3 it's
+197/206 and 166/206. Using the **true** predecessor as a diagnostic, nominal
+selector weight hits 152 and 140, half weight 156 and 138. The list alone
+is not the main loss. On short sampling, 179/222 and 154/221 survive the
+unary cut, with 139 and 104 nominal hits. Neither figure is a paid yield.
+
+### Sampled W2: tighten the upper bound, then raise its threshold
+
+`qpilot`: Q3 failed even with a perfect threshold. Instead fit 16 odd levels
+−15..15 over 64 weights (six iterations, half scale), calculate residuals
+against the actual stored scales, retain the eight outward-rounded group
+norms and rounding slack. 1104 bytes/row vs 848. Scan the nibbles by DP4A;
+rescore one winner from each of 256 disjoint chunks per column by exact
+Q6_K. Use the twentieth witness logit as a lower bound. Keep a row if
+either upper bound can tie or beat that column's threshold. On overflow
+evaluate all rows. Use original IDs and scores in the unchanged sampler.
+
+`qshadow`, 96 sampled IDs each at 34K and 197K. In 107 W2 windows **zero**
+missing top-20 or tied rows and zero differing surviving FP32 words vs a
+full Q6_K shadow. Two overflows. Median candidates 31298 (mean counter
+38624, includes overflows), versus 9759 (11979 mean) given the exact
+post-hoc twentieth logits. Median threshold losses 1.53 and 1.73 logits.
+The bottleneck has shifted: important IDs cluster within a chunk.
+
+First unshadowed pilot 384 sampled IDs identical. 34K 38.52 → 40.03 TG/s,
+197K 35.53 → 38.54. KFD in both arms, long control p90 52.35 ms vs 47.09
+in B. Do not use this as a release delta. `qtrace`: 22 long W2 windows,
+3.23 ms scan + 1.27 ms indexed rescore, excluding threshold, filtering,
+clear and sampling. The lab replacement also displaces the faster greedy
+Q3 table. Next use dispersed witnesses and check actual HTTP before
+considering an independent sampled path.

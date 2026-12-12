@@ -330,3 +330,7 @@
   even the 531 W4 rounds only gave 2.712 IDs/70.019 ms, vs 3.014/68.61 on
   the short B sample. Don't extrapolate from that single continuation.
 - Revisit if conditioning or target cost changes. [HTTP results](../H-phoenix-agentops-wide/README.md#graded-http-197k-high-effort).
+- Reducing the pack from 527 to 305 MB cut proposal to 5.884 ms, but full
+  197K high-effort yield stayed at 2.711, 38.78 vs 39.12 TG/s, same IDs and
+  grades. Unmasking native D1 in the Q8 model didn't help consistently either.
+  [Compact and conditioned trials](../H-phoenix-agentops-wide/README.md#cheaper-draft-and-d1-conditioning).
