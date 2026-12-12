@@ -3,6 +3,14 @@
 **Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
 (`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
 
+**Release window (operator, 2026-12-12 12:47 UTC+3):** resume the 700+
+Qwen4 release first. The operator permits stopping production for isolated
+tests for 12 hours, ending 2026-12-13 00:47 UTC+3. This supersedes the
+morning no-interruption restriction, **not** the quality gate. Restore C7
+between series and leave it selected unless the new worker qualifies. Keep
+its executable and slots, use separate snapshot directories and verify the
+live engine, text, tool calls and vision after cutover. Commit and push.
+
 **Priority change (operator, 2026-12-12 after the morning check):** diagnose
 quality losses against C7 before pursuing throughput. A modest prefill cost
 is acceptable for stability. Keep C7 in service pending qualification.
@@ -2071,4 +2079,4 @@ separate fresh root, matched worker runs and high-effort dev outcomes before
 freezing any replacement for independent qualification. No production switch.
 At the availability checkpoint C7 was still loaded; the second worker would
 need 15,518,928,896 registered bytes plus 3 GiB reserve and its own arena.
-Do not take C7 offline or lower the reserve to run the experiment.
+Do not lower the reserve. A separate service window was subsequently authorized above.
