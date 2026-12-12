@@ -885,7 +885,8 @@ print(r.choices[0].message.content)
   `STRATA_SH_STREAM=0`); one more guard-off run differed from all the others from its first answer on, while a second
   guard-off run matched the guard-on runs, so that was a difference between runs, not the guard. Its cost there: 4.8 us of GPU time a window on average (7.8 us at most), 0.009% of the decode
   time (Nsight Systems, 424 windows). The one-shot command line (`strata` without `--serve`) does not check.
-  Debug switch: `STRATA_NAN_INJECT=<n>[,<n>...]` reports the n-th window the guard checks in the engine process
+  Fault-test worker only (`-DSTRATA_BUILD_FAULT_TESTS=ON`, `strata-fault-test`):
+  `STRATA_NAN_INJECT=<n>[,<n>...]` reports the n-th window the guard checks in the engine process
   (counted from 1 over prompt-tail, decode and batch windows) as non-finite, to exercise the whole path without a real
   fire. With `=1,60` on that 3080: a new chat's first window was flagged and the server sent the request again from
   token 0 (the client saw one normal answer); the 60th, mid-reply in the next turn, ended that reply as `"length"`

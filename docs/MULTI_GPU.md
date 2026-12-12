@@ -431,6 +431,7 @@ and the asynchronous tier stay two-stage. In the config:
   (median of 3) and 51.8 -> 65.6 at 32K. A guessed window that holds costs ~15 ms against ~43 ms for a fresh one; about
   a third of the guesses held. The greedy text was identical to the serial loop's on all four prompts (`STRATA_IQ_MT_MIN=1
   --pcie-frac 0 --adapt-every 0`), and with every guess forced wrong (`STRATA_PIPELINE_FORCE_MISS=1`).
+  Reproduction now requires `strata-fault-test` (`-DSTRATA_BUILD_FAULT_TESTS=ON`) and `STRATA_PIPELINE_DEBUG=1`.
 - **HIP**: the draft layer's per-row `gr_read` used the last stage's session scratch (`ss.block.gr`), which that stage's
   verifier also uses; a chain launched at a verdict and the next window's last stage then ran on the card at once and
   the window's head read a clobbered mix (wrong tokens after a guess that held). The draft layer now has its own scratch.
