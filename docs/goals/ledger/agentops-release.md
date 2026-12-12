@@ -241,12 +241,17 @@
 
 ### H-phoenix-w4-owner-reuse — one-pass Q5 and direct GU cut wide fallback costs
 
-- **Verdict:** partial, leaf only. 780M `gfx1103`, `b7c76aa2`, Swift first
+- **Verdict:** partial. Initial leaf test: 780M `gfx1103`, `b7c76aa2`, Swift first
   shard, seeded inputs. Exact W2×2 output bits. W4 Q5 GDN 16.809 → 9.099
   ms over 90 projections. Fused 1–4-owner GU wins all 21 generic-W4 bins,
   but loses against two W2 calls on disjoint top-8. Only revisit wider
   serving with real paid verification and sufficient proposal survival.
 - [Evidence and conditions](../H-qwen4-uma-decode-accel-gfx1103/README.md#w4-projection-and-gateup-replay-2026-12-12).
+- On original UD-IQ3_S, paired Q5 + grouped GU cut integrated 34K sampled
+  oracle W3 59.76 → 53.13 and W4 72.11 → 59.82 ms incl. NextN. At 197K W4
+  cost 67.74 ms; dense QSA took 10.27 ms in the trace. All 128 IDs matched
+  per tape. No live throughput inference from perfect proposals.
+  [Width curve](../H-phoenix-agentops-wide/README.md#integrated-width-curve).
 
 ### H-phoenix-cleanup-policy — unreachable carry did not mean an unused SAVE key
 
@@ -294,3 +299,11 @@
   Q3_LM64 exceeded 131072 candidates on 47/49 W2 windows. Don't retest
   without cheaper verification, tighter bounds or different proposals.
 - [Evidence location and next experiment](../H-phoenix-agentops-wide/README.md#receipts).
+
+### H-phoenix-wide-admission — a pre-cleanup wide overlay alone cannot serve Q
+
+- **Verdict:** partial. With `dbca6062` Q mixed prefill and `--spec 4 --mtp-max-t 2`,
+  the earlier oracle overlay exits at the W2-only mixed-policy check before READY.
+  This is startup validation, not a model or GPU failure. Keep the release check
+  until the wider path is independently qualified, including state and prefill.
+- [Experiment and rollback](../H-phoenix-agentops-wide/README.md#controls-and-instrumentation).
