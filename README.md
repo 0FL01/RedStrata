@@ -72,8 +72,10 @@ the [server settings for the original tokenizer, native MTP and F16 vision proje
 
 The [current RX 6700 XT production benchmark](#qwen4-35b-a3b-production-benchmark) uses Q4_0 KV and 350,000
 allocated cells. The earlier 200,000-cell [RX 6700 XT profile](docs/goals/qwen4-gfx1031/intake.md#near-limit-authenticated-serving-at-200000-cells)
-used Q8_0 KV, while the [Radeon 780M profile](docs/goals/2026-12-05-qwen4-nxm.md) used Q4_0. Use the notes
-for your GPU rather than copying another card's memory settings.
+used Q8_0 KV. The [Radeon 780M lab checks](docs/goals/2026-12-12-inference-cleanup.md#qualification)
+use 200,000 cells, Q4_0 KV and the original split weights; the short replay measures a 4,096-token
+append to 65,536 tokens, not a 200K prefill. See also the [earlier 780M profile](docs/goals/2026-12-05-qwen4-nxm.md).
+Use the notes for your GPU rather than copying another card's memory settings.
 
 ## Inkling-2-Mini performance
 

@@ -90,3 +90,37 @@ fixed CMake generation. `alt.sha256`: both release workers omit the six fault
 controls (PLE delay, pipeline miss/switch, NaN, adaptive overlap delay and slow
 layer), all present in `gfx1103` `strata-fault-test`. No RDNA2 hardware run,
 legacy sidecar, multi-GPU or physical mixed-residency test in this qualification.
+
+### Paired replay (December 13)
+
+A successful service start command after the lifecycle run hid a restart loop in
+**the previous Q**, not the cleanup candidate. A concurrent build used host RAM;
+registration sampled 13,896,495,104 bytes available vs 15,518,928,896 required
+plus 3 GiB. The mixed worker refused fallback. Stopped the loop. Did not lower
+the reserve, change placement, stop the unrelated job or change system swap policy.
+The initial ABBA service check failed before a benchmark started. A read-only
+prefault of the external Q8 and first GGUF plus the SAVE and a decline in host
+memory use preceded the new run (25,158 MiB available). Not a controlled test
+of prefaulting; page faults were still observed.
+
+`qualified/{a1,b1,b2,a2}` in one GPU lease, same tape, one fresh process per
+row, two 4,096-token appends from the same 65,536-token SAVE per process:
+
+| Worker | PP first | PP repeat | RESTORE ms first / repeat |
+| --- | ---: | ---: | ---: |
+| A1 before | 742.59 | 427.60 | 4261 / 2953 |
+| B1 cleaned | 739.80 | 783.56 | 881 / 903 |
+| B2 cleaned | 738.42 | 781.71 | 848 / 914 |
+| A2 before | 736.07 | 780.07 | 2469 / 925 |
+
+All eight visits matched the pinned 16 IDs, finish, prefix reuse, new count
+and W2 7/7. No text fallback. `qualified-guard/stop-reasons.json` was `[]`.
+Medians 739.33 vs 760.76 PP. B passed the four-visit 700 PP check and the
+96% of baseline median check. A1 had large queue suspensions; this is a
+regression check, not evidence that deleting dead paths accelerates inference.
+
+`qualified` had 40 mapped layers / 10,240 role triples in each of the four
+processes, reserve 3 GiB. Each visit reused 65,536 tokens, read 4,096 and
+finished at the 16-token limit. The lifecycle digest covers committed cells,
+not uncommitted padding in the last KV page. The rewind branch agreed with a
+direct RESTORE at the same frontier. Changing an earlier token reused zero.

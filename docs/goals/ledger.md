@@ -4237,3 +4237,7 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
 - Check loaded loopback health, PID and actual 40-layer admission. Preserve the
   reserve and snapshot identity; do not make a failed start pass by accepting a
   different placement. [Qualification](2026-12-12-inference-cleanup.md#qualification).
+- Follow-up: `qualified` ran at 25,158 MiB available before the first launch.
+  The cleaned binary cleared 700 PP on four visits and matched all pinned IDs.
+  The old binary also saw a 427.60 PP outlier. Neither build has a demonstrated
+  minimum under memory pressure. [ABBA](2026-12-12-inference-cleanup.md#paired-replay-december-13).
