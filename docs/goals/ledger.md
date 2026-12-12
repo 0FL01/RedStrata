@@ -3981,6 +3981,15 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   and TG 23.03 → 22.25. At 32K original, IDs first differ at 0; shifted
   and deep match. STOP/retry and incompatible snapshot rejection passed.
 - [Conditions, receipts and timings](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#frozen-q-against-deployed-c7).
+- **Lab cutover:** the operator chose the measured trade-off and short
+  tests. Same Q ELF, 65,536 + 4,096 first/repeat **753.48 / 767.60 PP**,
+  identical 16 greedy IDs, 7/7 W2. Guarded trial and permanent HTTP checks
+  passed including 64K RESTORE. One image-only CPU/VRAM fallback is expected
+  in the vision smoke. Do not confuse it with zero mapped layers at boot.
+  [Deployment and rollback](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#qwen4-lab-cutover-on-phoenix-nxm-2026-12-12).
+- **Faster checks:** [replay the exact 64K SAVE](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#repeat-the-check-without-rebuilding-the-prefix)
+  under the guard, not a shortened append. 83.815→28.693 s through the
+  restart command; same 16 IDs and W2 7/7 on both visits. Not task grading.
 
 ### H-phoenix-q-archive — RESTORE alone still cannot recover a divergent rendered turn
 - **Verdict:** material dev regression, not evidence about the independent suite.

@@ -1,7 +1,12 @@
 # Native prefill strategic reset (2026-12-11)
 
-**Status: active R&D, not a cutover. Target: 1,000 PP** on the Radeon 780M
-(`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power).
+**Operator update (2026-12-12 23:08–23:09 UTC+3):** choose the best measured
+speed/quality trade-off and deploy it on the personal Phoenix lab host.
+Stop polishing prefill; defer the 1,000 PP research target. Run short
+checks on the Radeon 780M (`gfx1103`, Ryzen 7 7840HS, ROCm 10.2, low-power)
+at **64K**, not hour-long suites or another 196K run. Service interruptions
+are allowed. This changes the rollout decision for this lab, not a public
+release standard or the grades of any prior test. Keep C7 and its sessions.
 
 **Operator update (2026-12-12 21:04 UTC+3):** Swift is retired. Stop the
 weights experiment; no more Swift tests or cutover. Prioritize task quality
@@ -2549,3 +2554,102 @@ trailer vs HRA at 32,976 and vs ordinary fused HRA after RESTORE +4,096;
 multi-session or near-cap equivalence claim. C7 loaded again, still on
 CPU/VRAM fallback (`rc1-back-q.Fzx5bS`, 17,462 MiB available at admission
 vs 17,872 MiB required). No system, service or production config change.
+
+### Pareto choice and short 64K check (2026-12-12)
+
+**Choose frozen Q `b7c76aa2`, not HRA.** Only Q has both paired task
+coverage and reproducible high throughput. Versus C7, strict `high` dev
+11→14/28, holdout 15→15/68; the 13 common holdout successes took
+30.62→27.97 s mean. The [archive misses](#disentangling-strict-format-from-evidence-loss-2026-12-12)
+and [slow 64K tool re-read](#frozen-q-restored-dev-tool-loop) still matter.
+This is a trade-off, not per-task dominance or proof of noninferiority.
+The faster HRA screen missed 700 on a shifted first visit, with no clean
+task improvement. Stopped the reduced-footprint v4 development runner
+on the operator change. No grade from any interrupted HRA series.
+`rc1-qproof2-result` passed the 65,536-word HIP check before the next run.
+
+Reuse **unchanged** Q receipts, not an estimate from another ELF. `rc1/pareto.inc`
+and `paretoreview.py` verified the pinned recipe, actual ELF, source manifest,
+C7, frontend, locked budgets, paired schedules and strict counts, full repair
+joins, prior lifecycle and guard receipts. The pre-existing fresh and paired
+series cover 16 deep Q visits, all ≥709.91 PP. No new 196K inference. The
+separate [independent postflight failure](#independent-panel-wire-preflight-failure-2026-12-12)
+remains failed. Its sealed 64 pairs with corrected offline wire checks
+(47→47, five gains and five losses) are diagnostic, **not** a new clean
+qualification. No relabeling, merging runs or changed judge. The short
+lab rollout does not claim the earlier full release protocol passed.
+
+**`rc1-pareto64a-result`**: same low-power GPU, original UD-IQ3_S, Q8
+Engram, physical 200K Q4_0, untraced W2. Verify the policy and payload
+of Q's 32,976 root; extend by 32,560 IDs in 47.42 s, SAVE at 65,536.
+RESTORE it before *each* measured 4,096-ID append. First / repeat:
+5,436.1 / 5,336.1 ms (**753.48 / 767.60 PP**), RESTORE separately
+839.14 / 821.67 ms, 16/16 greedy IDs identical, W2 7/7 twice. Short
+TG samples 33.05 / 39.83, not a decode comparison. Guard `[]`, 83.815 s
+including load, extension, both visits and service restart command. Reuse
+this 64K SAVE for the deployment checks. The user-facing context stays
+200,000. The 64K result is not a new deep measurement.
+
+### Qwen4 lab cutover on phoenix-nxm (2026-12-12)
+
+**Deployed** `qwen4-780m-frontier-b7c76aa2-q8-engram`, worker SHA-256
+`a95c59de2aa55a5d1c75c544ee794702acadcc1ca9072c370dd6172ea60c15ce`.
+Same executable as the measured Q receipts, **not** a later build with
+the new stall diagnostics. Same frontend, original weights, low-power
+profile and localhost listener. No model substitution or global default
+change. New slots; do not copy old SAVEs into them.
+
+The first trial and permanent smoke checks passed but the final log
+check treated the required image-only placement as a text fallback. The
+rollback returned to C7 (`rc1-deploy-b7c76aa2-64k/rollback.json`, all
+40 layers confirmed in `rc1-back-q.d4gvZG`). Accept only the explicit
+image-request line once during that smoke sequence. Still require mapped
+admission, 10,240 triples, all 40 verifier layers and the W2 graph for text.
+
+`rc1-deploy-b7c76aa2-64k-v2/{COMPLETE,promotion.sha256}`: temporary
+systemd override first, persistent override only after guarded success.
+Both processes restored the same 573,993,884-byte 65,536-token snapshot.
+Text → vision → text, tool call → follow-up passed before and after the
+switch. Live wall times 0.67 / 6.76 / 0.32 / 0.60 / 0.45 s. Same PID
+through each set of checks. Both guards `[]`; no new kernel records;
+minimum sampled free VRAM across the two guards and the initial 64K test
+2,428 MiB. `rc1-after-pareto.6RD6Zn` independently checked the live
+worker, persistent override, loopback, C7 hashes and separate slot paths.
+
+**Rollback:** under the same lease, stop `strata.service`, move only
+`~/.config/systemd/user/strata.service.d/zzzzz-qwen4-frontier-b7c76aa2.conf`
+outside the drop-in directory, `systemctl --user daemon-reload`, then
+start `strata.service` when the guard permits. Verify `b6f8a4b7…`,
+`/health` on loopback 8080 **and** direct placement with `rc1/returnmap.sh`.
+The C7 worker, configuration and slot directory remain in place.
+
+### Repeat the check without rebuilding the prefix
+
+Under the existing exclusive GPU lease, with serving stopped, use the
+private non-secret launch tuple from `tools/qwen4_native_turn_cache.py`
+(exact worker arguments including `--serve` and the tuning environment).
+Supply absolute paths, new guard and result directories, the compatible
+native V2 session and a JSON array of 69,632 IDs. Keep all files private.
+
+```sh
+python3 rdna2-rnd/scripts/run_guarded.py --output "$guard" -- \
+  timeout --kill-after=15s 120s python3 tools/qwen4_native_turn_cache.py \
+  "$launch" "$engine" "$result" --replay64 "$session" "$tape"
+```
+
+Require clean exit and guard before using `results.json`. The tool rejects
+mismatched prefix IDs before launch and leaves the worker's full RESTORE
+validation intact. Compare engine and tape hashes, raw IDs, finish and W2
+against the pinned receipt, not just against the other visit. A new policy
+needs its own compatible root; this check does not replace task grading.
+Restore the service when safe and verify the live engine and placement.
+
+`rc1-qshort1-result`: same installed Q, same tape, session and seed 42.
+Bad prefix, short array and Boolean token rejected before launching a worker.
+**28.693 s** through restart command instead of 83.815 s with the prefix
+extension. PP **747.70 / 795.48** (5,478.1 / 5,149.1 ms); RESTORE
+920.80 / 858.91 ms. Both visits matched all 16 previous IDs, finish
+and W2 7/7. No throughput change inferred between runs. Guard `[]`,
+minimum sampled free VRAM 2,428 MiB. Separate 8.443 s service check
+`rc1-live-q.61t3KU`: active, Q loaded with vision and 200K context, 40
+mapped layers, matching executable and arguments, no automatic restarts.

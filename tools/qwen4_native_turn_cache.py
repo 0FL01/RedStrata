@@ -4,6 +4,8 @@
 Launch JSON: [baseline executable, worker cwd, exact worker argv (without
 executable), non-secret runtime tuning env]. Override executable with the next
 argument. Use --freeze for bit parity, --chat for an OpenCode-shaped tool tape.
+--replay64 takes a compatible 65,536-token SAVE and a JSON array containing
+that prefix and 4,096 more token IDs. Run it under the GPU guard with a timeout.
 The output directory must be new. No real prompts or API credentials are used.
 """
 import argparse
@@ -26,7 +28,29 @@ ap.add_argument('--freeze', action='store_true')
 ap.add_argument('--long', type=int, default=0)
 ap.add_argument('--steps', type=int, default=0)
 ap.add_argument('--chat', action='store_true', help='render fake OpenCode tool messages with the worker template')
+ap.add_argument('--replay64', nargs=2, type=Path, metavar=('SAVE', 'TAPE'),
+                help='only replay two restored 64K + 4096 greedy W2 visits on Phoenix')
 a = ap.parse_args()
+if a.replay64:
+    if a.chat or a.long or a.steps or a.on or a.freeze:
+        ap.error('--replay64 uses the exact launch settings, without cache-test overrides')
+    snapshot, tape = a.replay64
+    snapshot = snapshot.resolve(strict=True)
+    prompt64 = json.loads(tape.read_bytes())
+    if (not snapshot.is_file() or any(c in str(snapshot) for c in '\r\n\0') or
+            not isinstance(prompt64, list) or len(prompt64) != 65536 + 4096 or
+            any(type(t) is not int or not 0 <= t < 248320 for t in prompt64)):
+        ap.error('expected a Qwen4 session and 69,632 valid prompt IDs')
+    # Reject the wrong tape before launching an expensive cold GEN. The worker
+    # still validates the full SAVE including the model and policy on RESTORE.
+    with snapshot.open('rb') as f:
+        f.seek(8)
+        if f.read(8) != struct.pack('<II', 2, 64):
+            ap.error('expected a V2 native SAVE')
+        f.seek(64 + 21 * 8)  # see live_digest: geometry, layer range, cvec
+        if (f.read(8) != struct.pack('<Q', 65536) or
+                f.read(65536 * 4) != struct.pack('<65536i', *prompt64[:65536])):
+            ap.error('the tape does not extend the saved 64K prefix')
 a.output.mkdir(mode=0o700)
 _, cwd, args, env = json.loads(a.launch.read_text())
 args = [*args, '--native-turn-cache'] if a.on else args
@@ -80,10 +104,13 @@ def live_digest(path):
         assert off + 16 <= len(view)  # payload checksum/trailer covers the stale bytes too
         return h.hexdigest()
 
+worker_env = {**os.environ, **env}
+if not a.replay64:
+    worker_env['STRATA_NATIVE_CACHE_TRACE'] = '1'
 with (a.output/'engine.log').open('w') as err, (a.output/'wire.log').open('w', buffering=1) as wire:
     p = subprocess.Popen([a.engine, *args], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=err, text=True, bufsize=1,
-                         env={**os.environ, **env, 'STRATA_NATIVE_CACHE_TRACE': '1'})
+                         env=worker_env)
     def send(s):
         p.stdin.write(s+'\n'); p.stdin.flush()
 
@@ -99,7 +126,8 @@ with (a.output/'engine.log').open('w') as err, (a.output/'wire.log').open('w', b
 
     def gen(name, prompt, cap=8, stop_at=None, options='', stop_now=False):
         start = time.monotonic()
-        send(f'GEN {cap} temperature=0 seed=1 {options} ' + ' '.join(map(str,prompt)) + ('\nSTOP' if stop_now else ''))
+        seed = 42 if a.replay64 else 1
+        send(f'GEN {cap} temperature=0 seed={seed} {options} ' + ' '.join(map(str,prompt)) + ('\nSTOP' if stop_now else ''))
         ttft = None
         tokens = []
         for f in until('DONE '):
@@ -112,6 +140,13 @@ with (a.output/'engine.log').open('w') as err, (a.output/'wire.log').open('w', b
             if f[0] == 'DONE':
                 rows[name] = dict(prompt=len(prompt), reuse=int(f[8]), read=int(f[14]),
                                   ms=float(f[3]), finish=f[5], ids=tokens, ttft=ttft)
+                if a.replay64:
+                    if (f[1:3] != ['16', '69632'] or f[5] != 'length' or f[8] != '65536' or
+                            f[14] != '4096' or 'chunk=4095' not in f or len(tokens) != 16 or
+                            not 0 <= int(f[6]) <= int(f[7]) or int(f[7]) == 0 or
+                            not 0 < float(f[3]) < float('inf')):
+                        raise RuntimeError(f'{name}: unexpected 64K admission or completion: {f}')
+                    rows[name].update(accepted=int(f[6]), offered=int(f[7]), pp=4096000 / float(f[3]))
                 print(name, rows[name], flush=True)
                 return rows[name]
 
@@ -127,7 +162,25 @@ with (a.output/'engine.log').open('w') as err, (a.output/'wire.log').open('w', b
 
     try:
         list(until('READY '))
-        if a.on:
+        if a.replay64:
+            startup = (a.output/'engine.log').read_text()
+            if ('all experts on all 40 verifier layers' not in startup or
+                    'direct GGUF W2 owner8 gate/up enabled on gfx1103' not in startup):
+                raise RuntimeError('expected Phoenix direct GGUF placement')
+            for name in ('first', 'repeat'):
+                start = time.monotonic()
+                send(f'RESTORE {snapshot}')
+                restored = list(until('RESTORED '))[-1]
+                if int(restored[1]) != 65536 or int(restored[2]) != snapshot.stat().st_size:
+                    raise RuntimeError('wrong restored prefix')
+                restore_ms = (time.monotonic() - start) * 1000
+                gen(name, prompt64, cap=16)['restore_ms'] = restore_ms
+            if any(rows['first'][k] != rows['repeat'][k] for k in ('ids', 'accepted', 'offered')):
+                raise RuntimeError('restored greedy IDs or W2 counts changed')
+            with a.engine.open('rb') as f:
+                rows['engine_sha256'] = hashlib.file_digest(f, 'sha256').hexdigest()
+            rows['prompt_sha256'] = hashlib.sha256(struct.pack('<69632i', *prompt64)).hexdigest()
+        elif a.on:
             # Same prefill and reference at n-1, just before a sparse pool completes.
             # STOP upon PP (before the first window); disk includes draft K/V and exact running state.
             prev = ids(2051) + [423]
@@ -154,11 +207,12 @@ with (a.output/'engine.log').open('w') as err, (a.output/'wire.log').open('w', b
                 assert live_digest(f)==live_digest(g), (live_digest(f), live_digest(g))
             assert gen('changed_before_mark', [454]+prev[1:])['reuse']==0
             # Use two prompts with marks of the same length but different inputs, to expose stale marks.
-        z = ids(12288, 42)
-        stopped = gen('partial_stop', z, stop_at=4096)
-        assert stopped['finish']=='cancel' and 0 < stopped['read'] < len(z), stopped
-        retry = gen('partial_retry', z)
-        assert retry['reuse']==(stopped['read'] if a.on else 0), (stopped,retry)
+        if not a.replay64:
+            z = ids(12288, 42)
+            stopped = gen('partial_stop', z, stop_at=4096)
+            assert stopped['finish']=='cancel' and 0 < stopped['read'] < len(z), stopped
+            retry = gen('partial_retry', z)
+            assert retry['reuse']==(stopped['read'] if a.on else 0), (stopped,retry)
         if a.chat:
             sys.path.insert(0, str(Path.cwd()))
             from serve.frontend import openai_to_messages, ChatTemplate
@@ -204,7 +258,8 @@ with (a.output/'engine.log').open('w') as err, (a.output/'wire.log').open('w', b
                 # The last emitted token has not been consumed. Include the whole stream plus a suffix.
                 base = edit + edited['ids'] + [423]*13
         send('QUIT')
-        assert p.wait(timeout=45)==0
+        if p.wait(timeout=45) != 0:
+            raise RuntimeError('worker did not exit cleanly')
     finally:
         if p.poll() is None:
             p.terminate(); p.wait(timeout=15)
