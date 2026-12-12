@@ -40,9 +40,6 @@ __device__ __forceinline__ uint32_t qsa_i8qk_nib(uint32_t u) {
     // Bias before subtraction prevents cross-byte borrow, then undo the sign-bit bias.
     return (((u & 0x0f0f0f0fu) | 0x80808080u) - 0x08080808u) ^ 0x80808080u;
 }
-__device__ __forceinline__ int qsa_i8qk_x16(int u) {
-    return __builtin_amdgcn_permlanex16(u, u, 0x76543210, 0xfedcba98, false, false);
-}
 __global__ void __launch_bounds__(128) qk2_lds_skew_candidate(
         const float* __restrict__ q, QsaAttnPools p,
         const int32_t* __restrict__ ids, const int32_t* __restrict__ step,
