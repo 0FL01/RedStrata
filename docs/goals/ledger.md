@@ -4121,6 +4121,11 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   the common last verifier QKV row explains 94.85% of squared discrepancy
   between all-batched proxy and actual Q. Keep verifier semantics unchanged.
   [Full history](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#first-layer-recurrent-state-and-the-last-input-2026-12-12).
+- **Paid HRA:** 659.31/662.28 PP deep on independent roots vs historical Q
+  719.98/725.38. No deep leg met 700. Keep as a precision control. Fusing
+  four FP16 inject projections into down using one 16-row slice per wave
+  cuts the T4095 leaf from 7.974 to 5.037 ms with identical output bytes on
+  four shapes. [Worker and leaf](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#hra-on-independent-roots-and-fused-injection-2026-12-12).
 
 ### H-phoenix-agentops-wire-fit — predict the prompt from the serialized body
 

@@ -2287,3 +2287,49 @@ are complete. The [47/64 tie](#independent-panel-wire-preflight-failure-2026-12-
 is diagnostic, not release evidence. The 196K miss is strict formatting;
 the separate 193K return is a wrong evidence line. Neither is explained by
 Swift. Keep them distinct from the numerical routing counterfactuals.
+
+### HRA on independent roots and fused injection (2026-12-12)
+
+Original model only, Phoenix low-power, `gfx1103`, W2. HRA `5192e4f5…`
+now ran as a full worker, with its own arithmetic key and freshly built
+32,976 and 195,880 roots. The first chunk was 4,096. Untraced workers
+alternated the two 32K primers twice; each restored the deep root before
+both 4,096-token appends. PP is total fresh tokens over total prefill time.
+
+| HRA | Per-worker prefill ms, chronological | PP | First differing greedy index vs Q |
+| --- | --- | ---: | --- |
+| 32K primer | 5803.0, 7010.6 | 639.32 | 0 of 32 |
+| 32K alternate | 5848.6, 5928.6 | 695.58 | 0 of 32 |
+| 196K first | 6013.7, 6172.7, 6329.7, 6334.2 | 659.31 | none of 16 |
+| 196K repeat | 6041.2, 6102.7, 6332.4, 6262.3 | 662.28 | none of 16 |
+
+Same-policy IDs, admissions, finish and W2 agree across repeats (15/15
+on the primers, 7/7 deep). Historical untraced Q `rc1-fresh4-result` on
+the same tapes: 719.98/725.38 deep. Not interleaved. **No HRA deep leg
+reaches 700.** Keep all legs, including 7010.6. Deep first-leg worker
+read counters increased by ~0.85 MB after the matching primer and ~124 MB
+after the alternate. The last matching primer also had a slow deep leg;
+do not attribute the full gap to reads. No quality inference from IDs.
+`rc1-hra1-result{,-guard}`, `rc1-back-q.sGs49w` (loaded C7 after test).
+
+The original HRA down kernel makes a separate 8192-wide pass for just
+four inject coefficients. In a new 128×256 down tile each of eight waves
+also handles one nonoverlapping 16-token inject slice. It reuses normalized
+rows from LDS and stages four extra weight rows. Same FP16 K16 order,
+FP32 result. Only the first 16 threads load the extra weights in version 1;
+version 2 loads redundant copies. Median of 16 GPU samples in a rotating
+forward/reverse schedule, including weight expansion, actual L0 inputs:
+
+| T | HRA separate ms | Fused 1 | Fused 2 | BK64 separate |
+| ---: | ---: | ---: | ---: | ---: |
+| 4095 | 7.974 | 5.037 | 5.255 | 5.962 |
+| 2047 | 4.034 | 3.068 | 3.052 | 2.817 |
+| 731 | 1.547 | 1.217 | 1.214 | 1.679 |
+| 129 | 0.843 | 0.706 | 0.724 | 0.748 |
+
+Down and injection output bytes match each other and the historical
+`rc1-qh1-result` on all four shapes. The 260-float guard after the output
+stayed intact. `rc1-hci-v1-result{,-guard}`, C7 resident. Both GPU guards
+clean. Fused 1 is a speed candidate for the **same** arithmetic. This is
+not a worker measurement. Check dev quality before spending the window
+on a full independent panel.
