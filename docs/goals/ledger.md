@@ -4092,3 +4092,9 @@ refusal in deterministic HTTP tests. Deployed on December 11, with the original 
   The q4_lite geometry makes `gr_unfused()` true; no K1 or bridge consumers
   in the host object. The private carry worker used a different guard.
   Keep measured Q as-is for comparisons, new policy identity if re-enabled.
+- **Counterfactual:** forcing FP64 top-8 IDs in the mixed proxy cut early
+  pre-Q4 relative L2 from 1.66/1.61% to 0.20/0.20%; the reverse reproduced
+  six of seven actual Q outlier rows. On real L0/8/16 operands FP16 router
+  GEMM reduces membership mismatches 91→12, but a router-only substitution
+  does not improve the two propagated prefixes. Prioritize HC input precision
+  over more router digits. [Route intervention](H-qwen4-uma-agentops-gfx1103/strategic-reset.md#route-intervention-not-just-close-logits-2026-12-12).

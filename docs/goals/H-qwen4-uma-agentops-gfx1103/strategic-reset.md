@@ -1851,3 +1851,41 @@ an offline approximation. No reason here to restore C7's MMQ math.
 Receipts: `rc1-diag-{attr1,cross1,force1}`, `rc1/{qref,gref,pref,qtest,qcross,qforce}.py`.
 The approximate arms in `attr1` incorrectly model a bridge at L0; use its
 unmodified FP64 reference and actual stored rows only.
+
+### Route intervention, not just close logits (2026-12-12)
+
+Reconstructed the **unbridged** policy. Keep FP64 accumulators; round the
+HC down/inject input to FP16 then blockwise Q8 with half scales, HC up,
+GDN, expert and K/V products to FP16 operands, PLE and router inputs to
+BF16, and routed Down storage to BF16. This is a proxy, not the GPU:
+it lacks device reductions, uses one operand rule across GDN projections,
+and does not reproduce every tie or dequantization. Compare the same two
+prefixes above. No fitting to output text or held-out tasks.
+
+| Intervention | Relative L2 % to pre-Q4 FP64, archive / performance | Rows >10% after Q4 |
+|---|---:|---:|
+| Proxy | 1.662 / 1.612 | 3 / 5 |
+| Only force proxy expert IDs into FP64, recompute weights | 1.654 / 1.603 | 3 / 5 |
+| Only force FP64 expert IDs into proxy | **0.199 / 0.199** | **0 / 0** |
+| FP16 router activation only | 1.858 / 1.612 | 4 / 5 |
+| FP16 HC down/inject operands instead of Q8 activations | **0.803 / 1.016** | 1 / 3 |
+| FP32 Dm only | 2.217 / 1.611 | 6 / 5 |
+
+Against **actual** Q saves, the proxy and IDs-only intervention reproduce
+six of seven >10% rows (within 5% of saved vectors), miss one and predict
+two extra. This implicates discontinuous expert selection in large early
+excursions. It does not show which routes were taken in a failed turn, or
+that matching reference IDs would have changed the final grade. Do not
+turn this into a rule to retain the incumbent expert or clamp scores.
+`rc1-diag-solve1/{run.log,*.npz,second/}`, `rc1/qsolve.py`.
+
+On separate captured T4095 inputs, ran the same 128×256 WMMA router tile
+with BF16, FP16, or FP16 plus a second FP16 residual of X. The original
+sorted logits reproduce all 12,285 captured ordered top-eight lists. For
+L0/8/16, membership disagreements vs FP64 on the captured inputs fell from
+**44/20/27 to 7/3/2 to 1/0/1**. Top-1 disagreements 12→0→0. Twelve-leg
+median GEMM ms: 1.417/1.427/1.318 → 1.440/1.396/1.153 → 2.925/2.674/2.495.
+Inputs and weights preconverted; excludes conversion, selection and dispatch.
+`rc1-qr2-result{,-guard}`, clean on gfx1103 with C7 available. This separate
+leaf explains why an accurate router alone is insufficient: its input may
+already favor a different expert. Test HC and router precision together.
