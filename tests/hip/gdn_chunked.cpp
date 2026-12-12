@@ -1,7 +1,9 @@
 // Exercise the public opt-in dispatch, including tails, padded rows and a nonzero carried state.  The FP32
 // recurrence is the all-head reference; short cases also use an independent double-precision CPU recurrence.
+#include "strata/core/geometry.hpp"
 #include "strata/prefill/kernels.hpp"
 #include "strata/kernels/gfx_arch.hpp"
+#include "strata/kernels/qsa_select.hpp"
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <algorithm>
@@ -14,7 +16,9 @@
 #include <vector>
 
 namespace {
-constexpr int S = 128, HK = 16, HV = 48, C = 10240, ROW = HV * S;
+constexpr auto geometry = strata::core::kCompiledGeometry;
+constexpr int S = geometry.ssm_state_size, HK = geometry.ssm_k_heads;
+constexpr int HV = geometry.ssm_v_heads, C = geometry.ssm_conv_channels, ROW = HV * S;
 constexpr uint16_t SENTINEL = 0x7bff;
 void ck(cudaError_t e, const char* where) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", where, cudaGetErrorString(e)); std::exit(2); }
@@ -120,7 +124,7 @@ bool compare(const Input& in, int ld, const Output& ref, const Output& got, bool
 }
 bool cpu_check(const Input& in, int ld, const Output& got) {
     Error y, state;
-    for (int vh : {0, 23, 47}) {
+    for (int vh : {0, (HV - 1) / 2, HV - 1}) {
         const int qh = vh % HK;
         std::vector<double> s(S * S), output(S), delta(S);
         for (int r = 0; r < S; ++r)
@@ -202,7 +206,8 @@ int main(int argc, char** argv) {
     int device = 0;
     cudaDeviceProp props{};
     ck(cudaGetDevice(&device), "device"); ck(cudaGetDeviceProperties(&props, device), "properties");
-    const bool wmma = strata::kernels::gfx_arch_is_gfx11_wmma(props.gcnArchName);
+    const bool wmma = strata::kernels::gfx_arch_is_gfx11_wmma(props.gcnArchName) &&
+                      !strata::kernels::qsa_prefill_phoenix_exact_policy(device);
     std::printf("device=%s chunked=%d wmma=%d\n", props.gcnArchName, !off, wmma);
     if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) { bench("chunked"); return 0; }
     if (bench_default) { bench("default"); return 0; }
