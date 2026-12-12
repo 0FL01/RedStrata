@@ -1,0 +1,61 @@
+# Reproducing the lab results
+
+These are private, single-stream instruments, not supported server modes.
+Use `phoenix-wide-1213` on `phoenix-nxm`. Never combine patches or point
+the test worker at live slots. Do not copy prompts, checkpoint weights,
+private session files or service configuration into git. The test binary
+has no production admission or session compatibility guarantee.
+
+- Use a fresh private directory in `~/.cache/opencode-tmp/opencode/polystrata-runs`.
+  The adjacent `agentops-k123-qual-20261210` contains read-only corpus and
+  profile files. Use `cp -a --reflink=always` for `c8/src` (dbca6062) and
+  the immutable `prefix{0,1,5}.session` inputs, or re-create the latter
+  with `runner.py` using `0:prep 1:prep 5:prep`. No writer may share an
+  output path. `tapeB.json` is the input ID list for 197026. Use fresh
+  result names. `env.sh` expects the lab's existing ROCm wheel.
+- `bash build.sh baseline strata` builds the control. Check its SHA-256
+  against the [receipt](README.md#controls-and-instrumentation). Apply a
+  single patch with `git apply` in the private source tree, rebuild with
+  `bash build.sh TAG strata`, copy `build/strata` to the arm name. No
+  building, packing or offline replay concurrent with timing.
+- Use `bash start LEASE bash SCRIPT` from the run directory. `lease.sh`
+  verifies host, low-power, the previous ELF and model, takes both GPU locks,
+  stops the service, runs `run_guarded.py` and checks the restored worker.
+  Its deployment pin must match; don't bypass a failed check. Look at
+  `LEASE.status`, `LEASE-guard`, and `LEASE-post.json`. An empty guard
+  stop list is necessary but not sufficient: inspect IDs, KFD and temperatures.
+  All scripts below which use HIP, even standalone, run **inside that lease**.
+- Control: `bash bench B baseline`, `python3 stats.py B`. `runner.py` stores
+  emitted IDs and delivery times. For oracle pricing use the `A/run.jsonl`
+  control IDs (all 992 measured IDs equal to B). `oprobe` takes
+  `result:control_index:width:count`; use index 4 for short sampling and 9
+  for long. Its printed summaries include warmup: use `rounds.py` on each
+  result directory for last-request means. With `TRACE=1`, use `trace.py`
+  for per-graph kernel sums from rocprofv3 SQLite, not wall time.
+- `width.patch` is the second width build, including split QSA and compact HC.
+  Use `wide2bin` and `oprobe2`. Disable those two via `NO_SPLIT=1 NO_HC=1`
+  for the earlier path; `WIDE_OFF=1` also disables the Q5 and GU leaves.
+  The oracle is **only** for cost and ID checks on known tapes. Never
+  enable `LAB_TAPS` outside the ≤4-row single-stream replay and one-token
+  prompt append. Capture with `LAB_TAPS=$D/tag.tap` and `oracle.py tag`
+  **without** oracle guesses for natural W2. `extract.py tag` checks absolute
+  positions, committed IDs, route uniqueness, fixed mask and finiteness.
+- DFlash2: see [checkpoint and layout](README.md#paid-prefix-study). Use
+  `head.py` for the FP16 head. `vocab.i32` is sorted unique little-endian
+  int32 from the deployed draft list union IDs 248044..248319. Use NumPy in
+  `dfenv`, `bash predict tapg/0 tapg/1 tapsm/0 tapsm/1`, then `score.py`
+  on those directories. Each contains one tape. `bash dfbuild` builds the
+  HIP program and packs both modes; `dfbench` runs the sweep and paid passes.
+  `dfstats.py LEASE` averages three pass summaries. `dfcheck` checks the
+  short greedy tape against NumPy with exactly the same static shortlist.
+- `live.patch` replaces the oracle hook entirely. Build `livebin` on the same
+  control sources plus **only** that patch. Build `live.hip` as `live.so`
+  with `hipcc -std=c++17 -O3 --offload-arch=gfx1103 -fPIC -shared`. The
+  adapter uses `DFPACK`, `DFSO` (absolute lab paths), `DFSTART=32`. These
+  instruments assume trusted local files and single-threaded decode, not
+  untrusted requests or user-selectable plugins. `twolive` runs both arms;
+  use `live_stats.py flive` for prefix acceptance. `httpbench` uses fresh
+  private loopback workers and reflinked snapshots. `httpstats.py wa wf`
+  sums physical IDs over every observed engine call; counter-based TG from
+  the API is different. `grade2.py` checks actual engine inputs and grades
+  file, symbol, value and evidence. No prompt text is needed in the report.

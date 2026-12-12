@@ -83,6 +83,11 @@
   32K text SAVE payload, greedy IDs and W2 on fused HRA but change the
   image placement key. They do not eliminate queue suspensions.
   [Checks](../H-qwen4-uma-agentops-gfx1103/strategic-reset.md#listening-during-direct-role-serve-2026-12-12).
+- **New 197K capture:** a W2 D1 instrumentation run stopped in a 126.579 s
+  open KFD suspension (178 restore retries, 227 MiB swap) with 17581 MiB
+  available. CPU pack/build overlap; not a controlled cause test. Do not
+  treat available RAM alone as permission for concurrent preparation.
+  [Watchdog receipt](../H-phoenix-agentops-wide/README.md#queue-suspension-during-instrumentation).
 - **Revisit:** check actual 40-layer admission on each PID; measure pressure
   and queue intervals before changing service placement. `MemorySwapMax=0`
   cannot prevent reclaim of file-backed GGUF pages.

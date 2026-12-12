@@ -307,3 +307,17 @@
   This is startup validation, not a model or GPU failure. Keep the release check
   until the wider path is independently qualified, including state and prefill.
 - [Experiment and rollback](../H-phoenix-agentops-wide/README.md#controls-and-instrumentation).
+
+### H-phoenix-dflash2-prefix — deep hits do not rescue weak anchor predictions
+
+- **Verdict:** partial, original UD-IQ3_S, 780M target captures, FP32 CPU replay.
+  Attention HC mixed inputs, 32–255 committed rows, unmodified DFlash2 selector:
+  W4 paid-prefix yield 2.49/2.31 greedy and 2.36/2.71 sampled at 34K/197K.
+  Q8 selector pairs plus compact HC bring integrated 197K oracle W4 to 63 ms;
+  at that cost 50 TG/s needs 3.15 IDs even before extra proposal work.
+- Forcing native D1 in a real HIP Q8 selector brought the last 197K sampled
+  rounds to 3.014 IDs/68.61 ms. Whole continuation 39.98 → 42.67 TG/s,
+  but p90 47.43 → 69.27 ms and three other continuations slowed. 947 IDs
+  matched. [Live verification with rejections](../H-phoenix-agentops-wide/README.md#integrated-causal-draft).
+- Revisit with stronger conditioning, context or cheaper selective depth. Not the older
+  Inkling/gfx1031 draft. [Taps and conditional counts](../H-phoenix-agentops-wide/README.md#paid-prefix-study).

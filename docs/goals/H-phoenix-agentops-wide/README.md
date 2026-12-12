@@ -21,6 +21,8 @@ on the live **original** UD-IQ3_S, not Swift. Protect the [clean Q rollback](../
 
 ## Receipts
 
+[Private lab reproduction](reproduce.md).
+
 On `phoenix-nxm` under `~/.cache/opencode-tmp/opencode/polystrata-runs/`:
 `phoenix-agdecode-1213/handoff` (prior evidence), `phoenix-wide-1213` (this goal).
 Use both GPU locks and `run_guarded.py`. `db6c79e0` and deployed `dbca6062`
@@ -88,3 +90,129 @@ QSA scores + selection 9.19 + 1.08, down 4.48 + 3.26, head 4.96, folded GDN
 2.29 ms/graph. The W1/W2 exact Q8 QSA path declines >2 queries. Next: split
 that work into ordered pairs and reuse the short-K HC projection across rows;
 then price real proposals against the resulting verifier, not the old fallback.
+
+`split3`: run Q8 selection for rows 0:2 then 2:T on the same stream,
+reuse scratch, offset outputs and steps, and use compact K=256 Q6 up for
+T=3/4. **197K W4 67.74 → 63.00 ms, W3 59.58 → 55.88 ms** (2378 and
+2427 MHz); p90 62.92 and 56.61 ms. 34K W4 58.60 ms (p90 58.67); 24 KFD
+suspensions reported and a 2313.6 ms 13-ID warmup. No mismatch in any of
+the three 128-ID tapes. `spt` 14 graph calls now show two QSA passes per
+layer (3.06 scan + 0.79 refine + 0.54 rescore + 0.29 sample prep ms).
+Concurrent compilation during part of the trace; don't use trace duration
+for the A/B. 50 TG/s at 63 ms needs 3.15 IDs per window **before** any
+extra proposal cost. 60 needs 3.78.
+
+### Paid-prefix study
+
+The tap arm is for data, not timing. Copy actual route IDs **before** the
+role plan, including rejected rows; only retain committed HC inputs for
+prediction. `taps1` wrote the greedy tape then stopped on a result-directory
+collision with a script. Worker restored. `taps2` used `tapsm` instead.
+Greedy 236 actual W2 windows averaged 9.644 singleton + 3.178 shared experts
+per layer, sampled 272 averaged 9.604 + 3.198. `tap4`: 34 long sampled W4
+windows (including warmup), 13.452/4.678/1.679/1.039 experts with 1/2/3/4
+owners, **20.848 distinct of 32 assignments**. Rebatching just committed
+sampled IDs into W4 gives 20.18 and 21.53 at 34K and 197K. Not disjoint,
+but two-thirds of W4 groups still serve one row only.
+
+CPU replay on the same laptop: [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2/tree/162f0a55c9d0649a91eaf7d4514df15f6c5c95c8),
+BF16 file SHA-256 `50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d`.
+FP32 forward, Q6_K head expanded to FP16, 248320 rows, top-16 then learned
+rank-256 predecessor selector. Use attention HC mixed reads entering layers
+20/24/28/32/36, raw embeddings, mask 248077. At anchor i only rows [0,i)
+(up to 256 committed rows), current embedding and generated guesses are
+visible. First 32 positions for history, **no prompt KV**. Start each next
+window at the first unconsumed row. Ratios are conditional on reaching that
+depth with an observable next ID, not independent slot accuracy. Sampled
+tapes measure match against seeded output, no distributional correction.
+
+|tape|scored|D1|D2 given D1|D3 given D1+D2|W4 IDs/round|W8 IDs/round|
+|---|---:|---:|---:|---:|---:|---:|
+|34K greedy|224|68/90|41/68|25/40|2.489|2.800|
+|197K greedy|162|41/70|28/40|23/28|2.314|2.746|
+|34K sampled|224|63/95|41/63|25/41|2.358|2.575|
+|197K sampled|209|56/77|41/55|35/41|2.714|3.483|
+
+Weak D1 limits replacement; long sampled continuation has real depth.
+Test conditioning the selector on the native D1, and charge all the work
+including rejected proposals. These are replay ratios, **not** TG/s.
+
+### Queue suspension during instrumentation
+
+`rec1` **failed**, not a timing or quality result. In a separate D1 capture,
+W2 position 197105 stopped making progress. Engine diagnostic: open KFD
+suspension 126.579 s, 23 evictions (16 USERPTR), 178 restore retries,
+227 MiB worker swap despite 17581 MiB available. The process watchdog fired;
+GPU wait release did not finish in 5 s. Guard reported only command exit 1,
+no kernel reset event. Process exited, previous server restored and identity
+checked. This overlapped CPU draft packing (526891504 and 1573079921 byte
+files) and later a build, so pressure is a confounder, not proven causation.
+Serialize **all** heavy preparation outside the lease from now on; require
+fresh HIP check. No change to release placement, timeout or guard.
+
+### Weight traffic model
+
+`payload.py` walks the original shard offsets (including alignment), counts
+`blk.0..39` dense weights and sampled output once plus each selected expert
+once per window. It does **not** count cache misses, PLE, activations, KV,
+state, proposal weights or extra passes. The device may use other layouts.
+On the 197K sampled committed tape this gives 2708 MB W2 vs 3219 MB W4;
+34K 2688 vs 3134 MB. W4 at 197K includes 830 MB GU and 471 MB routed down.
+Not a hardware speed limit: at a hypothetical 88 GB/s these bytes take
+30.77/36.58 ms. For scale, Q5 GDN alone is 692 MB / 8.82 ms = 78.5 GB/s
+and sampled head 417 MB / 4.88 ms = 85.5 GB/s in the earlier short trace.
+Even raising those two to 92 GB/s would cut only about 1.64 ms if serialized.
+This motivates changing bytes and model calls, not retuning the same dot.
+
+### HIP proposal price
+
+`df1` after the failed capture: guard passed the HIP probe (65536 results),
+no stop. Single-stream HIP DP4A Q8 weight groups of 32 with FP16 scales,
+A8/FP32 scales, FP32 reductions, compact static 40525-ID head (deployed
+English list plus specials), dynamic convolutions, causal attention and
+top-16 selector. Only committed taps pay for history projection. Synchronous
+ID delivery, all-anchor sweep then one paid warmup and three paid repetitions;
+all paid guesses identical to the sweep. The first 32 history rows, loading,
+capturing target features and target execution aren't charged here.
+
+|tape|width|IDs/round|draft ms|new KV ms|combined p90 ms|
+|---|---:|---:|---:|---:|---:|
+|34K greedy|4|2.462|5.090|0.354|5.539|
+|197K greedy|4|2.189|5.032|0.350|5.443|
+|34K sampled|4|2.309|5.085|0.352|5.546|
+|197K sampled|4|2.679|5.068|0.356|5.535|
+|197K sampled|6|3.167|7.207|0.414|7.895|
+|197K sampled|8|3.371|8.172|0.414|8.898|
+
+34K greedy W4, same shortlist: FP32 HIP matches all 672 NumPy proposals,
+relative L2 1.15e-6. Q8 HIP matches 666/672 of the Q8 NumPy approximation,
+first difference anchor 115, slot 2 (421 vs 46142); hidden relative L2 0.00881.
+These are **draft** IDs, not generated IDs. The replay alone does not justify
+any production change. At the long sampled yield of 3.371 even W8 needs
+≤58.83 ms for everything besides draft and new KV to reach 50 TG/s.
+
+### Integrated causal draft
+
+`live1`, two isolated workers in order `b256` then `flive`, one 48-ID
+sampled warmup each. `live.patch` and `live.so`: W2 until at least 32 generated
+IDs, then the actual NextN D1 forces the selector predecessor for masked D2,
+D2 conditions D3. Five HC features per **committed** row go to the draft KV,
+including after rejection. A new GEN restarts the draft history; no prefill
+features or precomputed guesses. The lab adapter only attempts this for
+requests capped at 1024 generated IDs, with one active sequence. It is not a
+persistent draft-state implementation.
+
+|tape|generated|control → hybrid TG/s|p90 ms|D1,D2,D3 hits after warm prefix|IDs/round|round ms|
+|---|---:|---|---|---|---:|---:|
+|34K greedy|256|43.69 → 41.86|43.19 → 64.27|72/84, 44/72, 23/43|2.655|63.64|
+|197K greedy|194|42.78 → 41.69|44.86 → 68.38|51/57, 30/51, 24/30|2.842|67.82|
+|34K sampled|256|38.95 → 37.97|45.80 → 66.22|69/90, 40/69, 24/40|2.478|65.23|
+|197K sampled|241|39.98 → 42.67|47.43 → 69.27|63/69, 42/63, 34/42|3.014|68.61|
+
+TG and gaps include the W2 prefix. SPEC columns count only rounds at/after
+32; the prefix sometimes ends at 33. At 197K sampled, proposal alone costs
+7.44 ms, so even removing it entirely gives only 49.3 TG/s at fixed yield
+and other costs. Same 947 generated IDs including EOS behavior. Don't hide
+startup: 48-ID warmup 1338 → 12265 ms, 50 KFD suspensions reported (13.67 s
+in all). `http1` aborted on a local script name shadowing Python's `http`
+before starting either arm; renamed it. Test the actual HTTP wall next.
