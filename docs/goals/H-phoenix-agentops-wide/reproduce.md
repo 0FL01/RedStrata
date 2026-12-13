@@ -191,3 +191,57 @@ done
 This never uses the measured gap distribution as a price. The `--extra`
 charge applies only to the separate post-proposal oracle. For the actual
 p90 of native GEN, use `compare_decode.py` on observed delivery times.
+
+The `sfx2` overlay is separate from the `dbca6062` patches. In a private
+copy of `27011d0e`, `mixplus` saves the originals, copies `plus/{include,src}`
+over them, builds `sfxbin`, restores the sources and verifies their manifest.
+Do not use the stale `build/strata` as a release. In `sfxpair` the two
+binary names select `--spec 2` vs `--spec 4 --suffix-draft 4`; both use
+`--mtp-max-t 2` and `STRATA_PHOENIX_LM_TOP20=1`. Keep `DFPACK`, `DFSO` and
+oracle variables **unset**. The private overlay is not a production patch.
+Afterward `bash measureplus`, `python3 gaps.py sax sbx` and `python3
+extprice.py sbx wbx` split the receipts by mode, gap and actual width.
+`extprice.py` expects SPEC logs, not the uninstrumented `qprodA` control.
+
+For **observed** conditional acceptance on the instrumented HTTP arms, run
+[window_depth.py](window_depth.py) alongside `compare_http.py` in the lab:
+
+```bash
+python3 -B window_depth.py --split 256 wc wf
+python3 -B window_depth.py wsf wbx wg5
+```
+
+Each `reached_then_accepted` sequence starts at visits of that width;
+divide adjacent counts for conditional acceptance. Validate each absolute
+anchor, the one-ID untraced primer and total delivered length against the
+physical calls. Columns labeled `subset_tg_s` are not end-to-end speeds.
+The split is by number already delivered before the window, not absolute
+position in the full prompt. Pass only workers that logged SPEC.
+
+## Saved evidence
+
+In `phoenix-wide-1213` after the final lease, `sfxstate` compared the
+candidate to `sb1`; `sfxgrade2` added the reversed order and holdouts.
+The following checks read the retained data only:
+
+```bash
+sha256sum --status -c study.sha256
+sha256sum --status -c QCOMPLETE
+sha256sum --status -c SFXCOMPLETE
+python3 -B compare_http.py way wby
+python3 -B groups.py wax wbx way wby pwb3
+python3 -B window_depth.py wby
+python3 -B gaps.py sax sbx
+```
+
+`study.sha256` SHA-256 `575d26cfc19de85bfd714ca3975e92144f6fa938da361b82fb10a58fe50ed321`
+pins the overlays, key scripts and two result manifests. `cleaned.list`
+records the 49 regenerated or disposable paths removed after checking
+live state, output IDs, release hashes and rollback. `retired.sha256`
+records hashes of selected removed inputs and binaries, **not** an active
+manifest. Recreate SAVE inputs and the draft environment for a fresh run;
+use `qprotocol.json` and `sprotocol.json` for the recorded digest tests.
+Kept both qualification binaries, source patches, raw traces, grades,
+ID streams and sensors. The private directory went from 12G to 249M
+(`du -sh`, not a physical space claim on Btrfs). No `polystrata-dedupe`
+installed on this host. No private SAVE output left to deduplicate.

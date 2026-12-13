@@ -385,3 +385,21 @@
   packing alone (ideal −3.31% bytes across 60 matrices). Revisit with
   structure or activation-aware training, not a byte transpose alone.
 - [Probe and interpretation](../H-phoenix-agentops-wide/README.md#can-we-read-much-less-of-q5).
+
+### H-phoenix-suffix-budget — native agreement helps throughput but delays delivery
+
+- **Verdict:** no production switch. Original UD-IQ3_S, 780M `27011d0e`
+  sampled Q4 W2 plus compact W4 verification, native D1 must agree with
+  suffix lookup. On the first matched 197K four-turn pair 40.058 → 41.358
+  physical TG/s, same 1639 IDs. W4 alone 52.64 TG/s for just 312 IDs.
+  All four native p90 gaps rose, including 46.39 → 49.37 ms long sampled.
+  W3/W4 decisions also depend on timing history. Capping wide rounds at
+  10% of output count doesn't preserve delivery: W2 itself has a tail.
+- `666694f8` adds [gap-budget replay](../H-phoenix-agentops-wide/README.md#width-vs-delivery-under-optimistic-prices).
+  Reopen for earlier delivery or cheaper windows, not a threshold sweep.
+  [Combined trial](../H-phoenix-agentops-wide/README.md#combined-q4-w2-and-lookup-on-the-new-baseline).
+- [Reversal and holdout](../H-phoenix-agentops-wide/README.md#reverse-order-and-holdout):
+  40.613 → 42.356 TG/s across eight requests, identical 2699 IDs and
+  6/8 grades. Only 808 IDs used W4. Retry and replay kept IDs and state
+  but offered 76 vs 81 drafts. Even a free W4 at this mix gives 56.15
+  TG/s. The lab remains on [Q4 W2](../H-phoenix-agentops-wide/README.md#last-live-check).

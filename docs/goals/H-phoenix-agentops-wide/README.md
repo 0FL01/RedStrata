@@ -1,8 +1,14 @@
 # Phoenix AgentOps: single-stream 50–60 TG/s
 
-**Active**, 2026-12-13. [Operator request](request.md). Continue the
+**Sampled W2 deployed; 50–60 TG/s not reached**, 2026-12-13. [Operator request](request.md). Continue the
 [W4 cost study](../H-qwen4-uma-decode-accel-gfx1103/README.md#w4-projection-and-gateup-replay-2026-12-12)
 on the live **original** UD-IQ3_S, not Swift. Protect the [clean Q rollback](../2026-12-12-inference-cleanup.md#production-receipt).
+
+[Qualification](#integrated-qualification-deployed-elf-vs-two-independent-tables):
+38.980 → 40.034 physical TG/s at 197K, same 1639 IDs and grades.
+[Final service check](#last-live-check) and [rollback](#production-receipt-27011d0e).
+The [wider schedule](#reverse-order-and-holdout) saved time but raised
+p90 delivery gaps. It is not in the service or the release binary.
 
 ## Initial plan
 
@@ -673,3 +679,116 @@ Even free perfect extensions after native D1 miss 50 on these long tapes
 under this restriction. This does not account for W2 jitter, overlap or
 partial delivery. Checked the recurrence against exhaustive enumeration on
 270 small synthetic tapes (lengths 1–27).
+
+### Combined Q4 W2 and lookup on the new baseline
+
+`sfx2`, private `sfxbin` (`4a6b0e2e…`). `27011d0e` plus the isolated wide
+verifier and suffix policy. No DFlash2 weights or taps active. Native GEN
+candidate then control, 48 warmup IDs, same 947 scored IDs and finishes.
+Control is **now the deployed Q4**, not `dbca6062`. Sensor medians in the
+four measured calls were 2292–2465 MHz, 55–58 °C control and 2300–2470 MHz,
+53–56 °C candidate. KFD reports 13/3.77 vs 9/1.16 s; warmup includes a
+1063 ms candidate W2 round. No kernel event or guard stop.
+
+|tape|TG/s control → lookup|p90 ms|W3+4 visits|gaps above control p90, control → lookup|gaps over 52 ms|
+|---|---:|---:|---:|---:|---:|
+|34K greedy|43.61 → 44.94|43.22 → 46.25|20|25 → 51|1 → 21|
+|197K greedy|42.74 → 46.10|44.97 → 47.18|17|19 → 36|0 → 17|
+|34K sampled|39.97 → 40.65|44.87 → 45.23|11|25 → 37|0 → 11|
+|197K sampled|40.97 → 43.14|46.39 → 49.37|23|24 → 44|0 → 23|
+
+The extra long gaps track the number of wide windows. W2 already has a
+distribution, not the single fast price of the gap model. Even 11 wide
+visits per 255 gaps pushed up the measured p90. A rate cap alone is not
+a fix for unchanged W2 latency.
+
+First 197K HTTP pair, `wax` then `wbx`, A-42 first: 1639 matched IDs,
+3/4 both, 881 → 812 windows, 1.860 → 2.018 IDs/window, 46.442 → 48.804
+ms/window. **40.058 → 41.358 TG/s**, decode 40.916 → 39.629 s, requests
+64.398 → 61.975 s, with RESTORE 73.871 → 71.311 s. Do not assign the whole
+request delta to decode: prefill 22.312 → 21.146 s, KFD 31/5.05 → 26/1.39 s.
+W4 90/91 → 70/90 → 61/70, 3.429 IDs/65.135 ms including 2.193 ms proposal;
+**52.64 TG/s on only 312 IDs out of 1639**. The other traced visits were
+709 W2, one W3 and five W1. SPEC omits the first window in each of six calls.
+
+### Does the draft just need a warm prompt?
+
+[Gufo's model notes](https://github.com/gufo-org/gufo/blob/a454f989c676c684eafe9b1ed25be162af2fd9f1/docs/internal/models/qwen4-35b-a3b/README.md#dflash2)
+identify the five HC taps and causal block attention. They also describe
+long-run width selection and cache identity. We used those feature and
+attention definitions, not Gufo's measured priors or target quantization.
+[vLLM's DFlash2 candidate walk](https://github.com/vllm-project/vllm/blob/5d8fb5b037fee1be5cb579ce992bf22ca201882e/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py)
+separates parallel candidates from sequential predecessor decisions. Its
+[GDN ReplaySSM](https://github.com/vllm-project/vllm/blob/5d8fb5b037fee1be5cb579ce992bf22ca201882e/vllm/model_executor/layers/mamba/ops/gdn_replayssm.py)
+reconstructs from a checkpoint and a ring of updates; it does not eliminate
+the Q5 projections. Compare to the **already folded** baseline above, not
+a full-state copy per speculative token. Neither external engine was timed.
+
+Split actual W4 windows by the number of generated IDs **in that GEN**,
+resetting on each HTTP continuation. With 256 rows of draft history the
+late cohort is already full; adding prompt rows alone cannot extend this
+attention span. `wc` before 256: 326 windows, 288 → 175 → 119 hits, 2.785
+IDs/67.946 ms. At or after 256: 204 windows, 160 → 101 → 64, **2.593
+IDs/68.264 ms**. `wf` also fell, 2.783 → 2.598. The cohorts contain
+different text. This is not a causal penalty for longer history.
+
+As a sensitivity check, keep the 529 late compact IDs at their actual
+cost and give **all** other IDs perfect W4 at 68.069 ms, even the first
+and tails, no prompt cost. `1639000 / (204 × 68.264 + 1110 × 68.069 / 4)`
+gives **49.95 modeled TG/s**. Different schedules could move anchors;
+this is not an upper bound on a longer-context or retrained draft.
+
+### Reverse order and holdout
+
+`sfx3` vs `qa3`: the suffix candidate matched Q4 on 16/16 protocol cases,
+including 13 STOP IDs, 128 retry and replay IDs, W1, restored continuation,
+interleaved sessions and both live SAVE digests. But with identical prompt
+hash, seed, mode and reuse, retry and replay gave **58/76 and 58/81**
+accepted/offered (Q4: 54/73 both times). This is a repeatability failure
+for proposal counts, **not** a difference in the generated IDs.
+
+`sfx4`: candidate `wby` then deployed control `way`, each serving eight
+197K requests in a single process, first A-1337. Match by key, including
+all engine calls, not order. Both got 6/8 right, missing B-1337 and B-77;
+all 2699 physical IDs matched. Greedy and sampled holdouts also matched
+`pwb3`. KFD: control 37/1.33 s, trial 46/3.55 s. No stall reports, kernel
+events or guard stops; minimum reported free VRAM 2425 MiB. Control first
+in each cell below.
+
+|requests|IDs|windows|physical TG/s|request s|with RESTORE s|
+|---|---:|---:|---:|---:|---:|
+|42, 1337 sampled|1639|881 → 780|40.020 → 41.496|63.782 → 62.028|72.911 → 71.584|
+|77 greedy|632|329 → 283|42.199 → 44.334|25.662 → 24.858|30.204 → 29.407|
+|2026 sampled|428|226 → 199|40.662 → 42.936|21.210 → 20.600|25.683 → 25.096|
+|all eight|2699|1436 → 1262|40.613 → 42.356|110.654 → 107.487|128.798 → 126.086|
+
+Decode 66.457 → 63.722 s, prefill 42.224 → 41.692 s. Accepted/offered
+1263/1419 → 1437/1731, yield 1.880 → 2.139, window 46.279 → 50.493 ms.
+Of 242 W4 visits, 234 → 187 → 145 consecutive hits; 808 IDs, 3.339 per
+64.693 ms including proposal 2.329, **51.61 TG/s on 30% of IDs**. The
+1005 W2 visits delivered 1876 IDs at 39.838 TG/s. Five W1 and ten primers
+complete the count. The throughput win survives reversal, but not the
+[delivery gate](#combined-q4-w2-and-lookup-on-the-new-baseline). No promotion.
+
+**What would move the result?** At this same mix, saving the 9.742 s
+needed for 50 TG/s on W4 alone would require 24.44 ms per W4, below even
+W2. Free W4 would still give only 56.15 TG/s. Holding W4 fixed instead,
+W2 would need 37.16 ms for 50, 28.21 for 60. These are one-variable
+sensitivities, not a limit on new architectures. Reopen for a cheaper
+common target path, or a draft trained to extend native D1 on the many
+non-copy spans, with deterministic width and earlier **verified** delivery.
+Don't count a buffered delay of already verified tokens as an improvement.
+
+### Last live check
+
+After the final private lease, `roll-27011d0e-a/recheck.6TTbx6` on the
+running service. Both deployment manifests and the persistent override
+verified. Same actual worker PID 3643255 and `214f4d1d…` before and after,
+40 mapped layers, native W2, 200000, QK2, low-power, Q4 sampled graph
+confirmed since this launch. RESTORE 65536 cells, text, image, text after
+image and tool exchange passed. A-1337 again correct on all four fields:
+197395 prompt, 193908 reused, 3487 fresh at 662.15 PP, 135/143, 280 IDs
+in 6.685 s (**41.88 TG/s**), TTFT 5.644 s, request 12.327 s. Clean guard,
+minimum reported free VRAM 2426 MiB, `active/running`, zero restarts.
+After [artifact cleanup](reproduce.md#saved-evidence) the process ELF
+still matched. No change to the rollback or the working checkout on the lab host.

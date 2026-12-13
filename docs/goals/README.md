@@ -6,7 +6,9 @@ findings, including negative results and the conditions that would justify a ret
 documents and their working directories remain the primary evidence: contracts, evolving plans,
 measurements, reviews and artifact locations. This index does not reopen their execution plans.
 
-[Phoenix AgentOps single-stream 50–60 TG/s](H-phoenix-agentops-wide/README.md) — active.
+[Phoenix AgentOps single-stream 50–60 TG/s](H-phoenix-agentops-wide/README.md) — target not reached.
+Sampled W2 deployed (38.980 → 40.034 physical TG/s at 197K, four high-effort requests).
+[Why the faster wide trial stayed out](H-phoenix-agentops-wide/README.md#reverse-order-and-holdout).
 
 [Inference cleanup: scope, eight steps and verification](2026-12-12-inference-cleanup.md).
 
